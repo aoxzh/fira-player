@@ -77,6 +77,7 @@ class _InMemoryNasCore extends FiraCoreService {
     String? username,
     String? password,
     String? credentialRef,
+    bool allowInsecureTls = false,
   }) async {
     final id = _nextSourceId++;
     sources.add(

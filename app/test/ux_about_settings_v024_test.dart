@@ -58,6 +58,7 @@ class _UxFakeCore extends FiraCoreService with FiraLibraryBridgeHooks {
     String? username,
     String? password,
     String? credentialRef,
+    bool allowInsecureTls = false,
   }) async {
     addedAddresses.add(address);
     return 99;

@@ -130,8 +130,9 @@ class _HomePageState extends ConsumerState<HomePage> {
   Future<void> _playItem(
     BuildContext context,
     WidgetRef ref,
-    FiraMediaItem item,
-  ) async {
+    FiraMediaItem item, {
+    bool startFromBeginning = false,
+  }) async {
     final l10n = AppLocalizations.of(context);
     try {
       final target = await ref.read(firaCoreProvider).resolvePlayback(item.id);
@@ -153,7 +154,10 @@ class _HomePageState extends ConsumerState<HomePage> {
       if (!context.mounted) return;
       await Navigator.of(context).push(
         FiraCinemaPageRoute<void>(
-          builder: (_) => VideoPlayerPage(target: target),
+          builder: (_) => VideoPlayerPage(
+            target: target,
+            startFromBeginning: startFromBeginning,
+          ),
         ),
       );
     } catch (e) {
@@ -161,6 +165,44 @@ class _HomePageState extends ConsumerState<HomePage> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.mediaPlaybackOpenFailed('$e'))),
       );
+    }
+  }
+
+  Future<void> _removeFromContinueWatching(
+    BuildContext context,
+    WidgetRef ref,
+    List<FiraMediaItem> items,
+  ) async {
+    final core = ref.read(firaCoreProvider);
+    final locale = Localizations.localeOf(context);
+    try {
+      for (final item in items) {
+        if (item.id > 0) {
+          await core.clearWatchProgress(item.id);
+          ref.invalidate(mediaDetailProvider(item.id));
+        }
+      }
+      ref.read(libraryRefreshTickProvider.notifier).bump();
+      ref.invalidate(continueWatchingProvider);
+      if (!context.mounted) return;
+      final msg = switch (locale.languageCode.toLowerCase()) {
+        'ja' => '視聴中から削除しました',
+        'zh' =>
+          (locale.scriptCode == 'Hant' ||
+                  locale.countryCode == 'TW' ||
+                  locale.countryCode == 'HK')
+              ? '已從繼續觀看移除'
+              : '已从继续观看移除',
+        _ => 'Removed from Continue Watching',
+      };
+      ScaffoldMessenger.maybeOf(
+        context,
+      )?.showSnackBar(SnackBar(content: Text(msg)));
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.maybeOf(
+        context,
+      )?.showSnackBar(SnackBar(content: Text('$e')));
     }
   }
 
@@ -460,6 +502,16 @@ class _HomePageState extends ConsumerState<HomePage> {
                       context: context,
                       entry: entry,
                       onPlayCopy: (copy) => _playItem(context, ref, copy),
+                      onPlayCopyFromStart: (copy) => _playItem(
+                        context,
+                        ref,
+                        copy,
+                        startFromBeginning: true,
+                      ),
+                      onRemoveCopyFromContinueWatching: (copy) =>
+                          _removeFromContinueWatching(context, ref, [copy]),
+                      onRemoveAllCopiesFromContinueWatching: (e) =>
+                          _removeFromContinueWatching(context, ref, e.copies),
                       onOpenDetail: (copy) => _openDetail(context, ref, copy),
                     );
                   }
@@ -471,7 +523,20 @@ class _HomePageState extends ConsumerState<HomePage> {
                       ref: ref,
                       item: item,
                       globalPosition: pos,
+                      showRemoveFromContinueWatching: true,
                       onPlay: () => _playItem(context, ref, item),
+                      onPlayFromStart: () => _playItem(
+                        context,
+                        ref,
+                        item,
+                        startFromBeginning: true,
+                      ),
+                      onRemoveFromContinueWatching: () =>
+                          _removeFromContinueWatching(
+                            context,
+                            ref,
+                            entry.copies,
+                          ),
                     ),
                     onLongPress: entry.hasMultipleCopies
                         ? openCopiesSheet
@@ -479,7 +544,20 @@ class _HomePageState extends ConsumerState<HomePage> {
                             context: context,
                             ref: ref,
                             item: item,
+                            showRemoveFromContinueWatching: true,
                             onPlay: () => _playItem(context, ref, item),
+                            onPlayFromStart: () => _playItem(
+                              context,
+                              ref,
+                              item,
+                              startFromBeginning: true,
+                            ),
+                            onRemoveFromContinueWatching: () =>
+                                _removeFromContinueWatching(
+                                  context,
+                                  ref,
+                                  entry.copies,
+                                ),
                           ),
                   );
                   return FiraEntrance(

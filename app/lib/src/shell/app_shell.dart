@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../bridge/app_diagnostic_log.dart';
 import '../bridge/fira_core_service.dart';
+import '../bridge/fira_library_bridge_ext.dart';
 import '../bridge/fira_nsfw_bridge_ext.dart';
 import '../bridge/fira_official_plugins_provider.dart';
 import '../bridge/task_progress_provider.dart';
@@ -31,6 +32,7 @@ import '../features/plugins/plugins_page.dart';
 import '../features/search/search_page.dart';
 import '../features/settings/app_update_dialog.dart';
 import '../features/settings/app_updater.dart';
+import '../features/settings/auto_sync_controller.dart';
 import '../features/settings/settings_page.dart';
 import '../features/sources/bluray_folder_opener.dart';
 import '../features/sources/open_url_dialog.dart';
@@ -45,6 +47,7 @@ import '../widgets/fira_motion.dart';
 import '../widgets/fira_task_progress_banner.dart';
 import 'floating_nav_bar.dart';
 import 'glass_sidebar.dart';
+import 'profile_switcher_sheet.dart';
 
 /// Tracks whether a top-level [FiraAppShell] is currently mounted so pushed
 /// pages (such as `PluginsPage`) can jump straight to a shell tab.
@@ -140,6 +143,10 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
               onNavigateTab: _goTo,
             ),
           );
+        }
+        final bindingName = WidgetsBinding.instance.runtimeType.toString();
+        if (!bindingName.contains('Test')) {
+          ref.read(autoSyncControllerProvider.notifier).startPeriodicSync();
         }
       }
       unawaited(_checkStartupUpdate());
@@ -386,6 +393,18 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
     final isAppStore = ref.watch(communityAppStoreChannelProvider);
     final nsfwConfig = ref.watch(officialNsfwPluginConfigProvider);
     final nsfwEnabled = !isAppStore && nsfwConfig.enabled;
+    final activeProfile =
+        ref.watch(activeFamilyProfileProvider).value ??
+        FiraUserProfile.defaultOwner;
+    void openProfileSwitcher() {
+      unawaited(
+        showProfileSwitcherSheet(
+          context,
+          ref,
+          onManageProfiles: () => _goTo(FiraNavDestination.settingsIndex),
+        ),
+      );
+    }
 
     ref.listen<int?>(firaShellRequestedTabProvider, (_, requested) {
       if (requested != null) {
@@ -560,7 +579,18 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
         body: TvNavRail(
           selectedIndex: tvSelectedPos,
           onDestinationSelected: (pos) => _goTo(allTvDestinations[pos].index),
-          header: const FiraBrandMark(size: 38),
+          header: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const FiraBrandMark(size: 38),
+              const SizedBox(height: 10),
+              ActiveProfilePill(
+                profile: activeProfile,
+                compact: true,
+                onTap: openProfileSwitcher,
+              ),
+            ],
+          ),
           destinations: [
             for (final d in allTvDestinations)
               TvNavDestination(
@@ -593,6 +623,11 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
               pluginsLabel: l10n.pluginsTitle,
               sourcesLabel: l10n.navSources,
               settingsLabel: l10n.navSettings,
+              profileWidget: ActiveProfilePill(
+                profile: activeProfile,
+                compact: _compactRail,
+                onTap: openProfileSwitcher,
+              ),
             ),
             Expanded(child: SafeArea(left: false, child: body)),
           ],
@@ -615,6 +650,11 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
               pluginsLabel: l10n.pluginsTitle,
               sourcesLabel: l10n.navSources,
               settingsLabel: l10n.navSettings,
+              profileWidget: ActiveProfilePill(
+                profile: activeProfile,
+                compact: true,
+                onTap: openProfileSwitcher,
+              ),
             ),
             Expanded(child: SafeArea(left: false, child: body)),
           ],
@@ -694,6 +734,18 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
                         : FiraNavDestination.homeIndex,
                   ),
                   onOpenSources: () => _goTo(FiraNavDestination.sourcesIndex),
+                ),
+              if (activeIndex == FiraNavDestination.homeIndex)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: ActiveProfilePill(
+                      profile: activeProfile,
+                      compact: true,
+                      onTap: openProfileSwitcher,
+                    ),
+                  ),
                 ),
               Expanded(child: body),
             ],

@@ -15,6 +15,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_library_bridge_ext.dart';
+import 'scrobbler_settings_card.dart';
 
 /// Minimum cooldown between consecutive automatic sync attempts.
 final autoSyncCooldownProvider = Provider<Duration>(
@@ -26,39 +28,64 @@ final autoSyncClockProvider = Provider<DateTime Function()>(
   (ref) => DateTime.now,
 );
 
+/// Periodic background sync interval (used by `FiraAppShell` when active).
+final autoSyncPeriodicIntervalProvider = Provider<Duration>(
+  (ref) => const Duration(minutes: 15),
+);
+
 @immutable
 class AutoSyncState {
   const AutoSyncState({
     this.autoSyncEnabled = true,
     this.syncing = false,
+    this.syncingTraktPlayback = false,
     this.lastAutoSyncAt,
     this.lastReport,
     this.lastTrigger,
     this.lastError,
+    this.lastTraktSyncAt,
+    this.lastTraktPlaybackReport,
+    this.lastTraktError,
   });
 
   final bool autoSyncEnabled;
   final bool syncing;
+  final bool syncingTraktPlayback;
   final DateTime? lastAutoSyncAt;
   final FiraSyncReport? lastReport;
   final String? lastTrigger;
   final String? lastError;
+  final DateTime? lastTraktSyncAt;
+  final FiraTraktPlaybackSyncReport? lastTraktPlaybackReport;
+  final String? lastTraktError;
 
   AutoSyncState copyWith({
     bool? autoSyncEnabled,
     bool? syncing,
+    bool? syncingTraktPlayback,
     DateTime? lastAutoSyncAt,
     FiraSyncReport? lastReport,
     String? lastTrigger,
     String? lastError,
     bool clearError = false,
+    DateTime? lastTraktSyncAt,
+    FiraTraktPlaybackSyncReport? lastTraktPlaybackReport,
+    String? lastTraktError,
+    bool clearTraktError = false,
   }) => AutoSyncState(
     autoSyncEnabled: autoSyncEnabled ?? this.autoSyncEnabled,
     syncing: syncing ?? this.syncing,
+    syncingTraktPlayback: syncingTraktPlayback ?? this.syncingTraktPlayback,
     lastAutoSyncAt: lastAutoSyncAt ?? this.lastAutoSyncAt,
     lastReport: lastReport ?? this.lastReport,
     lastTrigger: lastTrigger ?? this.lastTrigger,
     lastError: clearError ? null : (lastError ?? this.lastError),
+    lastTraktSyncAt: lastTraktSyncAt ?? this.lastTraktSyncAt,
+    lastTraktPlaybackReport:
+        lastTraktPlaybackReport ?? this.lastTraktPlaybackReport,
+    lastTraktError: clearTraktError
+        ? null
+        : (lastTraktError ?? this.lastTraktError),
   );
 }
 
@@ -75,6 +102,7 @@ class AutoSyncController extends Notifier<AutoSyncState> {
   bool _startupTriggered = false;
   bool _running = false;
   DateTime? _lastAttemptAt;
+  Timer? _periodicTimer;
 
   @override
   AutoSyncState build() {
@@ -83,13 +111,44 @@ class AutoSyncController extends Notifier<AutoSyncState> {
     _startupTriggered = false;
     _running = false;
     _lastAttemptAt = null;
+    _periodicTimer?.cancel();
+    _periodicTimer = null;
+    ref.onDispose(() {
+      _periodicTimer?.cancel();
+      _periodicTimer = null;
+    });
     _hydrateFuture = _hydrate();
     return const AutoSyncState();
+  }
+
+  /// Starts periodic background sync (HLC + Trakt `/sync/playback`) at
+  /// [autoSyncPeriodicIntervalProvider] cadence. Safe to call repeatedly.
+  void startPeriodicSync() {
+    if (_periodicTimer != null) return;
+    final interval = ref.read(autoSyncPeriodicIntervalProvider);
+    _periodicTimer = Timer.periodic(interval, (_) {
+      unawaited(triggerAutoSync(reason: 'periodic'));
+    });
+  }
+
+  /// Stops any active periodic background sync timer.
+  void stopPeriodicSync() {
+    _periodicTimer?.cancel();
+    _periodicTimer = null;
+  }
+
+  bool _isTraktConnected() {
+    try {
+      return ref.read(scrobblerSettingsProvider).hasTraktAccessToken;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> _hydrate() async {
     try {
       final saved = await ref.read(firaCoreProvider).getSetting(settingKey);
+      if (!ref.mounted) return;
       if (saved == 'false' || saved == '0') {
         state = state.copyWith(autoSyncEnabled: false);
       } else if (saved == 'true' || saved == '1') {
@@ -104,6 +163,7 @@ class AutoSyncController extends Notifier<AutoSyncState> {
 
   Future<void> setAutoSyncEnabled(bool enabled) async {
     _hydrated = true;
+    if (!ref.mounted) return;
     state = state.copyWith(autoSyncEnabled: enabled);
     try {
       await ref
@@ -125,8 +185,9 @@ class AutoSyncController extends Notifier<AutoSyncState> {
     return raw.startsWith('Exception: ') ? raw.substring(11) : raw;
   }
 
-  /// Triggers a silent background sync if enabled, configured, idle, and past
-  /// cooldown. Never throws; returns `true` only when `syncNow()` succeeded.
+  /// Triggers a silent background sync if enabled, configured (HLC sync and/or
+  /// Trakt OAuth connected), idle, and past cooldown. Never throws; returns
+  /// `true` when at least one configured sync target succeeded.
   Future<bool> triggerAutoSync({
     required String reason,
     bool bypassCooldown = false,
@@ -137,7 +198,7 @@ class AutoSyncController extends Notifier<AutoSyncState> {
         await _hydrateFuture;
       } catch (_) {}
     }
-    if (!state.autoSyncEnabled) return false;
+    if (!ref.mounted || !state.autoSyncEnabled) return false;
 
     final clock = ref.read(autoSyncClockProvider);
     final cooldown = ref.read(autoSyncCooldownProvider);
@@ -151,39 +212,144 @@ class AutoSyncController extends Notifier<AutoSyncState> {
     _running = true;
     try {
       final core = ref.read(firaCoreProvider);
-      final cfg = await core.getSyncConfig();
-      if (!_isSyncConfigured(cfg)) {
+      FiraSyncConfig? cfg;
+      try {
+        cfg = await core.getSyncConfig();
+      } catch (_) {
+        cfg = null;
+      }
+      if (!ref.mounted) return false;
+      final hlcConfigured = cfg != null && _isSyncConfigured(cfg);
+      final traktConnected = _isTraktConnected();
+      if (!hlcConfigured && !traktConnected) {
         return false;
       }
 
-      state = state.copyWith(syncing: true, clearError: true);
-      _lastAttemptAt = clock();
-      final report = await core.syncNow();
-      final finishedAt = clock();
-      _lastAttemptAt = finishedAt;
       state = state.copyWith(
-        syncing: false,
-        lastAutoSyncAt: finishedAt,
-        lastReport: report,
-        lastTrigger: reason,
-        clearError: true,
+        syncing: true,
+        syncingTraktPlayback: traktConnected,
+        clearError: hlcConfigured,
+        clearTraktError: traktConnected,
       );
-      if (report.applied > 0 || report.pulled > 0) {
+      _lastAttemptAt = clock();
+
+      var anySucceeded = false;
+      var shouldRefreshLibrary = false;
+
+      if (hlcConfigured) {
+        try {
+          final report = await core.syncNow();
+          if (!ref.mounted) return false;
+          final finishedAt = clock();
+          _lastAttemptAt = finishedAt;
+          state = state.copyWith(
+            lastAutoSyncAt: finishedAt,
+            lastReport: report,
+            lastTrigger: reason,
+            clearError: true,
+          );
+          if (report.applied > 0 || report.pulled > 0) {
+            shouldRefreshLibrary = true;
+          }
+          anySucceeded = true;
+        } catch (e) {
+          if (!ref.mounted) return false;
+          _lastAttemptAt = clock();
+          state = state.copyWith(
+            lastTrigger: reason,
+            lastError: _cleanError(e),
+          );
+        }
+      }
+
+      if (traktConnected) {
+        try {
+          final traktReport = await core.traktSyncPlaybackProgress();
+          if (!ref.mounted) return false;
+          final finishedAt = clock();
+          _lastAttemptAt = finishedAt;
+          state = state.copyWith(
+            lastTraktSyncAt: finishedAt,
+            lastTraktPlaybackReport: traktReport,
+            lastTrigger: reason,
+            clearTraktError: true,
+          );
+          if (traktReport.updated > 0) {
+            shouldRefreshLibrary = true;
+          }
+          anySucceeded = true;
+        } catch (e) {
+          if (!ref.mounted) return false;
+          _lastAttemptAt = clock();
+          state = state.copyWith(
+            lastTrigger: reason,
+            lastTraktError: _cleanError(e),
+          );
+        }
+      }
+
+      if (ref.mounted) {
+        state = state.copyWith(syncing: false, syncingTraktPlayback: false);
+      }
+      if (shouldRefreshLibrary && ref.mounted) {
         try {
           ref.read(libraryRefreshTickProvider.notifier).bump();
+          ref.invalidate(continueWatchingProvider);
         } catch (_) {}
       }
-      return true;
-    } catch (e) {
-      _lastAttemptAt = clock();
-      state = state.copyWith(
-        syncing: false,
-        lastTrigger: reason,
-        lastError: _cleanError(e),
-      );
-      return false;
+      return anySucceeded;
     } finally {
+      if (ref.mounted) {
+        state = state.copyWith(syncing: false, syncingTraktPlayback: false);
+      }
       _running = false;
+    }
+  }
+
+  /// Manually syncs Trakt `/sync/playback` resume progress right now (bypasses
+  /// auto-sync cooldown) and updates [AutoSyncState] with the result or error.
+  Future<FiraTraktPlaybackSyncReport> syncTraktPlaybackNow({int? limit}) async {
+    if (state.syncingTraktPlayback) {
+      return state.lastTraktPlaybackReport ??
+          const FiraTraktPlaybackSyncReport(
+            pulled: 0,
+            matched: 0,
+            updated: 0,
+            skipped: 0,
+          );
+    }
+    final clock = ref.read(autoSyncClockProvider);
+    state = state.copyWith(
+      syncingTraktPlayback: true,
+      clearTraktError: true,
+    );
+    try {
+      final report = await ref
+          .read(firaCoreProvider)
+          .traktSyncPlaybackProgress(limit: limit);
+      if (ref.mounted) {
+        state = state.copyWith(
+          syncingTraktPlayback: false,
+          lastTraktSyncAt: clock(),
+          lastTraktPlaybackReport: report,
+          clearTraktError: true,
+        );
+        if (report.updated > 0) {
+          try {
+            ref.read(libraryRefreshTickProvider.notifier).bump();
+            ref.invalidate(continueWatchingProvider);
+          } catch (_) {}
+        }
+      }
+      return report;
+    } catch (e) {
+      if (ref.mounted) {
+        state = state.copyWith(
+          syncingTraktPlayback: false,
+          lastTraktError: _cleanError(e),
+        );
+      }
+      rethrow;
     }
   }
 

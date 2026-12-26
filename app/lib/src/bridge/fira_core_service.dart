@@ -14,6 +14,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../rust/api.dart' as rust_api;
 import '../rust/frb_generated.dart';
+import 'fira_library_bridge_ext.dart';
 
 /// 单影片可选多版本文件条目（如 4K Remux 与 1080p，来自 `listItemVersions`）。
 class FiraMediaVersion {
@@ -254,6 +255,7 @@ class FiraSource {
     this.credentialRef,
     required this.enabled,
     this.scanMode = 'all',
+    this.allowInsecureTls = false,
     this.lastScannedAt,
     this.lastScanError,
   });
@@ -269,6 +271,9 @@ class FiraSource {
 
   /// Source scan mode: `"all"` | `"selected"` | `"on_demand"`.
   final String scanMode;
+
+  /// Opt-in bypass for self-signed/untrusted HTTPS TLS certificates (default `false`).
+  final bool allowInsecureTls;
   final int? lastScannedAt;
   final String? lastScanError;
 
@@ -285,6 +290,7 @@ class FiraSource {
     credentialRef: dto.credentialRef,
     enabled: dto.enabled,
     scanMode: dto.scanMode,
+    allowInsecureTls: dto.allowInsecureTls,
     lastScannedAt: dto.lastScannedAt,
     lastScanError: dto.lastScanError,
   );
@@ -1793,6 +1799,7 @@ class FiraCoreService {
     String? username,
     String? password,
     String? credentialRef,
+    bool allowInsecureTls = false,
   }) async {
     await _requireNative();
     String? credRef = credentialRef;
@@ -1814,6 +1821,7 @@ class FiraCoreService {
         rootPath: rootPath,
         username: username,
         credentialRef: credRef,
+        allowInsecureTls: allowInsecureTls,
       );
     }
     return rust_api.addSource(
@@ -1823,6 +1831,7 @@ class FiraCoreService {
       rootPath: rootPath,
       username: username,
       credentialRef: credRef,
+      allowInsecureTls: allowInsecureTls,
     );
   }
 
@@ -1836,6 +1845,7 @@ class FiraCoreService {
     String? existingCredentialRef,
     String? newPassword,
     bool clearPassword = false,
+    bool? allowInsecureTls,
   }) async {
     await _requireNative();
     String? credRef = existingCredentialRef;
@@ -1858,6 +1868,7 @@ class FiraCoreService {
       rootPath: rootPath,
       username: username,
       credentialRef: credRef,
+      allowInsecureTls: allowInsecureTls,
     );
   }
 
@@ -1867,6 +1878,7 @@ class FiraCoreService {
     required String address,
     required String username,
     required String password,
+    bool allowInsecureTls = false,
   }) async {
     await ensureInitialized();
     if (!_nativeAvailable) {
@@ -1877,6 +1889,7 @@ class FiraCoreService {
       address: address,
       username: username,
       password: password,
+      allowInsecureTls: allowInsecureTls,
     );
   }
 
@@ -1942,6 +1955,7 @@ class FiraCoreService {
     String? username,
     String? password,
     String? credentialRef,
+    bool allowInsecureTls = false,
   }) async {
     await ensureInitialized();
     if (!_nativeAvailable) return;
@@ -1952,6 +1966,7 @@ class FiraCoreService {
       username: username,
       password: password,
       credentialRef: credentialRef,
+      allowInsecureTls: allowInsecureTls,
     );
   }
 
@@ -1981,6 +1996,7 @@ class FiraCoreService {
     String? username,
     String? password,
     String? credentialRef,
+    bool allowInsecureTls = false,
   }) async {
     await ensureInitialized();
     if (!_nativeAvailable) return const FiraSourceListing();
@@ -1991,6 +2007,7 @@ class FiraCoreService {
       username: username,
       password: password,
       credentialRef: credentialRef,
+      allowInsecureTls: allowInsecureTls,
     );
     return FiraSourceListing.fromDto(dto);
   }
@@ -3271,11 +3288,28 @@ final sourcesProvider = FutureProvider<List<FiraSource>>((ref) async {
   return ref.read(firaCoreProvider).listSources();
 });
 
+Future<FiraUserProfile?> _resolveRestrictedActiveProfile(
+  FiraCoreService core,
+) async {
+  try {
+    final active = await core.getActiveProfile();
+    if (!active.isOwner || active.isKids || active.maxRating != null) {
+      return active;
+    }
+  } catch (_) {}
+  return null;
+}
+
 final continueWatchingProvider = FutureProvider<List<FiraMediaItem>>((
   ref,
 ) async {
   ref.watch(libraryRefreshTickProvider);
-  return ref.read(firaCoreProvider).listContinueWatching();
+  final core = ref.read(firaCoreProvider);
+  final restricted = await _resolveRestrictedActiveProfile(core);
+  if (restricted != null) {
+    return core.listContinueWatchingForProfile(profileId: restricted.id);
+  }
+  return core.listContinueWatching();
 });
 
 final nextUpEpisodesProvider = FutureProvider<List<FiraMediaItem>>((ref) async {
@@ -3309,7 +3343,12 @@ final itemCreditsProvider = FutureProvider.family<List<FiraItemCredit>, int>((
 final libraryMediaProvider = FutureProvider.family<List<FiraMediaItem>, String?>(
   (ref, kind) async {
     ref.watch(libraryRefreshTickProvider);
-    return ref.read(firaCoreProvider).listMedia(kind: kind);
+    final core = ref.read(firaCoreProvider);
+    final restricted = await _resolveRestrictedActiveProfile(core);
+    if (restricted != null) {
+      return core.listMediaForProfile(profileId: restricted.id, kind: kind);
+    }
+    return core.listMedia(kind: kind);
   },
 );
 

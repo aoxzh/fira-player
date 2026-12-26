@@ -19,6 +19,7 @@ import '../plugins/plugins_page.dart';
 import 'about_section_card.dart';
 import 'bluray_menu_settings_card.dart';
 import 'desktop_tray_card.dart';
+import 'family_profiles_card.dart';
 import 'media_integrations_card.dart';
 import 'playback_engine_card.dart';
 import 'scrobbler_settings_card.dart';
@@ -205,6 +206,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       SettingsFilterSection.appearance,
       '${l10n.settingsAppearance} ${l10n.settingsThemeOled} ${l10n.settingsLanguage}',
     );
+    final showFamilyProfiles = showSection(
+      SettingsFilterSection.familyProfiles,
+      'Family Profiles Kids Mode Parental Controls PIN 家庭档案 儿童模式 家长控制',
+    );
     final showTvExternal = showSection(SettingsFilterSection.tvExternal);
     final showMetadata = showSection(
       SettingsFilterSection.metadata,
@@ -246,6 +251,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
     final visibleSectionCount = [
       showAppearance,
+      showFamilyProfiles,
       showTvExternal,
       showMetadata,
       showIntegrations,
@@ -482,6 +488,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ),
                   ),
                 ),
+                const SizedBox(height: FiraSpacing.md),
+              ],
+              if (showFamilyProfiles) ...[
+                const FamilyProfilesSettingsCard(),
                 const SizedBox(height: FiraSpacing.md),
               ],
               if (showTvExternal) ...[

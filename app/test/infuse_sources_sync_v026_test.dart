@@ -175,6 +175,7 @@ class _Wave2FakeCore extends FiraCoreService with FiraLibraryBridgeHooks {
     required String address,
     required String username,
     required String password,
+    bool allowInsecureTls = false,
   }) async {
     calls.add('loginServer:$kind:$address');
     return 'cred_ref_1';
@@ -190,6 +191,7 @@ class _Wave2FakeCore extends FiraCoreService with FiraLibraryBridgeHooks {
     String? username,
     String? password,
     String? credentialRef,
+    bool allowInsecureTls = false,
   }) async {
     lastAddedAddresses = [address, ...extraAddresses];
     calls.add('addSource:$kind:${lastAddedAddresses.join(",")}');
@@ -207,6 +209,7 @@ class _Wave2FakeCore extends FiraCoreService with FiraLibraryBridgeHooks {
     String? existingCredentialRef,
     String? newPassword,
     bool clearPassword = false,
+    bool? allowInsecureTls,
   }) async {
     lastUpdatedAddresses = addresses;
     calls.add('updateSource:$sourceId:${addresses.join(",")}');

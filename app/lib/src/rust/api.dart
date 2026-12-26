@@ -7,8 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `cast_kind_str`, `from_cast_device_dto`, `from_library_filter_dto`, `from_media_ref_dto`, `from_online_subtitle_dto`, `parse_bilingual_mode`, `parse_cast_kind`, `parse_control`, `parse_distribution_channel`, `parse_player_state`, `parse_subtitle_format`, `player_state_str`, `to_bluray_chapter_dto`, `to_bluray_disc_menu_dto`, `to_bluray_playback_plan_dto`, `to_bluray_playlist_dto`, `to_cast_device_dto`, `to_cast_state_dto`, `to_connect_device_dto`, `to_connect_event_dto`, `to_connect_settings_dto`, `to_direct_chapter_dto`, `to_direct_media_item_dto`, `to_direct_segment_dto`, `to_epg_program_dto`, `to_intro_segment_dto`, `to_iptv_channel_dto`, `to_iptv_playlist_dto`, `to_kazumi_rule_dto`, `to_local_command_dto`, `to_media_dto`, `to_media_ref_dto`, `to_media_version_dto`, `to_nsfw_item_metadata_dto`, `to_nsfw_media_item_dto`, `to_nsfw_plugin_config_dto`, `to_offline_dto`, `to_online_subtitle_dto`, `to_playback_target_dto`, `to_plugin_dto`, `to_remote_state_dto`, `to_scrobbler_config_dto`, `to_source_listing_dto`, `to_sync_config_dto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `build_temp_source_config`, `cast_kind_str`, `from_cast_device_dto`, `from_library_filter_dto`, `from_media_ref_dto`, `from_online_subtitle_dto`, `parse_bilingual_mode`, `parse_cast_kind`, `parse_control`, `parse_distribution_channel`, `parse_player_state`, `parse_subtitle_format`, `player_state_str`, `to_bluray_chapter_dto`, `to_bluray_disc_menu_dto`, `to_bluray_playback_plan_dto`, `to_bluray_playlist_dto`, `to_cast_device_dto`, `to_cast_state_dto`, `to_connect_device_dto`, `to_connect_event_dto`, `to_connect_settings_dto`, `to_direct_chapter_dto`, `to_direct_media_item_dto`, `to_direct_segment_dto`, `to_epg_program_dto`, `to_intro_segment_dto`, `to_iptv_channel_dto`, `to_iptv_playlist_dto`, `to_kazumi_rule_dto`, `to_local_command_dto`, `to_media_dto`, `to_media_ref_dto`, `to_media_version_dto`, `to_nsfw_item_metadata_dto`, `to_nsfw_media_item_dto`, `to_nsfw_plugin_config_dto`, `to_offline_dto`, `to_online_subtitle_dto`, `to_playback_target_dto`, `to_plugin_dto`, `to_profile_watch_progress_dto`, `to_remote_state_dto`, `to_scrobbler_config_dto`, `to_source_listing_dto`, `to_sync_config_dto`, `to_user_profile_dto`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// 初始化核心（幂等）：打开 SQLite、初始化持久化轮转文件日志器、启动本机 `127.0.0.1` 回环 Range 代理。
 Future<int> initCore({required String dataDir}) =>
@@ -300,11 +300,13 @@ Future<String> serverLogin({
   required String address,
   required String username,
   required String password,
+  bool? allowInsecureTls,
 }) => RustLib.instance.api.crateApiServerLogin(
   kind: kind,
   address: address,
   username: username,
   password: password,
+  allowInsecureTls: allowInsecureTls,
 );
 
 /// 添加媒体源（支持 local / smb / webdav / nfs / sftp）。
@@ -315,6 +317,7 @@ Future<PlatformInt64> addSource({
   required String rootPath,
   String? username,
   String? credentialRef,
+  bool? allowInsecureTls,
 }) => RustLib.instance.api.crateApiAddSource(
   kind: kind,
   name: name,
@@ -322,6 +325,7 @@ Future<PlatformInt64> addSource({
   rootPath: rootPath,
   username: username,
   credentialRef: credentialRef,
+  allowInsecureTls: allowInsecureTls,
 );
 
 /// 添加媒体源（支持多地址故障转移，如局域网 + 外网/Tailscale）。
@@ -332,6 +336,7 @@ Future<PlatformInt64> addSourceWithAddresses({
   required String rootPath,
   String? username,
   String? credentialRef,
+  bool? allowInsecureTls,
 }) => RustLib.instance.api.crateApiAddSourceWithAddresses(
   kind: kind,
   name: name,
@@ -339,6 +344,7 @@ Future<PlatformInt64> addSourceWithAddresses({
   rootPath: rootPath,
   username: username,
   credentialRef: credentialRef,
+  allowInsecureTls: allowInsecureTls,
 );
 
 /// 修改已保存媒体源的配置并刷新其 VFS 连接缓存。
@@ -350,6 +356,7 @@ Future<void> updateSource({
   required String rootPath,
   String? username,
   String? credentialRef,
+  bool? allowInsecureTls,
 }) => RustLib.instance.api.crateApiUpdateSource(
   sourceId: sourceId,
   kind: kind,
@@ -358,6 +365,7 @@ Future<void> updateSource({
   rootPath: rootPath,
   username: username,
   credentialRef: credentialRef,
+  allowInsecureTls: allowInsecureTls,
 );
 
 /// 试连媒体源（支持未保存配置与临时密码，20 秒超时）。
@@ -368,6 +376,7 @@ Future<void> testSource({
   String? username,
   String? password,
   String? credentialRef,
+  bool? allowInsecureTls,
 }) => RustLib.instance.api.crateApiTestSource(
   kind: kind,
   address: address,
@@ -375,6 +384,7 @@ Future<void> testSource({
   username: username,
   password: password,
   credentialRef: credentialRef,
+  allowInsecureTls: allowInsecureTls,
 );
 
 /// 列出服务器上的 SMB 共享 / NFS 导出（支持未保存配置与临时密码，20 秒超时）。
@@ -400,6 +410,7 @@ Future<SourceListingDto> browseSource({
   String? username,
   String? password,
   String? credentialRef,
+  bool? allowInsecureTls,
 }) => RustLib.instance.api.crateApiBrowseSource(
   kind: kind,
   address: address,
@@ -407,6 +418,7 @@ Future<SourceListingDto> browseSource({
   username: username,
   password: password,
   credentialRef: credentialRef,
+  allowInsecureTls: allowInsecureTls,
 );
 
 /// 浏览已保存媒体源的指定目录（复用 VFS 缓存并标注已入库状态）。
@@ -540,6 +552,10 @@ Future<void> saveWatchProgress({
   durationMs: durationMs,
 );
 
+/// 清除单个条目的「继续观看」未看完续播断点（不将其标记为已看）。
+Future<void> clearWatchProgress({required PlatformInt64 itemId}) =>
+    RustLib.instance.api.crateApiClearWatchProgress(itemId: itemId);
+
 /// 切换收藏状态。
 Future<void> setFavorite({
   required PlatformInt64 itemId,
@@ -553,7 +569,7 @@ Future<void> setFavorite({
 Future<String?> getSetting({required String key}) =>
     RustLib.instance.api.crateApiGetSetting(key: key);
 
-/// 写入应用设置。
+/// 写入应用设置（同时支持内部维护命令路由）。
 Future<void> setSetting({required String key, required String value}) =>
     RustLib.instance.api.crateApiSetSetting(key: key, value: value);
 
@@ -1252,6 +1268,20 @@ Future<TraktDevicePollDto> traktPollDeviceToken({required String deviceCode}) =>
 Future<TraktSyncReportDto> traktSyncWatchedHistory({int? limit}) =>
     RustLib.instance.api.crateApiTraktSyncWatchedHistory(limit: limit);
 
+/// 从 Trakt.tv 拉取 `/sync/playback` 暂停续播条目列表（自动处理令牌刷新）。
+Future<List<TraktPlaybackItemDto>> traktPullPlaybackProgress({int? limit}) =>
+    RustLib.instance.api.crateApiTraktPullPlaybackProgress(limit: limit);
+
+/// 删除 Trakt.tv 上指定 `playback_id` 的续播记录（`DELETE /sync/playback/{id}`）。
+Future<void> traktDeletePlaybackProgress({required BigInt playbackId}) =>
+    RustLib.instance.api.crateApiTraktDeletePlaybackProgress(
+      playbackId: playbackId,
+    );
+
+/// 从 Trakt.tv 拉取 `/sync/playback` 并按 LWW 规则归并到本地 SQLite 续播进度。
+Future<TraktPlaybackSyncReportDto> traktSyncPlaybackProgress({int? limit}) =>
+    RustLib.instance.api.crateApiTraktSyncPlaybackProgress(limit: limit);
+
 /// 将条目播放进度同步上报至全部已启用的 Scrobbler 平台（`action`: `"start"` / `"pause"` / `"stop"`）。
 Future<List<ScrobbleReportDto>> scrobbleItemPlayback({
   required PlatformInt64 itemId,
@@ -1449,6 +1479,115 @@ Future<List<InstalledPluginDto>> listPluginsForChannelWithOfficial({
   required String channel,
 }) => RustLib.instance.api.crateApiListPluginsForChannelWithOfficial(
   channel: channel,
+);
+
+/// 列出全部家庭用户档案（默认 `"owner"` 主档案排在最前）。
+Future<List<UserProfileDto>> listProfiles() =>
+    RustLib.instance.api.crateApiListProfiles();
+
+/// 获取当前激活的家庭用户档案（若未设置或已删除，自动回退到 `"owner"`）。
+Future<UserProfileDto> getActiveProfile() =>
+    RustLib.instance.api.crateApiGetActiveProfile();
+
+/// 切换当前激活的家庭用户档案。
+Future<UserProfileDto> setActiveProfile({required PlatformInt64 profileId}) =>
+    RustLib.instance.api.crateApiSetActiveProfile(profileId: profileId);
+
+/// 新建家庭用户档案（含儿童模式、最高内容分级及可选 4+ 位 PIN）。
+Future<UserProfileDto> createProfile({
+  required String name,
+  String? avatarColor,
+  required bool isKids,
+  String? maxRating,
+  String? pin,
+}) => RustLib.instance.api.crateApiCreateProfile(
+  name: name,
+  avatarColor: avatarColor,
+  isKids: isKids,
+  maxRating: maxRating,
+  pin: pin,
+);
+
+/// 更新家庭用户档案属性（`clear_max_rating` / `clear_pin` 为 `true` 时清除对应配置）。
+Future<UserProfileDto> updateProfile({
+  required PlatformInt64 profileId,
+  String? name,
+  String? avatarColor,
+  bool? isKids,
+  String? maxRating,
+  required bool clearMaxRating,
+  String? pin,
+  required bool clearPin,
+}) => RustLib.instance.api.crateApiUpdateProfile(
+  profileId: profileId,
+  name: name,
+  avatarColor: avatarColor,
+  isKids: isKids,
+  maxRating: maxRating,
+  clearMaxRating: clearMaxRating,
+  pin: pin,
+  clearPin: clearPin,
+);
+
+/// 删除家庭用户档案（默认 `"owner"` 主档案不可删除）。
+Future<bool> deleteProfile({required PlatformInt64 profileId}) =>
+    RustLib.instance.api.crateApiDeleteProfile(profileId: profileId);
+
+/// 校验家庭档案的访问 PIN（未设 PIN 时返回 `true`）。
+Future<bool> verifyProfilePin({
+  required PlatformInt64 profileId,
+  required String pin,
+}) => RustLib.instance.api.crateApiVerifyProfilePin(
+  profileId: profileId,
+  pin: pin,
+);
+
+/// 按档案列出影视条目（带儿童/分级过滤与独立进度）。
+Future<List<MediaItemDto>> listMediaForProfile({
+  required PlatformInt64 profileId,
+  String? kind,
+  String? query,
+  required int limit,
+  required int offset,
+}) => RustLib.instance.api.crateApiListMediaForProfile(
+  profileId: profileId,
+  kind: kind,
+  query: query,
+  limit: limit,
+  offset: offset,
+);
+
+/// 按档案列出「继续观看」条目（带儿童/分级过滤与独立进度）。
+Future<List<MediaItemDto>> listContinueWatchingForProfile({
+  required PlatformInt64 profileId,
+  required int limit,
+}) => RustLib.instance.api.crateApiListContinueWatchingForProfile(
+  profileId: profileId,
+  limit: limit,
+);
+
+/// 列出指定档案的全部观影进度记录。
+Future<List<ProfileWatchProgressDto>> listProfileProgress({
+  required PlatformInt64 profileId,
+  required int limit,
+}) => RustLib.instance.api.crateApiListProfileProgress(
+  profileId: profileId,
+  limit: limit,
+);
+
+/// 保存指定档案的观影进度记录。
+Future<ProfileWatchProgressDto> saveProfileProgress({
+  required PlatformInt64 profileId,
+  required String mediaUid,
+  required BigInt positionMs,
+  required BigInt durationMs,
+  bool? isWatched,
+}) => RustLib.instance.api.crateApiSaveProfileProgress(
+  profileId: profileId,
+  mediaUid: mediaUid,
+  positionMs: positionMs,
+  durationMs: durationMs,
+  isWatched: isWatched,
 );
 
 /// 手动应用选中刮削候选的回写结果 DTO。
@@ -5663,6 +5802,50 @@ class PlexResourceDto {
           credentialRef == other.credentialRef;
 }
 
+/// 分档案观影进度 DTO。
+class ProfileWatchProgressDto {
+  final PlatformInt64 profileId;
+  final String mediaUid;
+  final BigInt positionMs;
+  final BigInt durationMs;
+  final bool isWatched;
+  final int playCount;
+  final PlatformInt64 lastPlayedAt;
+
+  const ProfileWatchProgressDto({
+    required this.profileId,
+    required this.mediaUid,
+    required this.positionMs,
+    required this.durationMs,
+    required this.isWatched,
+    required this.playCount,
+    required this.lastPlayedAt,
+  });
+
+  @override
+  int get hashCode =>
+      profileId.hashCode ^
+      mediaUid.hashCode ^
+      positionMs.hashCode ^
+      durationMs.hashCode ^
+      isWatched.hashCode ^
+      playCount.hashCode ^
+      lastPlayedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProfileWatchProgressDto &&
+          runtimeType == other.runtimeType &&
+          profileId == other.profileId &&
+          mediaUid == other.mediaUid &&
+          positionMs == other.positionMs &&
+          durationMs == other.durationMs &&
+          isWatched == other.isWatched &&
+          playCount == other.playCount &&
+          lastPlayedAt == other.lastPlayedAt;
+}
+
 /// 队列解析报告 DTO。
 class QueueReportDto {
   final int total;
@@ -6057,6 +6240,7 @@ class SourceDto {
   final String? credentialRef;
   final bool enabled;
   final String scanMode;
+  final bool allowInsecureTls;
   final PlatformInt64? lastScannedAt;
   final String? lastScanError;
 
@@ -6070,6 +6254,7 @@ class SourceDto {
     this.credentialRef,
     required this.enabled,
     required this.scanMode,
+    required this.allowInsecureTls,
     this.lastScannedAt,
     this.lastScanError,
   });
@@ -6085,6 +6270,7 @@ class SourceDto {
       credentialRef.hashCode ^
       enabled.hashCode ^
       scanMode.hashCode ^
+      allowInsecureTls.hashCode ^
       lastScannedAt.hashCode ^
       lastScanError.hashCode;
 
@@ -6102,6 +6288,7 @@ class SourceDto {
           credentialRef == other.credentialRef &&
           enabled == other.enabled &&
           scanMode == other.scanMode &&
+          allowInsecureTls == other.allowInsecureTls &&
           lastScannedAt == other.lastScannedAt &&
           lastScanError == other.lastScanError;
 }
@@ -6393,6 +6580,87 @@ class TraktDevicePollDto {
           authorized == other.authorized;
 }
 
+/// Trakt `/sync/playback` 单条暂停续播条目 DTO。
+class TraktPlaybackItemDto {
+  final BigInt id;
+  final double progress;
+  final String pausedAt;
+  final String title;
+  final int? year;
+  final BigInt? tmdbId;
+  final String? imdbId;
+  final int? season;
+  final int? episode;
+
+  const TraktPlaybackItemDto({
+    required this.id,
+    required this.progress,
+    required this.pausedAt,
+    required this.title,
+    this.year,
+    this.tmdbId,
+    this.imdbId,
+    this.season,
+    this.episode,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      progress.hashCode ^
+      pausedAt.hashCode ^
+      title.hashCode ^
+      year.hashCode ^
+      tmdbId.hashCode ^
+      imdbId.hashCode ^
+      season.hashCode ^
+      episode.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TraktPlaybackItemDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          progress == other.progress &&
+          pausedAt == other.pausedAt &&
+          title == other.title &&
+          year == other.year &&
+          tmdbId == other.tmdbId &&
+          imdbId == other.imdbId &&
+          season == other.season &&
+          episode == other.episode;
+}
+
+/// Trakt `/sync/playback` 续播进度同步报告 DTO。
+class TraktPlaybackSyncReportDto {
+  final int pulled;
+  final int matched;
+  final int updated;
+  final int skipped;
+
+  const TraktPlaybackSyncReportDto({
+    required this.pulled,
+    required this.matched,
+    required this.updated,
+    required this.skipped,
+  });
+
+  @override
+  int get hashCode =>
+      pulled.hashCode ^ matched.hashCode ^ updated.hashCode ^ skipped.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TraktPlaybackSyncReportDto &&
+          runtimeType == other.runtimeType &&
+          pulled == other.pulled &&
+          matched == other.matched &&
+          updated == other.updated &&
+          skipped == other.skipped;
+}
+
 /// Trakt 双向观影历史同步报告 DTO。
 class TraktSyncReportDto {
   final int pulled;
@@ -6479,6 +6747,58 @@ class TrickplayFrameDto {
           y == other.y &&
           w == other.w &&
           h == other.h;
+}
+
+/// 家庭用户档案 DTO（永不暴露 `pin_hash`）。
+class UserProfileDto {
+  final PlatformInt64 id;
+  final String uid;
+  final String name;
+  final String avatarColor;
+  final bool isKids;
+  final String? maxRating;
+  final bool hasPin;
+  final PlatformInt64 createdAt;
+  final PlatformInt64 updatedAt;
+
+  const UserProfileDto({
+    required this.id,
+    required this.uid,
+    required this.name,
+    required this.avatarColor,
+    required this.isKids,
+    this.maxRating,
+    required this.hasPin,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      uid.hashCode ^
+      name.hashCode ^
+      avatarColor.hashCode ^
+      isKids.hashCode ^
+      maxRating.hashCode ^
+      hasPin.hashCode ^
+      createdAt.hashCode ^
+      updatedAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UserProfileDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          uid == other.uid &&
+          name == other.name &&
+          avatarColor == other.avatarColor &&
+          isKids == other.isKids &&
+          maxRating == other.maxRating &&
+          hasPin == other.hasPin &&
+          createdAt == other.createdAt &&
+          updatedAt == other.updatedAt;
 }
 
 /// 观影统计总览 DTO。

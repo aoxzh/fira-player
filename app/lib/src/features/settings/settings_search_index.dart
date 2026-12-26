@@ -3,6 +3,7 @@
 /// 设置页可筛选的卡片分区标识。
 enum SettingsFilterSection {
   appearance,
+  familyProfiles,
   tvExternal,
   metadata,
   integrations,
@@ -26,6 +27,12 @@ const Map<SettingsFilterSection, List<String>> _kSectionKeywords = {
     'ivory', 'warm ivory', 'language', 'locale', 'chinese', 'english',
     'japanese', 'font', '外观', '主题', '深色', '浅色', '纯黑', '跟随系统',
     '语言', '简体', '繁體', '中文', '英文', '日文', '界面',
+  ],
+  SettingsFilterSection.familyProfiles: [
+    'profile', 'profiles', 'family', 'kids', 'child', 'parental', 'rating',
+    'pin', 'lock', 'user', 'users', 'account', '家庭', '档案', '成员', '儿童',
+    '儿童模式', '家长控制', '分级', '内容分级', '密码', '鎖', '兒童', '家長控制',
+    'プロフィール', 'ファミリー', 'キッズ', 'ペアレンタル', '年齢制限',
   ],
   SettingsFilterSection.tvExternal: [
     'tv', 'remote', 'd-pad', 'dpad', 'external', 'external player', 'vlc',
@@ -65,9 +72,10 @@ const Map<SettingsFilterSection, List<String>> _kSectionKeywords = {
     'buffer', 'cache', 'demuxer', 'libass', 'subtitle', 'ass', 'passthrough',
     'atmos', 'dts', 'deband', 'loudnorm', 'deinterlace', 'mpv', 'mpv.conf',
     'speed', 'background', 'quality', 'cinema', 'max quality',
+    'cellular', 'mobile data', 'metered', '4g', '5g', 'lte', 'data guard',
     '播放', '引擎', '画质', '硬解', '硬件解码', '色域映射', '亮度', '帧率',
     '缓存', '缓冲', '字幕', '直通', '源码', '去色带', '响度', '反交错',
-    '倍速', '后台', '超分', '着色器', '影院', '最高画质',
+    '倍速', '后台', '超分', '着色器', '影院', '最高画质', '蜂窝', '流量', '移动网络',
   ],
   SettingsFilterSection.keyboardShortcuts: [
     'shortcuts', 'shortcut', 'hotkeys', 'hotkey', 'keyboard', 'keybind',

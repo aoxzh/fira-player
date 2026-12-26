@@ -25,6 +25,7 @@ pub struct SourceDto {
     pub credential_ref: Option<String>,
     pub enabled: bool,
     pub scan_mode: String,
+    pub allow_insecure_tls: bool,
     pub last_scanned_at: Option<i64>,
     pub last_scan_error: Option<String>,
 }
@@ -47,6 +48,55 @@ pub struct TraktSyncReportDto {
     pub pulled: u32,
     pub matched: u32,
     pub updated: u32,
+}
+
+/// Trakt `/sync/playback` 单条暂停续播条目 DTO。
+#[derive(Debug, Clone)]
+pub struct TraktPlaybackItemDto {
+    pub id: u64,
+    pub progress: f32,
+    pub paused_at: String,
+    pub title: String,
+    pub year: Option<i32>,
+    pub tmdb_id: Option<u64>,
+    pub imdb_id: Option<String>,
+    pub season: Option<u32>,
+    pub episode: Option<u32>,
+}
+
+/// Trakt `/sync/playback` 续播进度同步报告 DTO。
+#[derive(Debug, Clone)]
+pub struct TraktPlaybackSyncReportDto {
+    pub pulled: u32,
+    pub matched: u32,
+    pub updated: u32,
+    pub skipped: u32,
+}
+
+/// 家庭用户档案 DTO（永不暴露 `pin_hash`）。
+#[derive(Debug, Clone)]
+pub struct UserProfileDto {
+    pub id: i64,
+    pub uid: String,
+    pub name: String,
+    pub avatar_color: String,
+    pub is_kids: bool,
+    pub max_rating: Option<String>,
+    pub has_pin: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// 分档案观影进度 DTO。
+#[derive(Debug, Clone)]
+pub struct ProfileWatchProgressDto {
+    pub profile_id: i64,
+    pub media_uid: String,
+    pub position_ms: u64,
+    pub duration_ms: u64,
+    pub is_watched: bool,
+    pub play_count: u32,
+    pub last_played_at: i64,
 }
 
 /// 手动元数据覆盖与外部 ID 绑定 DTO（用于编辑片名/年份/简介/评分与 TMDB/Bangumi/IMDb 绑定）。
@@ -1346,6 +1396,7 @@ pub fn list_sources() -> std::result::Result<Vec<SourceDto>, String> {
         .into_iter()
         .map(|r| {
             let scan_mode = r.config.scan_mode().as_str().to_string();
+            let allow_insecure_tls = r.config.allow_insecure_tls();
             SourceDto {
                 id: r.config.id.map(|i| i.0).unwrap_or(0),
                 kind: r.config.kind.as_str().to_string(),
@@ -1356,6 +1407,7 @@ pub fn list_sources() -> std::result::Result<Vec<SourceDto>, String> {
                 credential_ref: r.config.credential_ref,
                 enabled: r.config.enabled,
                 scan_mode,
+                allow_insecure_tls,
                 last_scanned_at: r.last_scanned_at,
                 last_scan_error: r.last_scan_error,
             }
@@ -1521,6 +1573,7 @@ pub fn server_login(
     address: String,
     username: String,
     password: String,
+    allow_insecure_tls: Option<bool>,
 ) -> std::result::Result<String, String> {
     let st = state().map_err(|e| e.to_string())?;
     let parsed_kind =
@@ -1529,10 +1582,13 @@ pub fn server_login(
         return Err(format!("unsupported server kind: {kind}"));
     }
     st.runtime
-        .block_on(
-            st.core
-                .server_login(parsed_kind, &address, &username, &password),
-        )
+        .block_on(st.core.server_login_with_tls(
+            parsed_kind,
+            &address,
+            &username,
+            &password,
+            allow_insecure_tls.unwrap_or(false),
+        ))
         .map_err(|e| e.to_string())
 }
 
@@ -1545,6 +1601,7 @@ pub fn add_source(
     root_path: String,
     username: Option<String>,
     credential_ref: Option<String>,
+    allow_insecure_tls: Option<bool>,
 ) -> std::result::Result<i64, String> {
     let st = state().map_err(|e| e.to_string())?;
     let parsed_kind =
@@ -1553,19 +1610,21 @@ pub fn add_source(
     if let Some(u) = username.filter(|u| !u.trim().is_empty()) {
         options.insert("username".to_string(), u);
     }
+    let mut config = SourceConfig {
+        id: None,
+        kind: parsed_kind,
+        name,
+        addresses: vec![address],
+        root_path,
+        credential_ref,
+        options,
+        enabled: true,
+        allow_insecure_tls: false,
+    };
+    config.set_allow_insecure_tls(allow_insecure_tls.unwrap_or(false));
     let id = st
         .runtime
-        .block_on(st.core.add_source(SourceConfig {
-            id: None,
-            kind: parsed_kind,
-            name,
-            addresses: vec![address],
-            root_path,
-            credential_ref,
-            options,
-            enabled: true,
-            allow_insecure_tls: false,
-        }))
+        .block_on(st.core.add_source(config))
         .map_err(|e| e.to_string())?;
     Ok(id.0)
 }
@@ -1579,6 +1638,7 @@ pub fn add_source_with_addresses(
     root_path: String,
     username: Option<String>,
     credential_ref: Option<String>,
+    allow_insecure_tls: Option<bool>,
 ) -> std::result::Result<i64, String> {
     let st = state().map_err(|e| e.to_string())?;
     let parsed_kind =
@@ -1592,19 +1652,21 @@ pub fn add_source_with_addresses(
         .map(|a| a.trim().to_string())
         .filter(|a| !a.is_empty())
         .collect();
+    let mut config = SourceConfig {
+        id: None,
+        kind: parsed_kind,
+        name,
+        addresses: cleaned_addresses,
+        root_path,
+        credential_ref,
+        options,
+        enabled: true,
+        allow_insecure_tls: false,
+    };
+    config.set_allow_insecure_tls(allow_insecure_tls.unwrap_or(false));
     let id = st
         .runtime
-        .block_on(st.core.add_source(SourceConfig {
-            id: None,
-            kind: parsed_kind,
-            name,
-            addresses: cleaned_addresses,
-            root_path,
-            credential_ref,
-            options,
-            enabled: true,
-            allow_insecure_tls: false,
-        }))
+        .block_on(st.core.add_source(config))
         .map_err(|e| e.to_string())?;
     Ok(id.0)
 }
@@ -1619,6 +1681,7 @@ pub fn update_source(
     root_path: String,
     username: Option<String>,
     credential_ref: Option<String>,
+    allow_insecure_tls: Option<bool>,
 ) -> std::result::Result<(), String> {
     let st = state().map_err(|e| e.to_string())?;
     let parsed_kind =
@@ -1627,6 +1690,8 @@ pub fn update_source(
         .runtime
         .block_on(st.core.library().get_source(SourceId(source_id)))
         .map_err(|e| e.to_string())?;
+    let effective_insecure_tls =
+        allow_insecure_tls.unwrap_or_else(|| existing.config.allow_insecure_tls());
     let mut options = existing.config.options;
     if let Some(u) = username.filter(|u| !u.trim().is_empty()) {
         options.insert("username".to_string(), u);
@@ -1638,18 +1703,20 @@ pub fn update_source(
         .map(|a| a.trim().to_string())
         .filter(|a| !a.is_empty())
         .collect();
+    let mut config = SourceConfig {
+        id: Some(SourceId(source_id)),
+        kind: parsed_kind,
+        name,
+        addresses: cleaned_addresses,
+        root_path,
+        credential_ref,
+        options,
+        enabled: existing.config.enabled,
+        allow_insecure_tls: false,
+    };
+    config.set_allow_insecure_tls(effective_insecure_tls);
     st.runtime
-        .block_on(st.core.update_source(SourceConfig {
-            id: Some(SourceId(source_id)),
-            kind: parsed_kind,
-            name,
-            addresses: cleaned_addresses,
-            root_path,
-            credential_ref,
-            options,
-            enabled: existing.config.enabled,
-            allow_insecure_tls: existing.config.allow_insecure_tls,
-        }))
+        .block_on(st.core.update_source(config))
         .map_err(|e| e.to_string())
 }
 
@@ -1662,9 +1729,17 @@ pub fn test_source(
     username: Option<String>,
     password: Option<String>,
     credential_ref: Option<String>,
+    allow_insecure_tls: Option<bool>,
 ) -> std::result::Result<(), String> {
     let st = state().map_err(|e| e.to_string())?;
-    let config = build_temp_source_config(&kind, address, root_path, username, credential_ref)?;
+    let config = build_temp_source_config(
+        &kind,
+        address,
+        root_path,
+        username,
+        credential_ref,
+        allow_insecure_tls.unwrap_or(false),
+    )?;
     st.runtime
         .block_on(st.core.test_source(config, password))
         .map_err(|e| e.to_string())
@@ -1680,7 +1755,8 @@ pub fn list_shares(
     credential_ref: Option<String>,
 ) -> std::result::Result<Vec<SourceShareDto>, String> {
     let st = state().map_err(|e| e.to_string())?;
-    let config = build_temp_source_config(&kind, address, String::new(), username, credential_ref)?;
+    let config =
+        build_temp_source_config(&kind, address, String::new(), username, credential_ref, false)?;
     let shares = st
         .runtime
         .block_on(st.core.list_shares(config, password))
@@ -1703,9 +1779,17 @@ pub fn browse_source(
     username: Option<String>,
     password: Option<String>,
     credential_ref: Option<String>,
+    allow_insecure_tls: Option<bool>,
 ) -> std::result::Result<SourceListingDto, String> {
     let st = state().map_err(|e| e.to_string())?;
-    let config = build_temp_source_config(&kind, address, String::new(), username, credential_ref)?;
+    let config = build_temp_source_config(
+        &kind,
+        address,
+        String::new(),
+        username,
+        credential_ref,
+        allow_insecure_tls.unwrap_or(false),
+    )?;
     let listing = st
         .runtime
         .block_on(st.core.browse_source(config, &path, password))
@@ -2025,6 +2109,15 @@ pub fn save_watch_progress(
             duration_ms,
             ..Default::default()
         }))
+        .map_err(|e| e.to_string())
+}
+
+/// 清除单个条目的「继续观看」未看完续播断点（不将其标记为已看）。
+#[frb]
+pub fn clear_watch_progress(item_id: i64) -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(st.core.clear_watch_progress(MediaItemId(item_id)))
         .map_err(|e| e.to_string())
 }
 
@@ -3256,6 +3349,7 @@ fn build_temp_source_config(
     root_path: String,
     username: Option<String>,
     credential_ref: Option<String>,
+    allow_insecure_tls: bool,
 ) -> std::result::Result<SourceConfig, String> {
     let parsed_kind =
         SourceKind::parse(kind).ok_or_else(|| format!("unsupported source kind: {kind}"))?;
@@ -3263,7 +3357,7 @@ fn build_temp_source_config(
     if let Some(u) = username.filter(|u| !u.trim().is_empty()) {
         options.insert("username".to_string(), u);
     }
-    Ok(SourceConfig {
+    let mut cfg = SourceConfig {
         id: None,
         kind: parsed_kind,
         name: String::new(),
@@ -3273,7 +3367,9 @@ fn build_temp_source_config(
         options,
         enabled: true,
         allow_insecure_tls: false,
-    })
+    };
+    cfg.set_allow_insecure_tls(allow_insecure_tls);
+    Ok(cfg)
 }
 
 fn to_source_listing_dto(listing: SourceListing) -> SourceListingDto {
@@ -5087,6 +5183,59 @@ pub fn trakt_sync_watched_history(
     })
 }
 
+/// 从 Trakt.tv 拉取 `/sync/playback` 暂停续播条目列表（自动处理令牌刷新）。
+#[frb]
+pub fn trakt_pull_playback_progress(
+    limit: Option<u32>,
+) -> std::result::Result<Vec<TraktPlaybackItemDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let items = st
+        .runtime
+        .block_on(st.core.trakt_pull_playback_progress(limit))
+        .map_err(|e| e.to_string())?;
+    Ok(items
+        .into_iter()
+        .map(|item| TraktPlaybackItemDto {
+            id: item.id,
+            progress: item.progress,
+            paused_at: item.paused_at,
+            title: item.ids.title,
+            year: item.ids.year,
+            tmdb_id: item.ids.tmdb_id,
+            imdb_id: item.ids.imdb_id,
+            season: item.ids.season,
+            episode: item.ids.episode,
+        })
+        .collect())
+}
+
+/// 删除 Trakt.tv 上指定 `playback_id` 的续播记录（`DELETE /sync/playback/{id}`）。
+#[frb]
+pub fn trakt_delete_playback_progress(playback_id: u64) -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(st.core.trakt_delete_playback_progress(playback_id))
+        .map_err(|e| e.to_string())
+}
+
+/// 从 Trakt.tv 拉取 `/sync/playback` 并按 LWW 规则归并到本地 SQLite 续播进度。
+#[frb]
+pub fn trakt_sync_playback_progress(
+    limit: Option<u32>,
+) -> std::result::Result<TraktPlaybackSyncReportDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let report = st
+        .runtime
+        .block_on(st.core.trakt_sync_playback_progress(limit))
+        .map_err(|e| e.to_string())?;
+    Ok(TraktPlaybackSyncReportDto {
+        pulled: report.pulled,
+        matched: report.matched,
+        updated: report.updated,
+        skipped: report.skipped,
+    })
+}
+
 /// 将条目播放进度同步上报至全部已启用的 Scrobbler 平台（`action`: `"start"` / `"pause"` / `"stop"`）。
 #[frb]
 pub fn scrobble_item_playback(
@@ -6223,6 +6372,221 @@ pub fn list_plugins_for_channel_with_official(
         .collect())
 }
 
+fn to_user_profile_dto(p: fira_core::UserProfile) -> UserProfileDto {
+    UserProfileDto {
+        id: p.id,
+        uid: p.uid,
+        name: p.name,
+        avatar_color: p.avatar_color,
+        is_kids: p.is_kids,
+        max_rating: p.max_rating,
+        has_pin: p.has_pin,
+        created_at: p.created_at,
+        updated_at: p.updated_at,
+    }
+}
+
+fn to_profile_watch_progress_dto(p: fira_core::ProfileWatchProgress) -> ProfileWatchProgressDto {
+    ProfileWatchProgressDto {
+        profile_id: p.profile_id,
+        media_uid: p.media_uid,
+        position_ms: p.position_ms,
+        duration_ms: p.duration_ms,
+        is_watched: p.is_watched,
+        play_count: p.play_count,
+        last_played_at: p.last_played_at,
+    }
+}
+
+/// 列出全部家庭用户档案（默认 `"owner"` 主档案排在最前）。
+#[frb]
+pub fn list_profiles() -> std::result::Result<Vec<UserProfileDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let list = st
+        .runtime
+        .block_on(st.core.list_profiles())
+        .map_err(|e| e.to_string())?;
+    Ok(list.into_iter().map(to_user_profile_dto).collect())
+}
+
+/// 获取当前激活的家庭用户档案（若未设置或已删除，自动回退到 `"owner"`）。
+#[frb]
+pub fn get_active_profile() -> std::result::Result<UserProfileDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let profile = st
+        .runtime
+        .block_on(st.core.get_active_profile())
+        .map_err(|e| e.to_string())?;
+    Ok(to_user_profile_dto(profile))
+}
+
+/// 切换当前激活的家庭用户档案。
+#[frb]
+pub fn set_active_profile(profile_id: i64) -> std::result::Result<UserProfileDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let profile = st
+        .runtime
+        .block_on(st.core.set_active_profile(profile_id))
+        .map_err(|e| e.to_string())?;
+    Ok(to_user_profile_dto(profile))
+}
+
+/// 新建家庭用户档案（含儿童模式、最高内容分级及可选 4+ 位 PIN）。
+#[frb]
+pub fn create_profile(
+    name: String,
+    avatar_color: Option<String>,
+    is_kids: bool,
+    max_rating: Option<String>,
+    pin: Option<String>,
+) -> std::result::Result<UserProfileDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let profile = st
+        .runtime
+        .block_on(st.core.create_profile(fira_core::CreateProfileInput {
+            name,
+            avatar_color,
+            is_kids,
+            max_rating,
+            pin,
+        }))
+        .map_err(|e| e.to_string())?;
+    Ok(to_user_profile_dto(profile))
+}
+
+/// 更新家庭用户档案属性（`clear_max_rating` / `clear_pin` 为 `true` 时清除对应配置）。
+#[frb]
+#[allow(clippy::too_many_arguments)]
+pub fn update_profile(
+    profile_id: i64,
+    name: Option<String>,
+    avatar_color: Option<String>,
+    is_kids: Option<bool>,
+    max_rating: Option<String>,
+    clear_max_rating: bool,
+    pin: Option<String>,
+    clear_pin: bool,
+) -> std::result::Result<UserProfileDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let rating_update = if clear_max_rating {
+        Some(None)
+    } else {
+        max_rating.map(Some)
+    };
+    let pin_update = if clear_pin {
+        Some(None)
+    } else {
+        pin.map(Some)
+    };
+    let profile = st
+        .runtime
+        .block_on(st.core.update_profile(
+            profile_id,
+            fira_core::UpdateProfileInput {
+                name,
+                avatar_color,
+                is_kids,
+                max_rating: rating_update,
+                pin: pin_update,
+            },
+        ))
+        .map_err(|e| e.to_string())?;
+    Ok(to_user_profile_dto(profile))
+}
+
+/// 删除家庭用户档案（默认 `"owner"` 主档案不可删除）。
+#[frb]
+pub fn delete_profile(profile_id: i64) -> std::result::Result<bool, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(st.core.delete_profile(profile_id))
+        .map_err(|e| e.to_string())
+}
+
+/// 校验家庭档案的访问 PIN（未设 PIN 时返回 `true`）。
+#[frb]
+pub fn verify_profile_pin(profile_id: i64, pin: String) -> std::result::Result<bool, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(st.core.verify_profile_pin(profile_id, pin))
+        .map_err(|e| e.to_string())
+}
+
+/// 按档案列出影视条目（带儿童/分级过滤与独立进度）。
+#[frb]
+pub fn list_media_for_profile(
+    profile_id: i64,
+    kind: Option<String>,
+    query: Option<String>,
+    limit: u32,
+    offset: u32,
+) -> std::result::Result<Vec<MediaItemDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let parsed_kind = kind.as_deref().and_then(MediaKind::parse);
+    let items = st
+        .runtime
+        .block_on(
+            st.core
+                .list_media_for_profile(profile_id, parsed_kind, query, limit, offset),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(items.into_iter().map(to_media_dto).collect())
+}
+
+/// 按档案列出「继续观看」条目（带儿童/分级过滤与独立进度）。
+#[frb]
+pub fn list_continue_watching_for_profile(
+    profile_id: i64,
+    limit: u32,
+) -> std::result::Result<Vec<MediaItemDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let items = st
+        .runtime
+        .block_on(st.core.list_continue_watching_for_profile(profile_id, limit))
+        .map_err(|e| e.to_string())?;
+    Ok(items.into_iter().map(to_media_dto).collect())
+}
+
+/// 列出指定档案的全部观影进度记录。
+#[frb]
+pub fn list_profile_progress(
+    profile_id: i64,
+    limit: u32,
+) -> std::result::Result<Vec<ProfileWatchProgressDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let items = st
+        .runtime
+        .block_on(st.core.list_profile_progress(profile_id, limit))
+        .map_err(|e| e.to_string())?;
+    Ok(items.into_iter().map(to_profile_watch_progress_dto).collect())
+}
+
+/// 保存指定档案的观影进度记录。
+#[frb]
+pub fn save_profile_progress(
+    profile_id: i64,
+    media_uid: String,
+    position_ms: u64,
+    duration_ms: u64,
+    is_watched: Option<bool>,
+) -> std::result::Result<ProfileWatchProgressDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let saved = st
+        .runtime
+        .block_on(st.core.save_profile_progress(
+            profile_id,
+            fira_core::SaveProfileProgressInput {
+                media_uid,
+                position_ms,
+                duration_ms,
+                is_watched,
+                last_played_at: None,
+            },
+        ))
+        .map_err(|e| e.to_string())?;
+    Ok(to_profile_watch_progress_dto(saved))
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod extended_bridge_tests {
@@ -6283,6 +6647,7 @@ mod extended_bridge_tests {
             "TestMedia".into(),
             media_dir.to_string_lossy().to_string(),
             String::new(),
+            None,
             None,
             None,
         )
@@ -6629,6 +6994,7 @@ https://live.example.invalid/news/index.m3u8\n";
             String::new(),
             Some("demo".into()),
             Some("cred-direct-jf".into()),
+            None,
         )
         .expect("add direct jf source");
         set_source_scan_mode(jf_sid, "direct".into()).expect("set direct mode");
@@ -6689,6 +7055,109 @@ https://live.example.invalid/news/index.m3u8\n";
         set_item_nsfw(item_id, false).expect("unmark item nsfw");
         let disabled_cfg = set_nsfw_plugin_enabled(false, None).expect("disable nsfw");
         assert!(!disabled_cfg.enabled);
+
+        // Opt-in self-signed TLS default false + explicit opt-in & update round-trip
+        let sources_before = list_sources().expect("list_sources");
+        let jf_before = sources_before
+            .iter()
+            .find(|s| s.id == jf_sid)
+            .expect("jf source present");
+        assert!(!jf_before.allow_insecure_tls);
+        update_source(
+            jf_sid,
+            "jellyfin".into(),
+            "Direct JF".into(),
+            vec![format!("http://{mock_addr}")],
+            String::new(),
+            Some("demo".into()),
+            Some("cred-direct-jf".into()),
+            Some(true),
+        )
+        .expect("update_source enable insecure tls");
+        let jf_after = list_sources()
+            .expect("list_sources after")
+            .into_iter()
+            .find(|s| s.id == jf_sid)
+            .expect("jf source present after");
+        assert!(jf_after.allow_insecure_tls);
+
+        // Continue Watching clear_watch_progress clears resume point without marking watched
+        let items_for_cw = list_media(None, 20, 0).expect("list_media for cw");
+        let cw_target = items_for_cw
+            .iter()
+            .find(|m| m.id == item_id)
+            .expect("item present");
+        save_watch_progress(cw_target.uid.clone(), 45_000, 120_000).expect("save cw progress");
+        assert!(list_continue_watching(20)
+            .expect("list cw before clear")
+            .iter()
+            .any(|m| m.id == item_id));
+        clear_watch_progress(item_id).expect("clear_watch_progress");
+        assert!(list_continue_watching(20)
+            .expect("list cw after clear")
+            .iter()
+            .all(|m| m.id != item_id));
+        let detail_after_clear = get_media_detail(item_id).expect("detail after clear");
+        assert_eq!(detail_after_clear.summary.position_ms, 0);
+        assert!(!detail_after_clear.summary.is_watched);
+
+        // Family Profiles CRUD + Active Profile + PIN Verification + Progress Isolation
+        let init_profiles = list_profiles().expect("list_profiles");
+        assert_eq!(init_profiles.len(), 1);
+        let owner = get_active_profile().expect("get_active_profile");
+        assert_eq!(owner.uid, "owner");
+        assert!(!owner.has_pin);
+
+        let kids = create_profile(
+            "Kids Room".into(),
+            Some("#2EC4B6".into()),
+            true,
+            Some("PG".into()),
+            Some("2468".into()),
+        )
+        .expect("create_profile");
+        assert!(kids.is_kids);
+        assert!(kids.has_pin);
+        assert_eq!(kids.max_rating.as_deref(), Some("PG"));
+        assert!(verify_profile_pin(kids.id, "2468".into()).expect("verify pin ok"));
+        assert!(!verify_profile_pin(kids.id, "9999".into()).expect("verify pin bad"));
+
+        let switched = set_active_profile(kids.id).expect("set_active_profile");
+        assert_eq!(switched.id, kids.id);
+        assert_eq!(get_active_profile().expect("active is kids").id, kids.id);
+
+        let saved_prof_prog =
+            save_profile_progress(kids.id, cw_target.uid.clone(), 30_000, 120_000, None)
+                .expect("save_profile_progress");
+        assert_eq!(saved_prof_prog.position_ms, 30_000);
+        assert_eq!(
+            list_profile_progress(kids.id, 20)
+                .expect("list_profile_progress")
+                .len(),
+            1
+        );
+
+        let updated_kids = update_profile(
+            kids.id,
+            Some("Junior".into()),
+            None,
+            None,
+            None,
+            true,
+            None,
+            true,
+        )
+        .expect("update_profile");
+        assert_eq!(updated_kids.name, "Junior");
+        assert!(updated_kids.max_rating.is_none());
+        assert!(!updated_kids.has_pin);
+
+        assert!(delete_profile(kids.id).expect("delete_profile"));
+        // Deleting the active profile automatically falls back to Owner
+        assert_eq!(
+            get_active_profile().expect("fallback to owner").uid,
+            "owner"
+        );
 
         let _ = std::fs::remove_dir_all(&base);
     }
