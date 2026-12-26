@@ -11,13 +11,14 @@ on:
   workflow_dispatch:
     inputs:
       macos_runner:
-        description: "macOS arm64 runner label (default macos-14 avoids macos-15/macos-latest queue saturation)"
+        description: "macOS arm64 runner label (default macos-15 avoids macos-latest/macos-26 queue saturation)"
         required: false
-        default: "macos-14"
+        default: "macos-15"
         type: choice
         options:
-          - macos-14
           - macos-15
+          - macos-26
+          - macos-latest
       tag:
         description: "Optional existing release tag (e.g. v0.3.8) to publish or backfill macOS assets for"
         required: false
@@ -740,10 +741,10 @@ jobs:
     name: macOS arm64 (App & fira-node)
     needs: [version, preflight]
     # Single macOS runner per release (builds both Fira Player and fira-node reusing one
-    # Rust + Flutter cache), defaulting to macos-14 (Apple Silicon) to avoid macos-15 /
-    # macos-latest queue saturation. Runs in parallel from the start and is decoupled from
-    # publish-release so macOS runner queue outages never block core release publishing.
-    runs-on: ${{ inputs.macos_runner || 'macos-14' }}
+    # Rust + Flutter cache), defaulting to macos-15 (Apple Silicon; macos-14 is retired).
+    # Runs in parallel from the start and is decoupled from publish-release so macOS
+    # runner queue outages never block core release publishing.
+    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
     timeout-minutes: 60
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -784,7 +785,7 @@ jobs:
           workspaces: |
             core
             core/bins/fira-node
-          key: release-${{ inputs.macos_runner || 'macos-14' }}-arm64
+          key: release-${{ inputs.macos_runner || 'macos-15' }}-arm64
 
       - name: Build macOS release (arm64)
         working-directory: app
