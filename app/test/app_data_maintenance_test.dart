@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:fira_player/src/bridge/fira_core_service.dart';
 import 'package:fira_player/src/bridge/fira_official_plugins_provider.dart';
+import 'package:fira_player/src/features/nsfw/nsfw_online_store.dart';
+import 'package:fira_player/src/features/nsfw/nsfw_surfsave_store.dart';
 import 'package:fira_player/src/features/settings/app_data_maintenance_actions.dart';
 import 'package:fira_player/src/l10n/generated/app_localizations.dart';
 import 'package:fira_player/src/theme/theme.dart';
@@ -202,7 +204,12 @@ void main() {
 
       await tester.pumpWidget(
         ProviderScope(
-          overrides: [firaCoreProvider.overrideWithValue(core)],
+          overrides: [
+            firaCoreProvider.overrideWithValue(core),
+            nsfwOnlineStoreProvider.overrideWithValue(
+              NsfwOnlineLocalStore(overrideDir: tempRoot),
+            ),
+          ],
           child: MaterialApp(
             locale: const Locale('en'),
             theme: firaDarkTheme(),
@@ -227,10 +234,19 @@ void main() {
         ),
       );
 
-      // Mutate theme, OLED, vault lock, and plugin state before reset
+      // Mutate theme, OLED, vault lock, NSFW stores, and plugin state before reset
       capturedRef.read(themeModeProvider.notifier).set(ThemeMode.light);
       capturedRef.read(oledBlackProvider.notifier).set(true);
       capturedRef.read(nsfwVaultUnlockedProvider.notifier).unlock();
+      await capturedRef
+          .read(surfSaveStoreProvider.notifier)
+          .toggleBookmark(url: 'https://site-a.example/v/1', title: 'Clip');
+      await capturedRef
+          .read(nsfwOnlineLibraryProvider.notifier)
+          .addWantedCode('DEMO-001');
+      await capturedRef
+          .read(nsfwOnlineSearchHistoryProvider.notifier)
+          .recordQuery('secret-query');
       await capturedRef
           .read(officialOnlineAnimePluginProvider.notifier)
           .setEnabled(true);
@@ -281,6 +297,10 @@ void main() {
       expect(capturedRef.read(themeModeProvider), ThemeMode.dark);
       expect(capturedRef.read(oledBlackProvider), isFalse);
       expect(capturedRef.read(nsfwVaultUnlockedProvider), isFalse);
+      expect(capturedRef.read(surfSaveStoreProvider).bookmarks, isEmpty);
+      expect(capturedRef.read(nsfwOnlineLibraryProvider), isEmpty);
+      expect(capturedRef.read(nsfwDownloadManagerProvider), isEmpty);
+      expect(capturedRef.read(nsfwOnlineSearchHistoryProvider), isEmpty);
       expect(capturedRef.read(officialOnlineAnimePluginProvider), isFalse);
       expect(capturedRef.read(officialIptvPluginProvider), isFalse);
       expect(

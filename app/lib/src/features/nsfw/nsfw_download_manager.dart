@@ -245,7 +245,8 @@ typedef NsfwDownloadTransport = Future<void> Function({
   required void Function(int receivedBytes, int totalBytes) onProgress,
 });
 
-/// Default Dio streaming transport supporting `.part` resume via HTTP Range.
+/// Default Dio streaming transport supporting `.part` resume via HTTP Range
+/// and manual SSRF-guarded redirect traversal.
 Future<void> defaultNsfwDownloadTransport({
   required Uri uri,
   required File partFile,
@@ -253,44 +254,108 @@ Future<void> defaultNsfwDownloadTransport({
   required bool allowLan,
   required NsfwDownloadCancelHandle cancelHandle,
   required void Function(int receivedBytes, int totalBytes) onProgress,
+  Dio? dio,
 }) async {
-  NsfwSsrfGuard.validateUri(uri, allowLan: allowLan);
-  final lowerUri = uri.toString().toLowerCase();
+  var currentUri = NsfwSsrfGuard.validateUri(uri, allowLan: allowLan);
+  final lowerUri = currentUri.toString().toLowerCase();
   if (lowerUri.contains('.m3u8') || lowerUri.contains('format=m3u8')) {
     await SurfSaveHlsDownloader.downloadHlsToPartFile(
-      playlistUrl: uri.toString(),
+      playlistUrl: currentUri.toString(),
       partFile: partFile,
       headers: <String, String>{'User-Agent': 'FiraPlayer/1.0', ...headers},
       allowLan: allowLan,
       cancelToken: cancelHandle.dioToken,
       onProgress: onProgress,
+      dio: dio,
     );
     return;
   }
   final existingBytes = partFile.existsSync() ? partFile.lengthSync() : 0;
-  final reqHeaders = <String, String>{
+  var activeHeaders = <String, String>{
     'User-Agent': 'FiraPlayer/1.0',
     ...headers,
     if (existingBytes > 0) 'Range': 'bytes=$existingBytes-',
   };
-  final dio = Dio(
-    BaseOptions(
-      connectTimeout: const Duration(seconds: 20),
-      receiveTimeout: const Duration(minutes: 10),
-      followRedirects: true,
-      maxRedirects: kNsfwMaxRedirects,
-      responseType: ResponseType.stream,
-      validateStatus: (code) => code != null && code >= 200 && code < 400,
-    ),
-  );
+  final client =
+      dio ??
+      Dio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 20),
+          receiveTimeout: const Duration(minutes: 10),
+          followRedirects: false,
+          responseType: ResponseType.stream,
+          validateStatus: (_) => true,
+        ),
+      );
   try {
-    final res = await dio.getUri<ResponseBody>(
-      uri,
-      cancelToken: cancelHandle.dioToken,
-      options: Options(headers: reqHeaders),
-    );
-    final status = res.statusCode ?? 0;
-    final body = res.data;
+    Response<ResponseBody>? finalRes;
+    for (var hop = 0; hop <= kNsfwMaxRedirects; hop++) {
+      NsfwSsrfGuard.validateUri(currentUri, allowLan: allowLan);
+      final res = await client.getUri<ResponseBody>(
+        currentUri,
+        cancelToken: cancelHandle.dioToken,
+        options: Options(
+          headers: activeHeaders,
+          responseType: ResponseType.stream,
+          followRedirects: false,
+          validateStatus: (_) => true,
+        ),
+      );
+      final status = res.statusCode ?? 0;
+      if (status == 301 ||
+          status == 302 ||
+          status == 303 ||
+          status == 307 ||
+          status == 308) {
+        final sub = res.data?.stream.listen((_) {}, onError: (_) {});
+        await sub?.cancel();
+        final loc = res.headers.value(HttpHeaders.locationHeader)?.trim();
+        if (loc == null || loc.isEmpty) {
+          throw NsfwSourceFailure(
+            code: NsfwSourceFailureCode.network,
+            message: 'Redirect ($status) missing Location header.',
+            statusCode: status,
+            host: currentUri.host,
+          );
+        }
+        if (hop == kNsfwMaxRedirects) {
+          throw NsfwSourceFailure(
+            code: NsfwSourceFailureCode.network,
+            message: 'Too many redirects (>$kNsfwMaxRedirects).',
+            statusCode: status,
+            host: currentUri.host,
+          );
+        }
+        final nextUri = currentUri.resolve(loc);
+        NsfwSsrfGuard.validateUri(nextUri, allowLan: allowLan);
+        activeHeaders = NsfwSsrfGuard.sanitizeHeadersForRedirect(
+          fromUri: currentUri,
+          toUri: nextUri,
+          headers: activeHeaders,
+        );
+        currentUri = nextUri;
+        continue;
+      }
+
+      if (status != 200 && status != 206) {
+        final sub = res.data?.stream.listen((_) {}, onError: (_) {});
+        await sub?.cancel();
+        throw NsfwHttpClient.classifyHttpStatus(status, host: currentUri.host);
+      }
+      finalRes = res;
+      break;
+    }
+
+    if (finalRes == null) {
+      throw NsfwSourceFailure(
+        code: NsfwSourceFailureCode.network,
+        message: 'Exhausted redirect hops.',
+        host: currentUri.host,
+      );
+    }
+
+    final status = finalRes.statusCode ?? 0;
+    final body = finalRes.data;
     if (body == null) {
       throw const NsfwSourceFailure(
         code: NsfwSourceFailureCode.network,
@@ -301,7 +366,10 @@ Future<void> defaultNsfwDownloadTransport({
     final isPartial = status == 206 && existingBytes > 0;
     final startOffset = isPartial ? existingBytes : 0;
     final contentLen =
-        int.tryParse(res.headers.value(Headers.contentLengthHeader) ?? '') ?? 0;
+        int.tryParse(
+          finalRes.headers.value(Headers.contentLengthHeader) ?? '',
+        ) ??
+        0;
     final totalBytes = contentLen > 0 ? startOffset + contentLen : 0;
 
     final sink = partFile.openWrite(
@@ -320,7 +388,7 @@ Future<void> defaultNsfwDownloadTransport({
       await sink.close();
     }
   } finally {
-    dio.close();
+    if (dio == null) client.close();
   }
 }
 
@@ -678,7 +746,13 @@ class NsfwDownloadManager extends Notifier<List<NsfwDownloadTask>> {
   /// Deletes a download task plus both its `.part` and completed video files.
   Future<void> deleteDownload(String taskId) async {
     await _ensureHydrated();
-    _activeHandles[taskId]?.cancel();
+    final handle = _activeHandles[taskId];
+    final pending = _activeCompletions[taskId]?.future;
+    handle?.cancel();
+    if (pending != null) {
+      await pending.catchError((_) {});
+    }
+    if (!ref.mounted) return;
     final task = state.where((t) => t.id == taskId).firstOrNull;
     if (task != null) {
       _safeDelete(File(task.partPath));
@@ -692,14 +766,21 @@ class NsfwDownloadManager extends Notifier<List<NsfwDownloadTask>> {
   /// `<appSupportDir>/fira_nsfw_online/downloads/`.
   Future<void> clearAllDownloads() async {
     await _ensureHydrated();
-    for (final h in _activeHandles.values) {
+    final handles = List<NsfwDownloadCancelHandle>.from(_activeHandles.values);
+    final pending = [for (final c in _activeCompletions.values) c.future];
+    for (final h in handles) {
       h.cancel();
     }
+    if (pending.isNotEmpty) {
+      await Future.wait(pending).catchError((_) => const <void>[]);
+    }
     _activeHandles.clear();
+    if (!ref.mounted) return;
     for (final t in state) {
       _safeDelete(File(t.partPath));
       _safeDelete(File(t.localPath));
     }
+    state = const [];
     try {
       final dir = await _downloadsDir();
       if (dir != null && dir.existsSync()) {
@@ -708,9 +789,6 @@ class NsfwDownloadManager extends Notifier<List<NsfwDownloadTask>> {
       final sf = await _stateFile();
       if (sf != null && sf.existsSync()) sf.deleteSync();
     } catch (_) {}
-    if (ref.mounted) {
-      state = const [];
-    }
   }
 
   /// Builds a local `FiraPlaybackTarget` for 1-tap offline playback in

@@ -30,6 +30,43 @@ import 'nsfw_online_models.dart';
 import 'nsfw_surfsave_engine.dart';
 import 'nsfw_surfsave_store.dart';
 
+/// Origin-scoped in-memory cookie jar preventing Site A cookies from leaking
+/// to Site B or unrelated media origins in SurfSave.
+class SurfSaveOriginCookieJar {
+  final Map<String, String> _byOrigin = <String, String>{};
+
+  static String? originKeyForUrl(String rawUrl) {
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (uri == null ||
+        !uri.hasScheme ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.trim().isEmpty) {
+      return null;
+    }
+    return uri.origin.toLowerCase();
+  }
+
+  String? cookieForUrl(String rawUrl) {
+    final origin = originKeyForUrl(rawUrl);
+    if (origin == null) return null;
+    final value = _byOrigin[origin];
+    return (value != null && value.isNotEmpty) ? value : null;
+  }
+
+  void setCookieForUrl(String rawUrl, String cookie) {
+    final origin = originKeyForUrl(rawUrl);
+    if (origin == null) return;
+    final trimmed = cookie.trim();
+    if (trimmed.isEmpty) {
+      _byOrigin.remove(origin);
+    } else {
+      _byOrigin[origin] = trimmed;
+    }
+  }
+
+  void clear() => _byOrigin.clear();
+}
+
 class NsfwSurfSaveTab extends ConsumerStatefulWidget {
   const NsfwSurfSaveTab({
     super.key,
@@ -54,7 +91,7 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab> {
 
   String _currentUrl = '';
   String _currentTitle = '';
-  String _sessionCookie = '';
+  final SurfSaveOriginCookieJar _cookieJar = SurfSaveOriginCookieJar();
   bool _sniffing = false;
   bool _candidatesExpanded = true;
   String? _statusError;
@@ -129,14 +166,21 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab> {
           try {
             final parsed = msg is String ? jsonDecode(msg) : msg;
             if (parsed is Map && parsed['type'] == 'surfsave_media') {
+              final msgPageUrl = parsed['pageUrl']?.toString().trim();
+              final cookieOwnerUrl =
+                  (msgPageUrl != null && msgPageUrl.isNotEmpty)
+                  ? msgPageUrl
+                  : _currentUrl;
               final cookie = parsed['cookie']?.toString();
-              if (cookie != null && cookie.isNotEmpty) {
-                _sessionCookie = cookie;
+              if (cookie != null &&
+                  cookie.isNotEmpty &&
+                  cookieOwnerUrl.isNotEmpty) {
+                _cookieJar.setCookieForUrl(cookieOwnerUrl, cookie);
               }
               _recordLiveWebViewStream(
                 parsed['url']?.toString(),
                 titleOverride: parsed['title']?.toString(),
-                pageUrlOverride: parsed['pageUrl']?.toString(),
+                pageUrlOverride: msgPageUrl,
               );
             }
           } catch (_) {}
@@ -189,7 +233,7 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab> {
       userAgent: prefs.desktopUserAgent
           ? SurfSaveMediaSniffer.desktopUserAgent
           : SurfSaveMediaSniffer.mobileUserAgent,
-      cookie: _sessionCookie.isNotEmpty ? _sessionCookie : null,
+      cookie: _cookieJar.cookieForUrl(clean),
       detectedAtMs: DateTime.now().millisecondsSinceEpoch,
     );
     setState(() {
@@ -237,7 +281,7 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab> {
       userAgent: prefs.desktopUserAgent
           ? SurfSaveMediaSniffer.desktopUserAgent
           : SurfSaveMediaSniffer.mobileUserAgent,
-      cookie: _sessionCookie.isNotEmpty ? _sessionCookie : null,
+      cookie: _cookieJar.cookieForUrl(targetUrl),
       adBlocker: prefs.adBlockEnabled,
     );
     if (!mounted) return;
@@ -324,9 +368,31 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab> {
     }
   }
 
+  String get _activeCookieTargetUrl =>
+      _currentUrl.isNotEmpty ? _currentUrl : _normalizeInputUrl(_urlCtrl.text);
+
+  Future<void> _toggleUserAgent(bool nextDesktop) async {
+    await ref
+        .read(surfSaveStoreProvider.notifier)
+        .setDesktopUserAgent(nextDesktop);
+    final wv = _winWebView;
+    if (wv != null) {
+      try {
+        await wv.setUserAgent(
+          nextDesktop
+              ? SurfSaveMediaSniffer.desktopUserAgent
+              : SurfSaveMediaSniffer.mobileUserAgent,
+        );
+      } catch (_) {}
+    }
+  }
+
   Future<void> _editSessionCookie() async {
     final nl = NsfwL10n.of(context);
-    final ctrl = TextEditingController(text: _sessionCookie);
+    final targetUrl = _activeCookieTargetUrl;
+    final ctrl = TextEditingController(
+      text: _cookieJar.cookieForUrl(targetUrl) ?? '',
+    );
     final saved = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -363,8 +429,8 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab> {
       ),
     );
     ctrl.dispose();
-    if (saved != null && mounted) {
-      setState(() => _sessionCookie = saved);
+    if (saved != null && mounted && targetUrl.isNotEmpty) {
+      setState(() => _cookieJar.setCookieForUrl(targetUrl, saved));
     }
   }
 
@@ -535,15 +601,14 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab> {
                               : nl.surfSaveMobileUa,
                         ),
                         onPressed: () => unawaited(
-                          ref
-                              .read(surfSaveStoreProvider.notifier)
-                              .setDesktopUserAgent(!store.desktopUserAgent),
+                          _toggleUserAgent(!store.desktopUserAgent),
                         ),
                       ),
                       ActionChip(
                         visualDensity: VisualDensity.compact,
                         avatar: Icon(
-                          _sessionCookie.isNotEmpty
+                          _cookieJar.cookieForUrl(_activeCookieTargetUrl) !=
+                                  null
                               ? Icons.cookie_rounded
                               : Icons.cookie_outlined,
                           size: 15,

@@ -13,6 +13,87 @@ import 'package:flutter/foundation.dart' show immutable, kIsWeb;
 import 'package:flutter/services.dart' show MethodChannel;
 
 import 'nsfw_http_client.dart';
+import 'nsfw_online_models.dart';
+
+String? _originKey(Uri? uri) =>
+    (uri == null ||
+        !uri.hasScheme ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.trim().isEmpty)
+    ? null
+    : uri.origin.toLowerCase();
+
+const _kRedirectCodes = <int>{301, 302, 303, 307, 308};
+
+Future<({Response<T> response, Uri finalUri, Map<String, String> headers})>
+_getWithValidatedRedirects<T>({
+  required Dio client,
+  required String rawUrl,
+  required Map<String, String> headers,
+  required ResponseType responseType,
+  required bool allowLan,
+  CancelToken? cancelToken,
+  int maxRedirects = kNsfwMaxRedirects,
+  bool requireOkOrPartial = false,
+}) async {
+  var currentUri = NsfwSsrfGuard.parseAndValidate(rawUrl, allowLan: allowLan);
+  var activeHeaders = Map<String, String>.from(headers);
+
+  for (var hop = 0; hop <= maxRedirects; hop++) {
+    NsfwSsrfGuard.validateUri(currentUri, allowLan: allowLan);
+    final resp = await client.getUri<T>(
+      currentUri,
+      cancelToken: cancelToken,
+      options: Options(
+        headers: activeHeaders,
+        responseType: responseType,
+        followRedirects: false,
+        validateStatus: (_) => true,
+      ),
+    );
+    final code = resp.statusCode ?? 0;
+    if (_kRedirectCodes.contains(code)) {
+      final loc = resp.headers.value(HttpHeaders.locationHeader)?.trim();
+      if (loc == null || loc.isEmpty) {
+        throw NsfwSourceFailure(
+          code: NsfwSourceFailureCode.network,
+          message: 'Redirect ($code) missing Location header.',
+          statusCode: code,
+          host: currentUri.host,
+        );
+      }
+      if (hop == maxRedirects) {
+        throw NsfwSourceFailure(
+          code: NsfwSourceFailureCode.network,
+          message: 'Too many redirects (>$maxRedirects).',
+          statusCode: code,
+          host: currentUri.host,
+        );
+      }
+      final nextUri = currentUri.resolve(loc);
+      NsfwSsrfGuard.validateUri(nextUri, allowLan: allowLan);
+      activeHeaders = NsfwSsrfGuard.sanitizeHeadersForRedirect(
+        fromUri: currentUri,
+        toUri: nextUri,
+        headers: activeHeaders,
+      );
+      currentUri = nextUri;
+      continue;
+    }
+    final ok = requireOkOrPartial
+        ? (code == 200 || code == 206)
+        : (code >= 200 && code < 300);
+    if (!ok) {
+      throw NsfwHttpClient.classifyHttpStatus(code, host: currentUri.host);
+    }
+    return (response: resp, finalUri: currentUri, headers: activeHeaders);
+  }
+  throw NsfwSourceFailure(
+    code: NsfwSourceFailureCode.network,
+    message: 'Exhausted redirect hops.',
+    host: currentUri.host,
+  );
+}
 
 enum SurfSaveMediaKind {
   hls('HLS', 'm3u8'),
@@ -115,54 +196,35 @@ class SurfSaveSniffResult {
 class SurfSaveMediaSniffer {
   const SurfSaveMediaSniffer._();
 
-  static const MethodChannel _androidSnifferChannel = MethodChannel(
-    'dev.fira.player/sniffer',
-  );
+  static const MethodChannel _androidSnifferChannel = MethodChannel('dev.fira.player/sniffer');
 
   static const String desktopUserAgent =
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-      '(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
-
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
   static const String mobileUserAgent =
-      'Mozilla/5.0 (Linux; Android 15; Mobile) AppleWebKit/537.36 '
-      '(KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36';
+      'Mozilla/5.0 (Linux; Android 15; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36';
 
   static final RegExp _noiseExtRe = RegExp(
     r'\.(css|js|mjs|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|otf|json|vtt|srt|ass)(\?|#|$)',
     caseSensitive: false,
   );
-
   static final RegExp _urlInTextRe = RegExp(
     r'''https?:\\?/\\?/[^\s"'<>\\)\]]+\.(?:m3u8|mpd|mp4|webm|m4v|mov)(?:[^\s"'<>\\)\]]*)''',
     caseSensitive: false,
   );
-
   static final RegExp _videoTagSrcRe = RegExp(
     r'''<(?:video|source)\b[^>]*\b(?:src|data-src|data-hls)\s*=\s*["']([^"']+)["']''',
     caseSensitive: false,
   );
-
   static final RegExp _ogVideoRe = RegExp(
     r'''<meta\b[^>]*property\s*=\s*["']og:video(?::secure_url|:url)?["'][^>]*content\s*=\s*["']([^"']+)["']''',
     caseSensitive: false,
   );
-
   static final RegExp _ogImageRe = RegExp(
     r'''<meta\b[^>]*property\s*=\s*["']og:image["'][^>]*content\s*=\s*["']([^"']+)["']''',
     caseSensitive: false,
   );
-
-  static final RegExp _titleTagRe = RegExp(
-    r'<title[^>]*>([^<]+)</title>',
-    caseSensitive: false,
-    dotAll: true,
-  );
-
-  static final RegExp _iframeSrcRe = RegExp(
-    r'''<iframe\b[^>]*\bsrc\s*=\s*["']([^"']+)["']''',
-    caseSensitive: false,
-  );
-
+  static final RegExp _titleTagRe = RegExp(r'<title[^>]*>([^<]+)</title>', caseSensitive: false, dotAll: true);
+  static final RegExp _iframeSrcRe = RegExp(r'''<iframe\b[^>]*\bsrc\s*=\s*["']([^"']+)["']''', caseSensitive: false);
   static final RegExp _jsonContentUrlRe = RegExp(
     r'''"(?:contentUrl|videoUrl|streamUrl|hlsUrl|file|url|src)"\s*:\s*"(https?:\\?/\\?/[^"]+)"''',
     caseSensitive: false,
@@ -173,15 +235,9 @@ class SurfSaveMediaSniffer {
     final clean = normalizeCandidateUrl(rawUrl);
     if (clean == null) return null;
     final lower = clean.toLowerCase();
-    if (_noiseExtRe.hasMatch(lower)) return null;
-    // Skip raw individual HLS TS chunks so the parent .m3u8 playlist stays clean.
-    if (RegExp(r'\.ts(\?|#|$)').hasMatch(lower)) return null;
-    if (lower.contains('.m3u8') || lower.contains('format=m3u8')) {
-      return SurfSaveMediaKind.hls;
-    }
-    if (lower.contains('.mpd') || lower.contains('format=dash')) {
-      return SurfSaveMediaKind.dash;
-    }
+    if (_noiseExtRe.hasMatch(lower) || RegExp(r'\.ts(\?|#|$)').hasMatch(lower)) return null;
+    if (lower.contains('.m3u8') || lower.contains('format=m3u8')) return SurfSaveMediaKind.hls;
+    if (lower.contains('.mpd') || lower.contains('format=dash')) return SurfSaveMediaKind.dash;
     if (lower.contains('.mp4') ||
         lower.contains('.m4v') ||
         lower.contains('.mov') ||
@@ -189,9 +245,7 @@ class SurfSaveMediaSniffer {
         lower.contains('mime=video/mp4')) {
       return SurfSaveMediaKind.mp4;
     }
-    if (lower.contains('.webm')) {
-      return SurfSaveMediaKind.webm;
-    }
+    if (lower.contains('.webm')) return SurfSaveMediaKind.webm;
     return null;
   }
 
@@ -204,19 +258,12 @@ class SurfSaveMediaSniffer {
         .replaceAll(r'\u002f', '/')
         .replaceAll(r'\u0026', '&')
         .replaceAll('&amp;', '&');
-    if (s.isEmpty || s.startsWith('blob:') || s.startsWith('data:')) {
-      return null;
-    }
-    if (s.startsWith('//')) {
-      s = '${baseUri?.scheme ?? 'https'}:$s';
-    }
+    if (s.isEmpty || s.startsWith('blob:') || s.startsWith('data:')) return null;
+    if (s.startsWith('//')) s = '${baseUri?.scheme ?? 'https'}:$s';
     Uri? parsed = Uri.tryParse(s);
     if (parsed == null) return null;
-    if (!parsed.hasScheme && baseUri != null) {
-      parsed = baseUri.resolveUri(parsed);
-    }
-    if (parsed.scheme != 'http' && parsed.scheme != 'https') return null;
-    if (parsed.host.trim().isEmpty) return null;
+    if (!parsed.hasScheme && baseUri != null) parsed = baseUri.resolveUri(parsed);
+    if ((parsed.scheme != 'http' && parsed.scheme != 'https') || parsed.host.trim().isEmpty) return null;
     return parsed.toString();
   }
 
@@ -249,6 +296,7 @@ class SurfSaveMediaSniffer {
     final seen = <String>{};
     final out = <SurfSaveDetectedMedia>[];
     final now = DateTime.now().millisecondsSinceEpoch;
+    final pageOrigin = _originKey(baseUri);
 
     void addCandidate(String? rawUrl) {
       if (rawUrl == null || rawUrl.isEmpty) return;
@@ -256,6 +304,11 @@ class SurfSaveMediaSniffer {
       if (normalized == null || !seen.add(normalized)) return;
       final kind = classifyMediaUrl(normalized);
       if (kind == null) return;
+      final candOrigin = _originKey(Uri.tryParse(normalized));
+      final candCookie =
+          (cookie != null && pageOrigin != null && candOrigin == pageOrigin)
+          ? cookie
+          : null;
       out.add(
         SurfSaveDetectedMedia(
           url: normalized,
@@ -265,21 +318,21 @@ class SurfSaveMediaSniffer {
           qualityLabel: inferQualityFromUrl(normalized),
           referer: pageUrl,
           userAgent: userAgent,
-          cookie: cookie,
+          cookie: candCookie,
           posterUrl: posterUrl,
           detectedAtMs: now,
         ),
       );
     }
 
-    for (final m in _videoTagSrcRe.allMatches(html)) {
-      addCandidate(m.group(1));
-    }
-    for (final m in _ogVideoRe.allMatches(html)) {
-      addCandidate(m.group(1));
-    }
-    for (final m in _jsonContentUrlRe.allMatches(html)) {
-      addCandidate(m.group(1));
+    for (final re in [
+      _videoTagSrcRe,
+      _ogVideoRe,
+      _jsonContentUrlRe,
+    ]) {
+      for (final m in re.allMatches(html)) {
+        addCandidate(m.group(1));
+      }
     }
     for (final m in _urlInTextRe.allMatches(html)) {
       addCandidate(m.group(0));
@@ -289,19 +342,13 @@ class SurfSaveMediaSniffer {
     final seenIframes = <String>{};
     for (final m in _iframeSrcRe.allMatches(html)) {
       final resolved = normalizeCandidateUrl(m.group(1) ?? '', baseUri: baseUri);
-      if (resolved == null || resolved == pageUrl) continue;
-      if (seenIframes.add(resolved)) {
+      if (resolved != null && resolved != pageUrl && seenIframes.add(resolved)) {
         iframes.add(resolved);
       }
     }
 
     out.sort((a, b) => b.rankScore.compareTo(a.rankScore));
-    return (
-      title: effectiveTitle,
-      posterUrl: posterUrl,
-      media: out,
-      iframes: iframes,
-    );
+    return (title: effectiveTitle, posterUrl: posterUrl, media: out, iframes: iframes);
   }
 
   /// Infers a clean quality badge (e.g. `2160p`, `1080p`, `720p`) from a media URL if present.
@@ -328,6 +375,7 @@ class SurfSaveMediaSniffer {
   }) {
     if (!m3u8Content.contains('#EXT-X-STREAM-INF')) return const [];
     final baseUri = Uri.tryParse(masterUrl);
+    final masterOrigin = _originKey(baseUri);
     final lines = m3u8Content.split(RegExp(r'\r?\n'));
     final variants = <SurfSaveDetectedMedia>[];
     final seen = <String>{};
@@ -363,6 +411,13 @@ class SurfSaveMediaSniffer {
       final label = h != null
           ? '${h}p'
           : (bw != null ? '${(bw / 1000000).toStringAsFixed(1)} Mbps' : 'HLS');
+      final variantOrigin = _originKey(Uri.tryParse(resolved));
+      final variantCookie =
+          (cookie != null &&
+              masterOrigin != null &&
+              variantOrigin == masterOrigin)
+          ? cookie
+          : null;
 
       variants.add(
         SurfSaveDetectedMedia(
@@ -376,7 +431,7 @@ class SurfSaveMediaSniffer {
           bandwidthBps: bw,
           referer: referer ?? pageUrl,
           userAgent: userAgent,
-          cookie: cookie,
+          cookie: variantCookie,
           posterUrl: posterUrl,
           detectedAtMs: now,
         ),
@@ -484,8 +539,8 @@ class SurfSaveMediaSniffer {
           BaseOptions(
             connectTimeout: const Duration(seconds: 12),
             receiveTimeout: const Duration(seconds: 15),
-            followRedirects: true,
-            maxRedirects: 5,
+            followRedirects: false,
+            validateStatus: (_) => true,
             responseType: ResponseType.plain,
           ),
         );
@@ -496,163 +551,191 @@ class SurfSaveMediaSniffer {
       if (cookie != null && cookie.trim().isNotEmpty) 'Cookie': cookie.trim(),
     };
 
-    // 1. Direct media URL pasted straight into SurfSave.
-    final directKind = classifyMediaUrl(normalized);
-    if (directKind != null) {
-      final list = <SurfSaveDetectedMedia>[
-        SurfSaveDetectedMedia(
-          url: normalized,
-          title: Uri.parse(normalized).pathSegments.lastOrNull ?? 'Video',
-          kind: directKind,
+    try {
+      // 1. Direct media URL pasted straight into SurfSave.
+      final directKind = classifyMediaUrl(normalized);
+      if (directKind != null) {
+        final list = <SurfSaveDetectedMedia>[
+          SurfSaveDetectedMedia(
+            url: normalized,
+            title: Uri.parse(normalized).pathSegments.lastOrNull ?? 'Video',
+            kind: directKind,
+            pageUrl: normalized,
+            qualityLabel: inferQualityFromUrl(normalized),
+            referer: normalized,
+            userAgent: ua,
+            cookie: cookie,
+            detectedAtMs: now,
+          ),
+        ];
+        if (directKind == SurfSaveMediaKind.hls) {
+          final expanded = await _tryExpandHlsMaster(
+            client: client,
+            master: list.first,
+            headers: headers,
+            allowLan: allowLan,
+          );
+          if (expanded.isNotEmpty) list.insertAll(0, expanded);
+        }
+        return SurfSaveSniffResult(
           pageUrl: normalized,
-          qualityLabel: inferQualityFromUrl(normalized),
-          referer: normalized,
-          userAgent: ua,
-          cookie: cookie,
-          detectedAtMs: now,
-        ),
-      ];
-      if (directKind == SurfSaveMediaKind.hls) {
-        final expanded = await _tryExpandHlsMaster(
+          pageTitle: list.first.title,
+          candidates: list,
+        );
+      }
+
+      final candidates = <SurfSaveDetectedMedia>[];
+      final seenUrls = <String>{};
+      var pageTitle = Uri.parse(normalized).host;
+      String? posterUrl;
+      var usedNativeWebView = false;
+
+      void mergeCandidate(SurfSaveDetectedMedia item) {
+        if (seenUrls.add(item.url)) candidates.add(item);
+      }
+
+      // 2. Fast pure-Dart HTTP HTML + 1-hop iframe extraction with SSRF-guarded redirects.
+      try {
+        final pageResp = await _getWithValidatedRedirects<String>(
           client: client,
-          master: list.first,
+          rawUrl: normalized,
           headers: headers,
+          responseType: ResponseType.plain,
           allowLan: allowLan,
         );
-        if (expanded.isNotEmpty) list.insertAll(0, expanded);
-      }
-      return SurfSaveSniffResult(
-        pageUrl: normalized,
-        pageTitle: list.first.title,
-        candidates: list,
-      );
-    }
-
-    final candidates = <SurfSaveDetectedMedia>[];
-    final seenUrls = <String>{};
-    var pageTitle = Uri.parse(normalized).host;
-    String? posterUrl;
-    var usedNativeWebView = false;
-
-    void mergeCandidate(SurfSaveDetectedMedia item) {
-      if (seenUrls.add(item.url)) candidates.add(item);
-    }
-
-    // 2. Fast pure-Dart HTTP HTML + 1-hop iframe extraction.
-    try {
-      final resp = await client.get<String>(
-        normalized,
-        options: Options(headers: headers),
-      );
-      final html = resp.data ?? '';
-      if (html.isNotEmpty) {
-        final parsed = extractFromHtml(
-          html: html,
-          pageUrl: normalized,
-          userAgent: ua,
-          cookie: cookie,
-        );
-        pageTitle = parsed.title;
-        posterUrl = parsed.posterUrl;
-        for (final m in parsed.media) {
-          mergeCandidate(m);
-        }
-        // Probe up to 2 embedded iframes when no top-level stream found.
-        if (candidates.isEmpty && parsed.iframes.isNotEmpty) {
-          for (final iframeUrl in parsed.iframes.take(2)) {
-            try {
-              NsfwSsrfGuard.parseAndValidate(iframeUrl, allowLan: allowLan);
-              final ir = await client.get<String>(
-                iframeUrl,
-                options: Options(headers: headers),
-              );
-              final ip = extractFromHtml(
-                html: ir.data ?? '',
-                pageUrl: iframeUrl,
-                userAgent: ua,
-                cookie: cookie,
-              );
-              for (final m in ip.media) {
-                mergeCandidate(
-                  SurfSaveDetectedMedia(
-                    url: m.url,
-                    title: pageTitle,
-                    kind: m.kind,
-                    pageUrl: normalized,
-                    qualityLabel: m.qualityLabel,
-                    referer: iframeUrl,
-                    userAgent: ua,
-                    cookie: cookie,
-                    posterUrl: posterUrl ?? ip.posterUrl,
-                    detectedAtMs: now,
-                  ),
+        final finalPageUrl = pageResp.finalUri.toString();
+        final html = pageResp.response.data ?? '';
+        if (html.isNotEmpty) {
+          final parsed = extractFromHtml(
+            html: html,
+            pageUrl: finalPageUrl,
+            userAgent: ua,
+            cookie: pageResp.headers['Cookie'],
+          );
+          pageTitle = parsed.title;
+          posterUrl = parsed.posterUrl;
+          for (final m in parsed.media) {
+            mergeCandidate(m);
+          }
+          // Probe up to 2 embedded iframes when no top-level stream found.
+          if (candidates.isEmpty && parsed.iframes.isNotEmpty) {
+            for (final iframeUrl in parsed.iframes.take(2)) {
+              try {
+                final iframeUri = NsfwSsrfGuard.parseAndValidate(
+                  iframeUrl,
+                  allowLan: allowLan,
                 );
-              }
-            } catch (_) {}
+                final ir = await _getWithValidatedRedirects<String>(
+                  client: client,
+                  rawUrl: iframeUrl,
+                  headers: NsfwSsrfGuard.sanitizeHeadersForRedirect(
+                    fromUri: pageResp.finalUri,
+                    toUri: iframeUri,
+                    headers: pageResp.headers,
+                  ),
+                  responseType: ResponseType.plain,
+                  allowLan: allowLan,
+                );
+                final finalIframeUrl = ir.finalUri.toString();
+                final ip = extractFromHtml(
+                  html: ir.response.data ?? '',
+                  pageUrl: finalIframeUrl,
+                  userAgent: ua,
+                  cookie: ir.headers['Cookie'],
+                );
+                for (final m in ip.media) {
+                  mergeCandidate(
+                    SurfSaveDetectedMedia(
+                      url: m.url,
+                      title: pageTitle,
+                      kind: m.kind,
+                      pageUrl: finalPageUrl,
+                      qualityLabel: m.qualityLabel,
+                      referer: finalIframeUrl,
+                      userAgent: ua,
+                      cookie: m.cookie,
+                      posterUrl: posterUrl ?? ip.posterUrl,
+                      detectedAtMs: now,
+                    ),
+                  );
+                }
+              } catch (_) {}
+            }
           }
         }
-      }
-    } catch (_) {}
-
-    // 3. On Android, also invoke native Chromium WebViewSniffer to catch JS-only streams.
-    if (!kIsWeb && Platform.isAndroid && candidates.isEmpty) {
-      try {
-        final raw = await _androidSnifferChannel.invokeMapMethod<String, dynamic>(
-          'sniffVideoUrl',
-          {
-            'url': normalized,
-            'userAgent': ua,
-            'referer': normalized,
-            'adBlocker': adBlocker,
-            'timeoutMs': 15000,
-          },
-        );
-        final streamUrl = raw?['streamUrl']?.toString().trim();
-        if (streamUrl != null && streamUrl.isNotEmpty) {
-          usedNativeWebView = true;
-          final kind = classifyMediaUrl(streamUrl) ?? SurfSaveMediaKind.hls;
-          mergeCandidate(
-            SurfSaveDetectedMedia(
-              url: streamUrl,
-              title: pageTitle,
-              kind: kind,
-              pageUrl: normalized,
-              qualityLabel: inferQualityFromUrl(streamUrl),
-              referer: raw?['referer']?.toString() ?? normalized,
-              userAgent: raw?['userAgent']?.toString() ?? ua,
-              cookie: cookie,
-              posterUrl: posterUrl,
-              detectedAtMs: now,
-            ),
+      } on NsfwSourceFailure catch (e) {
+        if (e.code == NsfwSourceFailureCode.ssrfBlocked) {
+          return SurfSaveSniffResult(
+            pageUrl: normalized,
+            pageTitle: pageTitle,
+            candidates: const [],
+            error: e.toString(),
           );
         }
       } catch (_) {}
-    }
 
-    // 4. Expand first detected HLS master playlist into selectable quality variants.
-    final firstHls = candidates
-        .where((c) => c.kind == SurfSaveMediaKind.hls)
-        .firstOrNull;
-    if (firstHls != null) {
-      final variants = await _tryExpandHlsMaster(
-        client: client,
-        master: firstHls,
-        headers: headers,
-        allowLan: allowLan,
-      );
-      for (final v in variants) {
-        mergeCandidate(v);
+      // 3. On Android, also invoke native Chromium WebViewSniffer to catch JS-only streams.
+      if (!kIsWeb && Platform.isAndroid && candidates.isEmpty) {
+        try {
+          final raw = await _androidSnifferChannel
+              .invokeMapMethod<String, dynamic>('sniffVideoUrl', {
+                'url': normalized,
+                'userAgent': ua,
+                'referer': normalized,
+                'adBlocker': adBlocker,
+                'timeoutMs': 15000,
+              });
+          final streamUrl = raw?['streamUrl']?.toString().trim();
+          if (streamUrl != null && streamUrl.isNotEmpty) {
+            usedNativeWebView = true;
+            final sameOrigin =
+                _originKey(Uri.tryParse(streamUrl)) ==
+                _originKey(Uri.tryParse(normalized));
+            mergeCandidate(
+              SurfSaveDetectedMedia(
+                url: streamUrl,
+                title: pageTitle,
+                kind: classifyMediaUrl(streamUrl) ?? SurfSaveMediaKind.hls,
+                pageUrl: normalized,
+                qualityLabel: inferQualityFromUrl(streamUrl),
+                referer: raw?['referer']?.toString() ?? normalized,
+                userAgent: raw?['userAgent']?.toString() ?? ua,
+                cookie: sameOrigin ? cookie : null,
+                posterUrl: posterUrl,
+                detectedAtMs: now,
+              ),
+            );
+          }
+        } catch (_) {}
       }
-    }
 
-    candidates.sort((a, b) => b.rankScore.compareTo(a.rankScore));
-    return SurfSaveSniffResult(
-      pageUrl: normalized,
-      pageTitle: pageTitle,
-      candidates: candidates,
-      posterUrl: posterUrl,
-      usedNativeWebView: usedNativeWebView,
-    );
+      // 4. Expand first detected HLS master playlist into selectable quality variants.
+      final firstHls = candidates
+          .where((c) => c.kind == SurfSaveMediaKind.hls)
+          .firstOrNull;
+      if (firstHls != null) {
+        final variants = await _tryExpandHlsMaster(
+          client: client,
+          master: firstHls,
+          headers: headers,
+          allowLan: allowLan,
+        );
+        for (final v in variants) {
+          mergeCandidate(v);
+        }
+      }
+
+      candidates.sort((a, b) => b.rankScore.compareTo(a.rankScore));
+      return SurfSaveSniffResult(
+        pageUrl: normalized,
+        pageTitle: pageTitle,
+        candidates: candidates,
+        posterUrl: posterUrl,
+        usedNativeWebView: usedNativeWebView,
+      );
+    } finally {
+      if (dio == null) client.close();
+    }
   }
 
   static Future<List<SurfSaveDetectedMedia>> _tryExpandHlsMaster({
@@ -662,21 +745,31 @@ class SurfSaveMediaSniffer {
     required bool allowLan,
   }) async {
     try {
-      NsfwSsrfGuard.parseAndValidate(master.url, allowLan: allowLan);
-      final resp = await client.get<String>(
+      final masterUri = NsfwSsrfGuard.parseAndValidate(
         master.url,
-        options: Options(headers: headers),
+        allowLan: allowLan,
       );
-      final body = resp.data ?? '';
+      final resp = await _getWithValidatedRedirects<String>(
+        client: client,
+        rawUrl: master.url,
+        headers: NsfwSsrfGuard.sanitizeHeadersForRedirect(
+          fromUri: Uri.tryParse(master.pageUrl) ?? masterUri,
+          toUri: masterUri,
+          headers: headers,
+        ),
+        responseType: ResponseType.plain,
+        allowLan: allowLan,
+      );
+      final body = resp.response.data ?? '';
       if (!body.contains('#EXT-X-STREAM-INF')) return const [];
       return parseHlsMasterVariants(
         m3u8Content: body,
-        masterUrl: master.url,
+        masterUrl: resp.finalUri.toString(),
         title: master.title,
         pageUrl: master.pageUrl,
         referer: master.referer,
         userAgent: master.userAgent,
-        cookie: master.cookie,
+        cookie: resp.headers['Cookie'],
         posterUrl: master.posterUrl,
       );
     } catch (_) {
@@ -690,20 +783,61 @@ class SurfSaveMediaSniffer {
 class SurfSaveHlsDownloader {
   const SurfSaveHlsDownloader._();
 
-  /// Parses segment URLs from a media `.m3u8` playlist (non-comment lines).
+  static final RegExp _extXMapUriRe = RegExp(
+    r'''(?:^|,)\s*URI\s*=\s*(?:"([^"]+)"|'([^']+)'|([^,\s]+))''',
+    caseSensitive: false,
+  );
+  static final RegExp _extXKeyMethodRe = RegExp(
+    r'(?:^|,)\s*METHOD\s*=\s*([A-Za-z0-9_-]+)',
+    caseSensitive: false,
+  );
+
+  /// Returns true when [m3u8Content] declares AES-128 or DRM encryption.
+  static bool hasUnsupportedEncryption(String m3u8Content) {
+    final lower = m3u8Content.toLowerCase();
+    if (lower.contains('com.widevine') || lower.contains('com.apple.fps')) {
+      return true;
+    }
+    for (final rawLine in m3u8Content.split(RegExp(r'\r?\n'))) {
+      final line = rawLine.trim();
+      if (!line.toUpperCase().startsWith('#EXT-X-KEY:')) continue;
+      final method = _extXKeyMethodRe
+          .firstMatch(line.substring('#EXT-X-KEY:'.length))
+          ?.group(1)
+          ?.toUpperCase();
+      if (method == null || method != 'NONE') return true;
+    }
+    return false;
+  }
+
+  /// Parses `#EXT-X-MAP` fMP4 init URIs and media segment URLs in playback order.
   static List<String> parseSegmentUrls(String m3u8Content, String playlistUrl) {
     final baseUri = Uri.tryParse(playlistUrl);
     final out = <String>[];
+    var hasMediaSegment = false;
     for (final rawLine in m3u8Content.split(RegExp(r'\r?\n'))) {
       final line = rawLine.trim();
-      if (line.isEmpty || line.startsWith('#')) continue;
+      if (line.isEmpty) continue;
+      if (line.toUpperCase().startsWith('#EXT-X-MAP:')) {
+        final m = _extXMapUriRe.firstMatch(line.substring('#EXT-X-MAP:'.length));
+        final raw = m?.group(1) ?? m?.group(2) ?? m?.group(3);
+        final resolved = raw != null
+            ? SurfSaveMediaSniffer.normalizeCandidateUrl(raw, baseUri: baseUri)
+            : null;
+        if (resolved != null) out.add(resolved);
+        continue;
+      }
+      if (line.startsWith('#')) continue;
       final resolved = SurfSaveMediaSniffer.normalizeCandidateUrl(
         line,
         baseUri: baseUri,
       );
-      if (resolved != null) out.add(resolved);
+      if (resolved != null) {
+        out.add(resolved);
+        hasMediaSegment = true;
+      }
     }
-    return out;
+    return hasMediaSegment ? out : const [];
   }
 
   /// Downloads an HLS `.m3u8` stream into [partFile] (without renaming; suitable for
@@ -724,84 +858,110 @@ class SurfSaveHlsDownloader {
           BaseOptions(
             connectTimeout: const Duration(seconds: 15),
             receiveTimeout: const Duration(seconds: 30),
-            followRedirects: true,
+            followRedirects: false,
+            validateStatus: (_) => true,
           ),
         );
 
-    var targetUrl = playlistUrl;
-    var playlistResp = await client.get<String>(
-      targetUrl,
-      options: Options(headers: headers, responseType: ResponseType.plain),
-      cancelToken: cancelToken,
-    );
-    var body = playlistResp.data ?? '';
-
-    if (body.contains('#EXT-X-STREAM-INF')) {
-      final variants = SurfSaveMediaSniffer.parseHlsMasterVariants(
-        m3u8Content: body,
-        masterUrl: targetUrl,
-        title: 'HLS',
-        pageUrl: targetUrl,
-      );
-      if (variants.isEmpty) {
-        throw StateError('Empty HLS master playlist');
-      }
-      targetUrl = variants.first.url;
-      NsfwSsrfGuard.parseAndValidate(targetUrl, allowLan: allowLan);
-      playlistResp = await client.get<String>(
-        targetUrl,
-        options: Options(headers: headers, responseType: ResponseType.plain),
-        cancelToken: cancelToken,
-      );
-      body = playlistResp.data ?? '';
-    }
-
-    if (body.contains('#EXT-X-KEY:METHOD=SAMPLE-AES') ||
-        body.contains('com.widevine') ||
-        body.contains('com.apple.fps')) {
-      throw UnsupportedError('DRM-protected HLS stream cannot be downloaded');
-    }
-
-    final segments = parseSegmentUrls(body, targetUrl);
-    if (segments.isEmpty) {
-      throw StateError('No playable segments found in HLS playlist');
-    }
-
-    await partFile.parent.create(recursive: true);
-    final sink = partFile.openWrite(mode: FileMode.writeOnly);
-    var totalBytes = 0;
     try {
-      for (var i = 0; i < segments.length; i++) {
-        if (cancelToken?.isCancelled ?? false) {
-          throw DioException.requestCancelled(
-            requestOptions: RequestOptions(path: segments[i]),
-            reason: 'cancelled',
-          );
-        }
-        NsfwSsrfGuard.parseAndValidate(segments[i], allowLan: allowLan);
-        final segResp = await client.get<List<int>>(
-          segments[i],
-          options: Options(headers: headers, responseType: ResponseType.bytes),
-          cancelToken: cancelToken,
+      var res = await _getWithValidatedRedirects<String>(
+        client: client,
+        rawUrl: playlistUrl,
+        headers: headers,
+        responseType: ResponseType.plain,
+        allowLan: allowLan,
+        cancelToken: cancelToken,
+        requireOkOrPartial: true,
+      );
+      var currentUri = res.finalUri;
+      var currentHeaders = res.headers;
+      var body = res.response.data ?? '';
+
+      if (body.contains('#EXT-X-STREAM-INF')) {
+        final variants = SurfSaveMediaSniffer.parseHlsMasterVariants(
+          m3u8Content: body,
+          masterUrl: currentUri.toString(),
+          title: 'HLS',
+          pageUrl: currentUri.toString(),
         );
-        final bytes = segResp.data;
-        if (bytes != null && bytes.isNotEmpty) {
-          sink.add(bytes);
-          totalBytes += bytes.length;
-        }
-        final avgSegBytes = totalBytes > 0 ? (totalBytes / (i + 1)) : 0.0;
-        final estTotal = (avgSegBytes * segments.length).round();
-        onProgress?.call(
-          totalBytes,
-          estTotal > totalBytes ? estTotal : totalBytes,
+        if (variants.isEmpty) throw StateError('Empty HLS master playlist');
+        final variantUri = NsfwSsrfGuard.parseAndValidate(
+          variants.first.url,
+          allowLan: allowLan,
+        );
+        res = await _getWithValidatedRedirects<String>(
+          client: client,
+          rawUrl: variants.first.url,
+          headers: NsfwSsrfGuard.sanitizeHeadersForRedirect(
+            fromUri: currentUri,
+            toUri: variantUri,
+            headers: currentHeaders,
+          ),
+          responseType: ResponseType.plain,
+          allowLan: allowLan,
+          cancelToken: cancelToken,
+          requireOkOrPartial: true,
+        );
+        currentUri = res.finalUri;
+        currentHeaders = res.headers;
+        body = res.response.data ?? '';
+      }
+
+      if (hasUnsupportedEncryption(body)) {
+        throw UnsupportedError(
+          'Encrypted HLS stream (AES-128 / DRM) cannot be downloaded',
         );
       }
-      await sink.flush();
+
+      final segments = parseSegmentUrls(body, currentUri.toString());
+      if (segments.isEmpty) {
+        throw StateError('No playable segments found in HLS playlist');
+      }
+
+      await partFile.parent.create(recursive: true);
+      final sink = partFile.openWrite(mode: FileMode.writeOnly);
+      var totalBytes = 0;
+      try {
+        for (var i = 0; i < segments.length; i++) {
+          if (cancelToken?.isCancelled ?? false) {
+            throw DioException.requestCancelled(
+              requestOptions: RequestOptions(path: segments[i]),
+              reason: 'cancelled',
+            );
+          }
+          final segUri = NsfwSsrfGuard.parseAndValidate(
+            segments[i],
+            allowLan: allowLan,
+          );
+          final segResp = await _getWithValidatedRedirects<List<int>>(
+            client: client,
+            rawUrl: segments[i],
+            headers: NsfwSsrfGuard.sanitizeHeadersForRedirect(
+              fromUri: currentUri,
+              toUri: segUri,
+              headers: currentHeaders,
+            ),
+            responseType: ResponseType.bytes,
+            allowLan: allowLan,
+            cancelToken: cancelToken,
+            requireOkOrPartial: true,
+          );
+          final bytes = segResp.response.data;
+          if (bytes != null && bytes.isNotEmpty) {
+            sink.add(bytes);
+            totalBytes += bytes.length;
+          }
+          final estTotal = ((totalBytes / (i + 1)) * segments.length).round();
+          onProgress?.call(totalBytes, estTotal > totalBytes ? estTotal : totalBytes);
+        }
+        await sink.flush();
+      } finally {
+        await sink.close();
+      }
+      return totalBytes;
     } finally {
-      await sink.close();
       if (dio == null) client.close();
     }
-    return totalBytes;
   }
 
   /// Downloads an HLS `.m3u8` stream into [partPath] and renames atomically to [finalPath].
@@ -826,9 +986,7 @@ class SurfSaveHlsDownloader {
       dio: dio,
     );
     final targetFile = File(finalPath);
-    if (await targetFile.exists()) {
-      await targetFile.delete();
-    }
+    if (await targetFile.exists()) await targetFile.delete();
     await partFile.rename(finalPath);
     return totalBytes;
   }

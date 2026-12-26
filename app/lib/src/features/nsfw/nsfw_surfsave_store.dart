@@ -4,6 +4,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart' show immutable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -104,22 +105,23 @@ class SurfSaveState {
 
 class SurfSaveStoreNotifier extends Notifier<SurfSaveState> {
   static const String _fileName = 'surfsave_state.json';
-  bool _loaded = false;
+  int _mutationGeneration = 0;
 
   @override
   SurfSaveState build() {
-    if (!_loaded) {
-      _loaded = true;
-      unawaited(_hydrate());
-    }
+    final gen = ++_mutationGeneration;
+    unawaited(_hydrate(gen));
     return const SurfSaveState();
   }
 
-  Future<void> _hydrate() async {
+  Future<void> _hydrate(int expectedGeneration) async {
     try {
       final file = await ref.read(nsfwOnlineStoreProvider).stateFile(_fileName);
-      if (file == null || !await file.exists()) return;
-      final raw = jsonDecode(await file.readAsString());
+      if (!ref.mounted || _mutationGeneration != expectedGeneration) return;
+      if (file == null || !file.existsSync()) return;
+      final rawText = file.readAsStringSync();
+      if (!ref.mounted || _mutationGeneration != expectedGeneration) return;
+      final raw = jsonDecode(rawText);
       if (raw is! Map) return;
       final bookmarks = <SurfSaveBookmark>[];
       if (raw['bookmarks'] is List) {
@@ -143,6 +145,7 @@ class SurfSaveStoreNotifier extends Notifier<SurfSaveState> {
           }
         }
       }
+      if (!ref.mounted || _mutationGeneration != expectedGeneration) return;
       state = SurfSaveState(
         bookmarks: bookmarks,
         history: history,
@@ -156,24 +159,32 @@ class SurfSaveStoreNotifier extends Notifier<SurfSaveState> {
     } catch (_) {}
   }
 
-  Future<void> _persist() async {
+  Future<void> _persist(int expectedGeneration) async {
+    final snapshot = state;
     try {
       final file = await ref.read(nsfwOnlineStoreProvider).stateFile(_fileName);
-      if (file == null) return;
-      await file.parent.create(recursive: true);
+      if (file == null || !ref.mounted || _mutationGeneration != expectedGeneration) {
+        return;
+      }
+      if (!file.parent.existsSync()) {
+        file.parent.createSync(recursive: true);
+      }
       final payload = {
-        'bookmarks': [for (final b in state.bookmarks) b.toJson()],
-        'history': [for (final h in state.history.take(50)) h.toJson()],
-        'adBlockEnabled': state.adBlockEnabled,
-        'desktopUserAgent': state.desktopUserAgent,
+        'bookmarks': [for (final b in snapshot.bookmarks) b.toJson()],
+        'history': [for (final h in snapshot.history.take(50)) h.toJson()],
+        'adBlockEnabled': snapshot.adBlockEnabled,
+        'desktopUserAgent': snapshot.desktopUserAgent,
       };
-      await file.writeAsString(jsonEncode(payload));
+      final tmp = File('${file.path}.tmp');
+      tmp.writeAsStringSync(jsonEncode(payload), flush: true);
+      tmp.renameSync(file.path);
     } catch (_) {}
   }
 
   Future<void> toggleBookmark({required String url, required String title}) async {
     final cleanUrl = url.trim();
     if (cleanUrl.isEmpty) return;
+    final gen = ++_mutationGeneration;
     final lower = cleanUrl.toLowerCase();
     final exists = state.bookmarks.any((b) => b.url.toLowerCase() == lower);
     if (exists) {
@@ -193,17 +204,18 @@ class SurfSaveStoreNotifier extends Notifier<SurfSaveState> {
       );
       state = state.copyWith(bookmarks: [bm, ...state.bookmarks]);
     }
-    await _persist();
+    await _persist(gen);
   }
 
   Future<void> removeBookmark(String id) async {
+    final gen = ++_mutationGeneration;
     state = state.copyWith(
       bookmarks: [
         for (final b in state.bookmarks)
           if (b.id != id) b,
       ],
     );
-    await _persist();
+    await _persist(gen);
   }
 
   Future<void> recordVisit({
@@ -213,6 +225,7 @@ class SurfSaveStoreNotifier extends Notifier<SurfSaveState> {
   }) async {
     final cleanUrl = url.trim();
     if (cleanUrl.isEmpty) return;
+    final gen = ++_mutationGeneration;
     final lower = cleanUrl.toLowerCase();
     final entry = SurfSaveHistoryEntry(
       url: cleanUrl,
@@ -226,22 +239,38 @@ class SurfSaveStoreNotifier extends Notifier<SurfSaveState> {
         if (h.url.toLowerCase() != lower) h,
     ].take(50).toList(growable: false);
     state = state.copyWith(history: next);
-    await _persist();
+    await _persist(gen);
   }
 
   Future<void> clearHistory() async {
+    final gen = ++_mutationGeneration;
     state = state.copyWith(history: const []);
-    await _persist();
+    await _persist(gen);
+  }
+
+  /// Wipes all SurfSave bookmarks, browsing history, and `surfsave_state.json`
+  /// on Vault Clear or full app data reset.
+  Future<void> clearAll() async {
+    ++_mutationGeneration;
+    state = const SurfSaveState();
+    try {
+      final file = await ref.read(nsfwOnlineStoreProvider).stateFile(_fileName);
+      if (file != null && file.existsSync()) {
+        file.deleteSync();
+      }
+    } catch (_) {}
   }
 
   Future<void> setAdBlock(bool enabled) async {
+    final gen = ++_mutationGeneration;
     state = state.copyWith(adBlockEnabled: enabled);
-    await _persist();
+    await _persist(gen);
   }
 
   Future<void> setDesktopUserAgent(bool desktop) async {
+    final gen = ++_mutationGeneration;
     state = state.copyWith(desktopUserAgent: desktop);
-    await _persist();
+    await _persist(gen);
   }
 }
 

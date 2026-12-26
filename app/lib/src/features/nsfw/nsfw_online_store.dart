@@ -18,6 +18,7 @@ import 'nsfw_download_manager.dart';
 import 'nsfw_http_client.dart';
 import 'nsfw_online_models.dart';
 import 'nsfw_source_adapters.dart';
+import 'nsfw_surfsave_store.dart';
 
 export 'nsfw_download_manager.dart';
 export 'nsfw_http_client.dart';
@@ -515,13 +516,16 @@ class NsfwOnlineLibraryNotifier extends Notifier<List<NsfwWatchEntry>> {
   }
 
   /// Clears watch history entries while keeping Favorites & Wanted intact
-  /// unless [includeFavorites] is true (which also wipes isolated downloads).
+  /// unless [includeFavorites] is true (which also wipes isolated downloads,
+  /// SurfSave bookmarks/history, and NSFW search history).
   Future<void> clearHistory({bool includeFavorites = false}) async {
     await _ensureHydrated();
     if (!ref.mounted) return;
     if (includeFavorites) {
       state = const [];
       await ref.read(nsfwDownloadManagerProvider.notifier).clearAllDownloads();
+      await ref.read(surfSaveStoreProvider.notifier).clearAll();
+      await ref.read(nsfwOnlineSearchHistoryProvider.notifier).clearAll();
     } else {
       state = state
           .where((e) => e.isFavorite || e.isWanted)
@@ -532,6 +536,7 @@ class NsfwOnlineLibraryNotifier extends Notifier<List<NsfwWatchEntry>> {
             ),
           )
           .toList(growable: false);
+      await ref.read(surfSaveStoreProvider.notifier).clearHistory();
     }
     await ref.read(nsfwOnlineStoreProvider).saveLibraryState(state);
   }
