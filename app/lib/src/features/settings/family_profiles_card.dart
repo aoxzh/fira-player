@@ -49,29 +49,61 @@ class FamilyProfilesSettingsCard extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     FiraUserProfile active,
-    List<FiraUserProfile> profiles,
-  ) async {
-    if (!active.isKids) return true;
-    final gate = active.hasPin
-        ? active
-        : profiles.cast<FiraUserProfile?>().firstWhere(
-            (p) => p != null && p.isOwner && p.hasPin,
-            orElse: () => null,
-          );
-    if (gate == null) return true;
+    List<FiraUserProfile> profiles, {
+    FiraUserProfile? targetProfile,
+  }) async {
     final locale = Localizations.localeOf(context);
-    return showProfilePinPromptDialog(
-      context,
-      profileToVerify: gate,
-      reasonLabel: _familyLocaleText(
-        locale,
-        en: 'Enter PIN for "${gate.name}" to manage Family Profiles while in Kids Mode.',
-        zhHans: '儿童模式下管理家庭档案需验证「${gate.name}」的 PIN 码。',
-        zhHant: '兒童模式下管理家庭檔案需驗證「${gate.name}」的 PIN 碼。',
-        ja: 'キッズモード中にプロフィールを管理するには「${gate.name}」の PIN が必要です。',
-      ),
-      onVerify: (pin) => ref.read(firaCoreProvider).verifyProfilePin(gate.id, pin),
-    );
+    final core = ref.read(firaCoreProvider);
+    int? alreadyVerifiedProfileId;
+
+    // 1. Kids Mode gate: require Kids PIN or Owner PIN before managing profiles.
+    if (active.isKids) {
+      final gate = active.hasPin
+          ? active
+          : profiles.cast<FiraUserProfile?>().firstWhere(
+              (p) => p != null && p.isOwner && p.hasPin,
+              orElse: () => null,
+            );
+      if (gate != null) {
+        final ok = await showProfilePinPromptDialog(
+          context,
+          profileToVerify: gate,
+          reasonLabel: _familyLocaleText(
+            locale,
+            en: 'Enter PIN for "${gate.name}" to manage Family Profiles while in Kids Mode.',
+            zhHans: '儿童模式下管理家庭档案需验证「${gate.name}」的 PIN 码。',
+            zhHant: '兒童模式下管理家庭檔案需驗證「${gate.name}」的 PIN 碼。',
+            ja: 'キッズモード中にプロフィールを管理するには「${gate.name}」の PIN が必要です。',
+          ),
+          onVerify: (pin) => core.verifyProfilePin(gate.id, pin),
+        );
+        if (!ok || !context.mounted) return false;
+        alreadyVerifiedProfileId = gate.id;
+      }
+    }
+
+    // 2. Target PIN lock gate: editing or deleting another PIN-locked profile
+    //    (including Owner when protected) always requires verifying that profile's PIN.
+    if (targetProfile != null &&
+        targetProfile.hasPin &&
+        targetProfile.id != active.id &&
+        targetProfile.id != alreadyVerifiedProfileId) {
+      final ok = await showProfilePinPromptDialog(
+        context,
+        profileToVerify: targetProfile,
+        reasonLabel: _familyLocaleText(
+          locale,
+          en: 'Enter PIN for "${targetProfile.name}" to modify or delete this protected profile.',
+          zhHans: '修改或删除受保护的档案「${targetProfile.name}」需验证其 PIN 码。',
+          zhHant: '修改或刪除受保護的檔案「${targetProfile.name}」需驗證其 PIN 碼。',
+          ja: '保護されたプロフィール「${targetProfile.name}」を変更・削除するには PIN が必要です。',
+        ),
+        onVerify: (pin) => core.verifyProfilePin(targetProfile.id, pin),
+      );
+      if (!ok || !context.mounted) return false;
+    }
+
+    return true;
   }
 
   Future<void> _openEditor(
@@ -86,6 +118,7 @@ class FamilyProfilesSettingsCard extends ConsumerWidget {
       ref,
       active,
       profiles,
+      targetProfile: existing,
     );
     if (!authorized || !context.mounted) return;
 
@@ -113,6 +146,7 @@ class FamilyProfilesSettingsCard extends ConsumerWidget {
       ref,
       active,
       profiles,
+      targetProfile: profile,
     );
     if (!authorized || !context.mounted) return;
 
@@ -472,7 +506,7 @@ class _ProfileEditorDialogState extends ConsumerState<_ProfileEditorDialog> {
           profileId: existing.id,
           name: name,
           avatarColor: _avatarColor,
-          isKids: _isKids,
+          isKids: existing.isOwner ? false : _isKids,
           maxRating: _maxRating,
           clearMaxRating: _maxRating == null,
           pin: (!_clearPin && pinRaw.isNotEmpty) ? pinRaw : null,
@@ -602,38 +636,40 @@ class _ProfileEditorDialogState extends ConsumerState<_ProfileEditorDialog> {
                     ),
                 ],
               ),
-              const SizedBox(height: FiraSpacing.md),
-              SwitchListTile(
-                key: const Key('profile_editor_kids_switch'),
-                contentPadding: EdgeInsets.zero,
-                title: Text(
-                  _familyLocaleText(
-                    locale,
-                    en: 'Kids Mode',
-                    zhHans: '儿童模式',
-                    zhHant: '兒童模式',
-                    ja: 'キッズモード',
+              if (!(widget.existing?.isOwner ?? false)) ...[
+                const SizedBox(height: FiraSpacing.md),
+                SwitchListTile(
+                  key: const Key('profile_editor_kids_switch'),
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    _familyLocaleText(
+                      locale,
+                      en: 'Kids Mode',
+                      zhHans: '儿童模式',
+                      zhHant: '兒童模式',
+                      ja: 'キッズモード',
+                    ),
                   ),
-                ),
-                subtitle: Text(
-                  _familyLocaleText(
-                    locale,
-                    en: 'Restricts mature genres and enforces PG or stricter ratings.',
-                    zhHans: '过滤成人及恐怖/惊悚类内容，默认限制为 PG 及以下分级。',
-                    zhHant: '過濾成人及恐怖/驚悚類內容，預設限制為 PG 及以下分級。',
-                    ja: '成人・ホラー系ジャンルを非表示にし、PG 以下に制限します。',
+                  subtitle: Text(
+                    _familyLocaleText(
+                      locale,
+                      en: 'Restricts mature genres and enforces PG or stricter ratings.',
+                      zhHans: '过滤成人及恐怖/惊悚类内容，默认限制为 PG 及以下分级。',
+                      zhHant: '過濾成人及恐怖/驚悚類內容，預設限制為 PG 及以下分級。',
+                      ja: '成人・ホラー系ジャンルを非表示にし、PG 以下に制限します。',
+                    ),
                   ),
+                  value: _isKids,
+                  onChanged: _saving
+                      ? null
+                      : (v) => setState(() {
+                          _isKids = v;
+                          if (v && _maxRating == null) {
+                            _maxRating = 'PG';
+                          }
+                        }),
                 ),
-                value: _isKids,
-                onChanged: _saving
-                    ? null
-                    : (v) => setState(() {
-                        _isKids = v;
-                        if (v && _maxRating == null) {
-                          _maxRating = 'PG';
-                        }
-                      }),
-              ),
+              ],
               const SizedBox(height: FiraSpacing.sm),
               DropdownButtonFormField<String?>(
                 key: const Key('profile_editor_rating_dropdown'),

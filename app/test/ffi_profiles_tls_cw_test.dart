@@ -67,9 +67,53 @@ class _Phase2FakeCore extends FiraCoreService with FiraLibraryBridgeHooks {
   ];
   int activeProfileId = 1;
   final Map<int, String> profilePins = {3: '2468'};
+  final List<int> listContinueWatchingForProfileCalls = [];
+  final List<int> listMediaForProfileCalls = [];
+  int listContinueWatchingCalls = 0;
+  int listMediaCalls = 0;
 
   @override
   bool get nativeAvailable => false;
+
+  @override
+  Future<List<FiraMediaItem>> listContinueWatching({int limit = 20}) async {
+    listContinueWatchingCalls += 1;
+    return const [
+      FiraMediaItem(
+        id: 1,
+        uid: 'movie:owner',
+        kind: 'movie',
+        title: 'Owner Movie',
+        durationMs: 7200000,
+        positionMs: 600000,
+        isWatched: false,
+        isFavorite: false,
+        childCount: 0,
+      ),
+    ];
+  }
+
+  @override
+  Future<List<FiraMediaItem>> listMedia({
+    String? kind,
+    int limit = 200,
+    int offset = 0,
+  }) async {
+    listMediaCalls += 1;
+    return const [
+      FiraMediaItem(
+        id: 1,
+        uid: 'movie:owner',
+        kind: 'movie',
+        title: 'Owner Movie',
+        durationMs: 7200000,
+        positionMs: 0,
+        isWatched: false,
+        isFavorite: false,
+        childCount: 0,
+      ),
+    ];
+  }
 
   @override
   Future<bool> ensureInitialized() async => true;
@@ -277,6 +321,51 @@ class _Phase2FakeCore extends FiraCoreService with FiraLibraryBridgeHooks {
     final expected = profilePins[profileId];
     if (expected == null) return true;
     return expected == pin;
+  }
+
+  @override
+  Future<List<FiraMediaItem>>? onListContinueWatchingForProfile({
+    required int profileId,
+    int limit = 30,
+  }) async {
+    listContinueWatchingForProfileCalls.add(profileId);
+    return const [
+      FiraMediaItem(
+        id: 2,
+        uid: 'movie:kids',
+        kind: 'movie',
+        title: 'Totoro',
+        durationMs: 5160000,
+        positionMs: 300000,
+        isWatched: false,
+        isFavorite: false,
+        childCount: 0,
+      ),
+    ];
+  }
+
+  @override
+  Future<List<FiraMediaItem>>? onListMediaForProfile({
+    required int profileId,
+    String? kind,
+    String? query,
+    int limit = 200,
+    int offset = 0,
+  }) async {
+    listMediaForProfileCalls.add(profileId);
+    return const [
+      FiraMediaItem(
+        id: 2,
+        uid: 'movie:kids',
+        kind: 'movie',
+        title: 'Totoro',
+        durationMs: 5160000,
+        positionMs: 0,
+        isWatched: false,
+        isFavorite: false,
+        childCount: 0,
+      ),
+    ];
   }
 }
 
@@ -818,6 +907,104 @@ void main() {
         expect(leo.maxRating, 'PG');
         expect(leo.hasPin, isTrue);
         expect(core.profilePins[leo.id], '4321');
+      },
+    );
+
+    testWidgets(
+      'Security regression: non-Kids profile must verify target PIN before editing or deleting PIN-locked profile, and Owner cannot toggle Kids Mode',
+      (tester) async {
+        final core = _Phase2FakeCore();
+        await tester.pumpWidget(
+          _wrapTestApp(
+            const SingleChildScrollView(child: FamilyProfilesSettingsCard()),
+            core: core,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Owner (active, id=1, no PIN) taps Edit on Owner -> no Kids Mode switch shown.
+        await tester.tap(find.byKey(const Key('settings_profile_edit_1')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('profile_editor_dialog')), findsOneWidget);
+        expect(
+          find.byKey(const Key('profile_editor_kids_switch')),
+          findsNothing,
+        );
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+
+        // Active unlocked Owner tries to edit PIN-locked Alex (id=3) -> PIN prompt appears!
+        await tester.tap(find.byKey(const Key('settings_profile_edit_3')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('profile_pin_dialog')), findsOneWidget);
+        expect(find.byKey(const Key('profile_editor_dialog')), findsNothing);
+
+        // Wrong PIN rejects opening the editor.
+        for (final d in ['0', '0', '0', '0']) {
+          await tester.tap(find.byKey(Key('pin_pad_$d')));
+        }
+        await tester.tap(find.byKey(const Key('profile_pin_submit_btn')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('profile_pin_error')), findsOneWidget);
+        expect(find.byKey(const Key('profile_editor_dialog')), findsNothing);
+
+        // Correct PIN (2468) unlocks the editor dialog.
+        for (final d in ['2', '4', '6', '8']) {
+          await tester.tap(find.byKey(Key('pin_pad_$d')));
+        }
+        await tester.tap(find.byKey(const Key('profile_pin_submit_btn')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('profile_editor_dialog')), findsOneWidget);
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+
+        // Trying to delete PIN-locked Alex (id=3) also requires Alex's PIN first!
+        await tester.tap(find.byKey(const Key('settings_profile_delete_3')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('profile_pin_dialog')), findsOneWidget);
+        expect(
+          find.byKey(const Key('profile_delete_confirm_dialog')),
+          findsNothing,
+        );
+        await tester.tap(find.byKey(const Key('profile_pin_cancel_btn')));
+        await tester.pumpAndSettle();
+        expect(core.profiles.any((p) => p.id == 3), isTrue);
+      },
+    );
+
+    test(
+      'Active profile routes continueWatchingProvider, libraryMediaProvider, and filteredLibraryMediaProvider to profile-scoped FFI',
+      () async {
+        final core = _Phase2FakeCore();
+        final container = ProviderContainer(
+          overrides: [firaCoreProvider.overrideWithValue(core)],
+        );
+        addTearDown(container.dispose);
+
+        // Unrestricted Owner uses legacy single-user queries.
+        final ownerCw = await container.read(continueWatchingProvider.future);
+        final ownerLib = await container.read(libraryMediaProvider(null).future);
+        expect(ownerCw.single.title, 'Owner Movie');
+        expect(ownerLib.single.title, 'Owner Movie');
+        expect(core.listContinueWatchingCalls, 1);
+        expect(core.listMediaCalls, 1);
+        expect(core.listContinueWatchingForProfileCalls, isEmpty);
+        expect(core.listMediaForProfileCalls, isEmpty);
+
+        // Switching active profile to Kids (id=2) routes all 3 providers to profile-scoped queries!
+        core.activeProfileId = 2;
+        container.read(libraryRefreshTickProvider.notifier).bump();
+
+        final kidsCw = await container.read(continueWatchingProvider.future);
+        final kidsLib = await container.read(libraryMediaProvider(null).future);
+        final kidsFiltered = await container.read(
+          filteredLibraryMediaProvider(const FiraLibraryFilter()).future,
+        );
+        expect(kidsCw.single.title, 'Totoro');
+        expect(kidsLib.single.title, 'Totoro');
+        expect(kidsFiltered.single.title, 'Totoro');
+        expect(core.listContinueWatchingForProfileCalls, [2]);
+        expect(core.listMediaForProfileCalls, [2, 2]);
       },
     );
   });

@@ -2479,6 +2479,18 @@ final filteredLibraryMediaProvider =
     ) async {
       ref.watch(libraryRefreshTickProvider);
       final core = ref.read(firaCoreProvider);
+      try {
+        final active = await core.getActiveProfile();
+        if (!active.isOwner || active.isKids || active.maxRating != null) {
+          final scoped = await core.listMediaForProfile(
+            profileId: active.id,
+            kind: filter.kind == 'all' ? null : filter.kind,
+            limit: filter.limit,
+            offset: filter.offset,
+          );
+          return applyClientLibraryFilter(scoped, filter);
+        }
+      } catch (_) {}
       if (core is FiraLibraryBridgeHooks) {
         final hooked = (core as FiraLibraryBridgeHooks).onListItemsFiltered(
           filter,

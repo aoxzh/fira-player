@@ -735,23 +735,19 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
                   ),
                   onOpenSources: () => _goTo(FiraNavDestination.sourcesIndex),
                 ),
-              Expanded(
-                child: Stack(
-                  children: [
-                    body,
-                    if (isMobileBarTab)
-                      Positioned(
-                        top: 8,
-                        left: 12,
-                        child: ActiveProfilePill(
-                          profile: activeProfile,
-                          compact: true,
-                          onTap: openProfileSwitcher,
-                        ),
-                      ),
-                  ],
+              if (activeIndex == FiraNavDestination.homeIndex)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: ActiveProfilePill(
+                      profile: activeProfile,
+                      compact: true,
+                      onTap: openProfileSwitcher,
+                    ),
+                  ),
                 ),
-              ),
+              Expanded(child: body),
             ],
           ),
         ),

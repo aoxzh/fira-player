@@ -14,6 +14,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../rust/api.dart' as rust_api;
 import '../rust/frb_generated.dart';
+import 'fira_library_bridge_ext.dart';
 
 /// 单影片可选多版本文件条目（如 4K Remux 与 1080p，来自 `listItemVersions`）。
 class FiraMediaVersion {
@@ -3287,11 +3288,28 @@ final sourcesProvider = FutureProvider<List<FiraSource>>((ref) async {
   return ref.read(firaCoreProvider).listSources();
 });
 
+Future<FiraUserProfile?> _resolveRestrictedActiveProfile(
+  FiraCoreService core,
+) async {
+  try {
+    final active = await core.getActiveProfile();
+    if (!active.isOwner || active.isKids || active.maxRating != null) {
+      return active;
+    }
+  } catch (_) {}
+  return null;
+}
+
 final continueWatchingProvider = FutureProvider<List<FiraMediaItem>>((
   ref,
 ) async {
   ref.watch(libraryRefreshTickProvider);
-  return ref.read(firaCoreProvider).listContinueWatching();
+  final core = ref.read(firaCoreProvider);
+  final restricted = await _resolveRestrictedActiveProfile(core);
+  if (restricted != null) {
+    return core.listContinueWatchingForProfile(profileId: restricted.id);
+  }
+  return core.listContinueWatching();
 });
 
 final nextUpEpisodesProvider = FutureProvider<List<FiraMediaItem>>((ref) async {
@@ -3325,7 +3343,12 @@ final itemCreditsProvider = FutureProvider.family<List<FiraItemCredit>, int>((
 final libraryMediaProvider = FutureProvider.family<List<FiraMediaItem>, String?>(
   (ref, kind) async {
     ref.watch(libraryRefreshTickProvider);
-    return ref.read(firaCoreProvider).listMedia(kind: kind);
+    final core = ref.read(firaCoreProvider);
+    final restricted = await _resolveRestrictedActiveProfile(core);
+    if (restricted != null) {
+      return core.listMediaForProfile(profileId: restricted.id, kind: kind);
+    }
+    return core.listMedia(kind: kind);
   },
 );
 

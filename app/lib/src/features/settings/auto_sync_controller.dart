@@ -163,6 +163,7 @@ class AutoSyncController extends Notifier<AutoSyncState> {
 
   Future<void> setAutoSyncEnabled(bool enabled) async {
     _hydrated = true;
+    if (!ref.mounted) return;
     state = state.copyWith(autoSyncEnabled: enabled);
     try {
       await ref
@@ -197,7 +198,7 @@ class AutoSyncController extends Notifier<AutoSyncState> {
         await _hydrateFuture;
       } catch (_) {}
     }
-    if (!state.autoSyncEnabled) return false;
+    if (!ref.mounted || !state.autoSyncEnabled) return false;
 
     final clock = ref.read(autoSyncClockProvider);
     final cooldown = ref.read(autoSyncCooldownProvider);
@@ -217,6 +218,7 @@ class AutoSyncController extends Notifier<AutoSyncState> {
       } catch (_) {
         cfg = null;
       }
+      if (!ref.mounted) return false;
       final hlcConfigured = cfg != null && _isSyncConfigured(cfg);
       final traktConnected = _isTraktConnected();
       if (!hlcConfigured && !traktConnected) {
@@ -237,6 +239,7 @@ class AutoSyncController extends Notifier<AutoSyncState> {
       if (hlcConfigured) {
         try {
           final report = await core.syncNow();
+          if (!ref.mounted) return false;
           final finishedAt = clock();
           _lastAttemptAt = finishedAt;
           state = state.copyWith(
@@ -250,6 +253,7 @@ class AutoSyncController extends Notifier<AutoSyncState> {
           }
           anySucceeded = true;
         } catch (e) {
+          if (!ref.mounted) return false;
           _lastAttemptAt = clock();
           state = state.copyWith(
             lastTrigger: reason,
@@ -261,6 +265,7 @@ class AutoSyncController extends Notifier<AutoSyncState> {
       if (traktConnected) {
         try {
           final traktReport = await core.traktSyncPlaybackProgress();
+          if (!ref.mounted) return false;
           final finishedAt = clock();
           _lastAttemptAt = finishedAt;
           state = state.copyWith(
@@ -274,6 +279,7 @@ class AutoSyncController extends Notifier<AutoSyncState> {
           }
           anySucceeded = true;
         } catch (e) {
+          if (!ref.mounted) return false;
           _lastAttemptAt = clock();
           state = state.copyWith(
             lastTrigger: reason,
@@ -282,8 +288,10 @@ class AutoSyncController extends Notifier<AutoSyncState> {
         }
       }
 
-      state = state.copyWith(syncing: false, syncingTraktPlayback: false);
-      if (shouldRefreshLibrary) {
+      if (ref.mounted) {
+        state = state.copyWith(syncing: false, syncingTraktPlayback: false);
+      }
+      if (shouldRefreshLibrary && ref.mounted) {
         try {
           ref.read(libraryRefreshTickProvider.notifier).bump();
           ref.invalidate(continueWatchingProvider);
@@ -291,7 +299,9 @@ class AutoSyncController extends Notifier<AutoSyncState> {
       }
       return anySucceeded;
     } finally {
-      state = state.copyWith(syncing: false, syncingTraktPlayback: false);
+      if (ref.mounted) {
+        state = state.copyWith(syncing: false, syncingTraktPlayback: false);
+      }
       _running = false;
     }
   }
@@ -317,24 +327,28 @@ class AutoSyncController extends Notifier<AutoSyncState> {
       final report = await ref
           .read(firaCoreProvider)
           .traktSyncPlaybackProgress(limit: limit);
-      state = state.copyWith(
-        syncingTraktPlayback: false,
-        lastTraktSyncAt: clock(),
-        lastTraktPlaybackReport: report,
-        clearTraktError: true,
-      );
-      if (report.updated > 0) {
-        try {
-          ref.read(libraryRefreshTickProvider.notifier).bump();
-          ref.invalidate(continueWatchingProvider);
-        } catch (_) {}
+      if (ref.mounted) {
+        state = state.copyWith(
+          syncingTraktPlayback: false,
+          lastTraktSyncAt: clock(),
+          lastTraktPlaybackReport: report,
+          clearTraktError: true,
+        );
+        if (report.updated > 0) {
+          try {
+            ref.read(libraryRefreshTickProvider.notifier).bump();
+            ref.invalidate(continueWatchingProvider);
+          } catch (_) {}
+        }
       }
       return report;
     } catch (e) {
-      state = state.copyWith(
-        syncingTraktPlayback: false,
-        lastTraktError: _cleanError(e),
-      );
+      if (ref.mounted) {
+        state = state.copyWith(
+          syncingTraktPlayback: false,
+          lastTraktError: _cleanError(e),
+        );
+      }
       rethrow;
     }
   }
