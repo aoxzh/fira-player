@@ -582,7 +582,8 @@ impl Vfs for WebDavVfs {
         if resp.status().is_success() {
             return Ok(());
         }
-        let err = status_err(resp.status(), "MOVE");
+        let move_status = resp.status();
+        let err = status_err(move_status, "MOVE");
         // 尽力清理临时文件，失败也不覆盖原始错误。
         let cleanup = self
             .send("DELETE", &tmp_url, |target| {
@@ -596,6 +597,28 @@ impl Vfs for WebDavVfs {
                 ok = other.is_ok(),
                 "清理 MOVE 失败的临时文件时出错"
             ),
+        }
+        // 反代 / Alist / 群晖 / nginx 常见禁用或拒绝 WebDAV MOVE（403/405/501/502）：
+        // 清理临时文件后回退到直接 PUT 目标路径，确保外挂字幕等小文件能持久化写入片源目录。
+        if matches!(move_status.as_u16(), 403 | 405 | 501 | 502) {
+            tracing::debug!(
+                target: "vfs::webdav",
+                status = move_status.as_u16(),
+                "WebDAV MOVE 被拒绝，回退为直接 PUT 目标路径"
+            );
+            let direct = self
+                .send("PUT", &target_dest, |target| {
+                    self.client
+                        .request(put.clone(), target)
+                        .header("Content-Type", "application/octet-stream")
+                        .body(data.clone())
+                })
+                .await?;
+            if direct.status().is_success() {
+                self.redirect_cache.invalidate(path.as_str());
+                return Ok(());
+            }
+            return Err(status_err(direct.status(), "PUT"));
         }
         Err(err)
     }
@@ -1873,5 +1896,76 @@ mod tests {
 
         origin_srv.await.expect("origin join");
         cdn_srv.await.expect("cdn join");
+    }
+
+    #[tokio::test]
+    async fn write_atomic_falls_back_to_direct_put_when_move_returns_405() {
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let received_direct_body = Arc::new(tokio::sync::Mutex::new(String::new()));
+        let direct_body_srv = Arc::clone(&received_direct_body);
+
+        let srv = tokio::spawn(async move {
+            // Expected sequence:
+            // 1) PUT /dav/Movie/sub.zh.srt.fira-tmp -> 201 Created
+            // 2) MOVE /dav/Movie/sub.zh.srt.fira-tmp -> 405 Method Not Allowed
+            // 3) DELETE /dav/Movie/sub.zh.srt.fira-tmp -> 204 No Content
+            // 4) PUT /dav/Movie/sub.zh.srt -> 201 Created
+            for step in 1..=4 {
+                let (mut sock, _) = listener.accept().await.expect("accept");
+                let mut buf = vec![0u8; 4096];
+                let n = sock.read(&mut buf).await.expect("read");
+                let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let resp = match step {
+                    1 => {
+                        assert!(
+                            req.starts_with("PUT /dav/Movie/sub.zh.srt.fira-tmp "),
+                            "step 1: {req}"
+                        );
+                        "HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    }
+                    2 => {
+                        assert!(
+                            req.starts_with("MOVE /dav/Movie/sub.zh.srt.fira-tmp "),
+                            "step 2: {req}"
+                        );
+                        "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    }
+                    3 => {
+                        assert!(
+                            req.starts_with("DELETE /dav/Movie/sub.zh.srt.fira-tmp "),
+                            "step 3: {req}"
+                        );
+                        "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    }
+                    4 => {
+                        assert!(
+                            req.starts_with("PUT /dav/Movie/sub.zh.srt "),
+                            "step 4: {req}"
+                        );
+                        if let Some((_, body)) = req.split_once("\r\n\r\n") {
+                            *direct_body_srv.lock().await = body.to_string();
+                        }
+                        "HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    }
+                    _ => unreachable!(),
+                };
+                sock.write_all(resp.as_bytes()).await.expect("write");
+            }
+        });
+
+        let vfs = WebDavVfs::new(&format!("http://{addr}/dav"), None).expect("vfs");
+        let path = VfsPath::parse("Movie/sub.zh.srt").expect("path");
+        let payload = "1\n00:00:01,000 --> 00:00:02,000\nHello\n";
+        vfs.write_atomic(&path, Bytes::from(payload))
+            .await
+            .expect("direct PUT fallback must succeed");
+
+        srv.await.expect("srv join");
+        assert_eq!(*received_direct_body.lock().await, payload);
     }
 }

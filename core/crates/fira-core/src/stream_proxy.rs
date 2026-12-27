@@ -1051,6 +1051,37 @@ fn plan_vfs_chunks(start: u64, end: u64, total_size: u64) -> Vec<VfsPlanItem> {
     plan
 }
 
+/// 完整读取 `[start, end)`（遇到合法短读时自动循环补齐直到 `end` 或真实 EOF），
+/// 防止将不完整的短读块写入热块缓存或跳过字节破坏 `Content-Length`。
+async fn read_full_range(
+    vfs: &Arc<dyn Vfs>,
+    path: &VfsPath,
+    start: u64,
+    end: u64,
+) -> Result<Bytes> {
+    let want = end.saturating_sub(start);
+    if want == 0 {
+        return Ok(Bytes::new());
+    }
+    let first = vfs.read_range(path, start..end).await?;
+    if first.is_empty() || (first.len() as u64) >= want {
+        return Ok(first);
+    }
+    let mut out = Vec::with_capacity(usize::try_from(want).unwrap_or(first.len()));
+    out.extend_from_slice(&first);
+    let mut pos = start.saturating_add(first.len() as u64);
+    while pos < end {
+        let extra = vfs.read_range(path, pos..end).await?;
+        if extra.is_empty() {
+            break;
+        }
+        pos = pos.saturating_add(extra.len() as u64);
+        out.extend_from_slice(&extra);
+    }
+    out.truncate(usize::try_from(want).unwrap_or(out.len()));
+    Ok(Bytes::from(out))
+}
+
 fn vfs_body(
     vfs: Arc<dyn Vfs>,
     path: VfsPath,
@@ -1081,12 +1112,14 @@ fn vfs_body(
                         slice_len,
                     } => {
                         let key = (token, block_idx);
+                        let expected_block_len = block_end.saturating_sub(block_start);
                         let block = if let Some(hit) = block_cache.get(&key) {
                             hit
                         } else {
-                            match vfs.read_range(&path, block_start..block_end).await {
+                            match read_full_range(&vfs, &path, block_start, block_end).await {
                                 Ok(b) => {
-                                    if !b.is_empty() {
+                                    // 仅在读满完整对齐块（达到 `block_end`）时入缓存，避免截断/短读污染热块缓存。
+                                    if !b.is_empty() && (b.len() as u64) == expected_block_len {
                                         block_cache.insert(key, b.clone());
                                     }
                                     b
@@ -2758,5 +2791,160 @@ mod tests {
         );
         let text = resp.text().await.expect("utf8 text");
         assert_eq!(text, big5_expected);
+    }
+
+    #[tokio::test]
+    async fn cached_block_fills_short_reads_without_skipping_bytes_or_poisoning_cache() {
+        use fira_types::SourceKind;
+        use fira_vfs::{DirEntry, EntryKind, FileMeta, VfsCapabilities};
+        use std::future::Future;
+        use std::ops::Range;
+        use std::pin::Pin;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct ShortReadVfs {
+            data: Arc<Vec<u8>>,
+            max_per_read: usize,
+            reads: Arc<AtomicUsize>,
+        }
+
+        impl Vfs for ShortReadVfs {
+            fn kind(&self) -> SourceKind {
+                SourceKind::Nfs
+            }
+            fn capabilities(&self) -> VfsCapabilities {
+                VfsCapabilities {
+                    writable: false,
+                    watch: false,
+                    reliable_dir_mtime: false,
+                    suggested_concurrency: 4,
+                }
+            }
+            fn list_dir<'life0, 'life1, 'async_trait>(
+                &'life0 self,
+                _dir: &'life1 VfsPath,
+            ) -> Pin<Box<dyn Future<Output = Result<Vec<DirEntry>>> + Send + 'async_trait>>
+            where
+                'life0: 'async_trait,
+                'life1: 'async_trait,
+                Self: 'async_trait,
+            {
+                Box::pin(async { Ok(Vec::new()) })
+            }
+            fn stat<'life0, 'life1, 'async_trait>(
+                &'life0 self,
+                _path: &'life1 VfsPath,
+            ) -> Pin<Box<dyn Future<Output = Result<FileMeta>> + Send + 'async_trait>>
+            where
+                'life0: 'async_trait,
+                'life1: 'async_trait,
+                Self: 'async_trait,
+            {
+                let size = self.data.len() as u64;
+                Box::pin(async move {
+                    Ok(FileMeta {
+                        kind: EntryKind::File,
+                        size,
+                        mtime_ms: 0,
+                    })
+                })
+            }
+            fn read_range<'life0, 'life1, 'async_trait>(
+                &'life0 self,
+                _path: &'life1 VfsPath,
+                range: Range<u64>,
+            ) -> Pin<Box<dyn Future<Output = Result<Bytes>> + Send + 'async_trait>>
+            where
+                'life0: 'async_trait,
+                'life1: 'async_trait,
+                Self: 'async_trait,
+            {
+                let data = Arc::clone(&self.data);
+                let cap = self.max_per_read;
+                let reads = Arc::clone(&self.reads);
+                Box::pin(async move {
+                    reads.fetch_add(1, Ordering::SeqCst);
+                    let s = (range.start as usize).min(data.len());
+                    let e = (range.end as usize).min(data.len());
+                    if s >= e {
+                        return Ok(Bytes::new());
+                    }
+                    let take = (e - s).min(cap);
+                    Ok(Bytes::copy_from_slice(&data[s..s + take]))
+                })
+            }
+            fn write_atomic<'life0, 'life1, 'async_trait>(
+                &'life0 self,
+                _path: &'life1 VfsPath,
+                _data: Bytes,
+            ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'async_trait>>
+            where
+                'life0: 'async_trait,
+                'life1: 'async_trait,
+                Self: 'async_trait,
+            {
+                Box::pin(async { Ok(()) })
+            }
+            fn create_dir_all<'life0, 'life1, 'async_trait>(
+                &'life0 self,
+                _path: &'life1 VfsPath,
+            ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'async_trait>>
+            where
+                'life0: 'async_trait,
+                'life1: 'async_trait,
+                Self: 'async_trait,
+            {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        // 700 KiB file (< 2 MiB, all served via CachedBlock) where every VFS read returns at most 64 KiB.
+        let total = 700 * 1024usize;
+        let payload: Arc<Vec<u8>> = Arc::new((0..total).map(|i| ((i * 7) % 251) as u8).collect());
+        let reads = Arc::new(AtomicUsize::new(0));
+        let vfs: Arc<dyn Vfs> = Arc::new(ShortReadVfs {
+            data: Arc::clone(&payload),
+            max_per_read: 64 * 1024,
+            reads: Arc::clone(&reads),
+        });
+
+        let proxy = LoopbackStreamProxy::start().await.expect("proxy");
+        let url = proxy
+            .register_video(
+                vfs,
+                VfsPath::parse("short_read.mkv").expect("path"),
+                Some(total as u64),
+            )
+            .await
+            .expect("register");
+
+        let client = reqwest::Client::new();
+        let first = client
+            .get(&url)
+            .header(header::RANGE, "bytes=0-")
+            .send()
+            .await
+            .expect("first get");
+        assert_eq!(first.status(), StatusCode::PARTIAL_CONTENT);
+        let first_bytes = first.bytes().await.expect("first bytes");
+        assert_eq!(first_bytes.len(), total);
+        assert_eq!(first_bytes.as_ref(), payload.as_slice());
+
+        let reads_after_first = reads.load(Ordering::SeqCst);
+
+        // Re-reading any sub-range across cached blocks must be 100% byte-exact AND trigger 0 VFS reads!
+        let second = client
+            .get(&url)
+            .header(header::RANGE, "bytes=100000-600000")
+            .send()
+            .await
+            .expect("second get");
+        let second_bytes = second.bytes().await.expect("second bytes");
+        assert_eq!(second_bytes.as_ref(), &payload[100_000..=600_000]);
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            reads_after_first,
+            "cached blocks must hold full 256 KiB data after short-read assembly"
+        );
     }
 }

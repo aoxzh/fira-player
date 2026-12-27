@@ -21,6 +21,7 @@ use bytes::Bytes;
 use fira_types::{ErrorCode, FiraError, Result, SourceKind};
 use moka::sync::Cache;
 use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 use tokio::sync::Mutex;
@@ -54,8 +55,17 @@ struct SmbTarget {
 
 /// 已建立的 SMB 会话。
 struct SmbSession {
+    /// 单调递增会话代数（防止并发流水线里旧会话失败误拆已重连的新会话）。
+    generation: u64,
     client: smb2::SmbClient,
     tree: smb2::Tree,
+}
+
+/// 缓存的 SMB 读句柄及其所属会话代数。
+#[derive(Clone)]
+struct CachedSmbReader {
+    session_gen: u64,
+    reader: Arc<smb2::FileReader>,
 }
 
 /// SMB 文件系统。
@@ -66,12 +76,14 @@ pub struct SmbVfs {
     password: String,
     /// 懒惰建立的会话。
     session: Mutex<Option<SmbSession>>,
-    /// 带空闲 TTL 的只读文件句柄缓存（`remote_path -> Arc<smb2::FileReader>`）。
+    /// 单调递增的会话代数分配器。
+    next_session_gen: AtomicU64,
+    /// 带空闲 TTL 的只读文件句柄缓存（`remote_path -> CachedSmbReader`）。
     ///
     /// `smb2::FileReader::read_at(&self, ...)` 为无游标 `pread` 语义且底层按 `MessageId` 多路复用，
     /// 多个并发分块读取可无锁共享同一句柄，彻底消除每块 `CREATE + READ + CLOSE` 3 RTT 开销；
     /// 句柄被驱逐或丢弃时 `FileReader::drop` 会自动发送 SMB2 `CLOSE`。
-    reader_cache: Cache<String, Arc<smb2::FileReader>>,
+    reader_cache: Cache<String, CachedSmbReader>,
 }
 
 impl SmbVfs {
@@ -100,6 +112,7 @@ impl SmbVfs {
             target,
             password,
             session: Mutex::new(None),
+            next_session_gen: AtomicU64::new(1),
             reader_cache,
         })
     }
@@ -108,6 +121,28 @@ impl SmbVfs {
     fn evict_reader(&self, remote: &str) {
         self.reader_cache.invalidate(remote);
         self.reader_cache.run_pending_tasks();
+    }
+
+    /// 仅当缓存中的条目仍是 `failed` 同一句柄实例时才驱逐（防止旧任务误删并发任务刚重建的新句柄）。
+    fn evict_reader_if_same(&self, remote: &str, failed: &Arc<smb2::FileReader>) {
+        if self
+            .reader_cache
+            .get(remote)
+            .is_some_and(|cur| Arc::ptr_eq(&cur.reader, failed))
+        {
+            self.reader_cache.invalidate(remote);
+            self.reader_cache.run_pending_tasks();
+        }
+    }
+
+    /// 仅当当前活跃会话仍是 `failed_gen` 时才重置会话并清空读句柄缓存，
+    /// 避免 4 路并发流水线中旧会话失败唤醒后拆掉已重连成功的新会话。
+    async fn reset_session_if_generation(&self, failed_gen: u64) {
+        let mut guard = self.session.lock().await;
+        if guard.as_ref().is_some_and(|s| s.generation == failed_gen) {
+            *guard = None;
+            self.evict_all_readers();
+        }
     }
 
     /// 失效全部缓存的读句柄（会话断开重连时调用）。
@@ -128,12 +163,8 @@ impl SmbVfs {
         }
     }
 
-    /// 确保会话已建立，并在锁内执行 `f`。
-    ///
-    /// - 连接失败时不缓存失败状态，下次调用会重连（NAS 重启、Wi-Fi 漫游后自愈）；
-    /// - 已建立的会话一旦报告连接断开 / 超时 / 会话过期（NAS 空闲踢掉会话、休眠唤醒后最常见），
-    ///   立即丢弃旧会话并**自动重连重试一次**，避免缓存的 `SmbVfs` 永久失效直到重启 App。
-    async fn with_session<T, F>(&self, f: F) -> Result<T>
+    /// 确保会话已建立，并在锁内执行 `f`（同时返回本次操作所属会话代数）。
+    async fn with_session_gen<T, F>(&self, f: F) -> Result<(T, u64)>
     where
         F: for<'a> Fn(
             &'a mut smb2::SmbClient,
@@ -156,13 +187,19 @@ impl SmbVfs {
                     .connect_share(&self.target.share)
                     .await
                     .map_err(smb_auth_err)?;
-                *guard = Some(SmbSession { client, tree });
+                let generation = self.next_session_gen.fetch_add(1, Ordering::Relaxed);
+                *guard = Some(SmbSession {
+                    generation,
+                    client,
+                    tree,
+                });
             }
             let session = guard
                 .as_mut()
                 .ok_or_else(|| FiraError::internal("smb: 会话初始化失败（内部状态异常）"))?;
+            let generation = session.generation;
             match f(&mut session.client, &mut session.tree).await {
-                Ok(v) => return Ok(v),
+                Ok(v) => return Ok((v, generation)),
                 Err(err) if is_session_fatal(err.kind()) => {
                     tracing::debug!(
                         target: "vfs::smb",
@@ -179,6 +216,21 @@ impl SmbVfs {
                 Err(err) => return Err(smb_err(err)),
             }
         }
+    }
+
+    /// 确保会话已建立，并在锁内执行 `f`。
+    ///
+    /// - 连接失败时不缓存失败状态，下次调用会重连（NAS 重启、Wi-Fi 漫游后自愈）；
+    /// - 已建立的会话一旦报告连接断开 / 超时 / 会话过期（NAS 空闲踢掉会话、休眠唤醒后最常见），
+    ///   立即丢弃旧会话并**自动重连重试一次**，避免缓存的 `SmbVfs` 永久失效直到重启 App。
+    async fn with_session<T, F>(&self, f: F) -> Result<T>
+    where
+        F: for<'a> Fn(
+            &'a mut smb2::SmbClient,
+            &'a mut smb2::Tree,
+        ) -> futures_util::future::BoxFuture<'a, smb2::Result<T>>,
+    {
+        self.with_session_gen(f).await.map(|(v, _)| v)
     }
 }
 
@@ -257,50 +309,51 @@ impl Vfs for SmbVfs {
         }
         let remote = self.remote_path(path)?;
 
-        // 1. 快速路径：命中当前活跃会话的缓存 `Arc<smb2::FileReader>`，零锁且零 CREATE/CLOSE RTT。
+        // 1. 快速路径：命中当前活跃会话的缓存 `CachedSmbReader`，零锁且零 CREATE/CLOSE RTT。
         if let Some(cached) = self.reader_cache.get(&remote) {
-            if cached.is_current() {
-                match cached.read_at(range.start, want).await {
+            if cached.reader.is_current() {
+                match cached.reader.read_at(range.start, want).await {
                     Ok(data) => return Ok(Bytes::from(data)),
                     Err(err) => {
                         tracing::debug!(
                             target: "vfs::smb",
                             addr = %self.target.addr,
                             error = %err,
-                            "缓存 SMB 读句柄读取失败，失效句柄并重新打开重试"
+                            "缓存 SMB 读句柄读取失败，按句柄与会话代数定向失效并重试"
                         );
-                        self.evict_reader(&remote);
+                        self.evict_reader_if_same(&remote, &cached.reader);
                         if is_session_fatal(err.kind()) {
-                            let mut guard = self.session.lock().await;
-                            *guard = None;
-                            self.evict_all_readers();
+                            self.reset_session_if_generation(cached.session_gen).await;
                         }
                     }
                 }
             } else {
-                self.evict_reader(&remote);
+                self.evict_reader_if_same(&remote, &cached.reader);
             }
         }
 
         // 2. 缓存未命中或旧句柄失效：在会话锁内打开一次新句柄并放进 TTL 缓存，
         //    实际分块 READ 在锁外并行执行。
-        let reader = Arc::new(
-            self.with_session(|client, tree| {
+        let (opened, session_gen) = self
+            .with_session_gen(|client, tree| {
                 let remote = remote.clone();
                 Box::pin(async move { client.open_file_reader(&*tree, &remote).await })
             })
-            .await?,
+            .await?;
+        let reader = Arc::new(opened);
+        self.reader_cache.insert(
+            remote.clone(),
+            CachedSmbReader {
+                session_gen,
+                reader: Arc::clone(&reader),
+            },
         );
-        self.reader_cache
-            .insert(remote.clone(), Arc::clone(&reader));
         match reader.read_at(range.start, want).await {
             Ok(data) => Ok(Bytes::from(data)),
             Err(err) => {
-                self.evict_reader(&remote);
+                self.evict_reader_if_same(&remote, &reader);
                 if is_session_fatal(err.kind()) {
-                    let mut guard = self.session.lock().await;
-                    *guard = None;
-                    self.evict_all_readers();
+                    self.reset_session_if_generation(session_gen).await;
                 }
                 Err(smb_err(err))
             }
@@ -327,17 +380,8 @@ impl Vfs for SmbVfs {
                 let remote = remote.clone();
                 let payload = payload.clone();
                 Box::pin(async move {
-                    // 先整块写临时文件（crate 内部按 MaxWriteSize 自动分包），再原子改名覆盖。
-                    client.write_file(&*tree, &tmp_remote, &payload).await?;
-                    client
-                        .rename_with(
-                            &*tree,
-                            &tmp_remote,
-                            &remote,
-                            smb2::RenameOptions::new().replace_if_exists(true),
-                        )
-                        .await?;
-                    Ok(())
+                    let mut ops = LiveSmbWriteOps { client, tree };
+                    execute_smb_write_atomic(&mut ops, &tmp_remote, &remote, &payload).await
                 })
             })
             .await;
@@ -392,6 +436,94 @@ impl Vfs for SmbVfs {
             })
         })
         .await
+    }
+}
+
+/// SMB 原子写底层操作抽象（便于在无真实 Samba 环境下单测 ACL 改名失败回退逻辑）。
+trait SmbWriteOps {
+    fn write_file<'a>(
+        &'a mut self,
+        path: &'a str,
+        payload: &'a [u8],
+    ) -> futures_util::future::BoxFuture<'a, smb2::Result<()>>;
+
+    fn rename_replace<'a>(
+        &'a mut self,
+        from: &'a str,
+        to: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, smb2::Result<()>>;
+
+    fn delete_file<'a>(
+        &'a mut self,
+        path: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, smb2::Result<()>>;
+}
+
+struct LiveSmbWriteOps<'s> {
+    client: &'s mut smb2::SmbClient,
+    tree: &'s smb2::Tree,
+}
+
+impl SmbWriteOps for LiveSmbWriteOps<'_> {
+    fn write_file<'a>(
+        &'a mut self,
+        path: &'a str,
+        payload: &'a [u8],
+    ) -> futures_util::future::BoxFuture<'a, smb2::Result<()>> {
+        Box::pin(async move {
+            self.client
+                .write_file(self.tree, path, payload)
+                .await
+                .map(|_| ())
+        })
+    }
+
+    fn rename_replace<'a>(
+        &'a mut self,
+        from: &'a str,
+        to: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, smb2::Result<()>> {
+        Box::pin(async move {
+            self.client
+                .rename_with(
+                    self.tree,
+                    from,
+                    to,
+                    smb2::RenameOptions::new().replace_if_exists(true),
+                )
+                .await
+        })
+    }
+
+    fn delete_file<'a>(
+        &'a mut self,
+        path: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, smb2::Result<()>> {
+        Box::pin(async move { self.client.delete_file(self.tree, path).await })
+    }
+}
+
+/// 先写 `.fira-tmp` 再原子改名覆盖；若受 ACL/共享策略限制导致 `rename_with` 失败（且非会话断连），
+/// 尽力清理临时文件后回退到直接 `write_file` 目标路径，避免字幕持久化失败。
+async fn execute_smb_write_atomic<O: SmbWriteOps>(
+    ops: &mut O,
+    tmp_remote: &str,
+    remote: &str,
+    payload: &[u8],
+) -> smb2::Result<()> {
+    ops.write_file(tmp_remote, payload).await?;
+    match ops.rename_replace(tmp_remote, remote).await {
+        Ok(()) => Ok(()),
+        Err(err) if is_session_fatal(err.kind()) => Err(err),
+        Err(rename_err) => {
+            tracing::debug!(
+                target: "vfs::smb",
+                error = %rename_err,
+                "SMB 原子改名被拒绝，清理临时文件并回退为直接写入目标路径"
+            );
+            let _ = ops.delete_file(tmp_remote).await;
+            ops.write_file(remote, payload).await
+        }
     }
 }
 
@@ -750,5 +882,101 @@ mod tests {
         vfs.evict_reader("Action/Dune.mkv");
         vfs.evict_all_readers();
         assert_eq!(vfs.reader_cache.entry_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn smb_write_atomic_cleans_tmp_and_falls_back_to_direct_write_on_rename_denied() {
+        use std::collections::HashMap;
+
+        struct MockOps {
+            files: HashMap<String, Vec<u8>>,
+            rename_err_kind: Option<smb2::Error>,
+            deleted: Vec<String>,
+        }
+
+        impl SmbWriteOps for MockOps {
+            fn write_file<'a>(
+                &'a mut self,
+                path: &'a str,
+                payload: &'a [u8],
+            ) -> futures_util::future::BoxFuture<'a, smb2::Result<()>> {
+                Box::pin(async move {
+                    self.files.insert(path.to_string(), payload.to_vec());
+                    Ok(())
+                })
+            }
+
+            fn rename_replace<'a>(
+                &'a mut self,
+                from: &'a str,
+                to: &'a str,
+            ) -> futures_util::future::BoxFuture<'a, smb2::Result<()>> {
+                Box::pin(async move {
+                    if let Some(err) = self.rename_err_kind.take() {
+                        return Err(err);
+                    }
+                    if let Some(data) = self.files.remove(from) {
+                        self.files.insert(to.to_string(), data);
+                    }
+                    Ok(())
+                })
+            }
+
+            fn delete_file<'a>(
+                &'a mut self,
+                path: &'a str,
+            ) -> futures_util::future::BoxFuture<'a, smb2::Result<()>> {
+                Box::pin(async move {
+                    self.deleted.push(path.to_string());
+                    self.files.remove(path);
+                    Ok(())
+                })
+            }
+        }
+
+        // 1. ACL 拒绝 rename (ACCESS_DENIED) -> 清理 .fira-tmp 并直接写目标路径成功。
+        let mut ops = MockOps {
+            files: HashMap::new(),
+            rename_err_kind: Some(smb2::Error::Protocol {
+                status: smb2::types::status::NtStatus::ACCESS_DENIED,
+                command: smb2::types::Command::SetInfo,
+            }),
+            deleted: Vec::new(),
+        };
+        execute_smb_write_atomic(
+            &mut ops,
+            "Movies/sub.zh.srt.fira-tmp",
+            "Movies/sub.zh.srt",
+            b"subtitle-data",
+        )
+        .await
+        .expect("direct write fallback must succeed");
+        assert_eq!(ops.deleted, vec!["Movies/sub.zh.srt.fira-tmp"]);
+        assert!(!ops.files.contains_key("Movies/sub.zh.srt.fira-tmp"));
+        assert_eq!(
+            ops.files.get("Movies/sub.zh.srt").map(Vec::as_slice),
+            Some(b"subtitle-data".as_slice())
+        );
+
+        // 2. 会话断连类错误不走回退，而是原样抛给 `with_session` 触发自动重连。
+        let mut fatal_ops = MockOps {
+            files: HashMap::new(),
+            rename_err_kind: Some(smb2::Error::HandleInvalidated {
+                opened_on: 1,
+                current: 2,
+            }),
+            deleted: Vec::new(),
+        };
+        let err = execute_smb_write_atomic(
+            &mut fatal_ops,
+            "Movies/sub.zh.srt.fira-tmp",
+            "Movies/sub.zh.srt",
+            b"subtitle-data",
+        )
+        .await
+        .expect_err("session-fatal error must propagate to trigger reconnect");
+        assert!(is_session_fatal(err.kind()));
+        assert!(fatal_ops.deleted.is_empty());
+        assert!(!fatal_ops.files.contains_key("Movies/sub.zh.srt"));
     }
 }

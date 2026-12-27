@@ -908,7 +908,11 @@ where
     let mut out = Vec::with_capacity(usize::try_from(want).unwrap_or(0).min(8 << 20));
     let mut pos = range.start;
 
+    let mut pending_smaller_chunk: Option<u32> = None;
+
     // 尚未获知服务器真实单包上限且需要多块读取时，先发一包探测，避免盲目大步长流水线出现空洞。
+    // 重要：若探测返回短读（`got < req_len`），不能立即写入 `observed_chunk`（可能是小文件 EOF 尾，
+    // 例如扫描器用 `0..256 KiB` 读 500 B 的 `.nfo`）；必须等到后续读取证实非 EOF 后才收缩步长。
     if observed_chunk.load(Ordering::Relaxed) == 0 && want > u64::from(max_chunk) {
         let req_len =
             u32::try_from((range.end - pos).min(u64::from(max_chunk))).unwrap_or(max_chunk);
@@ -916,7 +920,10 @@ where
             None => return Ok(Bytes::from(out)),
             Some(data) => {
                 let got = u32::try_from(data.len()).unwrap_or(u32::MAX);
-                if got > 0 {
+                if got == 0 {
+                    return Ok(Bytes::from(out));
+                }
+                if got >= req_len {
                     let learned = got.min(max_chunk);
                     let _ = observed_chunk.compare_exchange(
                         0,
@@ -924,6 +931,8 @@ where
                         Ordering::Relaxed,
                         Ordering::Relaxed,
                     );
+                } else if got >= 1024 {
+                    pending_smaller_chunk = Some(got.min(max_chunk));
                 }
                 pos = pos.saturating_add(data.len() as u64);
                 out.extend_from_slice(&data);
@@ -931,9 +940,37 @@ where
         }
     }
 
-    let mut pending_smaller_chunk: Option<u32> = None;
     while pos < range.end {
         let learned = observed_chunk.load(Ordering::Relaxed);
+        // 若首次探测拿到短读且尚未确认是 EOF 还是服务器真实单包上限，先做 1 次单发确认读：
+        // - 若遇 EOF 立刻返回且不污染 `observed_chunk`；
+        // - 若拿到后续数据则立刻锁定真实步长，下一轮全速流水线并发。
+        if learned == 0 {
+            if let Some(candidate) = pending_smaller_chunk {
+                let confirm_len =
+                    u32::try_from((range.end - pos).min(u64::from(candidate))).unwrap_or(candidate);
+                match read_fn(pos, confirm_len).await? {
+                    None => break,
+                    Some(data) if data.is_empty() => break,
+                    Some(data) => {
+                        let got = u32::try_from(data.len()).unwrap_or(u32::MAX);
+                        let confirmed = candidate.min(max_chunk);
+                        let _ = observed_chunk.compare_exchange(
+                            0,
+                            confirmed,
+                            Ordering::Relaxed,
+                            Ordering::Relaxed,
+                        );
+                        pending_smaller_chunk =
+                            (got >= 1024 && got < confirm_len).then_some(got.min(max_chunk));
+                        pos = pos.saturating_add(data.len() as u64);
+                        out.extend_from_slice(&data);
+                        continue;
+                    }
+                }
+            }
+        }
+
         let chunk_size = if learned > 0 {
             learned.min(max_chunk)
         } else {
@@ -1364,5 +1401,55 @@ mod tests {
             "expected concurrent pipelined reads, peak was {}",
             peak_in_flight.load(Ordering::SeqCst)
         );
+    }
+
+    #[tokio::test]
+    async fn small_file_overread_on_initial_probe_does_not_poison_observed_chunk_size() {
+        use std::sync::atomic::AtomicUsize;
+
+        // 模拟扫描器在无 limits 扩展的服务器上以 `0..256 KiB` 探测 500 B `.nfo` 和 4 KiB 文本：
+        // 两次都不得污染 `observed_chunk`，且不能把剩余 range 拆成大量小包请求。
+        for file_len in [500usize, 4096usize] {
+            let payload: Arc<Vec<u8>> = Arc::new((0..file_len).map(|i| (i % 251) as u8).collect());
+            let calls = Arc::new(AtomicUsize::new(0));
+            let observed = AtomicU32::new(0);
+
+            let payload_ref = Arc::clone(&payload);
+            let calls_ref = Arc::clone(&calls);
+
+            let result = read_pipelined_chunks(
+                0..(256 * 1024),
+                128 * 1024,
+                &observed,
+                8,
+                move |offset, len| {
+                    let data = Arc::clone(&payload_ref);
+                    let calls = Arc::clone(&calls_ref);
+                    async move {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        let start = offset as usize;
+                        if start >= data.len() {
+                            return Ok(None);
+                        }
+                        let take = (len as usize).min(data.len() - start);
+                        Ok(Some(data[start..start + take].to_vec()))
+                    }
+                },
+            )
+            .await
+            .expect("small file read must succeed");
+
+            assert_eq!(result.as_ref(), payload.as_slice());
+            assert_eq!(
+                observed.load(Ordering::Relaxed),
+                0,
+                "EOF tail on {file_len}B file must NOT poison observed_chunk"
+            );
+            assert!(
+                calls.load(Ordering::SeqCst) <= 3,
+                "expected <= 3 reads for {file_len}B file, got {}",
+                calls.load(Ordering::SeqCst)
+            );
+        }
     }
 }
