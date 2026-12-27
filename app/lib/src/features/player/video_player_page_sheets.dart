@@ -592,6 +592,22 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     unawaited(next.save(_core, key));
   }
 
+  void _setAudioDelaySec(double sec) {
+    _update(() => _audioDelaySec = sec);
+    unawaited(_isMedia3Active
+        ? _androidMedia3!.setAudioDelayMs((sec * 1000).round())
+        : MpvEngineConfigurator.setDelays(_player, audioDelaySec: sec));
+    _saveTrackPreferences();
+  }
+
+  void _setSubDelaySec(double sec) {
+    _update(() => _subDelaySec = sec);
+    unawaited(_isMedia3Active
+        ? _androidMedia3!.setSubtitleDelayMs((sec * 1000).round())
+        : MpvEngineConfigurator.setDelays(_player, subDelaySec: sec));
+    _saveTrackPreferences();
+  }
+
   void _openUnifiedCinemaDrawer([
     PlayerDrawerTab initialTab = PlayerDrawerTab.playback,
   ]) {
@@ -677,11 +693,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
         ),
       );
     },
-    onAudioDelayChanged: (sec) {
-      _update(() => _audioDelaySec = sec);
-      unawaited(MpvEngineConfigurator.setDelays(_player, audioDelaySec: sec));
-      _saveTrackPreferences();
-    },
+    onAudioDelayChanged: _setAudioDelaySec,
     onAudioEnhanceChanged: (next) {
       _update(() {
         _audioEnhance = next;
@@ -709,11 +721,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     onSelectSubtitleTrack: (t) {
       unawaited(_selectSubtitleTrack(t));
     },
-    onSubDelayChanged: (sec) {
-      _update(() => _subDelaySec = sec);
-      unawaited(MpvEngineConfigurator.setDelays(_player, subDelaySec: sec));
-      _saveTrackPreferences();
-    },
+    onSubDelayChanged: _setSubDelaySec,
     onEngineApplied: () {
       if (_shaderPreset != FiraShaderPreset.off ||
           (_customShaderPath?.isNotEmpty ?? false)) {
@@ -751,14 +759,8 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       _backendSyncBoxFit(fit);
       _persistEngineSettings((s) => s.copyWith(defaultVideoFit: fit));
     },
-    onAudioDelayChanged: (sec) {
-      _update(() => _audioDelaySec = sec);
-      unawaited(MpvEngineConfigurator.setDelays(_player, audioDelaySec: sec)); _saveTrackPreferences();
-    },
-    onSubDelayChanged: (sec) {
-      _update(() => _subDelaySec = sec);
-      unawaited(MpvEngineConfigurator.setDelays(_player, subDelaySec: sec)); _saveTrackPreferences();
-    },
+    onAudioDelayChanged: _setAudioDelaySec,
+    onSubDelayChanged: _setSubDelaySec,
     onShaderPresetChanged: (preset) {
       _customShaderPath = null; _update(() => _shaderPreset = preset);
       _persistEngineSettings((s) => s.copyWith(shaderPreset: preset));
@@ -784,7 +786,9 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       _onEngineSettingsSyncedInPlayer();
     },
     onOpenSubtitleStyle: _openSubtitleStyleSheet,
-    onStepFrame: (fwd) => unawaited(MpvEngineConfigurator.stepFrame(_player, forward: fwd)),
+    onStepFrame: (fwd) => unawaited(_isMedia3Active
+        ? _androidMedia3!.stepFrame(forward: fwd)
+        : MpvEngineConfigurator.stepFrame(_player, forward: fwd)),
   ));
 
   Future<void> _switchBlurayPlaylist(BlurayPlaylistItem playlist) async {
