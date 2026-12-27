@@ -7,8 +7,10 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_library_bridge_ext.dart';
 import '../../rust/api.dart' as rust_api;
 import 'player_engine_types.dart';
+import 'player_pro_controls.dart';
 import 'subtitle_style_sheet.dart';
 
 /// Persisted setting keys shared with StorageCacheSettingsCard.
@@ -53,6 +55,7 @@ class AndroidMedia3Engine {
   final _tracksCtrl = StreamController<Tracks>.broadcast();
   final _activeTrackCtrl = StreamController<Track>.broadcast();
   final _telemetryCtrl = StreamController<FiraLivePlaybackTelemetry>.broadcast();
+  final _chaptersCtrl = StreamController<List<FiraPlayerChapter>>.broadcast();
   final _errorCtrl = StreamController<String>.broadcast();
 
   Stream<Duration> get positionStream => _positionCtrl.stream;
@@ -66,6 +69,7 @@ class AndroidMedia3Engine {
   Stream<Tracks> get tracksStream => _tracksCtrl.stream;
   Stream<Track> get activeTrackStream => _activeTrackCtrl.stream;
   Stream<FiraLivePlaybackTelemetry> get telemetryStream => _telemetryCtrl.stream;
+  Stream<List<FiraPlayerChapter>> get chaptersStream => _chaptersCtrl.stream;
   Stream<String> get errorStream => _errorCtrl.stream;
 
   Duration _lastPosition = Duration.zero;
@@ -73,6 +77,7 @@ class AndroidMedia3Engine {
   bool _lastPlaying = false;
   Tracks _lastTracks = const Tracks();
   Track _lastActiveTrack = const Track();
+  List<FiraPlayerChapter> _lastChapters = const [];
   FiraLivePlaybackTelemetry _lastTelemetry = const FiraLivePlaybackTelemetry(
     playbackKernel: 'Media3',
     isNativeHdrOutput: true,
@@ -83,11 +88,14 @@ class AndroidMedia3Engine {
   bool get playing => _lastPlaying;
   Tracks get tracks => _lastTracks;
   Track get activeTrack => _lastActiveTrack;
+  List<FiraPlayerChapter> get chapters => _lastChapters;
   FiraLivePlaybackTelemetry get telemetry => _lastTelemetry;
   bool get isInitialized => _initialized && !_disposed;
 
   /// Initializes the native Android `SurfaceView` + Media3 `ExoPlayer` beneath Flutter.
-  Future<bool> initialize() async {
+  Future<bool> initialize({
+    FiraAudioPassthroughMode audioPassthroughMode = FiraAudioPassthroughMode.off,
+  }) async {
     if (_disposed) return false;
     if (_initialized) return true;
     try {
@@ -95,13 +103,108 @@ class AndroidMedia3Engine {
         _handleNativeEvent,
         onError: (_) {},
       );
-      final ok = await _method.invokeMethod<bool>('initialize');
+      final ok = await _method.invokeMethod<bool>('initialize', {
+        'audioPassthroughMode': passthroughModeWireValue(audioPassthroughMode),
+      });
       _initialized = ok == true;
       return _initialized;
     } on MissingPluginException {
       return false;
     } catch (_) {
       return false;
+    }
+  }
+
+  static String passthroughModeWireValue(FiraAudioPassthroughMode mode) =>
+      switch (mode) {
+        FiraAudioPassthroughMode.off => 'off',
+        FiraAudioPassthroughMode.all => 'all',
+        FiraAudioPassthroughMode.dolbyOnly => 'dolbyOnly',
+        FiraAudioPassthroughMode.dtsOnly => 'dtsOnly',
+      };
+
+  /// Resolves whether a direct HTTPS [uri] belongs to a configured source with
+  /// `allowInsecureTls` enabled. Local files, HTTP, and `127.0.0.1` loopback proxy
+  /// streams always return `false`.
+  static Future<bool> resolveAllowInsecureTls({
+    required FiraCoreService core,
+    required String uri,
+    int? directSourceId,
+  }) async {
+    final parsed = Uri.tryParse(uri.trim());
+    if (parsed == null || parsed.scheme.toLowerCase() != 'https') {
+      return false;
+    }
+    final host = parsed.host.trim().toLowerCase();
+    if (host.isEmpty || host == '127.0.0.1' || host == 'localhost') {
+      return false;
+    }
+    try {
+      final sources = await core.listSources();
+      if (directSourceId != null && directSourceId > 0) {
+        for (final s in sources) {
+          if (s.id == directSourceId) return s.allowInsecureTls;
+        }
+      }
+      for (final s in sources) {
+        if (!s.allowInsecureTls) continue;
+        for (final rawAddr in s.addresses) {
+          final addr = rawAddr.trim();
+          final srcHost =
+              (Uri.tryParse(addr)?.host ?? addr).trim().toLowerCase();
+          if (srcHost.isNotEmpty && srcHost == host) {
+            return true;
+          }
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  /// Fetches Rust-probed Direct Mode chapters & intro/outro segments for Media3
+  /// playback so Skip Intro / Skip Outro and seekbar chapter ticks work on Android HDR/DV.
+  static Future<
+    ({List<FiraPlayerChapter> chapters, List<FiraIntroSegment> segments})
+  >
+  loadDirectChaptersAndSegments({
+    required FiraCoreService core,
+    required int sourceId,
+    required String remoteId,
+  }) async {
+    try {
+      final detail = await core.directGetItemDetail(sourceId, remoteId);
+      final chapters = <FiraPlayerChapter>[
+        for (var i = 0; i < detail.chapters.length; i++)
+          FiraPlayerChapter(
+            index: i,
+            title: detail.chapters[i].title.trim().isNotEmpty
+                ? detail.chapters[i].title.trim()
+                : 'Chapter ${i + 1}',
+            start: Duration(
+              milliseconds: detail.chapters[i].startMs.clamp(0, 1 << 40),
+            ),
+          ),
+      ]..sort((a, b) => a.start.compareTo(b.start));
+
+      final segments = <FiraIntroSegment>[
+        for (var i = 0; i < detail.segments.length; i++)
+          FiraIntroSegment(
+            id: -(i + 1),
+            itemStableId: 'direct:$sourceId:$remoteId',
+            kind: detail.segments[i].kind,
+            startMs: detail.segments[i].startMs,
+            endMs: detail.segments[i].endMs,
+            source: detail.segments[i].source,
+            confidence: 0.95,
+            updatedAt: 0,
+          ),
+      ];
+      return (chapters: chapters, segments: segments);
+    } catch (_) {
+      return (
+        chapters: const <FiraPlayerChapter>[],
+        segments: const <FiraIntroSegment>[],
+      );
     }
   }
 
@@ -183,6 +286,8 @@ class AndroidMedia3Engine {
     List<FiraExternalSubtitle> externalSubtitles = const [],
     bool? cacheEnabled,
     int? cacheMaxBytes,
+    bool allowInsecureTls = false,
+    FiraAudioPassthroughMode? audioPassthroughMode,
   }) async {
     if (!isInitialized) return false;
     try {
@@ -197,6 +302,11 @@ class AndroidMedia3Engine {
         'autoPlay': autoPlay,
         'cacheEnabled': cacheCfg.enabled,
         'cacheMaxBytes': cacheCfg.maxBytes,
+        'allowInsecureTls': allowInsecureTls,
+        if (audioPassthroughMode != null)
+          'audioPassthroughMode': passthroughModeWireValue(
+            audioPassthroughMode,
+          ),
         'externalSubtitles': [
           for (final s in externalSubtitles)
             {
@@ -254,6 +364,57 @@ class AndroidMedia3Engine {
       await _method.invokeMethod<void>('setVolume', {
         'volume': (volume0to200 / 100.0).clamp(0.0, 2.0),
       });
+    } catch (_) {}
+  }
+
+  /// Applies Night Mode multiband DRC, 2.5 kHz Dialogue Boost (`DynamicsProcessing`
+  /// on API 28+), and software gain (`LoudnessEnhancer`) on Media3.
+  Future<void> setAudioEnhance(PlayerAudioEnhanceState enhance) async {
+    if (!isInitialized) return;
+    try {
+      await _method.invokeMethod<void>('setAudioEnhance', {
+        'nightModeDrc': enhance.nightModeDrc,
+        'voiceBoost': enhance.voiceBoost,
+        'gainPercent': enhance.clampedGain,
+      });
+    } catch (_) {}
+  }
+
+  /// Updates HDMI/eARC bitstream passthrough policy (`off`, `all`, `dolbyOnly`, `dtsOnly`).
+  Future<void> setAudioPassthroughMode(FiraAudioPassthroughMode mode) async {
+    if (!isInitialized) return;
+    try {
+      await _method.invokeMethod<void>('setAudioPassthroughMode', {
+        'mode': passthroughModeWireValue(mode),
+      });
+    } catch (_) {}
+  }
+
+  /// Sets real-time audio sync delay in milliseconds (`-5000` to `+5000` ms).
+  Future<void> setAudioDelayMs(int delayMs) async {
+    if (!isInitialized) return;
+    try {
+      await _method.invokeMethod<void>('setAudioDelayMs', {
+        'delayMs': delayMs.clamp(-5000, 5000),
+      });
+    } catch (_) {}
+  }
+
+  /// Sets subtitle sync delay in milliseconds (`-10000` to `+10000` ms).
+  Future<void> setSubtitleDelayMs(int delayMs) async {
+    if (!isInitialized) return;
+    try {
+      await _method.invokeMethod<void>('setSubtitleDelayMs', {
+        'delayMs': delayMs.clamp(-10000, 10000),
+      });
+    } catch (_) {}
+  }
+
+  /// Pauses and steps playback by one exact video frame (`forward` or backward).
+  Future<void> stepFrame({bool forward = true}) async {
+    if (!isInitialized) return;
+    try {
+      await _method.invokeMethod<void>('stepFrame', {'forward': forward});
     } catch (_) {}
   }
 
@@ -455,6 +616,7 @@ class AndroidMedia3Engine {
       _tracksCtrl.close(),
       _activeTrackCtrl.close(),
       _telemetryCtrl.close(),
+      _chaptersCtrl.close(),
       _errorCtrl.close(),
     ]);
   }
@@ -496,12 +658,17 @@ class AndroidMedia3Engine {
             hwdecCurrent: _lastTelemetry.hwdecCurrent ?? 'mediacodec-dv',
             voCurrent: 'SurfaceView (Media3)',
             videoCodec: _lastTelemetry.videoCodec,
+            videoCodecDesc: _lastTelemetry.videoCodecDesc,
             audioCodec: _lastTelemetry.audioCodec,
             audioCodecDesc: _lastTelemetry.audioCodecDesc,
             audioChannels: _lastTelemetry.audioChannels,
             videoWidth: w,
             videoHeight: h,
             actualFps: fps ?? _lastTelemetry.actualFps,
+            droppedFrames: _lastTelemetry.droppedFrames,
+            videoBitrateBps: _lastTelemetry.videoBitrateBps,
+            cacheSpeedBps: _lastTelemetry.cacheSpeedBps,
+            cacheDurationSec: _lastTelemetry.cacheDurationSec,
             colorMatrix: _lastTelemetry.colorMatrix,
             videoPrimaries: _lastTelemetry.videoPrimaries,
             videoGamma: _lastTelemetry.videoGamma,
@@ -515,6 +682,8 @@ class AndroidMedia3Engine {
         _parseTracksEvent(raw);
       case 'telemetry':
         _parseTelemetryEvent(raw);
+      case 'chapters':
+        _parseChaptersEvent(raw);
       case 'error':
         final msg = raw['message']?.toString().trim() ?? 'Media3 playback error';
         if (msg.isNotEmpty) _errorCtrl.add(msg);
@@ -589,22 +758,67 @@ class AndroidMedia3Engine {
     _activeTrackCtrl.add(_lastActiveTrack);
   }
 
+  void _parseChaptersEvent(Map<dynamic, dynamic> raw) {
+    final list = raw['chapters'];
+    if (list is! List) return;
+    final parsed = <FiraPlayerChapter>[];
+    for (var i = 0; i < list.length; i++) {
+      final item = list[i];
+      if (item is! Map) continue;
+      final startMs = (item['startMs'] as num?)?.toInt();
+      if (startMs == null || startMs < 0) continue;
+      final title = item['title']?.toString().trim();
+      parsed.add(
+        FiraPlayerChapter(
+          index: (item['index'] as num?)?.toInt() ?? i,
+          title: (title != null && title.isNotEmpty)
+              ? title
+              : 'Chapter ${parsed.length + 1}',
+          start: Duration(milliseconds: startMs),
+        ),
+      );
+    }
+    if (parsed.isEmpty) return;
+    parsed.sort((a, b) => a.start.compareTo(b.start));
+    _lastChapters = List<FiraPlayerChapter>.unmodifiable([
+      for (var i = 0; i < parsed.length; i++)
+        FiraPlayerChapter(
+          index: i,
+          title: parsed[i].title,
+          start: parsed[i].start,
+        ),
+    ]);
+    _chaptersCtrl.add(_lastChapters);
+  }
+
   void _parseTelemetryEvent(Map<dynamic, dynamic> raw) {
     final dvProfile = (raw['dolbyVisionProfile'] as num?)?.toInt();
     final isDv = raw['isDolbyVision'] == true || dvProfile != null;
     final isHdr = raw['isHdr'] == true || isDv;
+    final videoBitrate = (raw['videoBitrateBps'] as num?)?.toDouble();
+    final cacheSpeed = (raw['cacheSpeedBps'] as num?)?.toDouble();
+    final cacheDur = (raw['cacheDurationSec'] as num?)?.toDouble();
     _lastTelemetry = FiraLivePlaybackTelemetry(
-      hwdecCurrent: raw['decoderName']?.toString() ?? 'MediaCodec HW',
+      hwdecCurrent: raw['decoderName']?.toString() ?? _lastTelemetry.hwdecCurrent ?? 'MediaCodec HW',
       voCurrent: 'SurfaceView (Media3)',
       videoCodec: raw['videoCodec']?.toString() ?? _lastTelemetry.videoCodec,
+      videoCodecDesc: raw['videoCodecDesc']?.toString() ?? _lastTelemetry.videoCodecDesc,
       audioCodec: raw['audioCodec']?.toString() ?? _lastTelemetry.audioCodec,
       audioCodecDesc: raw['audioCodecDesc']?.toString() ?? _lastTelemetry.audioCodecDesc,
       audioChannels: (raw['audioChannels'] as num?)?.toInt() ?? _lastTelemetry.audioChannels,
       videoWidth: (raw['width'] as num?)?.toInt() ?? _lastTelemetry.videoWidth,
       videoHeight: (raw['height'] as num?)?.toInt() ?? _lastTelemetry.videoHeight,
       actualFps: (raw['fps'] as num?)?.toDouble() ?? _lastTelemetry.actualFps,
-      droppedFrames: (raw['droppedFrames'] as num?)?.toInt() ?? 0,
-      videoBitrateBps: (raw['videoBitrateBps'] as num?)?.toDouble(),
+      droppedFrames: (raw['droppedFrames'] as num?)?.toInt() ?? _lastTelemetry.droppedFrames,
+      videoBitrateBps: (videoBitrate != null && videoBitrate > 0)
+          ? videoBitrate
+          : _lastTelemetry.videoBitrateBps,
+      cacheSpeedBps: (cacheSpeed != null && cacheSpeed > 0)
+          ? cacheSpeed
+          : _lastTelemetry.cacheSpeedBps,
+      cacheDurationSec: (cacheDur != null && cacheDur >= 0)
+          ? cacheDur
+          : _lastTelemetry.cacheDurationSec,
       colorMatrix: isDv
           ? 'dolbyvision'
           : (raw['colorMatrix']?.toString() ?? _lastTelemetry.colorMatrix),
