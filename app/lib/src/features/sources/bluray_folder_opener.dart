@@ -22,8 +22,24 @@ import '../../rust/api.dart' as rust_api;
 import '../player/bluray_menu_overlay.dart';
 import '../player/bluray_runtime.dart';
 import '../player/disc_menu_interactive_layer.dart';
+import '../player/player_subtitle_lifecycle.dart';
 import '../player/video_player_page.dart';
 import '../settings/bluray_menu_settings_card.dart';
+
+/// Deterministic `itemUid` for a local optical disc or Blu-ray playlist using
+/// 64-bit FNV-1a (stable across app restarts, unlike Dart's `String.hashCode`).
+String buildOpticalDiscItemUid({
+  required String discPath,
+  required OpticalDiscKind kind,
+  int? playlistId,
+}) {
+  final normalized = discPath.trim().replaceAll(r'\', '/');
+  final digest = stableFnv1a64Hex(normalized);
+  if (playlistId != null) {
+    return 'bdmv:$digest:$playlistId';
+  }
+  return 'disc:${kind.name}:$digest';
+}
 
 /// Resolves the canonical Blu-ray disc root directory containing `BDMV/index.bdmv`
 /// (or `BDMV/MovieObject.bdmv`), accepting the disc root, `BDMV/` itself, or a
@@ -326,7 +342,7 @@ Future<bool> openLocalOpticalDisc(
     );
     final target = FiraPlaybackTarget(
       itemId: 0,
-      itemUid: 'disc:${kind.name}:${discPath.hashCode}',
+      itemUid: buildOpticalDiscItemUid(discPath: discPath, kind: kind),
       title: fallbackTitle,
       subtitle: kind == OpticalDiscKind.dvd
           ? l10n.discSubtitleDvdMenu
@@ -428,7 +444,11 @@ Future<bool> openLocalOpticalDisc(
     );
     final target = FiraPlaybackTarget(
       itemId: 0,
-      itemUid: 'bdmv:${discPath.hashCode}:$mainId',
+      itemUid: buildOpticalDiscItemUid(
+        discPath: discPath,
+        kind: OpticalDiscKind.bluray,
+        playlistId: mainId,
+      ),
       title: menuData.discTitle,
       subtitle: launchInteractive
           ? (dto.hasBdjMenu
@@ -459,7 +479,11 @@ Future<bool> openLocalOpticalDisc(
             final nextUri = selectBlurayPlaybackUri(nextPlan, discPath);
             return FiraPlaybackTarget(
               itemId: 0,
-              itemUid: 'bdmv:${discPath.hashCode}:${playlist.playlistId}',
+              itemUid: buildOpticalDiscItemUid(
+                discPath: discPath,
+                kind: OpticalDiscKind.bluray,
+                playlistId: playlist.playlistId,
+              ),
               title: menuData.discTitle,
               subtitle: nextPlan.playlistName,
               uri: nextUri,

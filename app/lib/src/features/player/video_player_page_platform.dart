@@ -412,6 +412,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
           isAndroid: true,
           isOpticalDisc: FiraPlaybackBackendResolver.isOpticalDiscTarget(
             uri: widget.target.uri,
+            container: widget.target.container,
             opticalDisc: widget.opticalDisc,
           ),
           alreadyHandedOff: _androidKernelHandedOff,
@@ -857,7 +858,11 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
         player: _player,
         track: track,
         subtitleStyle: ref.read(subtitleStyleConfigProvider),
+        core: _core,
+        existingTracks: _tracks.subtitle,
       );
+      if (track.uri) _markExternalSubtitleRegistered(track.id);
+      if (mountedTrack.uri) _markExternalSubtitleRegistered(mountedTrack.id);
       if (!mounted || _teardown.isDisposed) return;
       _update(() => _activeTrack = _activeTrack.copyWith(subtitle: mountedTrack));
       if (persistPref) _saveTrackPreferences();
@@ -918,7 +923,11 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
         player: _player,
         track: track,
         subtitleStyle: style,
+        core: _core,
+        existingTracks: _tracks.subtitle,
       );
+      if (track.uri) _markExternalSubtitleRegistered(track.id);
+      if (mountedTrack.uri) _markExternalSubtitleRegistered(mountedTrack.id);
       unawaited(_preRegisterExternalSubtitlesOnMpv());
       if (!mounted || _teardown.isDisposed) return;
       _update(() => _activeTrack = _activeTrack.copyWith(subtitle: mountedTrack));

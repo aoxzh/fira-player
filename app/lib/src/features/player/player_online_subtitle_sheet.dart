@@ -21,6 +21,9 @@ Future<void> showPlayerOnlineSubtitleSheet(
   required int itemId,
   required String initialTitle,
   required ValueChanged<SubtitleTrack> onSubtitleReady,
+  FiraPlaybackTarget? target,
+  String? itemUid,
+  String? localMediaUri,
   Future<void> Function(
     SubtitleTrack track,
     String? savedPath,
@@ -40,6 +43,9 @@ Future<void> showPlayerOnlineSubtitleSheet(
         core: core,
         itemId: itemId,
         initialTitle: initialTitle,
+        target: target,
+        itemUid: itemUid,
+        localMediaUri: localMediaUri,
         autoSearch: autoSearch,
         onSubtitleMount: onSubtitleMount == null
             ? null
@@ -56,14 +62,97 @@ Future<void> showPlayerOnlineSubtitleSheet(
   );
 }
 
+/// Resolves the sidecar `<video_stem>.<lang>.<ext>` destination path next to a
+/// local video file (or inside the disc root for BDMV/DVD directories).
+/// Returns `null` for remote/proxy/virtual URIs or missing parent directories.
+File? _resolveLocalSidecarDestination({
+  required String? mediaUri,
+  required bool viaProxy,
+  required String langTag,
+  required String safeExt,
+}) {
+  if (viaProxy || mediaUri == null) return null;
+  var clean = mediaUri.trim();
+  if (clean.isEmpty || isRemoteSubtitleUri(clean)) return null;
+  final lower = clean.toLowerCase();
+  if (lower == 'bd://menu' || lower == 'dvd://menu') return null;
+  if (lower.startsWith('bd://')) {
+    clean = clean.substring(5).trim();
+  } else if (lower.startsWith('dvd://')) {
+    clean = clean.substring(6).trim();
+  }
+  if (clean.isEmpty || isRemoteSubtitleUri(clean)) return null;
+
+  final normalized = normalizeSubtitleLocalPath(clean);
+  if (normalized.isEmpty) return null;
+  final langSuffix = langTag.isEmpty ? '' : '.$langTag';
+
+  // Local Blu-ray / DVD root directory -> save <discRoot>/<discName>.<lang>.<ext>.
+  final asDir = Directory(normalized);
+  if (asDir.existsSync()) {
+    final discName = asDir.path
+        .split(RegExp(r'[/\\]'))
+        .where((s) => s.isNotEmpty)
+        .lastOrNull;
+    if (discName == null || discName.isEmpty) return null;
+    return File(
+      '${asDir.path}${Platform.pathSeparator}$discName$langSuffix.$safeExt',
+    );
+  }
+
+  final videoFile = File(normalized);
+  var parent = videoFile.parent;
+  if (!parent.existsSync()) return null;
+
+  // If the media file sits inside a BDMV/ tree, save at the Blu-ray disc root.
+  var cursor = parent;
+  for (var depth = 0; depth < 3; depth++) {
+    final baseName = cursor.path
+        .split(RegExp(r'[/\\]'))
+        .where((s) => s.isNotEmpty)
+        .lastOrNull
+        ?.toUpperCase();
+    if (baseName == 'BDMV') {
+      final discRoot = cursor.parent;
+      if (discRoot.existsSync()) {
+        final discName = discRoot.path
+            .split(RegExp(r'[/\\]'))
+            .where((s) => s.isNotEmpty)
+            .lastOrNull;
+        if (discName != null && discName.isNotEmpty) {
+          return File(
+            '${discRoot.path}${Platform.pathSeparator}$discName$langSuffix.$safeExt',
+          );
+        }
+      }
+      break;
+    }
+    final next = cursor.parent;
+    if (next.path == cursor.path) break;
+    cursor = next;
+  }
+
+  final fileName = videoFile.path.split(RegExp(r'[/\\]')).last;
+  final dot = fileName.lastIndexOf('.');
+  final stem = (dot > 0 ? fileName.substring(0, dot) : fileName).trim();
+  if (stem.isEmpty) return null;
+  return File(
+    '${parent.path}${Platform.pathSeparator}$stem$langSuffix.$safeExt',
+  );
+}
+
 /// 将已下载的在线字幕解析并持久化为可直接交给 `media_kit` / `libmpv` 挂载的 [SubtitleTrack]。
 ///
 /// 校验本地文件存在且非空、清理 Windows 路径与缺失 `PlayResY` 的畸形 ASS 头，
-/// 并在 `savedPath` 不可本地读取（如远端 VFS 或 `itemId <= 0`）时落盘到持久化字幕目录。
+/// 对本地视频（含 `itemId == 0` 的未入库/直连/蓝光文件）直接保存 `<video_stem>.<lang>.<ext>`
+/// 到影片目录，并同时落盘确定性 `<appSupportDir>/fira_downloaded_subs/<stable_key>.*` 缓存兜底。
 Future<SubtitleTrack> materializeOnlineSubtitleTrack(
   FiraOnlineSubtitleDownload download, {
   String? language,
   int? itemId,
+  String? itemUid,
+  String? mediaUri,
+  bool viaProxy = false,
   Directory? cacheDirOverride,
 }) async {
   final ext = download.format.trim().isEmpty
@@ -99,30 +188,63 @@ Future<SubtitleTrack> materializeOnlineSubtitleTrack(
       ? sanitizeAssSubtitleContent(rawContent)
       : rawContent;
 
+  final langTag = (language ?? '')
+      .trim()
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^a-z0-9_-]'), '');
+  final langSuffix = langTag.isEmpty ? '' : '.$langTag';
+
+  // 1. Always write deterministic cache fallback under <appSupportDir>/fira_downloaded_subs/.
   final dir = await DownloadedSubtitleStore.resolvePersistentSubtitlesDir(
     baseDirOverride: cacheDirOverride,
   );
   final safeId = download.fileId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
   final cappedId = safeId.length > 40 ? safeId.substring(0, 40) : safeId;
-  final hashHex = displayTitle.hashCode.abs().toRadixString(16);
-  final langTag = (language ?? '')
-      .trim()
-      .toLowerCase()
-      .replaceAll(RegExp(r'[^a-z0-9_-]'), '');
-  final itemPrefix = (itemId != null && itemId > 0) ? 'item_${itemId}_' : 'sub_';
-  final langSuffix = langTag.isEmpty ? '' : '.$langTag';
-  final outFile = File(
-    '${dir.path}${Platform.pathSeparator}$itemPrefix${cappedId}_$hashHex$langSuffix.$safeExt',
+  final hashHex = stableFnv1a64Hex(
+    '${download.provider}|${download.fileId}|$displayTitle',
   );
-  outFile.writeAsStringSync(finalContent, flush: true);
-  if (!outFile.existsSync() || outFile.lengthSync() <= 0) {
+  final stableKey = DownloadedSubtitleStore.stableCacheKeyForTarget(
+    itemId: itemId ?? 0,
+    itemUid: itemUid ?? '',
+    mediaUri: mediaUri ?? '',
+  );
+  final keyPrefix = stableKey.isNotEmpty ? '${stableKey}_' : 'sub_';
+  final cacheFile = File(
+    '${dir.path}${Platform.pathSeparator}$keyPrefix${cappedId}_$hashHex$langSuffix.$safeExt',
+  );
+  cacheFile.writeAsStringSync(finalContent, flush: true);
+  if (!cacheFile.existsSync() || cacheFile.lengthSync() <= 0) {
     throw FileSystemException(
       'Failed to persist downloaded subtitle file',
-      outFile.path,
+      cacheFile.path,
     );
   }
+
+  // 2. For local media files (even when itemId == 0), also save <video_stem>.<lang>.<ext>
+  // directly into the video's folder so external players & reopen sidecar discovery find it.
+  final sidecarFile = _resolveLocalSidecarDestination(
+    mediaUri: mediaUri,
+    viaProxy: viaProxy,
+    langTag: langTag,
+    safeExt: safeExt,
+  );
+  if (sidecarFile != null) {
+    try {
+      sidecarFile.writeAsStringSync(finalContent, flush: true);
+      if (sidecarFile.existsSync() && sidecarFile.lengthSync() > 0) {
+        return SubtitleTrack.uri(
+          sidecarFile.absolute.path,
+          title: displayTitle,
+          language: language,
+        );
+      }
+    } catch (_) {
+      // Read-only media folder: deterministic cache fallback remains valid.
+    }
+  }
+
   return SubtitleTrack.uri(
-    outFile.absolute.path,
+    cacheFile.absolute.path,
     title: displayTitle,
     language: language,
   );
@@ -135,6 +257,9 @@ class PlayerOnlineSubtitleSheet extends StatefulWidget {
     required this.itemId,
     required this.initialTitle,
     required this.onSubtitleReady,
+    this.target,
+    this.itemUid,
+    this.localMediaUri,
     this.onSubtitleMount,
     this.autoSearch = true,
   });
@@ -142,6 +267,9 @@ class PlayerOnlineSubtitleSheet extends StatefulWidget {
   final FiraCoreService core;
   final int itemId;
   final String initialTitle;
+  final FiraPlaybackTarget? target;
+  final String? itemUid;
+  final String? localMediaUri;
   final void Function(SubtitleTrack track, String? savedPath) onSubtitleReady;
   final Future<void> Function(
     SubtitleTrack track,
@@ -265,10 +393,22 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
         });
         return;
       }
+      final effectiveItemUid = (widget.itemUid ?? widget.target?.itemUid ?? '').trim();
+      final effectiveMediaUri =
+          (widget.localMediaUri ??
+                  ((widget.target != null && !widget.target!.viaProxy)
+                      ? widget.target!.uri
+                      : null))
+              ?.trim();
       final track = await materializeOnlineSubtitleTrack(
         dl,
         language: item.language,
         itemId: widget.itemId > 0 ? widget.itemId : null,
+        itemUid: effectiveItemUid.isEmpty ? null : effectiveItemUid,
+        mediaUri: (effectiveMediaUri?.isNotEmpty ?? false)
+            ? effectiveMediaUri
+            : null,
+        viaProxy: widget.localMediaUri == null && (widget.target?.viaProxy ?? false),
       );
       if (!mounted) return;
       final resolvedPath = track.uri ? track.id : dl.savedPath;

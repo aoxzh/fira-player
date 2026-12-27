@@ -249,7 +249,20 @@ void main() {
       expect(cinemaProps['dscale-antiring'], '0.7');
       expect(cinemaProps['fbo-format'], 'rgba16hf');
       expect(cinemaProps['hdr-compute-peak'], 'yes');
-      expect(cinemaProps['target-colorspace-hint'], 'yes');
+      // 8-bit vo=libmpv Flutter texture must keep target-colorspace-hint='no'
+      // unless explicit HDR passthrough is selected (prevents D3D11/libplacebo
+      // HDR + PGS black frames).
+      expect(cinemaProps['target-colorspace-hint'], 'no');
+      final passthroughProps = defaults
+          .copyWith(hdrToneMapping: FiraHdrToneMapping.passthrough)
+          .buildMpvProperties(
+            isWindows: true,
+            isAndroid: false,
+            isMacOS: false,
+            isIOS: false,
+            isLinux: false,
+          );
+      expect(passthroughProps['target-colorspace-hint'], 'yes');
 
       // Cross-platform hardware-first auto hwdec chains
       expect(

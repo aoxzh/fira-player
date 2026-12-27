@@ -625,13 +625,12 @@ class PlayerEngineSettings {
       if (isCinema || isBalanced) 'gamut-mapping-mode': 'perceptual',
       'tone-mapping-max-boost': '1.0',
       'hdr-compute-peak': isCinema ? 'yes' : 'no',
-      // Android Flutter SurfaceTexture is an 8-bit SDR surface unless explicit HDR passthrough
-      // is chosen; avoid forcing target-colorspace-hint=yes in SDR tone-mapping modes on Android.
+      // Only enable target-colorspace-hint=yes for explicit HDR passthrough (native
+      // 10-bit surfaces set it in pc_native_hdr_surface.dart); keep 'no' on 8-bit
+      // vo=libmpv Flutter textures to prevent D3D11/libplacebo black frames with
+      // HDR/DV + 1080p PGS overlays.
       'target-colorspace-hint':
-          (hdrToneMapping == FiraHdrToneMapping.passthrough ||
-                  (!isAndroid && isCinema))
-              ? 'yes'
-              : 'no',
+          hdrToneMapping == FiraHdrToneMapping.passthrough ? 'yes' : 'no',
 
       // 4. GPU 影院级高精缩放、16-bit 浮点帧缓冲、去隔行、去色带与画面比例
       'interpolation': 'no',

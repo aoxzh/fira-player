@@ -194,7 +194,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   final _timeHudFlashVN = ValueNotifier<bool>(false);
   FiraPlaybackQueue? _queue;
   bool _locked = false, _showLockHint = false, _showStatsHud = false, _autoSkipIntro = false;
-  bool _discMenuInteractive = false, _discMenuPinned = false, _discMenuActiveProp = true, _discFallbackAttempted = false, _startupBadgeShown = false, _androidDv5FixApplied = false;
+  bool _discMenuInteractive = false, _discMenuPinned = false, _discMenuActiveProp = true, _discFallbackAttempted = false, _startupBadgeShown = false, _androidDv5FixApplied = false, _initialVideoProbeRan = false;
   bool _handingOffToReplacement = false, _shortcutsDialogOpen = false;
   Future<void> Function()? _unobserveDiscMenuActive;
   Future<void> Function()? _unobserveHwdecCurrent;
@@ -393,8 +393,14 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     }));
     onUi(_player.stream.tracks, (v) {
       _tracks = v;
-      if (hasRealMediaTracks(v)) {
+      if (shouldRunInitialVideoStreamProbe(
+        alreadyProbed: _initialVideoProbeRan,
+        tracks: v,
+      )) {
+        _initialVideoProbeRan = true;
         unawaited(_maybeApplyAndroidDolbyVisionProfile5Fix());
+      }
+      if (hasRealMediaTracks(v)) {
         final pendingSub = _pendingPostSwitchSubtitle;
         if (pendingSub != null) {
           _pendingPostSwitchSubtitle = null;
@@ -416,7 +422,10 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
       if (v != null && v > 0) _syncAndroidAutoPip();
       if (v != null && v > 0 && !_startupBadgeShown) {
         _startupBadgeShown = true;
-        unawaited(_maybeApplyAndroidDolbyVisionProfile5Fix());
+        if (!_initialVideoProbeRan) {
+          _initialVideoProbeRan = true;
+          unawaited(_maybeApplyAndroidDolbyVisionProfile5Fix());
+        }
         unawaited(Future<void>.delayed(const Duration(milliseconds: 650), _refreshStartupFormatBadges));
         unawaited(Future<void>.delayed(const Duration(milliseconds: 500), _maybeApplyAutoFrameRate));
         unawaited(Future<void>.delayed(const Duration(milliseconds: 1200), () {
