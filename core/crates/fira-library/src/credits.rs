@@ -252,7 +252,7 @@ impl Default for LibraryFilter {
     }
 }
 
-const ANIME_GENRE_KEYS: &[&str] = &[
+pub(crate) const ANIME_GENRE_KEYS: &[&str] = &[
     "animation",
     "anime",
     "动画",
@@ -264,7 +264,7 @@ const ANIME_GENRE_KEYS: &[&str] = &[
     "アニメ",
 ];
 
-fn map_summary_row(r: &Row<'_>) -> rusqlite::Result<MediaItemSummary> {
+pub(crate) fn map_summary_row(r: &Row<'_>) -> rusqlite::Result<MediaItemSummary> {
     let kind_str: String = r.get(2)?;
     Ok(MediaItemSummary {
         id: MediaItemId(r.get(0)?),
@@ -498,7 +498,7 @@ fn query_item_credits(conn: &Connection, item_id: i64) -> Result<Vec<ItemCredit>
     Ok(out)
 }
 
-fn min_width_for_height(min_h: u32) -> u32 {
+pub(crate) fn min_width_for_height(min_h: u32) -> u32 {
     if min_h >= 4000 {
         7200
     } else if min_h >= 2000 {
@@ -514,7 +514,7 @@ fn min_width_for_height(min_h: u32) -> u32 {
     }
 }
 
-fn matching_badges_for_height(min_h: u32) -> &'static [&'static str] {
+pub(crate) fn matching_badges_for_height(min_h: u32) -> &'static [&'static str] {
     if min_h >= 4000 {
         &["8K"]
     } else if min_h >= 2000 {
@@ -619,20 +619,27 @@ impl Library {
             let mut stmt = conn
                 .prepare(
                     "SELECT mi.id, mi.uid, mi.kind, mi.parent_id, mi.season_no, mi.episode_no,
-                            mi.title, mi.original_title, mi.year, mi.overview, mi.rating,
-                            mi.duration_ms, mi.poster_path, mi.backdrop_path, mi.resolution_badge,
+                            mi.title, mi.original_title, mi.year,
+                            CASE WHEN LENGTH(mi.overview) > 240 THEN SUBSTR(mi.overview, 1, 240) ELSE mi.overview END,
+                            mi.rating, mi.duration_ms, mi.poster_path, mi.backdrop_path, mi.resolution_badge,
                             mi.hdr_badge, mi.video_codec, COALESCE(wp.position_ms, 0),
                             COALESCE(wp.is_watched, 0), mi.is_favorite,
-                            (SELECT COUNT(*) FROM media_item ch WHERE ch.parent_id = mi.id AND ch.kind = 'episode'),
+                            COALESCE(epc.ep_cnt, 0),
                             mc.role, mc.character_name
                      FROM media_credit mc
                      INNER JOIN media_item mi ON mi.id = mc.item_id
                      LEFT JOIN watch_progress wp ON wp.item_uid = mi.uid
+                     LEFT JOIN (
+                         SELECT parent_id, COUNT(*) AS ep_cnt
+                         FROM media_item
+                         WHERE kind = 'episode' AND parent_id IS NOT NULL
+                         GROUP BY parent_id
+                     ) epc ON epc.parent_id = mi.id
                      WHERE mc.person_id = ?1
                        AND mi.kind IN ('movie', 'series', 'other')
                        AND mi.parent_id IS NULL
                        AND COALESCE(mi.extra_type, '') = ''
-                       AND COALESCE(mi.is_nsfw, 0) = 0
+                       AND mi.is_nsfw = 0
                      ORDER BY COALESCE(mi.year, 0) DESC, mi.sort_title ASC, mc.position ASC",
                 )
                 .db()?;
@@ -738,7 +745,7 @@ impl Library {
                      WHERE mi.kind IN ('movie', 'series', 'other')
                        AND mi.parent_id IS NULL
                        AND COALESCE(mi.extra_type, '') = ''
-                       AND COALESCE(mi.is_nsfw, 0) = 0
+                       AND mi.is_nsfw = 0
                      GROUP BY g.id, g.name
                      HAVING cnt > 0
                      ORDER BY cnt DESC, g.name ASC",
@@ -770,14 +777,14 @@ impl Library {
         self.read(move |conn| {
             let mut sql = String::from(
                 "SELECT mi.id, mi.uid, mi.kind, mi.parent_id, mi.season_no, mi.episode_no,
-                        mi.title, mi.original_title, mi.year, mi.overview, mi.rating,
-                        mi.duration_ms, mi.poster_path, mi.backdrop_path, mi.resolution_badge,
+                        mi.title, mi.original_title, mi.year,
+                        CASE WHEN LENGTH(mi.overview) > 240 THEN SUBSTR(mi.overview, 1, 240) ELSE mi.overview END,
+                        mi.rating, mi.duration_ms, mi.poster_path, mi.backdrop_path, mi.resolution_badge,
                         mi.hdr_badge, mi.video_codec, COALESCE(wp.position_ms, 0),
-                        COALESCE(wp.is_watched, 0), mi.is_favorite,
-                        (SELECT COUNT(*) FROM media_item ch WHERE ch.parent_id = mi.id AND ch.kind = 'episode')
+                        COALESCE(wp.is_watched, 0), mi.is_favorite, 0
                  FROM media_item mi
                  LEFT JOIN watch_progress wp ON wp.item_uid = mi.uid
-                 WHERE COALESCE(mi.is_nsfw, 0) = 0",
+                 WHERE mi.is_nsfw = 0",
             );
             let mut values: Vec<Value> = Vec::new();
 
@@ -936,6 +943,7 @@ impl Library {
             for row in rows {
                 out.push(row.db()?);
             }
+            crate::populate_episode_counts(conn, &mut out)?;
             Ok(out)
         })
         .await

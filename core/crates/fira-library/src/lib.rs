@@ -6,6 +6,7 @@
 
 pub mod collections;
 pub mod credits;
+pub mod custom_libraries;
 pub mod db;
 pub mod enrich;
 pub mod intro_segments;
@@ -26,6 +27,10 @@ pub use collections::{CollectionSummary, SmartCollectionRules};
 pub use credits::{
     CreditInput, CreditRole, GenreCount, ItemCredit, LibraryFilter, LibraryKindFilter,
     LibrarySortBy, PersonCreditItem, PersonDetail, WatchedStateFilter,
+};
+pub use custom_libraries::{
+    normalize_folder_path, CustomLibraryFolder, CustomLibraryFolderInput, CustomLibraryInput,
+    CustomLibrarySummary,
 };
 pub use db::Library;
 /// [`Library`] 的兼容别名（对应 PRD / 资料库访问句柄命名）。
@@ -677,6 +682,9 @@ impl Library {
                  DELETE FROM offline_download;
                  DELETE FROM search_index;
                  DELETE FROM media_item;
+                 DELETE FROM custom_library_profile;
+                 DELETE FROM custom_library_folder;
+                 DELETE FROM custom_library;
                  DELETE FROM source;
                  DELETE FROM watch_progress;
                  DELETE FROM profile_watch_progress;
@@ -1424,26 +1432,58 @@ impl Library {
         .await
     }
 
+    /// 预加载指定媒体源已入库的文件快照 `(path -> (size, mtime_ms))`，供增量扫库跳过未变更文件的探针与 NFO 读。
+    pub async fn list_known_source_files(
+        &self,
+        source_id: SourceId,
+    ) -> Result<HashMap<String, (u64, i64)>> {
+        self.read(move |conn| {
+            let mut stmt = conn
+                .prepare("SELECT path, size, mtime_ms FROM media_file WHERE source_id = ?1")
+                .db()?;
+            let rows = stmt
+                .query_map(params![source_id.0], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)?.max(0) as u64,
+                        r.get::<_, i64>(2)?,
+                    ))
+                })
+                .db()?;
+            let mut map = HashMap::new();
+            for row in rows {
+                let (path, size, mtime_ms) = row.db()?;
+                map.insert(path, (size, mtime_ms));
+            }
+            Ok(map)
+        })
+        .await
+    }
+
     /// 获取「继续观看」列表（有进度且未看完，按最近播放倒序）。
     pub async fn list_continue_watching(&self, limit: u32) -> Result<Vec<MediaItemSummary>> {
         self.read(move |conn| {
             let mut stmt = conn
                 .prepare(
                     "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
-                            m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
+                            m.title, m.original_title, m.year,
+                            CASE WHEN LENGTH(m.overview) > 240 THEN SUBSTR(m.overview, 1, 240) ELSE m.overview END,
+                            m.rating, m.duration_ms,
                             m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
                             COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
-                            (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode')
+                            0
                      FROM media_item m
                      INNER JOIN watch_progress w ON w.item_uid = m.uid
                      WHERE w.position_ms > 0 AND w.is_watched = 0
                        AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
-                       AND COALESCE(m.is_nsfw, 0) = 0
+                       AND m.is_nsfw = 0
                      ORDER BY w.last_played_at DESC
                      LIMIT ?1",
                 )
                 .db()?;
-            collect_summaries(&mut stmt, params![i64::from(limit)])
+            let mut items = collect_summaries(&mut stmt, params![i64::from(limit)])?;
+            populate_episode_counts(conn, &mut items)?;
+            Ok(items)
         })
         .await
     }
@@ -1456,44 +1496,50 @@ impl Library {
         offset: u32,
     ) -> Result<Vec<MediaItemSummary>> {
         self.read(move |conn| {
-            if let Some(k) = kind {
+            let mut items = if let Some(k) = kind {
                 let mut stmt = conn
                     .prepare(
                         "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
-                                m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
+                                m.title, m.original_title, m.year,
+                                CASE WHEN LENGTH(m.overview) > 240 THEN SUBSTR(m.overview, 1, 240) ELSE m.overview END,
+                                m.rating, m.duration_ms,
                                 m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
                                 COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
-                                (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode')
+                                0
                          FROM media_item m
                          LEFT JOIN watch_progress w ON w.item_uid = m.uid
                          WHERE m.kind = ?1
                            AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
-                           AND COALESCE(m.is_nsfw, 0) = 0
+                           AND m.is_nsfw = 0
                          ORDER BY m.added_at DESC, m.sort_title ASC
                          LIMIT ?2 OFFSET ?3",
                     )
                     .db()?;
-                collect_summaries(&mut stmt, params![k.as_str(), i64::from(limit), i64::from(offset)])
+                collect_summaries(&mut stmt, params![k.as_str(), i64::from(limit), i64::from(offset)])?
             } else {
                 let mut stmt = conn
                     .prepare(
                         "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
-                                m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
+                                m.title, m.original_title, m.year,
+                                CASE WHEN LENGTH(m.overview) > 240 THEN SUBSTR(m.overview, 1, 240) ELSE m.overview END,
+                                m.rating, m.duration_ms,
                                 m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
                                 COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
-                                (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode')
+                                0
                          FROM media_item m
                          LEFT JOIN watch_progress w ON w.item_uid = m.uid
                          WHERE m.kind IN ('movie', 'series', 'other')
                            AND m.parent_id IS NULL
                            AND COALESCE(m.extra_type, '') = ''
-                           AND COALESCE(m.is_nsfw, 0) = 0
+                           AND m.is_nsfw = 0
                          ORDER BY m.added_at DESC, m.sort_title ASC
                          LIMIT ?1 OFFSET ?2",
                     )
                     .db()?;
-                collect_summaries(&mut stmt, params![i64::from(limit), i64::from(offset)])
-            }
+                collect_summaries(&mut stmt, params![i64::from(limit), i64::from(offset)])?
+            };
+            populate_episode_counts(conn, &mut items)?;
+            Ok(items)
         })
         .await
     }
@@ -1631,21 +1677,25 @@ impl Library {
             let mut stmt = conn
                 .prepare(
                     "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
-                            m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
+                            m.title, m.original_title, m.year,
+                            CASE WHEN LENGTH(m.overview) > 240 THEN SUBSTR(m.overview, 1, 240) ELSE m.overview END,
+                            m.rating, m.duration_ms,
                             m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
                             COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
-                            (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode')
+                            0
                      FROM search_index s
                      INNER JOIN media_item m ON m.id = s.item_id
                      LEFT JOIN watch_progress w ON w.item_uid = m.uid
                      WHERE search_index MATCH ?1
                        AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
-                       AND COALESCE(m.is_nsfw, 0) = 0
+                       AND m.is_nsfw = 0
                      ORDER BY bm25(search_index) ASC
                      LIMIT ?2",
                 )
                 .db()?;
-            collect_summaries(&mut stmt, params![fts, i64::from(limit)])
+            let mut items = collect_summaries(&mut stmt, params![fts, i64::from(limit)])?;
+            populate_episode_counts(conn, &mut items)?;
+            Ok(items)
         })
         .await
     }
@@ -3537,7 +3587,10 @@ struct SurvivingFileBadgeRow {
     duration_ms: i64,
 }
 
-fn refresh_surviving_item_badges_tx(tx: &rusqlite::Transaction<'_>, item_id: i64) -> Result<()> {
+pub(crate) fn refresh_surviving_item_badges_tx(
+    tx: &rusqlite::Transaction<'_>,
+    item_id: i64,
+) -> Result<()> {
     let best: Option<SurvivingFileBadgeRow> = tx
         .query_row(
             "SELECT mif.version_label, mf.width, mf.height, mf.hdr_type, mf.video_codec, mf.duration_ms
@@ -3670,6 +3723,59 @@ pub(crate) fn insert_stream(
         ],
     )
     .db()?;
+    Ok(())
+}
+
+/// 批量为分页结果中的剧集条目填充子分集数量，消除逐行关联子查询开销（P1-2）。
+pub(crate) fn populate_episode_counts(
+    conn: &rusqlite::Connection,
+    items: &mut [MediaItemSummary],
+) -> Result<()> {
+    let mut series_ids: Vec<i64> = items
+        .iter()
+        .filter(|it| it.kind == MediaKind::Series)
+        .map(|it| it.id.0)
+        .collect();
+    if series_ids.is_empty() {
+        return Ok(());
+    }
+    series_ids.sort_unstable();
+    series_ids.dedup();
+
+    let mut counts: HashMap<i64, u32> = HashMap::with_capacity(series_ids.len());
+    for chunk in series_ids.chunks(500) {
+        let placeholders = (1..=chunk.len())
+            .map(|i| format!("?{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "SELECT parent_id, COUNT(*)
+             FROM media_item
+             WHERE kind = 'episode' AND parent_id IN ({placeholders})
+             GROUP BY parent_id"
+        );
+        let mut stmt = conn.prepare(&sql).db()?;
+        let params: Vec<rusqlite::types::Value> = chunk
+            .iter()
+            .copied()
+            .map(rusqlite::types::Value::Integer)
+            .collect();
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(params.iter()), |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?.max(0) as u32))
+            })
+            .db()?;
+        for row in rows {
+            let (pid, cnt) = row.db()?;
+            counts.insert(pid, cnt);
+        }
+    }
+
+    for item in items.iter_mut() {
+        if item.kind == MediaKind::Series {
+            item.child_count = counts.get(&item.id.0).copied().unwrap_or(0);
+        }
+    }
     Ok(())
 }
 
@@ -5024,8 +5130,10 @@ mod tests {
             .unwrap();
         }
 
-        // Re-opening Library::open MUST automatically heal 100% of legacy orphans!
-        let healed = Library::open(&db_path).expect("reopen triggers auto purge");
+        // Library::open is non-blocking on cold start; running post-boot purge_orphan_media MUST heal 100% of legacy orphans!
+        let healed = Library::open(&db_path).expect("reopen non-blocking");
+        let report = healed.purge_orphan_media().await.expect("post-boot purge");
+        assert!(report.has_changes());
 
         let remaining = healed.list_media(None, 50, 0).await.unwrap();
         let titles: Vec<&str> = remaining.iter().map(|m| m.title.as_str()).collect();

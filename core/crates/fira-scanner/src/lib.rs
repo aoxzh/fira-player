@@ -56,7 +56,7 @@ use crate::shared_index::ShardEntry;
 use fira_types::{HdrFormat, MediaStreamInfo, Result, StreamKind, VideoProbeInfo};
 use fira_vfs::{EntryKind, Vfs, VfsPath};
 use futures_util::stream::{self, StreamExt};
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::future::Future;
 
 /// 支持的视频与光盘镜像文件扩展名（小写）。
@@ -130,6 +130,9 @@ pub struct ScanOptions {
     pub write_shared_index: bool,
     /// 写入共享索引分片时记录的设备 ID。
     pub device_id: String,
+    /// 预加载的已入库文件快照（`vfs_path -> (size, mtime_ms)`）：命中且未变更时跳过探针、NFO 读与入库，
+    /// 并通过 [`ScanStreamReport::skipped_paths`] 回传以保护增量清理安全。
+    pub known_files: HashMap<String, (u64, i64)>,
 }
 
 impl Default for ScanOptions {
@@ -140,6 +143,7 @@ impl Default for ScanOptions {
             use_shared_index: true,
             write_shared_index: false,
             device_id: String::new(),
+            known_files: HashMap::new(),
         }
     }
 }
@@ -147,10 +151,12 @@ impl Default for ScanOptions {
 /// 带目录错误标记的扫描结果（用于区分干净全量扫描与部分子目录失败扫描）。
 #[derive(Debug, Clone, Default)]
 pub struct ScanDirectoryReport {
-    /// 扫描得到的全部视频条目。
+    /// 扫描得到的全部视频条目（不含因命中 `known_files` 而跳过的未变更条目）。
     pub videos: Vec<ScannedVideo>,
     /// 遍历过程中是否有任意子目录发生列目录错误（为 `true` 时禁止执行已删除文件清理）。
     pub had_dir_errors: bool,
+    /// 命中 `known_files` 且未发生尺寸/修改时间变化、因而跳过探测与重复入库的存活路径列表。
+    pub skipped_paths: Vec<String>,
 }
 
 /// 流式目录扫描汇总报告（批次回调完成后返回）。
@@ -160,6 +166,8 @@ pub struct ScanStreamReport {
     pub total_videos: u64,
     /// 遍历过程中是否有任意子目录发生列目录错误（为 `true` 时禁止执行已删除文件清理）。
     pub had_dir_errors: bool,
+    /// 命中 `known_files` 且未变更而跳过的存活路径列表（调用方应并入 `seen_paths`）。
+    pub skipped_paths: Vec<String>,
 }
 
 /// 采样/预告片类垃圾视频体积阈值（150 MiB）。
@@ -313,6 +321,7 @@ pub async fn scan_directory_with_report(
     Ok(ScanDirectoryReport {
         videos: collected,
         had_dir_errors: report.had_dir_errors,
+        skipped_paths: report.skipped_paths,
     })
 }
 
@@ -329,300 +338,170 @@ where
     F: FnMut(Vec<ScannedVideo>) -> Fut,
     Fut: Future<Output = Result<()>>,
 {
-    let mut queue = VecDeque::new();
-    queue.push_back(root.clone());
+    let mut current_level = vec![root.clone()];
+    let mut is_root_level = true;
     let mut total_videos = 0u64;
     let mut had_dir_errors = false;
+    let mut skipped_paths = Vec::new();
     // 缓存剧集根目录的 `tvshow.nfo` 与侧车海报/剧照，以便 `Show/Season 01/ep.mkv` 的子目录继承
     let mut dir_tvshow_cache: HashMap<String, ParsedNfo> = HashMap::new();
     let mut dir_artwork_cache: HashMap<String, (Option<VfsPath>, Option<VfsPath>)> = HashMap::new();
     let mut shared_index_writable = options.write_shared_index && vfs.capabilities().writable;
-    let probe_concurrency = vfs.capabilities().suggested_concurrency.clamp(1, 8);
-    let mut first_dir = true;
+    let concurrency = vfs.capabilities().suggested_concurrency.clamp(1, 8);
+    let probe_concurrency = concurrency;
 
-    while let Some(dir) = queue.pop_front() {
-        let entries = match vfs.list_dir(&dir).await {
-            Ok(e) => {
-                first_dir = false;
-                e
-            }
-            Err(err) => {
-                if first_dir {
-                    // 根目录本身列目录失败（断连 / 认证失败 / 路径不存在）必须把错误冒泡给调用方，
-                    // 绝不能静默返回空列表假装“扫描成功 0 个文件”。
-                    return Err(err);
+    while !current_level.is_empty() {
+        // 同一层目录优先遍历正片与分季目录，再遍历 Extras/特典等二级目录，确保流式入库时父影片/剧集先建库；
+        // 同层互不为祖先，按 VFS 建议并发度并行执行 `list_dir` 显著加速大库与远端 NAS 遍历。
+        current_level.sort_by_key(|p| {
+            let is_extra = p.file_name().is_some_and(extras::is_extra_dir_name);
+            (is_extra, p.as_str().to_string())
+        });
+        let mut next_level: Vec<VfsPath> = Vec::new();
+        let mut listed_stream = stream::iter(current_level.into_iter().map(|dir| async move {
+            let res = vfs.list_dir(&dir).await;
+            (dir, res)
+        }))
+        .buffered(concurrency);
+
+        while let Some((dir, entries_res)) = listed_stream.next().await {
+            let entries = match entries_res {
+                Ok(e) => e,
+                Err(err) => {
+                    if is_root_level {
+                        // 根目录本身列目录失败（断连 / 认证失败 / 路径不存在）必须把错误冒泡给调用方，
+                        // 绝不能静默返回空列表假装“扫描成功 0 个文件”。
+                        return Err(err);
+                    }
+                    had_dir_errors = true;
+                    tracing::warn!(
+                        target: "fira_scanner",
+                        dir = %dir.as_str(),
+                        error = %fira_vfs::redact_url_credentials(&err.to_string()),
+                        "list_dir failed"
+                    );
+                    continue;
                 }
-                had_dir_errors = true;
-                tracing::warn!(
-                    target: "fira_scanner",
-                    dir = %dir.as_str(),
-                    error = %fira_vfs::redact_url_credentials(&err.to_string()),
-                    "list_dir failed"
-                );
-                continue;
-            }
-        };
-
-        let mut videos = Vec::new();
-        let mut subtitles = Vec::new();
-        let mut nfo_files = Vec::new();
-        let mut image_files = Vec::new();
-        let mut sub_dirs = Vec::new();
-        let mut poster: Option<VfsPath> = None;
-        let mut backdrop: Option<VfsPath> = None;
-        let mut has_bdmv_subdir = false;
-        let mut has_video_ts_subdir = false;
-
-        for entry in entries {
-            let name = entry.path.file_name().unwrap_or_default().to_string();
-            match entry.meta.kind {
-                EntryKind::Dir => {
-                    if name.eq_ignore_ascii_case("BDMV") {
-                        has_bdmv_subdir = true;
-                    } else if name.eq_ignore_ascii_case("VIDEO_TS") {
-                        has_video_ts_subdir = true;
-                    }
-                    if !is_ignored_dir(&name) {
-                        sub_dirs.push(entry.path);
-                    }
-                }
-                EntryKind::File => {
-                    // 跳过隐藏点文件与 macOS AppleDouble 资源分叉（如 `._Movie.mkv`）
-                    if name.starts_with('.') {
-                        continue;
-                    }
-                    let lower = name.to_ascii_lowercase();
-                    if is_video_file(&lower) {
-                        let extra_hit = extras::detect_jellyfin_extra(entry.path.as_str(), &name);
-                        let keep_as_extra = extra_hit.as_ref().is_some_and(|e| {
-                            // 根目录裸 `-sample` 垃圾样片仍过滤；位于影片目录或特典子目录内的特典全部保留
-                            !(e.extra_kind == "sample"
-                                && !e.matched_by_dir
-                                && e.parent_dir.is_none()
-                                && entry.meta.size < SAMPLE_JUNK_MAX_BYTES)
-                        });
-                        if keep_as_extra || !is_ignored_video_file(&name, entry.meta.size) {
-                            videos.push(entry);
-                        }
-                    } else if is_subtitle_file(&lower) {
-                        subtitles.push(entry.path);
-                    } else if lower.ends_with(".nfo") {
-                        nfo_files.push(entry.path);
-                    } else if matches!(
-                        lower.as_str(),
-                        "poster.jpg"
-                            | "poster.jpeg"
-                            | "poster.png"
-                            | "poster.webp"
-                            | "folder.jpg"
-                            | "folder.jpeg"
-                            | "cover.jpg"
-                    ) {
-                        poster = Some(entry.path);
-                    } else if matches!(
-                        lower.as_str(),
-                        "fanart.jpg"
-                            | "fanart.jpeg"
-                            | "fanart.png"
-                            | "backdrop.jpg"
-                            | "backdrop.jpeg"
-                            | "backdrop.webp"
-                    ) {
-                        backdrop = Some(entry.path);
-                    } else if is_image_file(&lower) {
-                        image_files.push(entry.path);
-                    }
-                }
-                EntryKind::Other => {}
-            }
-        }
-
-        // 若当前目录为蓝光原盘根目录（存在 `BDMV/index.bdmv` 或 `BDMV/MovieObject.bdmv`），
-        // 将整个 BDMV 目录折叠为单条蓝光原盘条目，不再递归扫描 `BDMV/STREAM/*.m2ts` 碎片。
-        if has_bdmv_subdir {
-            let bdmv_index = dir.join("BDMV").join("index.bdmv");
-            let bdmv_mobj = dir.join("BDMV").join("MovieObject.bdmv");
-            let index_meta = match vfs.stat(&bdmv_index).await {
-                Ok(m) => Some((bdmv_index, m)),
-                Err(_) => vfs.stat(&bdmv_mobj).await.ok().map(|m| (bdmv_mobj, m)),
             };
-            if let Some((descriptor_path, descriptor_meta)) = index_meta {
-                let disc_menu = bdmv::inspect_bdmv_disc(vfs, &dir).await.ok();
-                let folder_title = dir
-                    .file_name()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("Blu-ray Disc");
-                let mut parsed = smart_parser::parse_disc_dir_smart(&dir);
-                if let Some(disc_title) = disc_menu
-                    .as_ref()
-                    .and_then(|m| m.disc_title.as_deref())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty() && !bdmv::is_generic_bdmv_disc_title(s))
-                {
-                    let disc_parsed = parse_video_filename(&format!("{disc_title}.bdmv"), None);
-                    if !disc_parsed.title.is_empty() {
-                        parsed.title = disc_parsed.title;
-                    }
-                    if disc_parsed.secondary_title.is_some() && parsed.secondary_title.is_none() {
-                        parsed.secondary_title = disc_parsed.secondary_title;
-                    }
-                    if disc_parsed.year.is_some() {
-                        parsed.year = disc_parsed.year;
-                    }
-                    if parsed.resolution.is_none() {
-                        parsed.resolution = disc_parsed.resolution;
-                    }
-                    if parsed.hdr == HdrFormat::Sdr {
-                        parsed.hdr = disc_parsed.hdr;
-                    }
-                    if parsed.video_codec.is_none() {
-                        parsed.video_codec = disc_parsed.video_codec;
-                    }
-                }
-                let mut item_nfo = None;
-                if options.read_nfo {
-                    for nfo_path in &nfo_files {
-                        let lower = nfo_path
-                            .file_name()
-                            .unwrap_or_default()
-                            .to_ascii_lowercase();
-                        if lower == "movie.nfo" || item_nfo.is_none() {
-                            item_nfo = read_nfo_file(vfs, nfo_path).await;
-                            if lower == "movie.nfo" {
-                                break;
-                            }
-                        }
-                    }
-                }
-                // 若光盘根目录无侧车海报，自动从 `BDMV/META/DL/bdmt_*.xml` 选取最高分辨率原生缩略图
-                let disc_poster = if poster.is_some() {
-                    poster.clone()
-                } else if let Some(ref menu) = disc_menu {
-                    bdmv::resolve_bdmv_thumbnail_path(vfs, &dir, &menu.thumbnails).await
-                } else {
-                    None
-                };
-                // 汇总 `BDMV/STREAM/*.m2ts` 实际体积（若为空则回退至 `index.bdmv` 大小）
-                let stream_dir = dir.join("BDMV").join("STREAM");
-                let total_disc_size = match vfs.list_dir(&stream_dir).await {
-                    Ok(stream_entries) => {
-                        let sum: u64 = stream_entries
-                            .iter()
-                            .filter(|e| {
-                                e.meta.kind == EntryKind::File
-                                    && e.path
-                                        .file_name()
-                                        .is_some_and(|n| n.to_ascii_lowercase().ends_with(".m2ts"))
-                            })
-                            .map(|e| e.meta.size)
-                            .sum();
-                        if sum > 0 {
-                            sum
-                        } else {
-                            descriptor_meta.size
-                        }
-                    }
-                    Err(_) => descriptor_meta.size,
-                };
-                // 顺带收集光盘根目录与 `Subs/`/`Subtitles/` 下的外挂字幕（仅遍历实际存在的子目录，避免 Windows 大小写重复与无效网络 IO）
-                let mut bdmv_subs = subtitles.clone();
-                for sd in &sub_dirs {
-                    if sd.file_name().is_some_and(|n| {
-                        let l = n.to_ascii_lowercase();
-                        l == "subs" || l == "subtitles"
-                    }) {
-                        if let Ok(sub_entries) = vfs.list_dir(sd).await {
-                            for se in sub_entries {
-                                if se.meta.kind == EntryKind::File
-                                    && is_subtitle_file(se.path.file_name().unwrap_or_default())
-                                {
-                                    bdmv_subs.push(se.path);
-                                }
-                            }
-                        }
-                    }
-                }
-                let external_subtitles: Vec<MediaStreamInfo> = bdmv_subs
-                    .iter()
-                    .enumerate()
-                    .map(|(idx, sub_path)| {
-                        let sub_name = sub_path.file_name().unwrap_or_default();
-                        let format = ext_lower(sub_name).unwrap_or_else(|| "srt".to_string());
-                        let lang = detect_subtitle_language(sub_name, folder_title);
-                        MediaStreamInfo {
-                            index: -((idx as i32) + 1),
-                            kind: StreamKind::Subtitle,
-                            codec: format,
-                            language: lang,
-                            title: Some(sub_name.to_string()),
-                            width: None,
-                            height: None,
-                            channels: None,
-                            is_default: false,
-                            is_forced: false,
-                            is_external: true,
-                            external_path: Some(sub_path.as_str().to_string()),
-                        }
-                    })
-                    .collect();
-                let probe = build_bdmv_probe_info(disc_menu.as_ref());
-                total_videos += 1;
-                on_batch(vec![ScannedVideo {
-                    path: descriptor_path,
-                    size: total_disc_size,
-                    mtime_ms: descriptor_meta.mtime_ms,
-                    parsed,
-                    nfo: item_nfo,
-                    series_nfo: None,
-                    probe: Some(probe),
-                    external_subtitles,
-                    sidecar_poster: disc_poster,
-                    sidecar_backdrop: backdrop.clone(),
-                    sidecar_episode_thumb: None,
-                }])
-                .await?;
-                // 仅跳过 BDMV 内部光盘结构目录，同级其他目录（如有）仍正常继续遍历
-                for sd in sub_dirs {
-                    let sname = sd.file_name().unwrap_or_default();
-                    if !matches!(
-                        sname.to_ascii_uppercase().as_str(),
-                        "BDMV" | "CERTIFICATE" | "AACS" | "MAKEMKV" | "ANY!" | "BDSVM" | "SLY!"
-                    ) {
-                        queue.push_back(sd);
-                    }
-                }
-                continue;
-            }
-        }
 
-        // 若当前目录包含 DVD `VIDEO_TS` 结构（含 `VIDEO_TS.IFO` 或 `VTS_*.VOB`），
-        // 折叠为单条 `dvd` 影片条目并继承多级祖先目录片名，不再展开内部 VOB 碎片。
-        if has_video_ts_subdir {
-            let vts_dir = dir.join("VIDEO_TS");
-            if let Ok(vts_entries) = vfs.list_dir(&vts_dir).await {
-                let ifo_entry = vts_entries.iter().find(|e| {
-                    e.meta.kind == EntryKind::File
-                        && e.path
-                            .file_name()
-                            .is_some_and(|n| n.eq_ignore_ascii_case("VIDEO_TS.IFO"))
-                });
-                let vob_entries: Vec<_> = vts_entries
-                    .iter()
-                    .filter(|e| {
-                        e.meta.kind == EntryKind::File
-                            && e.path
-                                .file_name()
-                                .is_some_and(|n| n.to_ascii_lowercase().ends_with(".vob"))
-                    })
-                    .collect();
-                if let Some(descriptor) = ifo_entry.or_else(|| vob_entries.first().copied()) {
-                    let parsed = smart_parser::parse_disc_dir_smart(&dir);
-                    let total_vob_size: u64 = vob_entries.iter().map(|e| e.meta.size).sum();
-                    let disc_size = if total_vob_size > 0 {
-                        total_vob_size
-                    } else {
-                        descriptor.meta.size
-                    };
+            let mut videos = Vec::new();
+            let mut subtitles = Vec::new();
+            let mut nfo_files = Vec::new();
+            let mut image_files = Vec::new();
+            let mut sub_dirs = Vec::new();
+            let mut poster: Option<VfsPath> = None;
+            let mut backdrop: Option<VfsPath> = None;
+            let mut has_bdmv_subdir = false;
+            let mut has_video_ts_subdir = false;
+
+            for entry in entries {
+                let name = entry.path.file_name().unwrap_or_default().to_string();
+                match entry.meta.kind {
+                    EntryKind::Dir => {
+                        if name.eq_ignore_ascii_case("BDMV") {
+                            has_bdmv_subdir = true;
+                        } else if name.eq_ignore_ascii_case("VIDEO_TS") {
+                            has_video_ts_subdir = true;
+                        }
+                        if !is_ignored_dir(&name) {
+                            sub_dirs.push(entry.path);
+                        }
+                    }
+                    EntryKind::File => {
+                        // 跳过隐藏点文件与 macOS AppleDouble 资源分叉（如 `._Movie.mkv`）
+                        if name.starts_with('.') {
+                            continue;
+                        }
+                        let lower = name.to_ascii_lowercase();
+                        if is_video_file(&lower) {
+                            let extra_hit =
+                                extras::detect_jellyfin_extra(entry.path.as_str(), &name);
+                            let keep_as_extra = extra_hit.as_ref().is_some_and(|e| {
+                                // 根目录裸 `-sample` 垃圾样片仍过滤；位于影片目录或特典子目录内的特典全部保留
+                                !(e.extra_kind == "sample"
+                                    && !e.matched_by_dir
+                                    && e.parent_dir.is_none()
+                                    && entry.meta.size < SAMPLE_JUNK_MAX_BYTES)
+                            });
+                            if keep_as_extra || !is_ignored_video_file(&name, entry.meta.size) {
+                                videos.push(entry);
+                            }
+                        } else if is_subtitle_file(&lower) {
+                            subtitles.push(entry.path);
+                        } else if lower.ends_with(".nfo") {
+                            nfo_files.push(entry.path);
+                        } else if matches!(
+                            lower.as_str(),
+                            "poster.jpg"
+                                | "poster.jpeg"
+                                | "poster.png"
+                                | "poster.webp"
+                                | "folder.jpg"
+                                | "folder.jpeg"
+                                | "cover.jpg"
+                        ) {
+                            poster = Some(entry.path);
+                        } else if matches!(
+                            lower.as_str(),
+                            "fanart.jpg"
+                                | "fanart.jpeg"
+                                | "fanart.png"
+                                | "backdrop.jpg"
+                                | "backdrop.jpeg"
+                                | "backdrop.webp"
+                        ) {
+                            backdrop = Some(entry.path);
+                        } else if is_image_file(&lower) {
+                            image_files.push(entry.path);
+                        }
+                    }
+                    EntryKind::Other => {}
+                }
+            }
+
+            // 若当前目录为蓝光原盘根目录（存在 `BDMV/index.bdmv` 或 `BDMV/MovieObject.bdmv`），
+            // 将整个 BDMV 目录折叠为单条蓝光原盘条目，不再递归扫描 `BDMV/STREAM/*.m2ts` 碎片。
+            if has_bdmv_subdir {
+                let bdmv_index = dir.join("BDMV").join("index.bdmv");
+                let bdmv_mobj = dir.join("BDMV").join("MovieObject.bdmv");
+                let index_meta = match vfs.stat(&bdmv_index).await {
+                    Ok(m) => Some((bdmv_index, m)),
+                    Err(_) => vfs.stat(&bdmv_mobj).await.ok().map(|m| (bdmv_mobj, m)),
+                };
+                if let Some((descriptor_path, descriptor_meta)) = index_meta {
+                    let disc_menu = bdmv::inspect_bdmv_disc(vfs, &dir).await.ok();
+                    let folder_title = dir
+                        .file_name()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("Blu-ray Disc");
+                    let mut parsed = smart_parser::parse_disc_dir_smart(&dir);
+                    if let Some(disc_title) = disc_menu
+                        .as_ref()
+                        .and_then(|m| m.disc_title.as_deref())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty() && !bdmv::is_generic_bdmv_disc_title(s))
+                    {
+                        let disc_parsed = parse_video_filename(&format!("{disc_title}.bdmv"), None);
+                        if !disc_parsed.title.is_empty() {
+                            parsed.title = disc_parsed.title;
+                        }
+                        if disc_parsed.secondary_title.is_some() && parsed.secondary_title.is_none()
+                        {
+                            parsed.secondary_title = disc_parsed.secondary_title;
+                        }
+                        if disc_parsed.year.is_some() {
+                            parsed.year = disc_parsed.year;
+                        }
+                        if parsed.resolution.is_none() {
+                            parsed.resolution = disc_parsed.resolution;
+                        }
+                        if parsed.hdr == HdrFormat::Sdr {
+                            parsed.hdr = disc_parsed.hdr;
+                        }
+                        if parsed.video_codec.is_none() {
+                            parsed.video_codec = disc_parsed.video_codec;
+                        }
+                    }
                     let mut item_nfo = None;
                     if options.read_nfo {
                         for nfo_path in &nfo_files {
@@ -638,190 +517,348 @@ where
                             }
                         }
                     }
-                    let probe = VideoProbeInfo {
-                        container: "dvd".to_string(),
-                        ..Default::default()
+                    // 若光盘根目录无侧车海报，自动从 `BDMV/META/DL/bdmt_*.xml` 选取最高分辨率原生缩略图
+                    let disc_poster = if poster.is_some() {
+                        poster.clone()
+                    } else if let Some(ref menu) = disc_menu {
+                        bdmv::resolve_bdmv_thumbnail_path(vfs, &dir, &menu.thumbnails).await
+                    } else {
+                        None
                     };
+                    // 汇总 `BDMV/STREAM/*.m2ts` 实际体积（若为空则回退至 `index.bdmv` 大小）
+                    let stream_dir = dir.join("BDMV").join("STREAM");
+                    let total_disc_size = match vfs.list_dir(&stream_dir).await {
+                        Ok(stream_entries) => {
+                            let sum: u64 = stream_entries
+                                .iter()
+                                .filter(|e| {
+                                    e.meta.kind == EntryKind::File
+                                        && e.path.file_name().is_some_and(|n| {
+                                            n.to_ascii_lowercase().ends_with(".m2ts")
+                                        })
+                                })
+                                .map(|e| e.meta.size)
+                                .sum();
+                            if sum > 0 {
+                                sum
+                            } else {
+                                descriptor_meta.size
+                            }
+                        }
+                        Err(_) => descriptor_meta.size,
+                    };
+                    // 顺带收集光盘根目录与 `Subs/`/`Subtitles/` 下的外挂字幕（仅遍历实际存在的子目录，避免 Windows 大小写重复与无效网络 IO）
+                    let mut bdmv_subs = subtitles.clone();
+                    for sd in &sub_dirs {
+                        if sd.file_name().is_some_and(|n| {
+                            let l = n.to_ascii_lowercase();
+                            l == "subs" || l == "subtitles"
+                        }) {
+                            if let Ok(sub_entries) = vfs.list_dir(sd).await {
+                                for se in sub_entries {
+                                    if se.meta.kind == EntryKind::File
+                                        && is_subtitle_file(se.path.file_name().unwrap_or_default())
+                                    {
+                                        bdmv_subs.push(se.path);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let external_subtitles: Vec<MediaStreamInfo> = bdmv_subs
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, sub_path)| {
+                            let sub_name = sub_path.file_name().unwrap_or_default();
+                            let format = ext_lower(sub_name).unwrap_or_else(|| "srt".to_string());
+                            let lang = detect_subtitle_language(sub_name, folder_title);
+                            MediaStreamInfo {
+                                index: -((idx as i32) + 1),
+                                kind: StreamKind::Subtitle,
+                                codec: format,
+                                language: lang,
+                                title: Some(sub_name.to_string()),
+                                width: None,
+                                height: None,
+                                channels: None,
+                                is_default: false,
+                                is_forced: false,
+                                is_external: true,
+                                external_path: Some(sub_path.as_str().to_string()),
+                            }
+                        })
+                        .collect();
+                    let probe = build_bdmv_probe_info(disc_menu.as_ref());
                     total_videos += 1;
                     on_batch(vec![ScannedVideo {
-                        path: descriptor.path.clone(),
-                        size: disc_size,
-                        mtime_ms: descriptor.meta.mtime_ms,
+                        path: descriptor_path,
+                        size: total_disc_size,
+                        mtime_ms: descriptor_meta.mtime_ms,
                         parsed,
                         nfo: item_nfo,
                         series_nfo: None,
                         probe: Some(probe),
-                        external_subtitles: Vec::new(),
-                        sidecar_poster: poster.clone(),
+                        external_subtitles,
+                        sidecar_poster: disc_poster,
                         sidecar_backdrop: backdrop.clone(),
                         sidecar_episode_thumb: None,
                     }])
                     .await?;
+                    // 仅跳过 BDMV 内部光盘结构目录，同级其他目录（如有）仍正常继续遍历
                     for sd in sub_dirs {
                         let sname = sd.file_name().unwrap_or_default();
                         if !matches!(
                             sname.to_ascii_uppercase().as_str(),
-                            "VIDEO_TS" | "AUDIO_TS" | "JACKET_P"
+                            "BDMV" | "CERTIFICATE" | "AACS" | "MAKEMKV" | "ANY!" | "BDSVM" | "SLY!"
                         ) {
-                            queue.push_back(sd);
+                            next_level.push(sd);
                         }
                     }
                     continue;
                 }
             }
-        }
 
-        // 优先遍历正片与分季目录，再遍历 Extras/特典等二级目录，确保流式入库时父影片/剧集先建库。
-        sub_dirs.sort_by_key(|p| {
-            let is_extra = p.file_name().is_some_and(extras::is_extra_dir_name);
-            (is_extra, p.as_str().to_string())
-        });
-        for sd in &sub_dirs {
-            queue.push_back(sd.clone());
-        }
-
-        // 即使当前目录不含直属视频（典型结构：`Show/tvshow.nfo` + `Show/poster.jpg` + `Show/Season 01/ep.mkv`），
-        // 也先记录该目录的 `tvshow.nfo` 与侧车海报供子目录继承。
-        let mut dir_tvshow_nfo: Option<ParsedNfo> = None;
-        if options.read_nfo {
-            if let Some(tv_path) = nfo_files.iter().find(|p| {
-                p.file_name()
-                    .unwrap_or_default()
-                    .eq_ignore_ascii_case("tvshow.nfo")
-            }) {
-                dir_tvshow_nfo = read_nfo_file(vfs, tv_path).await;
-                if let Some(ref parsed_tv) = dir_tvshow_nfo {
-                    dir_tvshow_cache.insert(dir.as_str().to_string(), parsed_tv.clone());
-                }
-            }
-        }
-        if poster.is_some() || backdrop.is_some() {
-            dir_artwork_cache.insert(dir.as_str().to_string(), (poster.clone(), backdrop.clone()));
-        }
-
-        if videos.is_empty() {
-            continue;
-        }
-
-        // 若本目录无 `tvshow.nfo` 或海报（如位于 `Show/Season 01/` 或 `Show/Season 01/Extras/` 下），
-        // 自动向最多 3 级祖先目录回退继承。
-        let mut ancestor_cursor = dir.parent();
-        for _ in 0..3 {
-            let Some(anc) = ancestor_cursor else {
-                break;
-            };
-            if dir_tvshow_nfo.is_none() {
-                if let Some(inherited) = dir_tvshow_cache.get(anc.as_str()) {
-                    dir_tvshow_nfo = Some(inherited.clone());
-                }
-            }
-            if poster.is_none() || backdrop.is_none() {
-                if let Some((parent_poster, parent_backdrop)) = dir_artwork_cache.get(anc.as_str())
-                {
-                    if poster.is_none() {
-                        poster = parent_poster.clone();
+            // 若当前目录包含 DVD `VIDEO_TS` 结构（含 `VIDEO_TS.IFO` 或 `VTS_*.VOB`），
+            // 折叠为单条 `dvd` 影片条目并继承多级祖先目录片名，不再展开内部 VOB 碎片。
+            if has_video_ts_subdir {
+                let vts_dir = dir.join("VIDEO_TS");
+                if let Ok(vts_entries) = vfs.list_dir(&vts_dir).await {
+                    let ifo_entry = vts_entries.iter().find(|e| {
+                        e.meta.kind == EntryKind::File
+                            && e.path
+                                .file_name()
+                                .is_some_and(|n| n.eq_ignore_ascii_case("VIDEO_TS.IFO"))
+                    });
+                    let vob_entries: Vec<_> = vts_entries
+                        .iter()
+                        .filter(|e| {
+                            e.meta.kind == EntryKind::File
+                                && e.path
+                                    .file_name()
+                                    .is_some_and(|n| n.to_ascii_lowercase().ends_with(".vob"))
+                        })
+                        .collect();
+                    if let Some(descriptor) = ifo_entry.or_else(|| vob_entries.first().copied()) {
+                        let parsed = smart_parser::parse_disc_dir_smart(&dir);
+                        let total_vob_size: u64 = vob_entries.iter().map(|e| e.meta.size).sum();
+                        let disc_size = if total_vob_size > 0 {
+                            total_vob_size
+                        } else {
+                            descriptor.meta.size
+                        };
+                        let mut item_nfo = None;
+                        if options.read_nfo {
+                            for nfo_path in &nfo_files {
+                                let lower = nfo_path
+                                    .file_name()
+                                    .unwrap_or_default()
+                                    .to_ascii_lowercase();
+                                if lower == "movie.nfo" || item_nfo.is_none() {
+                                    item_nfo = read_nfo_file(vfs, nfo_path).await;
+                                    if lower == "movie.nfo" {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        let probe = VideoProbeInfo {
+                            container: "dvd".to_string(),
+                            ..Default::default()
+                        };
+                        total_videos += 1;
+                        on_batch(vec![ScannedVideo {
+                            path: descriptor.path.clone(),
+                            size: disc_size,
+                            mtime_ms: descriptor.meta.mtime_ms,
+                            parsed,
+                            nfo: item_nfo,
+                            series_nfo: None,
+                            probe: Some(probe),
+                            external_subtitles: Vec::new(),
+                            sidecar_poster: poster.clone(),
+                            sidecar_backdrop: backdrop.clone(),
+                            sidecar_episode_thumb: None,
+                        }])
+                        .await?;
+                        for sd in sub_dirs {
+                            let sname = sd.file_name().unwrap_or_default();
+                            if !matches!(
+                                sname.to_ascii_uppercase().as_str(),
+                                "VIDEO_TS" | "AUDIO_TS" | "JACKET_P"
+                            ) {
+                                next_level.push(sd);
+                            }
+                        }
+                        continue;
                     }
-                    if backdrop.is_none() {
-                        backdrop = parent_backdrop.clone();
+                }
+            }
+
+            // 优先遍历正片与分季目录，再遍历 Extras/特典等二级目录，确保流式入库时父影片/剧集先建库。
+            sub_dirs.sort_by_key(|p| {
+                let is_extra = p.file_name().is_some_and(extras::is_extra_dir_name);
+                (is_extra, p.as_str().to_string())
+            });
+            for sd in &sub_dirs {
+                next_level.push(sd.clone());
+            }
+
+            // 即使当前目录不含直属视频（典型结构：`Show/tvshow.nfo` + `Show/poster.jpg` + `Show/Season 01/ep.mkv`），
+            // 也先记录该目录的 `tvshow.nfo` 与侧车海报供子目录继承。
+            let mut dir_tvshow_nfo: Option<ParsedNfo> = None;
+            if options.read_nfo {
+                if let Some(tv_path) = nfo_files.iter().find(|p| {
+                    p.file_name()
+                        .unwrap_or_default()
+                        .eq_ignore_ascii_case("tvshow.nfo")
+                }) {
+                    dir_tvshow_nfo = read_nfo_file(vfs, tv_path).await;
+                    if let Some(ref parsed_tv) = dir_tvshow_nfo {
+                        dir_tvshow_cache.insert(dir.as_str().to_string(), parsed_tv.clone());
                     }
                 }
             }
-            ancestor_cursor = anc.parent();
-        }
+            if poster.is_some() || backdrop.is_some() {
+                dir_artwork_cache
+                    .insert(dir.as_str().to_string(), (poster.clone(), backdrop.clone()));
+            }
 
-        // 仅在存在 `Subs` / `Subtitles` 子目录时顺带收集外挂字幕（避免重复与无效网络列目录）
-        for sd in &sub_dirs {
-            if sd.file_name().is_some_and(|n| {
-                let l = n.to_ascii_lowercase();
-                l == "subs" || l == "subtitles"
-            }) {
-                if let Ok(sub_entries) = vfs.list_dir(sd).await {
-                    for se in sub_entries {
-                        if se.meta.kind == EntryKind::File
-                            && is_subtitle_file(se.path.file_name().unwrap_or_default())
-                        {
-                            subtitles.push(se.path);
+            if videos.is_empty() {
+                continue;
+            }
+
+            // 若本目录无 `tvshow.nfo` 或海报（如位于 `Show/Season 01/` 或 `Show/Season 01/Extras/` 下），
+            // 自动向最多 3 级祖先目录回退继承。
+            let mut ancestor_cursor = dir.parent();
+            for _ in 0..3 {
+                let Some(anc) = ancestor_cursor else {
+                    break;
+                };
+                if dir_tvshow_nfo.is_none() {
+                    if let Some(inherited) = dir_tvshow_cache.get(anc.as_str()) {
+                        dir_tvshow_nfo = Some(inherited.clone());
+                    }
+                }
+                if poster.is_none() || backdrop.is_none() {
+                    if let Some((parent_poster, parent_backdrop)) =
+                        dir_artwork_cache.get(anc.as_str())
+                    {
+                        if poster.is_none() {
+                            poster = parent_poster.clone();
+                        }
+                        if backdrop.is_none() {
+                            backdrop = parent_backdrop.clone();
+                        }
+                    }
+                }
+                ancestor_cursor = anc.parent();
+            }
+
+            // 仅在存在 `Subs` / `Subtitles` 子目录时顺带收集外挂字幕（避免重复与无效网络列目录）
+            for sd in &sub_dirs {
+                if sd.file_name().is_some_and(|n| {
+                    let l = n.to_ascii_lowercase();
+                    l == "subs" || l == "subtitles"
+                }) {
+                    if let Ok(sub_entries) = vfs.list_dir(sd).await {
+                        for se in sub_entries {
+                            if se.meta.kind == EntryKind::File
+                                && is_subtitle_file(se.path.file_name().unwrap_or_default())
+                            {
+                                subtitles.push(se.path);
+                            }
                         }
                     }
                 }
             }
-        }
 
-        // 分析同目录兄弟文件是否属于剧集集合（拯救 `繁花/01.mkv` 等无 `Season` 子目录的散落分集），
-        // 并对每个视频运行 7 阶段多级祖先融合智能解析器。
-        let video_names: Vec<String> = videos
-            .iter()
-            .map(|v| v.path.file_name().unwrap_or_default().to_string())
-            .collect();
-        let video_name_refs: Vec<&str> = video_names.iter().map(String::as_str).collect();
-        let dir_sibling_hint = smart_parser::analyze_dir_siblings(&video_name_refs);
+            // 分析同目录兄弟文件是否属于剧集集合（拯救 `繁花/01.mkv` 等无 `Season` 子目录的散落分集），
+            // 并对每个视频运行 7 阶段多级祖先融合智能解析器。
+            let video_names: Vec<String> = videos
+                .iter()
+                .map(|v| v.path.file_name().unwrap_or_default().to_string())
+                .collect();
+            let video_name_refs: Vec<&str> = video_names.iter().map(String::as_str).collect();
+            let dir_sibling_hint = smart_parser::analyze_dir_siblings(&video_name_refs);
 
-        // 对每个视频运行智能解析（自动识别 Jellyfin / 动漫二级特典文件夹与后缀），
-        // 仅跳过无任何所属父影片/剧集目录的根目录孤立特典文件夹（如 `<root>/Trailers/Ghost.mkv`）。
-        let mut eligible_videos = Vec::with_capacity(videos.len());
-        for (video, file_name) in videos.into_iter().zip(video_names) {
-            let fresh_parsed = smart_parser::parse_path_smart(&video.path, Some(&dir_sibling_hint));
-            if fresh_parsed.is_extra()
-                && fresh_parsed.extra_parent_dir.is_none()
-                && fresh_parsed.extra_parent_title.is_none()
-            {
+            // 对每个视频运行智能解析（自动识别 Jellyfin / 动漫二级特典文件夹与后缀），
+            // 仅跳过无任何所属父影片/剧集目录的根目录孤立特典文件夹（如 `<root>/Trailers/Ghost.mkv`）。
+            // 命中 `known_files` 且 size + mtime_ms 均未变化时直接跳过探针、NFO 与重复入库。
+            let mut eligible_videos = Vec::with_capacity(videos.len());
+            let mut skipped_in_dir = 0usize;
+            for (video, file_name) in videos.into_iter().zip(video_names) {
+                if let Some(&(known_size, known_mtime)) =
+                    options.known_files.get(video.path.as_str())
+                {
+                    if known_size == video.meta.size && known_mtime == video.meta.mtime_ms {
+                        skipped_paths.push(video.path.as_str().to_string());
+                        skipped_in_dir += 1;
+                        continue;
+                    }
+                }
+                let fresh_parsed =
+                    smart_parser::parse_path_smart(&video.path, Some(&dir_sibling_hint));
+                if fresh_parsed.is_extra()
+                    && fresh_parsed.extra_parent_dir.is_none()
+                    && fresh_parsed.extra_parent_title.is_none()
+                {
+                    continue;
+                }
+                eligible_videos.push((video, file_name, fresh_parsed));
+            }
+            if eligible_videos.is_empty() {
                 continue;
             }
-            eligible_videos.push((video, file_name, fresh_parsed));
-        }
-        if eligible_videos.is_empty() {
-            continue;
-        }
 
-        // 尝试加载该目录的 .fira/index 共享分片（命中 size + mtime 时跳过 NFO 与探针网络读；
-        // 但始终用当前版本文件名解析器重算 `parsed`，自动修复旧版分片遗留的脏标题）。
-        let cached_map: HashMap<String, ShardEntry> = if options.use_shared_index {
-            shared_index::read_shard(vfs, &dir)
-                .await
-                .ok()
-                .flatten()
-                .map(|(_, list)| list.into_iter().map(|e| (e.name.clone(), e)).collect())
-                .unwrap_or_default()
-        } else {
-            HashMap::new()
-        };
-
-        let mut shard_dirty = cached_map.len() != eligible_videos.len();
-        let has_cache_miss = eligible_videos.iter().any(|(video, file_name, _)| {
-            cached_map
-                .get(file_name)
-                .filter(|e| {
-                    e.size == video.meta.size
-                        && e.mtime_ms == video.meta.mtime_ms
-                        && (!options.probe_headers || e.probe.is_some())
-                })
-                .is_none()
-        });
-
-        let mut dir_movie_nfo: Option<ParsedNfo> = None;
-        if has_cache_miss && options.read_nfo {
-            for nfo_path in &nfo_files {
-                let lower = nfo_path
-                    .file_name()
+            // 尝试加载该目录的 .fira/index 共享分片（命中 size + mtime 时跳过 NFO 与探针网络读；
+            // 但始终用当前版本文件名解析器重算 `parsed`，自动修复旧版分片遗留的脏标题）。
+            let cached_map: HashMap<String, ShardEntry> = if options.use_shared_index {
+                shared_index::read_shard(vfs, &dir)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|(_, list)| list.into_iter().map(|e| (e.name.clone(), e)).collect())
                     .unwrap_or_default()
-                    .to_ascii_lowercase();
-                if lower == "movie.nfo" {
-                    dir_movie_nfo = read_nfo_file(vfs, nfo_path).await;
-                    break;
+            } else {
+                HashMap::new()
+            };
+
+            let mut shard_dirty = cached_map.len() != eligible_videos.len();
+            let has_cache_miss = eligible_videos.iter().any(|(video, file_name, _)| {
+                cached_map
+                    .get(file_name)
+                    .filter(|e| {
+                        e.size == video.meta.size
+                            && e.mtime_ms == video.meta.mtime_ms
+                            && (!options.probe_headers || e.probe.is_some())
+                    })
+                    .is_none()
+            });
+
+            let mut dir_movie_nfo: Option<ParsedNfo> = None;
+            if has_cache_miss && options.read_nfo {
+                for nfo_path in &nfo_files {
+                    let lower = nfo_path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_ascii_lowercase();
+                    if lower == "movie.nfo" {
+                        dir_movie_nfo = read_nfo_file(vfs, nfo_path).await;
+                        break;
+                    }
                 }
             }
-        }
 
-        let dir_movie_nfo_ref = &dir_movie_nfo;
-        let dir_tvshow_nfo_ref = &dir_tvshow_nfo;
-        let nfo_files_ref = &nfo_files;
-        let subtitles_ref = &subtitles;
-        let image_files_ref = &image_files;
-        let poster_ref = &poster;
-        let backdrop_ref = &backdrop;
-        let cached_map_ref = &cached_map;
+            let dir_movie_nfo_ref = &dir_movie_nfo;
+            let dir_tvshow_nfo_ref = &dir_tvshow_nfo;
+            let nfo_files_ref = &nfo_files;
+            let subtitles_ref = &subtitles;
+            let image_files_ref = &image_files;
+            let poster_ref = &poster;
+            let backdrop_ref = &backdrop;
+            let cached_map_ref = &cached_map;
 
-        let processed_dir: Vec<(ShardEntry, ScannedVideo, bool)> =
+            let processed_dir: Vec<(ShardEntry, ScannedVideo, bool)> =
             stream::iter(eligible_videos.into_iter().map(
                 |(video, file_name, fresh_parsed)| async move {
                     let v_stem = stem_of(&file_name);
@@ -964,50 +1001,59 @@ where
             .collect()
             .await;
 
-        let mut shard_entries: Vec<ShardEntry> = Vec::with_capacity(processed_dir.len());
-        let mut dir_batch: Vec<ScannedVideo> = Vec::with_capacity(processed_dir.len());
-        for (shard_entry, scanned, entry_dirty) in processed_dir {
-            if entry_dirty {
-                shard_dirty = true;
-            }
-            shard_entries.push(shard_entry);
-            dir_batch.push(scanned);
-        }
-
-        if shared_index_writable && shard_dirty {
-            let dir_mtime = vfs.stat(&dir).await.map(|m| m.mtime_ms).unwrap_or(0);
-            if let Err(err) =
-                shared_index::write_shard(vfs, &dir, dir_mtime, &options.device_id, &shard_entries)
-                    .await
-            {
-                if matches!(
-                    err.code,
-                    fira_types::ErrorCode::PermissionDenied
-                        | fira_types::ErrorCode::Auth
-                        | fira_types::ErrorCode::Unsupported
-                ) {
-                    // 只读 NAS 共享 / 不支持 MKCOL/PUT 的 WebDAV：立即降级为本次扫描不再尝试写入，
-                    // 避免每个子目录都触发多次无谓的 MKCOL/PUT 403/405 往返。
-                    shared_index_writable = false;
+            let mut shard_entries: Vec<ShardEntry> = Vec::with_capacity(processed_dir.len());
+            let mut dir_batch: Vec<ScannedVideo> = Vec::with_capacity(processed_dir.len());
+            for (shard_entry, scanned, entry_dirty) in processed_dir {
+                if entry_dirty {
+                    shard_dirty = true;
                 }
-                tracing::warn!(
-                    target: "fira_scanner::shared_index",
-                    dir = %dir.as_str(),
-                    error = %fira_vfs::redact_url_credentials(&err.to_string()),
-                    "failed to write shared index shard; continuing scan"
-                );
+                shard_entries.push(shard_entry);
+                dir_batch.push(scanned);
+            }
+
+            if shared_index_writable && shard_dirty && skipped_in_dir == 0 {
+                let dir_mtime = vfs.stat(&dir).await.map(|m| m.mtime_ms).unwrap_or(0);
+                if let Err(err) = shared_index::write_shard(
+                    vfs,
+                    &dir,
+                    dir_mtime,
+                    &options.device_id,
+                    &shard_entries,
+                )
+                .await
+                {
+                    if matches!(
+                        err.code,
+                        fira_types::ErrorCode::PermissionDenied
+                            | fira_types::ErrorCode::Auth
+                            | fira_types::ErrorCode::Unsupported
+                    ) {
+                        // 只读 NAS 共享 / 不支持 MKCOL/PUT 的 WebDAV：立即降级为本次扫描不再尝试写入，
+                        // 避免每个子目录都触发多次无谓的 MKCOL/PUT 403/405 往返。
+                        shared_index_writable = false;
+                    }
+                    tracing::warn!(
+                        target: "fira_scanner::shared_index",
+                        dir = %dir.as_str(),
+                        error = %fira_vfs::redact_url_credentials(&err.to_string()),
+                        "failed to write shared index shard; continuing scan"
+                    );
+                }
+            }
+
+            if !dir_batch.is_empty() {
+                total_videos += dir_batch.len() as u64;
+                on_batch(dir_batch).await?;
             }
         }
-
-        if !dir_batch.is_empty() {
-            total_videos += dir_batch.len() as u64;
-            on_batch(dir_batch).await?;
-        }
+        current_level = next_level;
+        is_root_level = false;
     }
 
     Ok(ScanStreamReport {
         total_videos,
         had_dir_errors,
+        skipped_paths,
     })
 }
 
@@ -1312,6 +1358,7 @@ mod tests {
             use_shared_index: true,
             write_shared_index: true,
             device_id: "device-a".into(),
+            ..Default::default()
         };
 
         let first = scan_directory(&vfs, &VfsPath::root(), &opts)
@@ -1849,6 +1896,7 @@ mod tests {
                 use_shared_index: true,
                 write_shared_index: true,
                 device_id: "new-device".into(),
+                ..Default::default()
             },
         )
         .await
@@ -2149,5 +2197,218 @@ mod tests {
         assert!(!sanitized.contains("hunter2"));
         assert!(!sanitized.contains("jwt_secret"));
         assert!(sanitized.contains("https://[REDACTED]@nas.local/movies?token=[REDACTED]&page=1"));
+    }
+
+    #[tokio::test]
+    async fn known_files_skips_unchanged_nfo_and_probe_and_rescans_changed() {
+        use async_trait::async_trait;
+        use bytes::Bytes;
+        use fira_types::SourceKind;
+        use fira_vfs::{DirEntry, FileMeta, VfsCapabilities};
+        use std::ops::Range;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct ReadCountingVfs {
+            inner: LocalVfs,
+            reads: AtomicUsize,
+        }
+
+        #[async_trait]
+        impl Vfs for ReadCountingVfs {
+            fn kind(&self) -> SourceKind {
+                SourceKind::Local
+            }
+            fn capabilities(&self) -> VfsCapabilities {
+                self.inner.capabilities()
+            }
+            async fn list_dir(&self, dir: &VfsPath) -> Result<Vec<DirEntry>> {
+                self.inner.list_dir(dir).await
+            }
+            async fn stat(&self, path: &VfsPath) -> Result<FileMeta> {
+                self.inner.stat(path).await
+            }
+            async fn read_range(&self, path: &VfsPath, range: Range<u64>) -> Result<Bytes> {
+                self.reads.fetch_add(1, Ordering::Relaxed);
+                self.inner.read_range(path, range).await
+            }
+            async fn write_atomic(&self, path: &VfsPath, data: Bytes) -> Result<()> {
+                self.inner.write_atomic(path, data).await
+            }
+            async fn create_dir_all(&self, path: &VfsPath) -> Result<()> {
+                self.inner.create_dir_all(path).await
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!(
+            "fira_known_files_skip_{}_{}",
+            std::process::id(),
+            fira_types::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        std::fs::write(dir.join("MovieA (2020).mkv"), b"dummy-a").expect("write a");
+        std::fs::write(dir.join("MovieB (2021).mkv"), b"dummy-b").expect("write b");
+        std::fs::write(
+            dir.join("MovieA (2020).nfo"),
+            "<movie><title>影片A</title></movie>",
+        )
+        .expect("nfo a");
+        std::fs::write(
+            dir.join("MovieB (2021).nfo"),
+            "<movie><title>影片B</title></movie>",
+        )
+        .expect("nfo b");
+
+        let vfs = ReadCountingVfs {
+            inner: LocalVfs::new(&dir).expect("vfs"),
+            reads: AtomicUsize::new(0),
+        };
+        let initial = scan_directory_with_report(
+            &vfs,
+            &VfsPath::root(),
+            &ScanOptions {
+                probe_headers: true,
+                read_nfo: true,
+                use_shared_index: false,
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("initial scan");
+        assert_eq!(initial.videos.len(), 2);
+        assert!(initial.skipped_paths.is_empty());
+        assert!(vfs.reads.load(Ordering::Relaxed) >= 2);
+
+        // Preload both known files -> second scan MUST do 0 read_range calls and skip both!
+        let mut known = HashMap::new();
+        for v in &initial.videos {
+            known.insert(v.path.as_str().to_string(), (v.size, v.mtime_ms));
+        }
+        vfs.reads.store(0, Ordering::Relaxed);
+        let second = scan_directory_with_report(
+            &vfs,
+            &VfsPath::root(),
+            &ScanOptions {
+                probe_headers: true,
+                read_nfo: true,
+                use_shared_index: false,
+                known_files: known.clone(),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("second scan");
+        assert!(second.videos.is_empty());
+        assert_eq!(second.skipped_paths.len(), 2);
+        assert_eq!(vfs.reads.load(Ordering::Relaxed), 0);
+
+        // Modify MovieB size -> only MovieB is rescanned while MovieA stays skipped!
+        std::fs::write(dir.join("MovieB (2021).mkv"), b"dummy-b-longer").expect("modify b");
+        let third = scan_directory_with_report(
+            &vfs,
+            &VfsPath::root(),
+            &ScanOptions {
+                probe_headers: false,
+                read_nfo: true,
+                use_shared_index: false,
+                known_files: known,
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("third scan");
+        assert_eq!(third.videos.len(), 1);
+        assert_eq!(third.videos[0].path.as_str(), "MovieB (2021).mkv");
+        assert_eq!(third.skipped_paths, vec!["MovieA (2020).mkv".to_string()]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn parallel_bfs_lists_sibling_directories_concurrently() {
+        use async_trait::async_trait;
+        use bytes::Bytes;
+        use fira_types::SourceKind;
+        use fira_vfs::{DirEntry, FileMeta, VfsCapabilities};
+        use std::ops::Range;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration;
+
+        struct ConcurrentCountingVfs {
+            inner: LocalVfs,
+            in_flight: AtomicUsize,
+            peak: AtomicUsize,
+        }
+
+        #[async_trait]
+        impl Vfs for ConcurrentCountingVfs {
+            fn kind(&self) -> SourceKind {
+                SourceKind::Smb
+            }
+            fn capabilities(&self) -> VfsCapabilities {
+                VfsCapabilities {
+                    suggested_concurrency: 4,
+                    ..self.inner.capabilities()
+                }
+            }
+            async fn list_dir(&self, dir: &VfsPath) -> Result<Vec<DirEntry>> {
+                let cur = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                self.peak.fetch_max(cur, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                let res = self.inner.list_dir(dir).await;
+                self.in_flight.fetch_sub(1, Ordering::SeqCst);
+                res
+            }
+            async fn stat(&self, path: &VfsPath) -> Result<FileMeta> {
+                self.inner.stat(path).await
+            }
+            async fn read_range(&self, path: &VfsPath, range: Range<u64>) -> Result<Bytes> {
+                self.inner.read_range(path, range).await
+            }
+            async fn write_atomic(&self, path: &VfsPath, data: Bytes) -> Result<()> {
+                self.inner.write_atomic(path, data).await
+            }
+            async fn create_dir_all(&self, path: &VfsPath) -> Result<()> {
+                self.inner.create_dir_all(path).await
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!(
+            "fira_parallel_bfs_{}_{}",
+            std::process::id(),
+            fira_types::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        for name in ["DirA", "DirB", "DirC", "DirD"] {
+            let sub = dir.join(name);
+            std::fs::create_dir_all(&sub).expect("mkdir sub");
+            std::fs::write(sub.join(format!("{name}.2024.mkv")), b"vid").expect("write vid");
+        }
+
+        let vfs = ConcurrentCountingVfs {
+            inner: LocalVfs::new(&dir).expect("vfs"),
+            in_flight: AtomicUsize::new(0),
+            peak: AtomicUsize::new(0),
+        };
+        let scanned = scan_directory(
+            &vfs,
+            &VfsPath::root(),
+            &ScanOptions {
+                probe_headers: false,
+                read_nfo: false,
+                use_shared_index: false,
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("parallel scan");
+        assert_eq!(scanned.len(), 4);
+        assert!(
+            vfs.peak.load(Ordering::SeqCst) >= 2,
+            "expected concurrent list_dir calls, observed peak={}",
+            vfs.peak.load(Ordering::SeqCst)
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

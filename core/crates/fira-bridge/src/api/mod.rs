@@ -2142,7 +2142,7 @@ pub fn set_favorite(item_id: i64, favorite: bool) -> std::result::Result<(), Str
 pub fn get_setting(key: String) -> std::result::Result<Option<String>, String> {
     let st = state().map_err(|e| e.to_string())?;
     st.runtime
-        .block_on(st.core.library().get_setting(key))
+        .block_on(st.core.get_setting(key))
         .map_err(|e| e.to_string())
 }
 
