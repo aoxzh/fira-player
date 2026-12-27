@@ -405,8 +405,11 @@ https://stream.example.invalid/2.m3u8
       await tester.tap(find.text('EP 1'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Stream Requires Browser Sniffing'), findsOneWidget);
+      expect(find.byKey(const Key('anime_stream_error_dialog')), findsOneWidget);
       expect(find.text('Open in Browser'), findsOneWidget);
+      expect(find.text('Paste Stream URL (Optional)'), findsOneWidget);
+      await tester.tap(find.text('Paste Stream URL (Optional)'));
+      await tester.pumpAndSettle();
       expect(find.text('Paste Stream URL'), findsOneWidget);
     });
   });

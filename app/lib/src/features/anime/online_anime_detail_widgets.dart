@@ -98,7 +98,11 @@ Future<AnimeStreamErrorAction?> showAnimeStreamErrorDialog(
                   ),
                 ),
                 const SizedBox(height: FiraSpacing.sm),
-                Row(
+                Wrap(
+                  spacing: FiraSpacing.sm,
+                  runSpacing: FiraSpacing.xs,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     TextButton.icon(
                       onPressed: () => setDialogState(
@@ -114,7 +118,6 @@ Future<AnimeStreamErrorAction?> showAnimeStreamErrorDialog(
                         zh ? '手动粘贴视频流地址（可选）' : 'Paste Stream URL (Optional)',
                       ),
                     ),
-                    const Spacer(),
                     TextButton.icon(
                       onPressed: () async {
                         final ok = await openExternalUrl(pageUrl);

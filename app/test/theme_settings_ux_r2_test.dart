@@ -301,11 +301,25 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Defaults are already Max Hardware Quality -> summary shown, restore button hidden
+      // Fresh installs default to Balanced 4K60 -> summary shown, 1-tap Upgrade/Restore Max Quality button visible
       expect(
         find.byKey(const Key('playback_engine_quality_summary')),
         findsOneWidget,
       );
+      expect(
+        find.text('Balanced · HW Auto · BT.2446a · 256 MiB · AFR'),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('playback_engine_restore_max_btn')),
+        findsOneWidget,
+      );
+
+      // Tap Restore Max Hardware Quality -> switches to Cinema 256 MiB and hides button
+      await tester.tap(
+        find.byKey(const Key('playback_engine_restore_max_btn')),
+      );
+      await tester.pumpAndSettle();
       expect(
         find.text('Cinema · HW Auto · BT.2446a · 256 MiB · AFR'),
         findsOneWidget,

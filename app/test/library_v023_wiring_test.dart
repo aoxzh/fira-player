@@ -415,8 +415,8 @@ void main() {
       expect(find.text('Frieren: Beyond Journey End'), findsWidgets);
       expect(find.text('Dune: Part Two'), findsNothing);
 
-      // Switch back to All, open Filters sheet and filter by Genre = Sci-Fi
-      await tester.tap(find.text('All'));
+      // Switch back to All (LibraryTopHeader kind tab, first before CustomLibrarySwitcherBar), open Filters sheet and filter by Genre = Sci-Fi
+      await tester.tap(find.text('All').first);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('library_filters_sheet_btn')));
       await tester.pumpAndSettle();
