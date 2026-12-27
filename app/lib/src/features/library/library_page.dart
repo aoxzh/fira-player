@@ -7,11 +7,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_custom_library_bridge_ext.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../layout/tv_focus.dart';
-import '../../platform/fira_deep_link.dart';
 import '../../shared/widgets/shimmer_skeleton.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
@@ -20,6 +20,8 @@ import '../player/video_player_page.dart';
 import '../stats/viewing_stats_page.dart';
 import 'backdrop_wall_card.dart';
 import 'collections_page.dart';
+import 'custom_library_editor_sheet.dart';
+import 'custom_library_switcher_bar.dart';
 import 'downloads_page.dart';
 import 'enrich_review_sheet.dart';
 import 'library_facets.dart';
@@ -70,7 +72,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   final Set<int> _audioProbeInFlight = <int>{};
   bool _enriching = false;
   bool _rescanningAll = false;
+  bool _rescanningCustom = false;
   bool _shuffling = false;
+  int? _lastAppliedCustomLibraryId;
+  LibraryViewMode? _customLibraryViewModeOverride;
   FiraMediaItem? _focusedTvItem;
   List<FiraMediaItem> _latestVisibleItems = const [];
 
@@ -102,8 +107,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     super.dispose();
   }
 
-  String _querySignature(LibraryPreferencesState prefs) =>
-      '${prefs.kind ?? 'all'}|${_selectedGenre ?? ''}|${_yearRange.name}|'
+  String _querySignature(LibraryPreferencesState prefs, int? activeCustomId) =>
+      '${activeCustomId ?? 0}|${prefs.kind ?? 'all'}|${_selectedGenre ?? ''}|${_yearRange.name}|'
       '${prefs.uhdOnly}|${prefs.hdrOnly}|${prefs.hideWatched}|'
       '${prefs.favoritesOnly}|${prefs.sortBy}';
 
@@ -141,13 +146,25 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   Future<void> _loadNextPage() async {
     if (_loadingMore || _exhausted) return;
     final prefs = ref.read(libraryPreferencesProvider);
+    final activeCustomId = ref.read(activeCustomLibraryIdProvider);
     final page0Filter = prefs.toFilter(
       genre: _selectedGenre,
       yearRange: _yearRange,
       limit: kLibraryPageSize,
       offset: 0,
     );
-    final page0 = ref.read(filteredLibraryMediaProvider(page0Filter)).value;
+    final page0 = activeCustomId != null
+        ? ref
+            .read(
+              customLibraryItemsProvider(
+                CustomLibraryItemsRequest(
+                  libraryId: activeCustomId,
+                  filter: page0Filter,
+                ),
+              ),
+            )
+            .value
+        : ref.read(filteredLibraryMediaProvider(page0Filter)).value;
     if (page0 == null || page0.length < kLibraryPageSize) {
       if (mounted) setState(() => _exhausted = true);
       return;
@@ -163,9 +180,16 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         limit: kLibraryPageSize,
         offset: offset,
       );
-      final nextPage = await ref.read(
-        filteredLibraryMediaProvider(nextFilter).future,
-      );
+      final nextPage = activeCustomId != null
+          ? await ref.read(
+              customLibraryItemsProvider(
+                CustomLibraryItemsRequest(
+                  libraryId: activeCustomId,
+                  filter: nextFilter,
+                ),
+              ).future,
+            )
+          : await ref.read(filteredLibraryMediaProvider(nextFilter).future);
       if (!mounted || gen != _pageRequestGen) return;
 
       final existingIds = <int>{
@@ -480,10 +504,60 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     }
   }
 
-  void _handleToolAction(String value) {
+  Future<void> _rescanCustomLibrary(FiraCustomLibrary library) async {
+    if (_rescanningCustom) return;
+    setState(() => _rescanningCustom = true);
+    try {
+      await runCustomLibraryRescan(context, ref, library);
+    } finally {
+      if (mounted) setState(() => _rescanningCustom = false);
+    }
+  }
+
+  Future<void> _openCreateCustomLibrary() async {
+    final res = await showCustomLibraryEditorSheet(context);
+    if (!mounted || res?.savedLibrary == null) return;
+    ref
+        .read(activeCustomLibraryIdProvider.notifier)
+        .setActive(res!.savedLibrary!.id);
+  }
+
+  Future<void> _openEditCustomLibrary(FiraCustomLibrary library) async {
+    await showCustomLibraryEditorSheet(context, existing: library);
+  }
+
+  Future<void> _deleteCustomLibrary(FiraCustomLibrary library) async {
+    await confirmAndDeleteCustomLibrary(context, ref, library);
+  }
+
+  void _syncActiveCustomLibraryState(FiraCustomLibrary? activeLibrary) {
+    final nextId = activeLibrary?.id;
+    if (_lastAppliedCustomLibraryId == nextId) return;
+    _lastAppliedCustomLibraryId = nextId;
+    _selectedGenre = null;
+    final defaultView = activeLibrary?.defaultViewMode?.trim();
+    _customLibraryViewModeOverride =
+        (defaultView != null && defaultView.isNotEmpty)
+        ? LibraryViewMode.fromSetting(defaultView)
+        : null;
+  }
+
+  void _handleToolAction(String value, FiraCustomLibrary? activeCustomLibrary) {
     final nav = Navigator.of(context);
     void push(Widget page) => nav.push(MaterialPageRoute<void>(builder: (_) => page));
     switch (value) {
+      case 'rescan_custom':
+        if (activeCustomLibrary != null) {
+          unawaited(_rescanCustomLibrary(activeCustomLibrary));
+        }
+      case 'edit_custom':
+        if (activeCustomLibrary != null) {
+          unawaited(_openEditCustomLibrary(activeCustomLibrary));
+        }
+      case 'delete_custom':
+        if (activeCustomLibrary != null) {
+          unawaited(_deleteCustomLibrary(activeCustomLibrary));
+        }
       case 'shuffle_play': unawaited(_runShufflePlay());
       case 'collections': push(const CollectionsPage());
       case 'downloads': push(const DownloadsPage());
@@ -497,86 +571,28 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     }
   }
 
-  Widget _buildToolsOverflowMenu(
-    BuildContext context,
-    AppLocalizations l10n,
-    FiraColors colors,
-    int pendingCount, {
-    required bool showNsfwVault,
-    required bool canShuffle,
-  }) {
-    final workbenchLabel = l10n.workbenchTitle;
-    final vaultLabel = l10n.nsfwVaultTitle;
-    final locale = Localizations.localeOf(context);
-    final shuffleLabel = deepLinkLocalized(
-      locale,
-      en: 'Shuffle Play',
-      zhHans: '随机播放',
-      zhHant: '隨機播放',
-      ja: 'シャッフル再生',
-    );
-    final rescanAllLabel = deepLinkLocalized(
-      locale,
-      en: 'Re-scan All Sources',
-      zhHans: '重新扫描全部媒体源',
-      zhHant: '重新掃描全部媒體來源',
-      ja: 'すべてのソースを再スキャン',
-    );
-    final specs = <(String, IconData, String, bool)>[
-      ('shuffle_play', Icons.shuffle_rounded, shuffleLabel, canShuffle && !_shuffling),
-      ('rescan_all', Icons.sync_rounded, rescanAllLabel, !_rescanningAll),
-      ('collections', Icons.video_collection_outlined, l10n.collectionsTitle, true),
-      ('downloads', Icons.download_for_offline_outlined, l10n.offlineTitle, true),
-      ('workbench', Icons.auto_fix_high_outlined, workbenchLabel, true),
-      ('health', Icons.health_and_safety_outlined, l10n.healthTitle, true),
-      ('stats', Icons.bar_chart_rounded, l10n.statsTitle, true),
-      if (showNsfwVault)
-        ('nsfw_vault', Icons.lock_outline_rounded, vaultLabel, true),
-      ('scrape', Icons.auto_awesome_rounded, l10n.libraryScrapeMetadata, !_enriching),
-      if (pendingCount > 0)
-        ('pending', Icons.fact_check_outlined, l10n.libraryPendingCount(pendingCount), true),
-    ];
-
-    return PopupMenuButton<String>(
-      key: const Key('library_tools_overflow_btn'),
-      tooltip: l10n.mediaActionMore,
-      onSelected: _handleToolAction,
-      icon: (_enriching || _rescanningAll || _shuffling)
-          ? const SizedBox.square(
-              dimension: 16,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : Icon(Icons.more_horiz_rounded, color: colors.onSurfaceVariant),
-      itemBuilder: (_) => [
-        for (final s in specs)
-          PopupMenuItem<String>(
-            key: Key('library_tool_${s.$1}'),
-            value: s.$1,
-            enabled: s.$4,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(s.$2, size: 18),
-                const SizedBox(width: FiraSpacing.sm),
-                Flexible(
-                  child: Text(s.$3, maxLines: 1, overflow: TextOverflow.ellipsis),
-                ),
-              ],
-            ),
-          ),
-      ],
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final adaptive = FiraAdaptiveInfo.of(context);
     final gutter = adaptive.horizontalGutter;
-    final prefs = ref.watch(libraryPreferencesProvider);
+    final basePrefs = ref.watch(libraryPreferencesProvider);
     final prefsNotifier = ref.read(libraryPreferencesProvider.notifier);
     final refreshTick = ref.watch(libraryRefreshTickProvider);
-    final signature = _querySignature(prefs);
+    final customLibraries =
+        ref.watch(customLibrariesProvider).asData?.value ??
+        const <FiraCustomLibrary>[];
+    final activeCustomId = ref.watch(activeCustomLibraryIdProvider);
+    final activeCustomLibrary = activeCustomId == null
+        ? null
+        : customLibraries.where((l) => l.id == activeCustomId).firstOrNull;
+    _syncActiveCustomLibraryState(activeCustomLibrary);
+
+    final prefs =
+        (activeCustomLibrary != null && _customLibraryViewModeOverride != null)
+        ? basePrefs.copyWith(viewMode: _customLibraryViewModeOverride)
+        : basePrefs;
+    final signature = _querySignature(prefs, activeCustomLibrary?.id);
     _resetPaginationIfNeeded(signature, refreshTick);
 
     final filter = prefs.toFilter(
@@ -585,11 +601,26 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       limit: kLibraryPageSize,
       offset: 0,
     );
-    final itemsAsync = ref.watch(filteredLibraryMediaProvider(filter));
-    final genres = ref.watch(libraryGenresProvider).asData?.value ?? const <FiraGenreCount>[];
+    final itemsAsync = activeCustomLibrary != null
+        ? ref.watch(
+            customLibraryItemsProvider(
+              CustomLibraryItemsRequest(
+                libraryId: activeCustomLibrary.id,
+                filter: filter,
+              ),
+            ),
+          )
+        : ref.watch(filteredLibraryMediaProvider(filter));
+    final genres = activeCustomLibrary != null
+        ? (ref
+                  .watch(customLibraryGenresProvider(activeCustomLibrary.id))
+                  .asData
+                  ?.value ??
+              const <FiraGenreCount>[])
+        : (ref.watch(libraryGenresProvider).asData?.value ??
+              const <FiraGenreCount>[]);
     final pendingCount = ref.watch(enrichCandidatesProvider).value?.length ?? 0;
     final nsfwEnabled = ref.watch(nsfwPluginConfigProvider).asData?.value.enabled ?? false;
-    final colors = context.firaColors;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final density = ref.watch(libraryGridDensityProvider);
     final adaptiveMaxExtent = resolveAdaptiveLibraryGridExtent(adaptive, density);
@@ -637,92 +668,47 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             gutter,
             FiraSpacing.md,
           ),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final compactHeader = constraints.maxWidth < 600;
-              final narrowSegmented = constraints.maxWidth < 960;
-              final segmented = SegmentedButton<String?>(
-                key: const Key('library_kind_segmented'),
-                showSelectedIcon: !narrowSegmented,
-                style: narrowSegmented
-                    ? const ButtonStyle(
-                        visualDensity: VisualDensity.compact,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        padding: WidgetStatePropertyAll(
-                          EdgeInsets.symmetric(horizontal: FiraSpacing.sm),
-                        ),
-                      )
-                    : null,
-                segments: [
-                  ButtonSegment(value: null, label: Text(l10n.libraryAll)),
-                  ButtonSegment(value: 'movie', label: Text(l10n.libraryMovies)),
-                  ButtonSegment(value: 'series', label: Text(l10n.librarySeries)),
-                  ButtonSegment(value: 'anime', label: Text(l10n.libraryAnime)),
-                ],
-                selected: {prefs.kind},
-                onSelectionChanged: (set) =>
-                    unawaited(prefsNotifier.setKind(set.first)),
-              );
-
-              final overflowMenu = _buildToolsOverflowMenu(
-                context,
-                l10n,
-                colors,
-                pendingCount,
-                showNsfwVault: nsfwEnabled,
-                canShuffle: orderedForHeader.any((m) => m.id > 0),
-              );
-
-              if (compactHeader) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    FiraPageHeader(
-                      title: l10n.navLibrary,
-                      actions: [
-                        if (pendingCount > 0)
-                          FilledButton.tonal(
-                            onPressed: () => _handleToolAction('pending'),
-                            child: Text('$pendingCount'),
-                          ),
-                        overflowMenu,
-                      ],
-                    ),
-                    const SizedBox(height: FiraSpacing.sm),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: segmented,
-                    ),
-                  ],
-                );
-              }
-
-              // Unified single-row FiraPageHeader on medium & desktop (>= 600dp):
-              // strict 2-row ceiling (Header + FilterBar), zero 8-button desktop Wrap.
-              return FiraPageHeader(
-                key: const Key('library_medium_single_row_header'),
-                title: l10n.navLibrary,
-                actions: [
-                  ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxWidth: narrowSegmented ? 360 : 480,
-                    ),
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerRight,
-                      child: segmented,
-                    ),
-                  ),
-                  if (pendingCount > 0)
-                    FilledButton.tonalIcon(
-                      onPressed: () => _handleToolAction('pending'),
-                      icon: const Icon(Icons.fact_check_outlined, size: 17),
-                      label: Text(l10n.libraryPendingCount(pendingCount)),
-                    ),
-                  overflowMenu,
-                ],
-              );
+          child: LibraryTopHeader(
+            title: activeCustomLibrary?.name ?? l10n.navLibrary,
+            l10n: l10n,
+            selectedKind: prefs.kind,
+            pendingCount: pendingCount,
+            onSelectKind: (k) => unawaited(prefsNotifier.setKind(k)),
+            onOpenPending: () =>
+                _handleToolAction('pending', activeCustomLibrary),
+            overflowMenu: LibraryToolsOverflowMenu(
+              l10n: l10n,
+              pendingCount: pendingCount,
+              showNsfwVault: nsfwEnabled,
+              canShuffle: orderedForHeader.any((m) => m.id > 0),
+              busy:
+                  _enriching ||
+                  _rescanningAll ||
+                  _rescanningCustom ||
+                  _shuffling,
+              shuffling: _shuffling,
+              rescanningAll: _rescanningAll,
+              enriching: _enriching,
+              activeCustomLibrary: activeCustomLibrary,
+              rescanningCustom: _rescanningCustom,
+              onSelected: (v) => _handleToolAction(v, activeCustomLibrary),
+            ),
+          ),
+        ),
+        Padding(
+          padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.xs + 2),
+          child: CustomLibrarySwitcherBar(
+            libraries: customLibraries,
+            activeLibrary: activeCustomLibrary,
+            allLabel: l10n.libraryAll,
+            rescanning: _rescanningCustom,
+            onSelectLibrary: (id) {
+              ref.read(activeCustomLibraryIdProvider.notifier).setActive(id);
             },
+            onCreateLibrary: () => unawaited(_openCreateCustomLibrary()),
+            onRescanLibrary: (lib) => unawaited(_rescanCustomLibrary(lib)),
+            onEditLibrary: (lib) => unawaited(_openEditCustomLibrary(lib)),
+            onDeleteLibrary: (lib) => unawaited(_deleteCustomLibrary(lib)),
           ),
         ),
         Padding(
@@ -773,8 +759,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             onSelectSortField: (s) => unawaited(prefsNotifier.setSortField(s)),
             onToggleSortDirection: () =>
                 unawaited(prefsNotifier.toggleSortDirection()),
-            onSelectViewMode: (mode) =>
-                unawaited(prefsNotifier.setViewMode(mode)),
+            onSelectViewMode: (mode) {
+              if (activeCustomLibrary != null) {
+                setState(() => _customLibraryViewModeOverride = mode);
+              } else {
+                unawaited(prefsNotifier.setViewMode(mode));
+              }
+            },
             onSelectDensity: (next) =>
                 ref.read(libraryGridDensityProvider.notifier).set(next),
           ),
@@ -902,6 +893,15 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       icon: const Icon(Icons.filter_alt_off_rounded),
                       label: Text(l10n.libraryClearFilters),
                     ),
+                  );
+                } else if (activeCustomLibrary != null) {
+                  content = CustomLibraryEmptyState(
+                    library: activeCustomLibrary,
+                    rescanning: _rescanningCustom,
+                    onRescan: () =>
+                        unawaited(_rescanCustomLibrary(activeCustomLibrary)),
+                    onEdit: () =>
+                        unawaited(_openEditCustomLibrary(activeCustomLibrary)),
                   );
                 } else {
                   content = FiraEmptyState(

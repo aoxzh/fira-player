@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../bridge/app_diagnostic_log.dart';
 import '../bridge/fira_core_service.dart';
+import '../bridge/fira_custom_library_bridge_ext.dart';
 import '../bridge/fira_library_bridge_ext.dart';
 import '../bridge/fira_nsfw_bridge_ext.dart';
 import '../bridge/fira_official_plugins_provider.dart';
@@ -536,6 +537,12 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
               onOpenIptv: iptvEnabled
                   ? () => _goTo(FiraNavDestination.iptvIndex)
                   : null,
+              onOpenCustomLibrary: (library) {
+                ref
+                    .read(activeCustomLibraryIdProvider.notifier)
+                    .setActive(library.id);
+                _goTo(FiraNavDestination.libraryIndex);
+              },
             ),
           ),
           _mountedTabs.contains(FiraNavDestination.libraryIndex)

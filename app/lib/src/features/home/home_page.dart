@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_custom_library_bridge_ext.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
@@ -21,6 +22,7 @@ import '../sources/bluray_folder_opener.dart';
 import '../sources/local_media_scanner.dart';
 import '../sources/open_url_dialog.dart';
 import 'home_continue_watching_dedup.dart';
+import 'home_custom_libraries_shelf.dart';
 import 'home_hero_banner.dart';
 import 'home_horizontal_shelf.dart';
 import 'home_quickstart_hero.dart';
@@ -47,6 +49,7 @@ class HomePage extends ConsumerStatefulWidget {
     required this.onOpenSources,
     this.onOpenAnime,
     this.onOpenIptv,
+    this.onOpenCustomLibrary,
     this.initialContinueWatching,
     this.initialNextUp,
     this.initialRecent,
@@ -55,6 +58,7 @@ class HomePage extends ConsumerStatefulWidget {
   final VoidCallback onOpenSources;
   final VoidCallback? onOpenAnime;
   final VoidCallback? onOpenIptv;
+  final ValueChanged<FiraCustomLibrary>? onOpenCustomLibrary;
 
   /// 测试中可选注入的数据集（避免依赖真实 FFI 动态库）。
   final List<FiraMediaItem>? initialContinueWatching;
@@ -350,6 +354,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     final recentAsync = widget.initialRecent == null
         ? ref.watch(homeRecentMediaProvider)
         : AsyncValue.data(widget.initialRecent!);
+    final customLibrariesAsync = ref.watch(customLibrariesProvider);
     final shelves = ref.watch(homeShelvesConfigProvider);
 
     final cw = cwAsync.value ?? const <FiraMediaItem>[];
@@ -357,6 +362,10 @@ class _HomePageState extends ConsumerState<HomePage> {
     final dedupedCwItems = [for (final e in dedupedCw) e.primary];
     final liveNextUp = nextUpAsync.value ?? const <FiraMediaItem>[];
     final recent = recentAsync.value ?? const <FiraMediaItem>[];
+    final visibleCustomLibraries =
+        (customLibrariesAsync.asData?.value ?? const <FiraCustomLibrary>[])
+            .where((l) => l.showOnHome)
+            .toList(growable: false);
     final nextUp = nextUpAsync.hasError
         ? const <FiraMediaItem>[]
         : _deriveNextUp(dedupedCwItems, recent, liveNextUp);
@@ -370,7 +379,11 @@ class _HomePageState extends ConsumerState<HomePage> {
       );
     }
 
-    if (cw.isEmpty && recent.isEmpty && nextUp.isEmpty && !anyCoreError) {
+    if (cw.isEmpty &&
+        recent.isEmpty &&
+        nextUp.isEmpty &&
+        visibleCustomLibraries.isEmpty &&
+        !anyCoreError) {
       return HomeQuickStartHero(
         onOpenSources: widget.onOpenSources,
         onAutoScanLocal: () => showAutoLocalScanDialog(context, ref),
@@ -442,6 +455,22 @@ class _HomePageState extends ConsumerState<HomePage> {
                   ),
                 ),
               ),
+            ),
+          );
+        case HomeShelfKind.myMediaLibraries:
+          slivers.addAll(
+            buildHomeCustomLibrariesSlivers(
+              context: context,
+              ref: ref,
+              gutter: gutter,
+              title: shelf.displayTitle(l10n),
+              libraries: visibleCustomLibraries,
+              onOpenLibrary: (library) {
+                ref
+                    .read(activeCustomLibraryIdProvider.notifier)
+                    .setActive(library.id);
+                widget.onOpenCustomLibrary?.call(library);
+              },
             ),
           );
         case HomeShelfKind.continueWatching:
