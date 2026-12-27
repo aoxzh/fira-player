@@ -23,6 +23,16 @@ pub const CRED_TMDB_API_KEY: &str = "enrich.tmdb_api_key";
 /// Bangumi Access Token（可选）在系统钥匙串中的引用键名。
 pub const CRED_BANGUMI_TOKEN: &str = "enrich.bangumi_token";
 
+/// 内部 RPC 命令键：为下一次手动刮削/候选匹配显式开启本地 NFO 与本地海报覆写权限（默认关闭，一次性消费）。
+pub const CMD_ENRICH_SET_MANUAL_OVERWRITE_NEXT: &str =
+    "__fira_cmd__:enrich:set_manual_overwrite_next";
+
+/// 内部 RPC 命令键：带可选 `force_overwrite_local`（默认 `false`）参数的手动候选绑定。
+pub const CMD_ENRICH_APPLY_CANDIDATE: &str = "__fira_cmd__:enrich:apply_candidate";
+
+/// 内部 RPC 结果读取前缀：刮削命令结果（读取即弹出）。
+pub const CMD_RESULT_ENRICH_PREFIX: &str = "__fira_cmd_result__:enrich:";
+
 /// 刮削批处理统计。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EnrichRunStats {
@@ -73,7 +83,7 @@ pub struct SearchEnrichCandidate {
 }
 
 /// 手动应用选中候选后的回写汇总结果。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ApplyEnrichResult {
     /// 更新后的本机媒体条目 ID。
     pub item_id: MediaItemId,
@@ -202,10 +212,159 @@ impl FiraCore {
         Ok(EnrichService::new(tmdb, bangumi, artwork))
     }
 
+    /// 为指定条目的下一次手动刮削 / Fix Match 显式设置是否允许覆写本地 `.nfo` 与本地侧车艺术图（默认 `false`）。
+    pub fn set_manual_overwrite_next(&self, item_id: MediaItemId, overwrite: bool) {
+        if let Ok(mut guard) = self.manual_overwrite_next.lock() {
+            if overwrite {
+                guard.insert(item_id.0);
+            } else {
+                guard.remove(&item_id.0);
+            }
+        }
+    }
+
+    /// 为下一次手动刮削 / Fix Match 设置全局一次性覆写授权（适配 Flutter `setSetting('__fira_cmd__:enrich:set_manual_overwrite_next', '1')`）。
+    pub fn set_manual_overwrite_next_any(&self, overwrite: bool) {
+        self.manual_overwrite_next_any
+            .store(overwrite, std::sync::atomic::Ordering::Release);
+    }
+
+    pub(crate) fn consume_manual_overwrite_opt_in(&self, item_id: MediaItemId) -> bool {
+        let per_item = self
+            .manual_overwrite_next
+            .lock()
+            .ok()
+            .map(|mut guard| guard.remove(&item_id.0))
+            .unwrap_or(false);
+        let global = self
+            .manual_overwrite_next_any
+            .swap(false, std::sync::atomic::Ordering::AcqRel);
+        per_item || global
+    }
+
+    async fn inspect_local_protection(&self, item_id: MediaItemId) -> LocalMetaProtection {
+        let Ok(val) = self.library.get_item_overlay_json(item_id).await else {
+            return LocalMetaProtection::default();
+        };
+        let has_local_nfo = val
+            .get("local_nfo")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let has_local_poster = val
+            .get("local_poster")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let has_local_backdrop = val
+            .get("local_backdrop")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        LocalMetaProtection {
+            has_local_nfo,
+            has_local_poster,
+            has_local_backdrop,
+        }
+    }
+
+    pub(crate) async fn handle_enrich_cmd(&self, key: &str, value: &str) -> Result<()> {
+        match key {
+            CMD_ENRICH_SET_MANUAL_OVERWRITE_NEXT => {
+                let trimmed = value.trim();
+                if trimmed == "1"
+                    || trimmed.eq_ignore_ascii_case("true")
+                    || trimmed.eq_ignore_ascii_case("yes")
+                {
+                    self.set_manual_overwrite_next_any(true);
+                    return Ok(());
+                }
+                if trimmed == "0"
+                    || trimmed.eq_ignore_ascii_case("false")
+                    || trimmed.eq_ignore_ascii_case("no")
+                {
+                    self.set_manual_overwrite_next_any(false);
+                    if let Ok(mut guard) = self.manual_overwrite_next.lock() {
+                        guard.clear();
+                    }
+                    return Ok(());
+                }
+                let (item_id, overwrite) = if trimmed.starts_with('{') {
+                    let v: serde_json::Value = serde_json::from_str(trimmed).map_err(|e| {
+                        FiraError::invalid(format!(
+                            "invalid enrich:set_manual_overwrite_next json: {e}"
+                        ))
+                    })?;
+                    let id = v
+                        .get("item_id")
+                        .and_then(|x| x.as_i64())
+                        .ok_or_else(|| FiraError::invalid("missing item_id"))?;
+                    let ov = v
+                        .get("overwrite")
+                        .or_else(|| v.get("force_overwrite_local"))
+                        .and_then(|x| x.as_bool())
+                        .unwrap_or(true);
+                    (id, ov)
+                } else if let Some((id_str, flag_str)) = trimmed.split_once(':') {
+                    let id = id_str
+                        .trim()
+                        .parse::<i64>()
+                        .map_err(|_| FiraError::invalid(format!("invalid item_id: {value}")))?;
+                    let f = flag_str.trim();
+                    let ov = !(f == "0" || f.eq_ignore_ascii_case("false"));
+                    (id, ov)
+                } else {
+                    let id = trimmed
+                        .parse::<i64>()
+                        .map_err(|_| FiraError::invalid(format!("invalid item_id: {value}")))?;
+                    (id, true)
+                };
+                self.set_manual_overwrite_next(MediaItemId(item_id), overwrite);
+                Ok(())
+            }
+            CMD_ENRICH_APPLY_CANDIDATE => {
+                #[derive(serde::Deserialize)]
+                struct ApplyCandidateCmd {
+                    #[serde(default)]
+                    req_id: Option<String>,
+                    item_id: i64,
+                    provider: String,
+                    external_id: String,
+                    #[serde(default)]
+                    target_kind: Option<String>,
+                    #[serde(default)]
+                    apply_to_series: bool,
+                    #[serde(default)]
+                    write_nfo: bool,
+                    #[serde(default)]
+                    force_overwrite_local: bool,
+                }
+                let cmd: ApplyCandidateCmd = serde_json::from_str(value).map_err(|e| {
+                    FiraError::invalid(format!("invalid enrich:apply_candidate json: {e}"))
+                })?;
+                let target_kind = cmd.target_kind.as_deref().and_then(MediaKind::parse);
+                let result = self
+                    .apply_enrich_candidate_with_options(
+                        MediaItemId(cmd.item_id),
+                        &cmd.provider,
+                        &cmd.external_id,
+                        target_kind,
+                        cmd.apply_to_series,
+                        cmd.write_nfo,
+                        cmd.force_overwrite_local,
+                    )
+                    .await?;
+                let payload = serde_json::to_string(&result).map_err(|e| {
+                    FiraError::internal(format!("encode apply_candidate result: {e}"))
+                })?;
+                self.store_rpc_result(cmd.req_id.as_deref(), payload);
+                Ok(())
+            }
+            _ => Err(FiraError::invalid(format!("unknown enrich cmd: {key}"))),
+        }
+    }
+
     /// 刮削单个影视条目（高置信度自动下载 WebP 海报并落库，中置信度写入待确认队列）。
     ///
-    /// 自动读取并消费 `FixMatchDialog` 写入的 `enrich.manual_match.{id}`（直接 TMDB/IMDb/Bangumi ID 精确拉取）
-    /// 与 `enrich.manual_query.{id}`（自定义片名与可选年份检索）覆写设置。
+    /// 严格本地优先策略：默认 `overwrite_local = false`，本地 `.nfo` 与本地侧车艺术图已完备时直接跳过在线请求；
+    /// 仅当用户显式开启覆写（`__fira_cmd__:enrich:set_manual_overwrite_next` 或手动载荷 `force_overwrite_local: true`）才允许覆写本地数据。
     pub async fn enrich_media_item(&self, item_id: MediaItemId) -> Result<EnrichRunStats> {
         let service = self.build_enrich_service()?;
         self.enrich_media_item_with_service(item_id, &service).await
@@ -218,6 +377,8 @@ impl FiraCore {
         service: &EnrichService,
     ) -> Result<EnrichRunStats> {
         let detail = self.library.get_media_detail(item_id).await?;
+        let opt_in_overwrite = self.consume_manual_overwrite_opt_in(item_id);
+        let prot = self.inspect_local_protection(item_id).await;
         let manual_match_key = format!("enrich.manual_match.{}", item_id.0);
         let manual_query_key = format!("enrich.manual_query.{}", item_id.0);
 
@@ -259,6 +420,8 @@ impl FiraCore {
             let _ = self.library.delete_setting(manual_query_key.clone()).await;
 
             if let Some(manual) = parse_manual_match_setting(&raw_match, detail.summary.kind) {
+                let explicit_overwrite = opt_in_overwrite || manual.force_overwrite_local;
+                let allow_overwrite = explicit_overwrite || !prot.has_any_local();
                 let lookup_kind = manual.kind;
                 let outcome = match service
                     .lookup_by_provider_id(lookup_kind, &manual.provider, &manual.provider_id)
@@ -269,7 +432,7 @@ impl FiraCore {
                     }
                     None => EnrichOutcome::NoMatch,
                 };
-                if matches!(outcome, EnrichOutcome::AutoApplied(_)) {
+                if allow_overwrite && matches!(outcome, EnrichOutcome::AutoApplied(_)) {
                     let _ = self
                         .reset_stale_metadata_for_rematch(
                             item_id,
@@ -281,7 +444,7 @@ impl FiraCore {
                     EnrichOutcome::AutoApplied(c) => (c.provider.clone(), c.provider_id.clone()),
                     _ => (manual.provider.clone(), manual.provider_id.clone()),
                 };
-                self.apply_outcome(service, item_id, outcome, &mut stats)
+                self.apply_outcome(service, item_id, outcome, allow_overwrite, &mut stats)
                     .await?;
 
                 // 若用户显式指定了 IMDb ID，确保将 imdb_id 同步持久化到 media_item
@@ -300,11 +463,12 @@ impl FiraCore {
 
                 if detail.summary.kind == MediaKind::Series {
                     let updated_eps = self
-                        .enrich_series_episodes_force(
+                        .enrich_series_episodes_inner(
                             service,
                             item_id,
                             Some(&matched_provider.0),
                             Some(&matched_provider.1),
+                            allow_overwrite,
                         )
                         .await
                         .unwrap_or(0);
@@ -337,9 +501,26 @@ impl FiraCore {
             .as_deref()
             .and_then(parse_smart_from_rel_path);
         let is_manual_query = manual_query_raw.is_some();
+
+        // 自动刮削路径下，若本地 `.nfo` 与本地艺术图已完备（未显式 opt-in 覆写），直接跳过零联网请求。
+        if !is_manual_query && !opt_in_overwrite && is_complete_local_item(&detail, &prot) {
+            self.publish_enrich_progress(EnrichProgressSnapshot {
+                active: false,
+                finished: true,
+                done: 1,
+                total: 1,
+                current_title: item_title,
+                ..Default::default()
+            })
+            .await;
+            return Ok(stats);
+        }
+
+        let mut query_force_overwrite = false;
         let query = if let Some(raw_query) = manual_query_raw {
             let _ = self.library.delete_setting(manual_query_key).await;
             if let Some(manual_q) = parse_manual_query_setting(&raw_query, detail.summary.kind) {
+                query_force_overwrite = manual_q.force_overwrite_local;
                 EnrichQuery {
                     item_id,
                     kind: manual_q.kind,
@@ -399,8 +580,15 @@ impl FiraCore {
             }
         };
 
+        let explicit_overwrite = opt_in_overwrite || query_force_overwrite;
+        let allow_overwrite = if is_manual_query {
+            explicit_overwrite || !prot.has_any_local()
+        } else {
+            opt_in_overwrite
+        };
+
         let outcome = service.enrich_one(&query).await?;
-        if is_manual_query && matches!(outcome, EnrichOutcome::AutoApplied(_)) {
+        if is_manual_query && allow_overwrite && matches!(outcome, EnrichOutcome::AutoApplied(_)) {
             let _ = self
                 .reset_stale_metadata_for_rematch(item_id, detail.summary.kind == MediaKind::Series)
                 .await;
@@ -409,23 +597,19 @@ impl FiraCore {
             EnrichOutcome::AutoApplied(c) => Some((c.provider.clone(), c.provider_id.clone())),
             _ => None,
         };
-        self.apply_outcome(service, item_id, outcome, &mut stats)
+        self.apply_outcome(service, item_id, outcome, allow_overwrite, &mut stats)
             .await?;
         if detail.summary.kind == MediaKind::Series {
-            let updated_eps = if is_manual_query {
-                self.enrich_series_episodes_force(
+            let updated_eps = self
+                .enrich_series_episodes_inner(
                     service,
                     item_id,
                     matched_hint.as_ref().map(|(p, _)| p.as_str()),
                     matched_hint.as_ref().map(|(_, id)| id.as_str()),
+                    is_manual_query && allow_overwrite,
                 )
                 .await
-                .unwrap_or(0)
-            } else {
-                self.enrich_series_episodes(service, item_id, None, None)
-                    .await
-                    .unwrap_or(0)
-            };
+                .unwrap_or(0);
             if updated_eps > 0 && stats.auto_applied == 0 {
                 stats.auto_applied = 1;
             }
@@ -525,7 +709,7 @@ impl FiraCore {
                 let prev_applied = stats.auto_applied;
                 stats.processed += 1;
                 let _ = self
-                    .apply_outcome(service, item_id, outcome, &mut stats)
+                    .apply_outcome(service, item_id, outcome, false, &mut stats)
                     .await;
                 self.publish_enrich_progress(EnrichProgressSnapshot {
                     active: true,
@@ -568,21 +752,48 @@ impl FiraCore {
     }
 
     /// 处理待确认候选条目：接受则下载本地 WebP 海报/剧照并落库；忽略则标记 dismissed。
+    ///
+    /// 严格本地优先策略：当条目已有本地 `.nfo`/本地海报且未显式调用 `__fira_cmd__:enrich:set_manual_overwrite_next` 时，
+    /// 仅补填缺失字段，绝不覆盖本地数据。
     pub async fn resolve_enrich_candidate(&self, candidate_id: i64, accept: bool) -> Result<()> {
         if !accept {
             return self.library.dismiss_enrich_candidate(candidate_id).await;
         }
         let cand = self.library.get_enrich_candidate(candidate_id).await?;
+        let opt_in_overwrite = self.consume_manual_overwrite_opt_in(cand.media_item_id);
+        let prot = self.inspect_local_protection(cand.media_item_id).await;
+        let allow_overwrite = opt_in_overwrite || !prot.has_any_local();
+        let existing_detail = self.library.get_media_detail(cand.media_item_id).await.ok();
+
         let service = self.build_enrich_service()?;
+        let skip_poster = !allow_overwrite
+            && (prot.has_local_poster || prot.has_local_nfo)
+            && existing_detail
+                .as_ref()
+                .is_some_and(|d| is_local_art_path(d.summary.poster_path.as_deref()));
+        let skip_backdrop = !allow_overwrite
+            && (prot.has_local_backdrop || prot.has_local_nfo)
+            && existing_detail
+                .as_ref()
+                .is_some_and(|d| is_local_art_path(d.summary.backdrop_path.as_deref()));
         let art = service
-            .download_artwork(cand.poster_url.as_deref(), cand.backdrop_url.as_deref())
+            .download_artwork(
+                (!skip_poster)
+                    .then_some(cand.poster_url.as_deref())
+                    .flatten(),
+                (!skip_backdrop)
+                    .then_some(cand.backdrop_url.as_deref())
+                    .flatten(),
+            )
             .await;
         let provider_clone = cand.provider.clone();
         let provider_id_clone = cand.provider_id.clone();
         let is_series = cand.media_kind == MediaKind::Series;
 
-        self.reset_stale_metadata_for_rematch(cand.media_item_id, is_series)
-            .await?;
+        if allow_overwrite {
+            self.reset_stale_metadata_for_rematch(cand.media_item_id, is_series)
+                .await?;
+        }
         let payload = EnrichApplyPayload {
             title: Some(cand.title),
             original_title: cand.original_title,
@@ -598,25 +809,28 @@ impl FiraCore {
                 .then(|| cand.provider_id.parse::<i64>().ok())
                 .flatten(),
             accepted_candidate_id: Some(cand.id),
+            overwrite_local: allow_overwrite,
         };
         self.library
             .apply_enrich_metadata(cand.media_item_id, payload)
             .await?;
         let _ = self
-            .sync_provider_genres_and_credits(
+            .sync_provider_genres_and_credits_with_options(
                 cand.media_item_id,
                 cand.media_kind,
                 &provider_clone,
                 &provider_id_clone,
+                allow_overwrite,
             )
             .await;
         if is_series {
             let _ = self
-                .enrich_series_episodes_force(
+                .enrich_series_episodes_inner(
                     &service,
                     cand.media_item_id,
                     Some(&provider_clone),
                     Some(&provider_id_clone),
+                    allow_overwrite,
                 )
                 .await;
         }
@@ -711,18 +925,6 @@ impl FiraCore {
             false,
         )
         .await
-    }
-
-    /// 强制重新拉取并覆盖指定剧集下全部分集的标题、剧情简介与本地剧照（供显式 Fix Match / 重新绑定使用）。
-    pub(crate) async fn enrich_series_episodes_force(
-        &self,
-        service: &EnrichService,
-        series_id: MediaItemId,
-        hint_provider: Option<&str>,
-        hint_provider_id: Option<&str>,
-    ) -> Result<u32> {
-        self.enrich_series_episodes_inner(service, series_id, hint_provider, hint_provider_id, true)
-            .await
     }
 
     async fn enrich_series_episodes_inner(
@@ -896,7 +1098,7 @@ impl FiraCore {
         }
 
         self.library
-            .apply_episode_enrich_batch(series_id, payloads)
+            .apply_episode_enrich_batch_with_options(series_id, payloads, force)
             .await
     }
 
@@ -905,30 +1107,58 @@ impl FiraCore {
         service: &EnrichService,
         item_id: MediaItemId,
         outcome: EnrichOutcome,
+        overwrite_local: bool,
         stats: &mut EnrichRunStats,
     ) -> Result<()> {
         match outcome {
             EnrichOutcome::AutoApplied(cand) => {
                 let provider = cand.provider.clone();
                 let provider_id = cand.provider_id.clone();
+                let prot = self.inspect_local_protection(item_id).await;
+                let existing_detail = self.library.get_media_detail(item_id).await.ok();
+                let skip_poster = !overwrite_local
+                    && (prot.has_local_poster || prot.has_local_nfo)
+                    && existing_detail
+                        .as_ref()
+                        .is_some_and(|d| is_local_art_path(d.summary.poster_path.as_deref()));
+                let skip_backdrop = !overwrite_local
+                    && (prot.has_local_backdrop || prot.has_local_nfo)
+                    && existing_detail
+                        .as_ref()
+                        .is_some_and(|d| is_local_art_path(d.summary.backdrop_path.as_deref()));
                 let art = service
-                    .download_artwork(cand.poster_url.as_deref(), cand.backdrop_url.as_deref())
+                    .download_artwork(
+                        (!skip_poster)
+                            .then_some(cand.poster_url.as_deref())
+                            .flatten(),
+                        (!skip_backdrop)
+                            .then_some(cand.backdrop_url.as_deref())
+                            .flatten(),
+                    )
                     .await;
-                let payload = payload_from_candidate(cand, art);
+                let mut payload = payload_from_candidate(cand, art);
+                payload.overwrite_local = overwrite_local;
                 self.library.apply_enrich_metadata(item_id, payload).await?;
                 if let Ok(detail) = self.library.get_media_detail(item_id).await {
                     let _ = self
-                        .sync_provider_genres_and_credits(
+                        .sync_provider_genres_and_credits_with_options(
                             item_id,
                             detail.summary.kind,
                             &provider,
                             &provider_id,
+                            overwrite_local,
                         )
                         .await;
                 }
                 stats.auto_applied += 1;
                 let _ = self
-                    .enrich_series_episodes(service, item_id, Some(&provider), Some(&provider_id))
+                    .enrich_series_episodes_inner(
+                        service,
+                        item_id,
+                        Some(&provider),
+                        Some(&provider_id),
+                        overwrite_local,
+                    )
                     .await;
             }
             EnrichOutcome::PendingReview(cands) => {
@@ -1029,8 +1259,9 @@ impl FiraCore {
 
     /// 将用户选中的外部提供方候选精确绑定至指定媒体条目。
     ///
-    /// 支持 `Movie <-> Series` 安全重分类、下载 WebP 海报/剧照、同步类型/演职员、
-    /// 可选全季分集元数据匹配，以及可选写出 TMM `.nfo` + 侧车艺术图包。
+    /// 默认严格遵守本地优先策略（`force_overwrite_local = false`）；
+    /// 若需覆写已有本地 `.nfo`/海报，请先通过 `__fira_cmd__:enrich:set_manual_overwrite_next` 显式授权，
+    /// 或调用 [`Self::apply_enrich_candidate_with_options`] 传入 `force_overwrite_local = true`。
     pub async fn apply_enrich_candidate(
         &self,
         item_id: MediaItemId,
@@ -1040,8 +1271,33 @@ impl FiraCore {
         apply_to_series: bool,
         write_nfo: bool,
     ) -> Result<ApplyEnrichResult> {
+        let opt_in = self.consume_manual_overwrite_opt_in(item_id);
+        self.apply_enrich_candidate_with_options(
+            item_id,
+            provider,
+            external_id,
+            target_kind,
+            apply_to_series,
+            write_nfo,
+            opt_in,
+        )
+        .await
+    }
+
+    /// 带显式 `force_overwrite_local` 开关的候选精确绑定。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn apply_enrich_candidate_with_options(
+        &self,
+        item_id: MediaItemId,
+        provider: &str,
+        external_id: &str,
+        target_kind: Option<MediaKind>,
+        apply_to_series: bool,
+        write_nfo: bool,
+        force_overwrite_local: bool,
+    ) -> Result<ApplyEnrichResult> {
         let service = self.build_enrich_service()?;
-        self.apply_enrich_candidate_with_service(
+        self.apply_enrich_candidate_with_service_and_options(
             &service,
             item_id,
             provider,
@@ -1049,11 +1305,12 @@ impl FiraCore {
             target_kind,
             apply_to_series,
             write_nfo,
+            force_overwrite_local,
         )
         .await
     }
 
-    /// 使用指定 [`EnrichService`] 执行候选精确绑定（便于离线测试）。
+    /// 使用指定 [`EnrichService`] 执行候选精确绑定（便于离线测试；自动消费 `set_manual_overwrite_next` 授权）。
     #[allow(clippy::too_many_arguments)]
     pub async fn apply_enrich_candidate_with_service(
         &self,
@@ -1064,6 +1321,33 @@ impl FiraCore {
         target_kind: Option<MediaKind>,
         apply_to_series: bool,
         write_nfo: bool,
+    ) -> Result<ApplyEnrichResult> {
+        let opt_in = self.consume_manual_overwrite_opt_in(item_id);
+        self.apply_enrich_candidate_with_service_and_options(
+            service,
+            item_id,
+            provider,
+            external_id,
+            target_kind,
+            apply_to_series,
+            write_nfo,
+            opt_in,
+        )
+        .await
+    }
+
+    /// 使用指定 [`EnrichService`] 与显式 `force_overwrite_local` 开关执行候选精确绑定（便于离线测试）。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn apply_enrich_candidate_with_service_and_options(
+        &self,
+        service: &EnrichService,
+        item_id: MediaItemId,
+        provider: &str,
+        external_id: &str,
+        target_kind: Option<MediaKind>,
+        apply_to_series: bool,
+        write_nfo: bool,
+        force_overwrite_local: bool,
     ) -> Result<ApplyEnrichResult> {
         let prov = provider.trim().to_ascii_lowercase();
         let pid = external_id.trim();
@@ -1137,17 +1421,27 @@ impl FiraCore {
             target_item_id
         };
 
-        // 2. 下载 WebP 海报与横幅剧照
+        let prot = self.inspect_local_protection(effective_item_id).await;
+        let allow_overwrite = force_overwrite_local || !prot.has_any_local();
+        let skip_poster = !allow_overwrite
+            && (prot.has_local_poster || prot.has_local_nfo)
+            && is_local_art_path(detail.summary.poster_path.as_deref());
+        let skip_backdrop = !allow_overwrite
+            && (prot.has_local_backdrop || prot.has_local_nfo)
+            && is_local_art_path(detail.summary.backdrop_path.as_deref());
+
+        // 2. 下载 WebP 海报与横幅剧照（未授权覆写时跳过已有本地艺术图的槽位）
         let art = service
             .download_artwork(
-                matched.poster_url.as_deref(),
-                matched.backdrop_url.as_deref(),
+                (!skip_poster)
+                    .then_some(matched.poster_url.as_deref())
+                    .flatten(),
+                (!skip_backdrop)
+                    .then_some(matched.backdrop_url.as_deref())
+                    .flatten(),
             )
             .await;
 
-        let final_title = matched.title.clone();
-        let final_orig = matched.original_title.clone();
-        let final_year = matched.year;
         let matched_provider = matched.provider.clone();
         let matched_provider_id = matched.provider_id.clone();
         let tmdb_id = (matched_provider == "tmdb")
@@ -1166,13 +1460,14 @@ impl FiraCore {
             })
             .filter(|s| s.starts_with("tt"));
 
-        // 显式 Fix Match 必须先清除旧匹配遗留的剧情/海报/背景图/外部 ID（及剧集子分集的陈旧剧情与剧照），
-        // 避免 `COALESCE` 保留错误剧集的简介与截图。
-        self.reset_stale_metadata_for_rematch(
-            effective_item_id,
-            apply_to_series && effective_kind == MediaKind::Series,
-        )
-        .await?;
+        // 仅在允许覆写时（显式 force_overwrite_local == true 或条目无任何本地 NFO/艺术图）清除旧匹配元数据
+        if allow_overwrite {
+            self.reset_stale_metadata_for_rematch(
+                effective_item_id,
+                apply_to_series && effective_kind == MediaKind::Series,
+            )
+            .await?;
+        }
 
         let payload = EnrichApplyPayload {
             title: Some(matched.title),
@@ -1185,24 +1480,32 @@ impl FiraCore {
             tmdb_id,
             bangumi_id,
             accepted_candidate_id: None,
+            overwrite_local: allow_overwrite,
         };
         self.library
             .apply_enrich_metadata(effective_item_id, payload)
             .await?;
 
         // 3. 记录人工匹配来源与 IMDb ID（如适用）到 overlay_json
+        let mut manual_overlay = serde_json::Map::new();
+        manual_overlay.insert("match_source".to_string(), json!("manual"));
+        manual_overlay.insert("manual_match".to_string(), json!(true));
+        manual_overlay.insert("manual_provider".to_string(), json!(prov));
+        manual_overlay.insert("manual_external_id".to_string(), json!(pid));
+        if force_overwrite_local {
+            manual_overlay.insert("manual_overwrite".to_string(), json!(true));
+        }
         let _ = self
             .library
             .set_manual_metadata_override(
                 effective_item_id,
                 ManualMetadataOverride {
-                    imdb_id: imdb_id.map(Some),
-                    overlay_json: Some(json!({
-                        "match_source": "manual",
-                        "manual_match": true,
-                        "manual_provider": prov,
-                        "manual_external_id": pid,
-                    })),
+                    imdb_id: if allow_overwrite {
+                        imdb_id.map(Some)
+                    } else {
+                        None
+                    },
+                    overlay_json: Some(serde_json::Value::Object(manual_overlay)),
                     ..Default::default()
                 },
             )
@@ -1210,21 +1513,23 @@ impl FiraCore {
 
         // 4. 同步类型标签与演职员
         let _ = self
-            .sync_provider_genres_and_credits(
+            .sync_provider_genres_and_credits_with_options(
                 effective_item_id,
                 effective_kind,
                 &matched_provider,
                 &matched_provider_id,
+                allow_overwrite,
             )
             .await;
 
-        // 5. 若为剧集且开启同步分集刮削，强制重拉并覆盖各季全部分集标题/剧情/剧照
+        // 5. 若为剧集且开启同步分集刮削，按 allow_overwrite 决定仅补空还是强制覆写
         let episodes_updated = if apply_to_series && effective_kind == MediaKind::Series {
-            self.enrich_series_episodes_force(
+            self.enrich_series_episodes_inner(
                 service,
                 effective_item_id,
                 Some(&matched_provider),
                 Some(&matched_provider_id),
+                allow_overwrite,
             )
             .await
             .unwrap_or(0)
@@ -1232,18 +1537,33 @@ impl FiraCore {
             0
         };
 
-        // 6. 可选写出 TMM `.nfo` + 侧车艺术图包
+        // 6. 可选写出 TMM `.nfo` + 侧车艺术图包（未授权覆写时严禁覆盖已有磁盘 `.nfo`）
         let mut nfo_written = false;
         let mut nfo_path = None;
         if write_nfo {
             if let Ok(rep) = self
-                .write_nfo_bundle_for_item(effective_item_id, true, apply_to_series, true)
+                .write_nfo_bundle_for_item(
+                    effective_item_id,
+                    allow_overwrite,
+                    apply_to_series,
+                    true,
+                )
                 .await
             {
                 nfo_written = true;
                 nfo_path = Some(rep.main_nfo_path);
             }
         }
+
+        let updated_detail = self.library.get_media_detail(effective_item_id).await.ok();
+        let final_title = updated_detail
+            .as_ref()
+            .map(|d| d.summary.title.clone())
+            .unwrap_or_else(|| detail.summary.title.clone());
+        let final_orig = updated_detail
+            .as_ref()
+            .and_then(|d| d.summary.original_title.clone());
+        let final_year = updated_detail.as_ref().and_then(|d| d.summary.year);
 
         self.publish_enrich_progress(EnrichProgressSnapshot {
             active: false,
@@ -1400,17 +1720,18 @@ impl FiraCore {
                 let was_auto = matches!(outcome, EnrichOutcome::AutoApplied(_));
                 let mut inner_stats = EnrichRunStats::default();
                 if self
-                    .apply_outcome(service, item_id, outcome, &mut inner_stats)
+                    .apply_outcome(service, item_id, outcome, false, &mut inner_stats)
                     .await
                     .is_ok()
                 {
                     summary.auto_applied += inner_stats.auto_applied;
                     summary.pending_review += inner_stats.pending_review;
                     summary.no_match += inner_stats.no_match;
+                    // 自动批量刮削严禁覆写磁盘上已有的 `.nfo` 与本地侧车艺术图（overwrite = false）
                     if was_auto
                         && write_nfo
                         && self
-                            .write_nfo_bundle_for_item(item_id, true, true, true)
+                            .write_nfo_bundle_for_item(item_id, false, true, true)
                             .await
                             .is_ok()
                     {
@@ -1452,28 +1773,45 @@ impl FiraCore {
         Ok(summary)
     }
 
-    /// 将刮削解析出的类型标签与演职员列表持久化到资料库（仅在列表非空时覆盖，不破坏既有有效数据）。
+    /// 将刮削解析出的类型标签与演职员列表持久化到资料库（默认不覆写已有本地类型/演职员）。
     pub async fn apply_enriched_genres_and_credits(
         &self,
         item_id: MediaItemId,
         genres: Vec<String>,
         credits: Vec<CreditInput>,
     ) -> Result<()> {
+        self.apply_enriched_genres_and_credits_with_options(item_id, genres, credits, false)
+            .await
+    }
+
+    /// 将刮削解析出的类型标签与演职员列表持久化到资料库；当 `overwrite_local == false` 时仅在原列表为空时补填。
+    pub async fn apply_enriched_genres_and_credits_with_options(
+        &self,
+        item_id: MediaItemId,
+        genres: Vec<String>,
+        credits: Vec<CreditInput>,
+        overwrite_local: bool,
+    ) -> Result<()> {
         if !genres.is_empty() {
-            self.library.upsert_item_genres(item_id, genres).await?;
+            self.library
+                .upsert_item_genres_with_options(item_id, genres, overwrite_local)
+                .await?;
         }
         if !credits.is_empty() {
-            self.library.upsert_item_credits(item_id, credits).await?;
+            self.library
+                .upsert_item_credits_with_options(item_id, credits, overwrite_local)
+                .await?;
         }
         Ok(())
     }
 
-    async fn sync_provider_genres_and_credits(
+    async fn sync_provider_genres_and_credits_with_options(
         &self,
         item_id: MediaItemId,
         kind: MediaKind,
         provider: &str,
         provider_id: &str,
+        overwrite_local: bool,
     ) -> Result<()> {
         let mut genres = Vec::new();
         let mut credits = Vec::new();
@@ -1527,9 +1865,63 @@ impl FiraCore {
             _ => {}
         }
 
-        self.apply_enriched_genres_and_credits(item_id, genres, credits)
-            .await
+        self.apply_enriched_genres_and_credits_with_options(
+            item_id,
+            genres,
+            credits,
+            overwrite_local,
+        )
+        .await
     }
+}
+
+#[derive(Debug, Clone, Default)]
+struct LocalMetaProtection {
+    has_local_nfo: bool,
+    has_local_poster: bool,
+    has_local_backdrop: bool,
+}
+
+impl LocalMetaProtection {
+    fn has_any_local(&self) -> bool {
+        self.has_local_nfo || self.has_local_poster || self.has_local_backdrop
+    }
+}
+
+fn is_local_art_path(path: Option<&str>) -> bool {
+    path.map(str::trim)
+        .is_some_and(|s| !s.is_empty() && !s.starts_with("http://") && !s.starts_with("https://"))
+}
+
+fn is_complete_local_item(
+    detail: &fira_library::MediaItemDetail,
+    prot: &LocalMetaProtection,
+) -> bool {
+    if !prot.has_local_nfo {
+        return false;
+    }
+    if detail.summary.title.trim().is_empty()
+        || detail
+            .summary
+            .overview
+            .as_deref()
+            .is_none_or(|s| s.trim().is_empty())
+        || !is_local_art_path(detail.summary.poster_path.as_deref())
+    {
+        return false;
+    }
+    if detail.summary.kind == MediaKind::Series {
+        let ep_incomplete = detail.episodes.iter().any(|ep| {
+            ep.kind == MediaKind::Episode
+                && (ep.overview.as_deref().is_none_or(|s| s.trim().is_empty())
+                    || !is_local_art_path(ep.poster_path.as_deref())
+                    || !is_local_art_path(ep.backdrop_path.as_deref()))
+        });
+        if ep_incomplete {
+            return false;
+        }
+    }
+    true
 }
 
 /// 从 TMDB `/movie/{id}?append_to_response=credits` 或 `/tv/{id}?append_to_response=credits`
@@ -1832,6 +2224,7 @@ fn payload_from_candidate(
             .then(|| cand.provider_id.parse::<i64>().ok())
             .flatten(),
         accepted_candidate_id: None,
+        overwrite_local: false,
     }
 }
 
@@ -1901,7 +2294,15 @@ fn build_smart_enrich_query_from_row(item: &fira_library::ItemForEnrichWithPath)
             .as_deref()
             .is_some_and(|s| !s.trim().is_empty());
 
-    let (title, original_title, year) = if !has_external_id {
+    let (title, original_title, year) = if item.has_local_nfo {
+        // 严格保留本地 `.nfo` 标题，绝不用文件名解析结果替换 NFO 标题
+        let best_orig = item
+            .original_title
+            .clone()
+            .or_else(|| smart.as_ref().and_then(|p| p.secondary_title.clone()));
+        let best_year = item.year.or_else(|| smart.as_ref().and_then(|p| p.year));
+        (item.title.clone(), best_orig, best_year)
+    } else if !has_external_id {
         if let Some(ref p) = smart {
             let best_title = if !p.title.trim().is_empty() && p.parse_confidence >= 0.60 {
                 p.title.clone()
@@ -1959,12 +2360,14 @@ struct ParsedManualMatch {
     provider: String,
     provider_id: String,
     kind: MediaKind,
+    force_overwrite_local: bool,
 }
 
 struct ParsedManualQuery {
     title: String,
     year: Option<i32>,
     kind: MediaKind,
+    force_overwrite_local: bool,
 }
 
 fn parse_manual_match_setting(raw: &str, fallback_kind: MediaKind) -> Option<ParsedManualMatch> {
@@ -1990,10 +2393,16 @@ fn parse_manual_match_setting(raw: &str, fallback_kind: MediaKind) -> Option<Par
         .and_then(|v| v.as_str())
         .and_then(MediaKind::parse)
         .unwrap_or(fallback_kind);
+    let force_overwrite_local = val
+        .get("force_overwrite_local")
+        .or_else(|| val.get("overwrite_local"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     Some(ParsedManualMatch {
         provider,
         provider_id,
         kind,
+        force_overwrite_local,
     })
 }
 
@@ -2021,7 +2430,17 @@ fn parse_manual_query_setting(raw: &str, fallback_kind: MediaKind) -> Option<Par
                 .and_then(|v| v.as_str())
                 .and_then(MediaKind::parse)
                 .unwrap_or(fallback_kind);
-            return Some(ParsedManualQuery { title, year, kind });
+            let force_overwrite_local = obj
+                .get("force_overwrite_local")
+                .or_else(|| obj.get("overwrite_local"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            return Some(ParsedManualQuery {
+                title,
+                year,
+                kind,
+                force_overwrite_local,
+            });
         }
     }
     let plain = raw.trim();
@@ -2032,6 +2451,7 @@ fn parse_manual_query_setting(raw: &str, fallback_kind: MediaKind) -> Option<Par
         title: plain.to_string(),
         year: None,
         kind: fallback_kind,
+        force_overwrite_local: false,
     })
 }
 
@@ -3186,6 +3606,357 @@ mod tests {
             }
         }
         assert!(saw_finished_progress);
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn strict_local_nfo_priority_blocks_auto_overwrite_fills_partial_gaps_and_allows_explicit_manual_override_surviving_rescan(
+    ) {
+        use axum::routing::get;
+        use axum::{Json, Router};
+        use fira_enrich::{
+            AniListClient, ArtworkCache, BangumiClient, EnrichService, ImdbSuggestClient,
+            ItunesClient, TmdbClient, TvMazeClient,
+        };
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        const TINY_PNG: &[u8] = &[
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0, 0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99,
+            0x3D, 0x1D, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+
+        let dir = std::env::temp_dir().join(format!(
+            "fira_strict_local_nfo_{}_{}",
+            std::process::id(),
+            fira_types::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let media_dir = dir.join("media");
+        let complete_dir = media_dir.join("CompleteLocalMovie");
+        let partial_dir = media_dir.join("PartialLocalMovie");
+        std::fs::create_dir_all(&complete_dir).unwrap();
+        std::fs::create_dir_all(&partial_dir).unwrap();
+
+        // 1. Complete local NFO + local poster/fanart/clearlogo (NO tmdb_id!)
+        std::fs::write(
+            complete_dir.join("RandomFileName.2020.mkv"),
+            b"complete-mkv",
+        )
+        .unwrap();
+        std::fs::write(complete_dir.join("poster.jpg"), TINY_PNG).unwrap();
+        std::fs::write(complete_dir.join("fanart.jpg"), TINY_PNG).unwrap();
+        std::fs::write(complete_dir.join("clearlogo.png"), TINY_PNG).unwrap();
+        std::fs::write(
+            complete_dir.join("RandomFileName.2020.nfo"),
+            r#"<movie>
+                <title>本地完整影片</title>
+                <sorttitle>001_Local</sorttitle>
+                <tagline>本地标语</tagline>
+                <year>2020</year>
+                <premiered>2020-05-01</premiered>
+                <mpaa>PG-13</mpaa>
+                <rating>9.2</rating>
+                <plot>这是完整的本地NFO剧情，严禁自动覆写。</plot>
+                <genre>本地科幻</genre>
+                <director>本地导演</director>
+                <credits>本地编剧</credits>
+                <studio>本地制片厂</studio>
+                <tag>收藏级</tag>
+                <set>本地系列</set>
+            </movie>"#,
+        )
+        .unwrap();
+
+        // 2. Partial local NFO (has local title, original_title, year, poster.jpg, genre, director — MISSING overview & backdrop!)
+        std::fs::write(partial_dir.join("BladeRunner2049.mkv"), b"partial-mkv").unwrap();
+        std::fs::write(partial_dir.join("poster.jpg"), TINY_PNG).unwrap();
+        std::fs::write(
+            partial_dir.join("BladeRunner2049.nfo"),
+            r#"<movie>
+                <title>银翼杀手2049</title>
+                <originaltitle>Blade Runner 2049 (Local Cut)</originaltitle>
+                <year>2017</year>
+                <genre>赛博朋克</genre>
+                <director>丹尼斯·维伦纽瓦</director>
+            </movie>"#,
+        )
+        .unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Local".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: std::collections::BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+
+        let items = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 20, 0)
+            .await
+            .unwrap();
+        let complete = items
+            .iter()
+            .find(|i| i.title == "本地完整影片")
+            .expect("complete local movie");
+        let partial = items
+            .iter()
+            .find(|i| i.title == "银翼杀手2049")
+            .expect("partial local movie");
+
+        // Verify local provenance recorded in overlay_json
+        let complete_overlay = core
+            .library()
+            .get_item_overlay_json(complete.id)
+            .await
+            .unwrap();
+        assert_eq!(complete_overlay["local_nfo"], json!(true));
+        assert_eq!(complete_overlay["local_poster"], json!(true));
+        assert_eq!(complete_overlay["local_backdrop"], json!(true));
+        assert_eq!(complete_overlay["tagline"], json!("本地标语"));
+        assert_eq!(complete_overlay["mpaa"], json!("PG-13"));
+        assert_eq!(complete_overlay["set_name"], json!("本地系列"));
+        assert!(complete_overlay["local_clearlogo"]
+            .as_str()
+            .is_some_and(|p| p.ends_with("clearlogo.png")));
+
+        // Verify list_items_needing_enrich skips the complete local-NFO movie (even with NO tmdb_id!),
+        // while keeping the partial local-NFO movie so its missing overview can be gap-filled!
+        let needing = core
+            .library()
+            .list_items_needing_enrich_for_source(Some(sid), 50)
+            .await
+            .unwrap();
+        assert!(needing.iter().all(|i| i.id != complete.id));
+        let partial_need = needing
+            .iter()
+            .find(|i| i.id == partial.id)
+            .expect("partial movie needs overview gap-fill");
+        assert!(partial_need.has_local_nfo);
+        let q = build_smart_enrich_query_from_row(partial_need);
+        assert_eq!(q.title, "银翼杀手2049");
+
+        // Start mock TMDB server tracking request count
+        let tmdb_hits = Arc::new(AtomicUsize::new(0));
+        let poster_dl_hits = Arc::new(AtomicUsize::new(0));
+        let hits_clone = tmdb_hits.clone();
+        let hits_clone2 = tmdb_hits.clone();
+        let poster_dl_clone = poster_dl_hits.clone();
+
+        let app = Router::new()
+            .route(
+                "/3/search/movie",
+                get(move || {
+                    hits_clone.fetch_add(1, Ordering::SeqCst);
+                    async {
+                        Json(json!({
+                            "results": [{
+                                "id": 335984,
+                                "title": "银翼杀手2049",
+                                "original_title": "TMDB Should Not Overwrite Original",
+                                "release_date": "2017-10-06",
+                                "overview": "TMDB补全的新剧情简介。",
+                                "vote_average": 8.0,
+                                "poster_path": "/tmdb_poster.png",
+                                "backdrop_path": "/tmdb_backdrop.png"
+                            }]
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/3/movie/335984",
+                get(move || {
+                    hits_clone2.fetch_add(1, Ordering::SeqCst);
+                    async {
+                        Json(json!({
+                            "id": 335984,
+                            "title": "TMDB Manual Override Title",
+                            "original_title": "Blade Runner 2049",
+                            "release_date": "2017-10-06",
+                            "overview": "用户手动授权覆写后的剧情简介。",
+                            "vote_average": 8.5,
+                            "poster_path": "/tmdb_poster.png",
+                            "backdrop_path": "/tmdb_backdrop.png"
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/img/w500/tmdb_poster.png",
+                get(move || {
+                    poster_dl_clone.fetch_add(1, Ordering::SeqCst);
+                    async { TINY_PNG }
+                }),
+            )
+            .route("/img/w1280/tmdb_backdrop.png", get(|| async { TINY_PNG }));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let http = reqwest::Client::new();
+        let tmdb = TmdbClient::with_endpoints(
+            format!("http://{addr}/3"),
+            format!("http://{addr}/img"),
+            Some("mock-key".to_string()),
+            http.clone(),
+        )
+        .unwrap();
+        let bgm = BangumiClient::with_endpoint(format!("http://{addr}"), None, http).unwrap();
+        let artwork = ArtworkCache::new(dir.join("data").join("artwork")).unwrap();
+        let service = EnrichService::with_all_clients(
+            tmdb,
+            bgm,
+            ItunesClient::disabled(),
+            TvMazeClient::disabled(),
+            AniListClient::disabled(),
+            ImdbSuggestClient::disabled(),
+            artwork,
+        );
+
+        // (c1) Calling enrich_media_item on COMPLETE local-NFO movie makes ZERO TMDB requests!
+        let _ = core
+            .enrich_media_item_with_service(complete.id, &service)
+            .await
+            .unwrap();
+        assert_eq!(tmdb_hits.load(Ordering::SeqCst), 0);
+
+        // (c2) Auto-enrich library: fills ONLY missing overview & backdrop on partial movie,
+        // NEVER touches local title, local poster.jpg, local genres, local credits, or complete movie!
+        let partial_local_poster = partial.poster_path.clone().unwrap();
+        let _ = core
+            .enrich_library_with_service(50, &service)
+            .await
+            .unwrap();
+
+        let complete_after = core.library().get_media_detail(complete.id).await.unwrap();
+        assert_eq!(complete_after.summary.title, "本地完整影片");
+        assert_eq!(
+            complete_after.summary.overview.as_deref(),
+            Some("这是完整的本地NFO剧情，严禁自动覆写。")
+        );
+
+        let partial_after = core.library().get_media_detail(partial.id).await.unwrap();
+        assert_eq!(partial_after.summary.title, "银翼杀手2049");
+        assert_eq!(
+            partial_after.summary.original_title.as_deref(),
+            Some("Blade Runner 2049 (Local Cut)")
+        );
+        assert_eq!(
+            partial_after.summary.poster_path.as_deref(),
+            Some(partial_local_poster.as_str())
+        );
+        // Poster download was SKIPPED because local poster.jpg already exists!
+        assert_eq!(poster_dl_hits.load(Ordering::SeqCst), 0);
+        // Missing overview and backdrop WERE gap-filled!
+        assert_eq!(
+            partial_after.summary.overview.as_deref(),
+            Some("TMDB补全的新剧情简介。")
+        );
+        assert!(partial_after.summary.backdrop_path.is_some());
+
+        // Applying enriched genres/credits with overwrite_local=false NEVER wipes NFO genres/credits!
+        core.apply_enriched_genres_and_credits(
+            partial.id,
+            vec!["TMDBGenre".into()],
+            vec![CreditInput {
+                name: "TMDBDirector".into(),
+                original_name: None,
+                tmdb_id: None,
+                biography: None,
+                profile_image_path: None,
+                role: CreditRole::Director,
+                character_name: None,
+                position: 0,
+            }],
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            core.library().list_item_genres(partial.id).await.unwrap(),
+            vec!["赛博朋克".to_string()]
+        );
+        assert_eq!(
+            core.library().list_item_credits(partial.id).await.unwrap()[0].name,
+            "丹尼斯·维伦纽瓦"
+        );
+
+        // (d1) Manual apply_enrich_candidate WITHOUT force_overwrite_local still protects local NFO!
+        let protected_res = core
+            .apply_enrich_candidate_with_service(
+                &service,
+                complete.id,
+                "tmdb",
+                "335984",
+                None,
+                false,
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(protected_res.title, "本地完整影片");
+
+        // (d2) Explicit opt-in via __fira_cmd__:enrich:set_manual_overwrite_next ("1" from Flutter UI!)
+        // OVERWRITES local NFO AND survives a subsequent rescan!
+        core.set_setting(
+            CMD_ENRICH_SET_MANUAL_OVERWRITE_NEXT.to_string(),
+            "1".to_string(),
+        )
+        .await
+        .unwrap();
+        let forced_res = core
+            .apply_enrich_candidate_with_service(
+                &service,
+                complete.id,
+                "tmdb",
+                "335984",
+                None,
+                false,
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(forced_res.title, "TMDB Manual Override Title");
+        let after_force = core.library().get_media_detail(complete.id).await.unwrap();
+        assert_eq!(after_force.summary.title, "TMDB Manual Override Title");
+        assert_eq!(
+            after_force.summary.overview.as_deref(),
+            Some("用户手动授权覆写后的剧情简介。")
+        );
+        assert_eq!(
+            core.library()
+                .get_item_overlay_json(complete.id)
+                .await
+                .unwrap()["manual_overwrite"],
+            json!(true)
+        );
+
+        // Force rescan of the source -> manual overwrite MUST survive (not reverted by local NFO!)
+        core.rescan_source(sid, true).await.unwrap();
+        let after_rescan = core.library().get_media_detail(complete.id).await.unwrap();
+        assert_eq!(after_rescan.summary.title, "TMDB Manual Override Title");
+        assert_eq!(
+            after_rescan.summary.overview.as_deref(),
+            Some("用户手动授权覆写后的剧情简介。")
+        );
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);

@@ -891,6 +891,29 @@ impl Library {
                         .cloned()
                         .unwrap_or_else(|| p.as_str().to_string())
                 });
+                let clearlogo_path = video.sidecar_clearlogo.as_ref().map(|p| {
+                    resolved_artwork
+                        .get(p.as_str())
+                        .cloned()
+                        .unwrap_or_else(|| p.as_str().to_string())
+                });
+                let season_poster_path = video.sidecar_season_poster.as_ref().map(|p| {
+                    resolved_artwork
+                        .get(p.as_str())
+                        .cloned()
+                        .unwrap_or_else(|| p.as_str().to_string())
+                });
+                let nfo_duration_ms = video
+                    .nfo
+                    .as_ref()
+                    .and_then(|n| n.runtime_minutes)
+                    .map(|m| u64::from(m) * 60_000)
+                    .unwrap_or(0);
+                let effective_duration_ms = if duration_ms > 0 {
+                    duration_ms
+                } else {
+                    nfo_duration_ms
+                };
 
                 // 区分特典 vs 剧集/番剧单集 vs 电影
                 if video.is_extra() {
@@ -1060,7 +1083,7 @@ impl Library {
                         }
                     };
 
-                    let series_id = upsert_media_item(
+                    let series_id = upsert_media_item_with_sort(
                         &tx,
                         &series_uid.0,
                         MediaKind::Series,
@@ -1069,6 +1092,10 @@ impl Library {
                         None,
                         &series_title,
                         series_orig.as_deref(),
+                        video
+                            .series_nfo
+                            .as_ref()
+                            .and_then(|n| n.sort_title.as_deref()),
                         series_year,
                         video.series_nfo.as_ref().and_then(|n| n.overview.as_deref()),
                         video.series_nfo.as_ref().and_then(|n| n.rating),
@@ -1083,6 +1110,29 @@ impl Library {
                         video_codec.as_deref(),
                         now,
                     )?;
+                    let season_no = video
+                        .nfo
+                        .as_ref()
+                        .and_then(|n| n.season)
+                        .or_else(|| video.season_nfo.as_ref().and_then(|n| n.season))
+                        .or(video.parsed.season)
+                        .unwrap_or(1);
+                    merge_local_nfo_provenance_tx(
+                        &tx,
+                        series_id,
+                        video.series_nfo.as_ref(),
+                        poster_path.is_some(),
+                        backdrop_path.is_some(),
+                        clearlogo_path.as_deref(),
+                        season_poster_path
+                            .as_deref()
+                            .map(|p| (season_no, p)),
+                        video
+                            .season_nfo
+                            .as_ref()
+                            .map(|sn| (season_no, sn)),
+                        now,
+                    )?;
                     if let Some(ref snfo) = video.series_nfo {
                         seed_nfo_credits_and_genres(&tx, series_id, snfo, now)?;
                     }
@@ -1090,12 +1140,6 @@ impl Library {
                         apply_ingested_nsfw_fields(&tx, series_id, video.series_nfo.as_ref(), now)?;
                     }
 
-                    let season_no = video
-                        .nfo
-                        .as_ref()
-                        .and_then(|n| n.season)
-                        .or(video.parsed.season)
-                        .unwrap_or(1);
                     let episode_no = video
                         .nfo
                         .as_ref()
@@ -1161,7 +1205,13 @@ impl Library {
                                 .filter(|s| !s.trim().is_empty())
                         });
 
-                    let ep_id = upsert_media_item(
+                    let ep_has_local_thumb = ep_thumb_path.as_deref().is_some_and(|p| {
+                        let t = p.trim();
+                        !t.is_empty()
+                            && !t.starts_with("http://")
+                            && !t.starts_with("https://")
+                    });
+                    let ep_id = upsert_media_item_with_sort(
                         &tx,
                         &ep_uid.0,
                         MediaKind::Episode,
@@ -1170,10 +1220,11 @@ impl Library {
                         Some(episode_no),
                         &ep_title,
                         video.nfo.as_ref().and_then(|n| n.original_title.as_deref()),
+                        video.nfo.as_ref().and_then(|n| n.sort_title.as_deref()),
                         series_year,
                         video.nfo.as_ref().and_then(|n| n.overview.as_deref()),
                         video.nfo.as_ref().and_then(|n| n.rating),
-                        duration_ms,
+                        effective_duration_ms,
                         video.nfo.as_ref().and_then(|n| n.tmdb_id),
                         video.nfo.as_ref().and_then(|n| n.imdb_id.as_deref()),
                         video.nfo.as_ref().and_then(|n| n.bangumi_id),
@@ -1184,6 +1235,20 @@ impl Library {
                         video_codec.as_deref(),
                         now,
                     )?;
+                    merge_local_nfo_provenance_tx(
+                        &tx,
+                        ep_id,
+                        video.nfo.as_ref(),
+                        ep_has_local_thumb,
+                        ep_has_local_thumb,
+                        None,
+                        None,
+                        None,
+                        now,
+                    )?;
+                    if let Some(ref enfo) = video.nfo {
+                        seed_nfo_credits_and_genres(&tx, ep_id, enfo, now)?;
+                    }
 
                     link_item_file(&tx, ep_id, file_id, res_badge.as_deref().unwrap_or(""))?;
                     if source_is_nsfw {
@@ -1236,7 +1301,7 @@ impl Library {
                         MediaUid::from_metadata("movie", &title, year, None, None)
                     };
 
-                    let movie_id = upsert_media_item(
+                    let movie_id = upsert_media_item_with_sort(
                         &tx,
                         &uid.0,
                         MediaKind::Movie,
@@ -1245,10 +1310,11 @@ impl Library {
                         None,
                         &title,
                         orig.as_deref(),
+                        video.nfo.as_ref().and_then(|n| n.sort_title.as_deref()),
                         year,
                         video.nfo.as_ref().and_then(|n| n.overview.as_deref()),
                         video.nfo.as_ref().and_then(|n| n.rating),
-                        duration_ms,
+                        effective_duration_ms,
                         tmdb_id,
                         imdb_id.as_deref(),
                         bangumi_id,
@@ -1257,6 +1323,17 @@ impl Library {
                         res_badge.as_deref(),
                         hdr_badge.as_deref(),
                         video_codec.as_deref(),
+                        now,
+                    )?;
+                    merge_local_nfo_provenance_tx(
+                        &tx,
+                        movie_id,
+                        video.nfo.as_ref(),
+                        poster_path.is_some(),
+                        backdrop_path.is_some(),
+                        clearlogo_path.as_deref(),
+                        None,
+                        None,
                         now,
                     )?;
                     link_item_file(&tx, movie_id, file_id, res_badge.as_deref().unwrap_or(""))?;
@@ -2352,6 +2429,108 @@ impl Library {
         .await
     }
 
+    /// 立即向 SQLite `media_stream` 注册一条新保存的外挂字幕（去重幂等），
+    /// 让 `resolve_playback` 与影片详情页免全量重扫即可立即可见。返回是否为新增记录。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn upsert_external_subtitle_stream(
+        &self,
+        item_id: MediaItemId,
+        source_id: SourceId,
+        video_rel_path: &str,
+        subtitle_rel_path: &str,
+        codec: &str,
+        language: Option<String>,
+        title: Option<String>,
+    ) -> Result<bool> {
+        let video_rel = video_rel_path.to_string();
+        let sub_rel = subtitle_rel_path.to_string();
+        let codec_owned = codec.trim().to_ascii_lowercase();
+        let codec_clean = if codec_owned.is_empty() {
+            "srt".to_string()
+        } else {
+            codec_owned
+        };
+        self.write(move |conn| {
+            let tx = conn.transaction().db()?;
+            let mut file_id: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM media_file WHERE source_id = ?1 AND path = ?2 LIMIT 1",
+                    params![source_id.0, &video_rel],
+                    |r| r.get(0),
+                )
+                .optional()
+                .db()?;
+            if file_id.is_none() && item_id.0 > 0 {
+                file_id = tx
+                    .query_row(
+                        "SELECT mf.id
+                         FROM media_item_file mif
+                         INNER JOIN media_file mf ON mf.id = mif.file_id
+                         WHERE mif.item_id = ?1 AND mf.source_id = ?2
+                         ORDER BY mif.quality_score DESC, mf.size DESC
+                         LIMIT 1",
+                        params![item_id.0, source_id.0],
+                        |r| r.get(0),
+                    )
+                    .optional()
+                    .db()?;
+            }
+            let Some(fid) = file_id else {
+                tx.commit().db()?;
+                return Ok(false);
+            };
+
+            let existing_id: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM media_stream
+                     WHERE file_id = ?1 AND is_external = 1 AND LOWER(external_path) = LOWER(?2)
+                     LIMIT 1",
+                    params![fid, &sub_rel],
+                    |r| r.get(0),
+                )
+                .optional()
+                .db()?;
+            if let Some(sid) = existing_id {
+                tx.execute(
+                    "UPDATE media_stream
+                     SET codec = ?1, language = COALESCE(?2, language), title = COALESCE(?3, title), external_path = ?4
+                     WHERE id = ?5",
+                    params![&codec_clean, &language, &title, &sub_rel, sid],
+                )
+                .db()?;
+                tx.commit().db()?;
+                return Ok(false);
+            }
+
+            let min_idx: i32 = tx
+                .query_row(
+                    "SELECT COALESCE(MIN(stream_index), 0) FROM media_stream WHERE file_id = ?1",
+                    params![fid],
+                    |r| r.get(0),
+                )
+                .db()?;
+            let next_idx = if min_idx < 0 { min_idx - 1 } else { -1 };
+            let stream = MediaStreamInfo {
+                index: next_idx,
+                kind: StreamKind::Subtitle,
+                codec: codec_clean,
+                language,
+                title,
+                width: None,
+                height: None,
+                channels: None,
+                is_default: false,
+                is_forced: false,
+                is_external: true,
+                external_path: Some(sub_rel),
+            };
+            insert_stream(&tx, fid, &stream)?;
+            tx.commit().db()?;
+            Ok(true)
+        })
+        .await
+    }
+
     /// 查询单部影视条目的外部元数据 ID（`(tmdb_id, imdb_id, bangumi_id)`）。
     pub async fn get_item_external_ids(
         &self,
@@ -2633,58 +2812,177 @@ pub(crate) fn upsert_media_item(
     video_codec: Option<&str>,
     now: i64,
 ) -> Result<i64> {
-    let sort = sort_key(title);
-    let existing: Option<i64> = tx
+    upsert_media_item_with_sort(
+        tx,
+        uid,
+        kind,
+        parent_id,
+        season_no,
+        episode_no,
+        title,
+        original_title,
+        None,
+        year,
+        overview,
+        rating,
+        duration_ms,
+        tmdb_id,
+        imdb_id,
+        bangumi_id,
+        poster_path,
+        backdrop_path,
+        resolution_badge,
+        hdr_badge,
+        video_codec,
+        now,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn upsert_media_item_with_sort(
+    tx: &rusqlite::Transaction<'_>,
+    uid: &str,
+    kind: MediaKind,
+    parent_id: Option<i64>,
+    season_no: Option<u32>,
+    episode_no: Option<u32>,
+    title: &str,
+    original_title: Option<&str>,
+    custom_sort_title: Option<&str>,
+    year: Option<i32>,
+    overview: Option<&str>,
+    rating: Option<f32>,
+    duration_ms: u64,
+    tmdb_id: Option<i64>,
+    imdb_id: Option<&str>,
+    bangumi_id: Option<i64>,
+    poster_path: Option<&str>,
+    backdrop_path: Option<&str>,
+    resolution_badge: Option<&str>,
+    hdr_badge: Option<&str>,
+    video_codec: Option<&str>,
+    now: i64,
+) -> Result<i64> {
+    let sort = custom_sort_title
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(sort_key)
+        .unwrap_or_else(|| sort_key(title));
+    let existing: Option<(i64, String, String, Option<String>)> = tx
         .query_row(
-            "SELECT id FROM media_item WHERE uid = ?1",
+            "SELECT id, overlay_json, title, original_title FROM media_item WHERE uid = ?1",
             params![uid],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()
         .db()?;
 
-    let item_id = if let Some(id) = existing {
-        tx.execute(
-            "UPDATE media_item SET
-                title = ?1,
-                original_title = COALESCE(?2, original_title),
-                sort_title = ?3,
-                year = COALESCE(?4, year),
-                overview = COALESCE(?5, overview),
-                rating = COALESCE(?6, rating),
-                duration_ms = CASE WHEN ?7 > 0 THEN ?7 ELSE duration_ms END,
-                tmdb_id = COALESCE(?8, tmdb_id),
-                imdb_id = COALESCE(?9, imdb_id),
-                bangumi_id = COALESCE(?10, bangumi_id),
-                poster_path = COALESCE(?11, poster_path),
-                backdrop_path = COALESCE(?12, backdrop_path),
-                resolution_badge = COALESCE(?13, resolution_badge),
-                hdr_badge = COALESCE(?14, hdr_badge),
-                video_codec = COALESCE(?15, video_codec),
-                updated_at = ?16
-             WHERE id = ?17",
-            params![
-                title,
-                original_title,
-                sort,
-                year,
-                overview,
-                rating.map(f64::from),
-                duration_ms as i64,
-                tmdb_id,
-                imdb_id,
-                bangumi_id,
-                poster_path,
-                backdrop_path,
-                resolution_badge,
-                hdr_badge,
-                video_codec,
-                now,
+    let (item_id, fts_title, fts_orig) = if let Some((id, overlay_raw, ex_title, ex_orig)) =
+        existing
+    {
+        let manual_overwrite = serde_json::from_str::<serde_json::Value>(&overlay_raw)
+            .ok()
+            .and_then(|v| v.get("manual_overwrite").and_then(|b| b.as_bool()))
+            .unwrap_or(false);
+
+        if manual_overwrite {
+            // 用户已显式手动覆写过该条目：重扫仅更新技术轨道与严格空缺字段，绝不静默回退用户选择。
+            tx.execute(
+                "UPDATE media_item SET
+                    title = CASE WHEN title IS NULL OR TRIM(title) = '' THEN ?1 ELSE title END,
+                    original_title = COALESCE(NULLIF(TRIM(original_title), ''), ?2),
+                    sort_title = CASE WHEN sort_title IS NULL OR TRIM(sort_title) = '' THEN ?3 ELSE sort_title END,
+                    year = COALESCE(year, ?4),
+                    overview = COALESCE(NULLIF(TRIM(overview), ''), ?5),
+                    rating = COALESCE(rating, ?6),
+                    duration_ms = CASE WHEN ?7 > 0 THEN ?7 ELSE duration_ms END,
+                    tmdb_id = COALESCE(tmdb_id, ?8),
+                    imdb_id = COALESCE(NULLIF(TRIM(imdb_id), ''), ?9),
+                    bangumi_id = COALESCE(bangumi_id, ?10),
+                    poster_path = COALESCE(NULLIF(TRIM(poster_path), ''), ?11),
+                    backdrop_path = COALESCE(NULLIF(TRIM(backdrop_path), ''), ?12),
+                    resolution_badge = COALESCE(?13, resolution_badge),
+                    hdr_badge = COALESCE(?14, hdr_badge),
+                    video_codec = COALESCE(?15, video_codec),
+                    updated_at = ?16
+                 WHERE id = ?17",
+                params![
+                    title,
+                    original_title,
+                    sort,
+                    year,
+                    overview,
+                    rating.map(f64::from),
+                    duration_ms as i64,
+                    tmdb_id,
+                    imdb_id,
+                    bangumi_id,
+                    poster_path,
+                    backdrop_path,
+                    resolution_badge,
+                    hdr_badge,
+                    video_codec,
+                    now,
+                    id,
+                ],
+            )
+            .db()?;
+            let kept_title = if ex_title.trim().is_empty() {
+                title.to_string()
+            } else {
+                ex_title
+            };
+            let kept_orig = ex_orig
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| original_title.map(str::to_string));
+            (id, kept_title, kept_orig)
+        } else {
+            tx.execute(
+                "UPDATE media_item SET
+                    title = ?1,
+                    original_title = COALESCE(?2, original_title),
+                    sort_title = ?3,
+                    year = COALESCE(?4, year),
+                    overview = COALESCE(?5, overview),
+                    rating = COALESCE(?6, rating),
+                    duration_ms = CASE WHEN ?7 > 0 THEN ?7 ELSE duration_ms END,
+                    tmdb_id = COALESCE(?8, tmdb_id),
+                    imdb_id = COALESCE(?9, imdb_id),
+                    bangumi_id = COALESCE(?10, bangumi_id),
+                    poster_path = COALESCE(?11, poster_path),
+                    backdrop_path = COALESCE(?12, backdrop_path),
+                    resolution_badge = COALESCE(?13, resolution_badge),
+                    hdr_badge = COALESCE(?14, hdr_badge),
+                    video_codec = COALESCE(?15, video_codec),
+                    updated_at = ?16
+                 WHERE id = ?17",
+                params![
+                    title,
+                    original_title,
+                    sort,
+                    year,
+                    overview,
+                    rating.map(f64::from),
+                    duration_ms as i64,
+                    tmdb_id,
+                    imdb_id,
+                    bangumi_id,
+                    poster_path,
+                    backdrop_path,
+                    resolution_badge,
+                    hdr_badge,
+                    video_codec,
+                    now,
+                    id,
+                ],
+            )
+            .db()?;
+            (
                 id,
-            ],
-        )
-        .db()?;
-        id
+                title.to_string(),
+                original_title.map(str::to_string).or(ex_orig),
+            )
+        }
     } else {
         tx.execute(
             "INSERT INTO media_item
@@ -2718,7 +3016,11 @@ pub(crate) fn upsert_media_item(
             ],
         )
         .db()?;
-        tx.last_insert_rowid()
+        (
+            tx.last_insert_rowid(),
+            title.to_string(),
+            original_title.map(str::to_string),
+        )
     };
 
     // 刷新 FTS5 索引行
@@ -2727,18 +3029,234 @@ pub(crate) fn upsert_media_item(
         params![item_id],
     )
     .db()?;
-    let mut parts: Vec<&str> = vec![title];
-    if let Some(o) = original_title {
-        parts.push(o);
+    let mut parts: Vec<&str> = vec![fts_title.as_str()];
+    if let Some(ref o) = fts_orig {
+        parts.push(o.as_str());
     }
     let keys = search_keys(&parts);
     tx.execute(
         "INSERT INTO search_index(item_id, title, keys) VALUES (?1, ?2, ?3)",
-        params![item_id, title, keys],
+        params![item_id, fts_title, keys],
     )
     .db()?;
 
     Ok(item_id)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn merge_local_nfo_provenance_tx(
+    tx: &rusqlite::Transaction<'_>,
+    item_id: i64,
+    nfo: Option<&fira_scanner::ParsedNfo>,
+    has_local_poster: bool,
+    has_local_backdrop: bool,
+    local_clearlogo: Option<&str>,
+    season_poster: Option<(u32, &str)>,
+    season_nfo: Option<(u32, &fira_scanner::ParsedNfo)>,
+    now: i64,
+) -> Result<()> {
+    if nfo.is_none()
+        && !has_local_poster
+        && !has_local_backdrop
+        && local_clearlogo.is_none()
+        && season_poster.is_none()
+        && season_nfo.is_none()
+    {
+        return Ok(());
+    }
+
+    let existing_raw: String = tx
+        .query_row(
+            "SELECT overlay_json FROM media_item WHERE id = ?1",
+            params![item_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .db()?
+        .unwrap_or_else(|| "{}".to_string());
+
+    let mut obj = serde_json::from_str::<serde_json::Value>(&existing_raw)
+        .ok()
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+
+    let manual_overwrite = obj
+        .get("manual_overwrite")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    if let Some(n) = nfo {
+        obj.insert("local_nfo".to_string(), json!(true));
+        let mut fields: std::collections::BTreeSet<String> = obj
+            .get("local_fields")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        if n.title.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+            fields.insert("title".to_string());
+        }
+        if n.original_title
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+        {
+            fields.insert("original_title".to_string());
+        }
+        if let Some(ref st) = n.sort_title {
+            if !st.trim().is_empty() {
+                fields.insert("sort_title".to_string());
+                if !manual_overwrite {
+                    obj.insert("sort_title".to_string(), json!(st));
+                }
+            }
+        }
+        if n.year.is_some() {
+            fields.insert("year".to_string());
+        }
+        if n.overview.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+            fields.insert("overview".to_string());
+        }
+        if n.rating.is_some() {
+            fields.insert("rating".to_string());
+        }
+        if n.tmdb_id.is_some() {
+            fields.insert("tmdb_id".to_string());
+        }
+        if n.imdb_id.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+            fields.insert("imdb_id".to_string());
+        }
+        if n.bangumi_id.is_some() {
+            fields.insert("bangumi_id".to_string());
+        }
+        if let Some(ref p) = n.premiered {
+            if !p.trim().is_empty() {
+                fields.insert("premiered".to_string());
+                if !manual_overwrite {
+                    obj.insert("premiered".to_string(), json!(p));
+                }
+            }
+        }
+        if let Some(ref mpaa) = n.mpaa {
+            if !mpaa.trim().is_empty() {
+                fields.insert("mpaa".to_string());
+                if !manual_overwrite {
+                    obj.insert("mpaa".to_string(), json!(mpaa));
+                }
+            }
+        }
+        if let Some(ref tagline) = n.tagline {
+            if !tagline.trim().is_empty() {
+                fields.insert("tagline".to_string());
+                if !manual_overwrite {
+                    obj.insert("tagline".to_string(), json!(tagline));
+                }
+            }
+        }
+        if let Some(mins) = n.runtime_minutes {
+            fields.insert("runtime".to_string());
+            if !manual_overwrite {
+                obj.insert("runtime_minutes".to_string(), json!(mins));
+            }
+        }
+        if !n.studios.is_empty() {
+            fields.insert("studios".to_string());
+            if !manual_overwrite {
+                obj.insert("studios".to_string(), json!(n.studios));
+            }
+        }
+        if !n.tags.is_empty() {
+            fields.insert("tags".to_string());
+            if !manual_overwrite {
+                obj.insert("tags".to_string(), json!(n.tags));
+            }
+        }
+        if let Some(ref set_name) = n.series {
+            if !set_name.trim().is_empty() {
+                fields.insert("set_name".to_string());
+                if !manual_overwrite {
+                    obj.insert("set_name".to_string(), json!(set_name));
+                }
+            }
+        }
+        if !n.genres.is_empty() {
+            fields.insert("genres".to_string());
+        }
+        if !n.directors.is_empty() || !n.writers.is_empty() || !n.actors.is_empty() {
+            fields.insert("credits".to_string());
+        }
+
+        obj.insert(
+            "local_fields".to_string(),
+            json!(fields.into_iter().collect::<Vec<_>>()),
+        );
+    }
+
+    if has_local_poster {
+        obj.insert("local_poster".to_string(), json!(true));
+    }
+    if has_local_backdrop {
+        obj.insert("local_backdrop".to_string(), json!(true));
+    }
+    if let Some(logo) = local_clearlogo {
+        if !logo.trim().is_empty() {
+            obj.insert("local_clearlogo".to_string(), json!(logo));
+        }
+    }
+    if let Some((sno, sp)) = season_poster {
+        if !sp.trim().is_empty() {
+            let mut sp_map = obj
+                .get("season_posters")
+                .and_then(|v| v.as_object().cloned())
+                .unwrap_or_default();
+            sp_map.insert(sno.to_string(), json!(sp));
+            obj.insert(
+                "season_posters".to_string(),
+                serde_json::Value::Object(sp_map),
+            );
+        }
+    }
+    if let Some((sno, snfo)) = season_nfo {
+        let mut seasons_map = obj
+            .get("seasons")
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
+        let mut entry = serde_json::Map::new();
+        if let Some(ref t) = snfo.title {
+            entry.insert("title".to_string(), json!(t));
+        }
+        if let Some(ref st) = snfo.sort_title {
+            entry.insert("sort_title".to_string(), json!(st));
+        }
+        if let Some(ref ov) = snfo.overview {
+            entry.insert("overview".to_string(), json!(ov));
+        }
+        if let Some(ref pr) = snfo.premiered {
+            entry.insert("premiered".to_string(), json!(pr));
+        }
+        if let Some(y) = snfo.year {
+            entry.insert("year".to_string(), json!(y));
+        }
+        if !entry.is_empty() {
+            seasons_map.insert(sno.to_string(), serde_json::Value::Object(entry));
+            obj.insert(
+                "seasons".to_string(),
+                serde_json::Value::Object(seasons_map),
+            );
+        }
+    }
+
+    let encoded = serde_json::to_string(&serde_json::Value::Object(obj))
+        .map_err(|e| FiraError::internal(format!("encode overlay_json: {e}")))?;
+    tx.execute(
+        "UPDATE media_item SET overlay_json = ?1, updated_at = ?2 WHERE id = ?3",
+        params![encoded, now, item_id],
+    )
+    .db()?;
+    Ok(())
 }
 
 fn seed_nfo_credits_and_genres(
@@ -2760,7 +3278,7 @@ fn seed_nfo_credits_and_genres(
         }
     }
 
-    if !nfo.directors.is_empty() || !nfo.actors.is_empty() {
+    if !nfo.directors.is_empty() || !nfo.writers.is_empty() || !nfo.actors.is_empty() {
         let existing_credits: i64 = tx
             .query_row(
                 "SELECT COUNT(*) FROM media_credit WHERE item_id = ?1",
@@ -2769,7 +3287,8 @@ fn seed_nfo_credits_and_genres(
             )
             .db()?;
         if existing_credits == 0 {
-            let mut inputs = Vec::with_capacity(nfo.directors.len() + nfo.actors.len());
+            let mut inputs =
+                Vec::with_capacity(nfo.directors.len() + nfo.writers.len() + nfo.actors.len());
             let mut pos: u32 = 0;
             for dir in &nfo.directors {
                 inputs.push(CreditInput {
@@ -2779,6 +3298,19 @@ fn seed_nfo_credits_and_genres(
                     biography: None,
                     profile_image_path: None,
                     role: CreditRole::Director,
+                    character_name: None,
+                    position: pos,
+                });
+                pos += 1;
+            }
+            for writer in &nfo.writers {
+                inputs.push(CreditInput {
+                    name: writer.clone(),
+                    original_name: None,
+                    tmdb_id: None,
+                    biography: None,
+                    profile_image_path: None,
+                    role: CreditRole::Writer,
                     character_name: None,
                     position: pos,
                 });
@@ -3860,6 +4392,9 @@ mod tests {
             sidecar_poster: None,
             sidecar_backdrop: None,
             sidecar_episode_thumb: None,
+            season_nfo: None,
+            sidecar_clearlogo: None,
+            sidecar_season_poster: None,
         }];
 
         let stats = lib
@@ -3964,6 +4499,9 @@ mod tests {
                 sidecar_poster: None,
                 sidecar_backdrop: None,
                 sidecar_episode_thumb: None,
+                season_nfo: None,
+                sidecar_clearlogo: None,
+                sidecar_season_poster: None,
             },
             ScannedVideo {
                 path: VfsPath::parse("Movies/Dune.2021.mkv").expect("path"),
@@ -3977,6 +4515,9 @@ mod tests {
                 sidecar_poster: None,
                 sidecar_backdrop: None,
                 sidecar_episode_thumb: None,
+                season_nfo: None,
+                sidecar_clearlogo: None,
+                sidecar_season_poster: None,
             },
             ScannedVideo {
                 path: VfsPath::parse("Movies/SciFi/Arrival.2016.mkv").expect("path"),
@@ -3990,6 +4531,9 @@ mod tests {
                 sidecar_poster: None,
                 sidecar_backdrop: None,
                 sidecar_episode_thumb: None,
+                season_nfo: None,
+                sidecar_clearlogo: None,
+                sidecar_season_poster: None,
             },
         ];
         lib.ingest_scanned_videos(sid, scanned)
@@ -4055,6 +4599,9 @@ mod tests {
                 sidecar_poster: None,
                 sidecar_backdrop: None,
                 sidecar_episode_thumb: None,
+                season_nfo: None,
+                sidecar_clearlogo: None,
+                sidecar_season_poster: None,
             },
             ScannedVideo {
                 path: VfsPath::parse("Andor/Andor.S01E01.mkv").expect("path"),
@@ -4068,6 +4615,9 @@ mod tests {
                 sidecar_poster: None,
                 sidecar_backdrop: None,
                 sidecar_episode_thumb: None,
+                season_nfo: None,
+                sidecar_clearlogo: None,
+                sidecar_season_poster: None,
             },
             ScannedVideo {
                 path: VfsPath::parse("Andor/Andor.S01E02.mkv").expect("path"),
@@ -4081,6 +4631,9 @@ mod tests {
                 sidecar_poster: None,
                 sidecar_backdrop: None,
                 sidecar_episode_thumb: None,
+                season_nfo: None,
+                sidecar_clearlogo: None,
+                sidecar_season_poster: None,
             },
         ];
         lib.ingest_scanned_videos(sid, scanned)
@@ -4224,6 +4777,9 @@ mod tests {
                     sidecar_poster: None,
                     sidecar_backdrop: None,
                     sidecar_episode_thumb: None,
+                    season_nfo: None,
+                    sidecar_clearlogo: None,
+                    sidecar_season_poster: None,
                 }
             };
 
@@ -4955,6 +5511,9 @@ mod tests {
                         sidecar_poster: None,
                         sidecar_backdrop: None,
                         sidecar_episode_thumb: None,
+                        season_nfo: None,
+                        sidecar_clearlogo: None,
+                        sidecar_season_poster: None,
                         external_subtitles: vec![],
                     },
                     ScannedVideo {
@@ -4971,6 +5530,9 @@ mod tests {
                         sidecar_poster: None,
                         sidecar_backdrop: None,
                         sidecar_episode_thumb: None,
+                        season_nfo: None,
+                        sidecar_clearlogo: None,
+                        sidecar_season_poster: None,
                         external_subtitles: vec![],
                     },
                     ScannedVideo {
@@ -4997,6 +5559,9 @@ mod tests {
                         sidecar_poster: None,
                         sidecar_backdrop: None,
                         sidecar_episode_thumb: None,
+                        season_nfo: None,
+                        sidecar_clearlogo: None,
+                        sidecar_season_poster: None,
                         external_subtitles: vec![],
                     },
                 ],
@@ -5018,6 +5583,9 @@ mod tests {
                     sidecar_poster: None,
                     sidecar_backdrop: None,
                     sidecar_episode_thumb: None,
+                    season_nfo: None,
+                    sidecar_clearlogo: None,
+                    sidecar_season_poster: None,
                     external_subtitles: vec![],
                 }],
             )
@@ -5052,6 +5620,9 @@ mod tests {
                         sidecar_poster: None,
                         sidecar_backdrop: None,
                         sidecar_episode_thumb: None,
+                        season_nfo: None,
+                        sidecar_clearlogo: None,
+                        sidecar_season_poster: None,
                         external_subtitles: vec![],
                     },
                     ScannedVideo {
@@ -5068,6 +5639,9 @@ mod tests {
                         sidecar_poster: None,
                         sidecar_backdrop: None,
                         sidecar_episode_thumb: None,
+                        season_nfo: None,
+                        sidecar_clearlogo: None,
+                        sidecar_season_poster: None,
                         external_subtitles: vec![],
                     },
                 ],
@@ -5283,6 +5857,9 @@ mod tests {
                         sidecar_poster: None,
                         sidecar_backdrop: None,
                         sidecar_episode_thumb: None,
+                        season_nfo: None,
+                        sidecar_clearlogo: None,
+                        sidecar_season_poster: None,
                         external_subtitles: vec![],
                     }],
                 )
@@ -5354,6 +5931,9 @@ mod tests {
                 sidecar_poster: None,
                 sidecar_backdrop: None,
                 sidecar_episode_thumb: None,
+                season_nfo: None,
+                sidecar_clearlogo: None,
+                sidecar_season_poster: None,
                 external_subtitles: vec![],
             }],
         )
@@ -5422,6 +6002,9 @@ mod tests {
                 sidecar_poster: None,
                 sidecar_backdrop: None,
                 sidecar_episode_thumb: None,
+                season_nfo: None,
+                sidecar_clearlogo: None,
+                sidecar_season_poster: None,
                 external_subtitles: vec![],
             }],
         )
@@ -5662,6 +6245,9 @@ mod tests {
                     sidecar_poster: None,
                     sidecar_backdrop: None,
                     sidecar_episode_thumb: None,
+                    season_nfo: None,
+                    sidecar_clearlogo: None,
+                    sidecar_season_poster: None,
                 },
                 ScannedVideo {
                     path: bts_path.clone(),
@@ -5675,6 +6261,9 @@ mod tests {
                     sidecar_poster: None,
                     sidecar_backdrop: None,
                     sidecar_episode_thumb: None,
+                    season_nfo: None,
+                    sidecar_clearlogo: None,
+                    sidecar_season_poster: None,
                 },
             ],
         )
@@ -5698,6 +6287,9 @@ mod tests {
                     sidecar_poster: None,
                     sidecar_backdrop: None,
                     sidecar_episode_thumb: None,
+                    season_nfo: None,
+                    sidecar_clearlogo: None,
+                    sidecar_season_poster: None,
                 },
                 ScannedVideo {
                     path: bts_path.clone(),
@@ -5711,6 +6303,9 @@ mod tests {
                     sidecar_poster: None,
                     sidecar_backdrop: None,
                     sidecar_episode_thumb: None,
+                    season_nfo: None,
+                    sidecar_clearlogo: None,
+                    sidecar_season_poster: None,
                 },
             ],
         )
@@ -5742,6 +6337,9 @@ mod tests {
                 sidecar_poster: None,
                 sidecar_backdrop: None,
                 sidecar_episode_thumb: None,
+                season_nfo: None,
+                sidecar_clearlogo: None,
+                sidecar_season_poster: None,
             }],
         )
         .await
@@ -5763,6 +6361,9 @@ mod tests {
                 sidecar_poster: None,
                 sidecar_backdrop: None,
                 sidecar_episode_thumb: None,
+                season_nfo: None,
+                sidecar_clearlogo: None,
+                sidecar_season_poster: None,
             }],
         )
         .await
@@ -5833,6 +6434,9 @@ mod tests {
                     sidecar_poster: None,
                     sidecar_backdrop: None,
                     sidecar_episode_thumb: None,
+                    season_nfo: None,
+                    sidecar_clearlogo: None,
+                    sidecar_season_poster: None,
                 },
                 ScannedVideo {
                     path: m2_path.clone(),
@@ -5846,6 +6450,9 @@ mod tests {
                     sidecar_poster: None,
                     sidecar_backdrop: None,
                     sidecar_episode_thumb: None,
+                    season_nfo: None,
+                    sidecar_clearlogo: None,
+                    sidecar_season_poster: None,
                 },
             ],
         )

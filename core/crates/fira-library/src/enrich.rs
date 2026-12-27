@@ -51,6 +51,9 @@ pub struct ItemForEnrichWithPath {
     pub source_id: Option<SourceId>,
     /// 代表文件路径（电影为自身文件，剧集为首集文件）。
     pub file_path: Option<String>,
+    /// 条目是否带有本地 `.nfo` 元数据（为 `true` 时智能刮削绝不以文件名覆盖 NFO 标题）。
+    #[serde(default)]
+    pub has_local_nfo: bool,
 }
 
 /// 影片识别工作台（Match Workbench）的单行资料库记录。
@@ -227,13 +230,16 @@ pub struct EnrichApplyPayload {
     pub bangumi_id: Option<i64>,
     /// 若通过待确认队列采纳，填写该候选 ID（将其标为 `accepted`，同条目其余待确认候选标为 `dismissed`）。
     pub accepted_candidate_id: Option<i64>,
+    /// 是否显式允许覆写本地 `.nfo` 元数据与本地侧车海报/背景图（默认严格为 `false`，仅用户手动勾选覆写时置 `true`）。
+    #[serde(default)]
+    pub overwrite_local: bool,
 }
 
 impl Library {
     /// 列出尚需在线刮削补全的顶层电影与剧集条目。
     ///
-    /// 筛选条件：顶层 `movie` / `series` 条目中，缺少 `tmdb_id` 且缺少 `bangumi_id`，
-    /// 或者缺少 `poster_path` / `overview` 的记录。
+    /// 严格本地优先策略：若条目已由本地 `.nfo` 填充核心字段与本地海报（剧集含全部分集剧情与缩略图），
+    /// 即使没有 `tmdb_id`/`bangumi_id` 也不再发起在线刮削请求。
     pub async fn list_items_needing_enrich(&self, limit: u32) -> Result<Vec<ItemForEnrich>> {
         self.read(move |conn| {
             let mut stmt = conn
@@ -242,7 +248,8 @@ impl Library {
                      FROM media_item m
                      WHERE m.kind IN ('movie', 'series')
                        AND COALESCE(m.is_nsfw, 0) = 0
-                       AND ((m.tmdb_id IS NULL AND m.bangumi_id IS NULL)
+                       AND ((COALESCE(json_extract(m.overlay_json, '$.local_nfo'), 0) = 0
+                             AND m.tmdb_id IS NULL AND m.bangumi_id IS NULL)
                             OR m.poster_path IS NULL OR m.poster_path = ''
                             OR m.overview IS NULL OR m.overview = ''
                             OR (m.kind = 'series' AND EXISTS (
@@ -407,6 +414,10 @@ impl Library {
     }
 
     /// 将刮削得到的元数据写回 `media_item`，刷新 FTS5 `search_index` 搜索键，并更新对应候选状态。
+    ///
+    /// 严格本地优先策略：当 `payload.overwrite_local == false` 时，绝不覆写任何本地 `.nfo` 填充字段
+    /// 或本地侧车海报/背景图，仅对严格 `NULL`/空字符串字段补空；当 `payload.overwrite_local == true`
+    /// 时允许覆盖并写入 `overlay_json.manual_overwrite = true` 以防后续重扫回退。
     pub async fn apply_enrich_metadata(
         &self,
         item_id: MediaItemId,
@@ -414,21 +425,84 @@ impl Library {
     ) -> Result<()> {
         self.write(move |conn| {
             let tx = conn.transaction().db()?;
-            let existing: Option<(String, String, Option<String>, String)> = tx
+            struct ExistingEnrichRow {
+                uid: String,
+                title: String,
+                original_title: Option<String>,
+                sort_title: String,
+                year: Option<i32>,
+                overview: Option<String>,
+                rating: Option<f64>,
+                poster_path: Option<String>,
+                backdrop_path: Option<String>,
+                tmdb_id: Option<i64>,
+                bangumi_id: Option<i64>,
+                overlay_json: String,
+            }
+            let existing: Option<ExistingEnrichRow> = tx
                 .query_row(
-                    "SELECT uid, title, original_title, overlay_json FROM media_item WHERE id = ?1",
+                    "SELECT uid, title, original_title, sort_title, year, overview, rating,
+                            poster_path, backdrop_path, tmdb_id, bangumi_id, overlay_json
+                     FROM media_item WHERE id = ?1",
                     params![item_id.0],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    |r| {
+                        Ok(ExistingEnrichRow {
+                            uid: r.get(0)?,
+                            title: r.get(1)?,
+                            original_title: r.get(2)?,
+                            sort_title: r.get(3)?,
+                            year: r.get(4)?,
+                            overview: r.get(5)?,
+                            rating: r.get(6)?,
+                            poster_path: r.get(7)?,
+                            backdrop_path: r.get(8)?,
+                            tmdb_id: r.get(9)?,
+                            bangumi_id: r.get(10)?,
+                            overlay_json: r.get(11)?,
+                        })
+                    },
                 )
                 .optional()
                 .db()?;
 
-            let Some((item_uid, existing_title, existing_original, existing_overlay_raw)) =
-                existing
-            else {
+            let Some(row) = existing else {
                 return Err(FiraError::not_found(format!(
                     "media item {item_id} not found"
                 )));
+            };
+
+            let mut overlay_obj = serde_json::from_str::<JsonValue>(&row.overlay_json)
+                .ok()
+                .and_then(|v| v.as_object().cloned())
+                .unwrap_or_default();
+            let has_local_nfo = overlay_obj
+                .get("local_nfo")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let has_local_poster = overlay_obj
+                .get("local_poster")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let has_local_backdrop = overlay_obj
+                .get("local_backdrop")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let local_fields: std::collections::HashSet<String> = overlay_obj
+                .get("local_fields")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let overwrite = payload.overwrite_local;
+
+            fn non_empty_str(opt: &Option<String>) -> Option<&str> {
+                opt.as_deref().map(str::trim).filter(|s| !s.is_empty())
+            }
+            let protect_field = |field: &str, has_existing: bool| -> bool {
+                !overwrite && has_existing && (has_local_nfo || local_fields.contains(field))
             };
 
             let cleaned_title = payload
@@ -436,48 +510,143 @@ impl Library {
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
-            let final_title = cleaned_title.unwrap_or(&existing_title);
+            let final_title = if protect_field("title", !row.title.trim().is_empty()) {
+                row.title.as_str()
+            } else {
+                cleaned_title.unwrap_or(row.title.as_str())
+            };
 
             let cleaned_original = payload
                 .original_title
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
-            let final_original = cleaned_original.or(existing_original.as_deref());
+            let existing_orig = non_empty_str(&row.original_title);
+            let final_original = if protect_field("original_title", existing_orig.is_some()) {
+                existing_orig
+            } else {
+                cleaned_original.or(existing_orig)
+            };
 
-            let sort = sort_key(final_title);
+            let final_sort = if !overwrite
+                && (local_fields.contains("sort_title")
+                    || (has_local_nfo && !row.sort_title.trim().is_empty()))
+            {
+                row.sort_title.clone()
+            } else {
+                sort_key(final_title)
+            };
+
+            let final_year = if protect_field("year", row.year.is_some()) {
+                row.year
+            } else {
+                payload.year.or(row.year)
+            };
+
+            let cleaned_overview = payload
+                .overview
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let existing_overview = non_empty_str(&row.overview);
+            let final_overview = if protect_field("overview", existing_overview.is_some()) {
+                existing_overview
+            } else {
+                cleaned_overview.or(existing_overview)
+            };
+
+            let final_rating = if protect_field("rating", row.rating.is_some()) {
+                row.rating
+            } else {
+                payload.rating.map(f64::from).or(row.rating)
+            };
+
+            let cleaned_poster = payload
+                .poster_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let existing_poster = non_empty_str(&row.poster_path);
+            let poster_protected = !overwrite
+                && existing_poster.is_some()
+                && (has_local_poster || has_local_nfo || local_fields.contains("poster"));
+            let final_poster = if poster_protected {
+                existing_poster
+            } else {
+                cleaned_poster.or(existing_poster)
+            };
+
+            let cleaned_backdrop = payload
+                .backdrop_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let existing_backdrop = non_empty_str(&row.backdrop_path);
+            let backdrop_protected = !overwrite
+                && existing_backdrop.is_some()
+                && (has_local_backdrop || has_local_nfo || local_fields.contains("backdrop"));
+            let final_backdrop = if backdrop_protected {
+                existing_backdrop
+            } else {
+                cleaned_backdrop.or(existing_backdrop)
+            };
+
+            let final_tmdb = if protect_field("tmdb_id", row.tmdb_id.is_some()) {
+                row.tmdb_id
+            } else {
+                payload.tmdb_id.or(row.tmdb_id)
+            };
+            let final_bangumi = if protect_field("bangumi_id", row.bangumi_id.is_some()) {
+                row.bangumi_id
+            } else {
+                payload.bangumi_id.or(row.bangumi_id)
+            };
+
             let now = now_ms();
+            let item_uid = row.uid;
 
             tx.execute(
                 "UPDATE media_item SET
                     title = ?1,
-                    original_title = COALESCE(?2, original_title),
+                    original_title = ?2,
                     sort_title = ?3,
-                    year = COALESCE(?4, year),
-                    overview = COALESCE(?5, overview),
-                    rating = COALESCE(?6, rating),
-                    poster_path = COALESCE(?7, poster_path),
-                    backdrop_path = COALESCE(?8, backdrop_path),
-                    tmdb_id = COALESCE(?9, tmdb_id),
-                    bangumi_id = COALESCE(?10, bangumi_id),
+                    year = ?4,
+                    overview = ?5,
+                    rating = ?6,
+                    poster_path = ?7,
+                    backdrop_path = ?8,
+                    tmdb_id = ?9,
+                    bangumi_id = ?10,
                     updated_at = ?11
                  WHERE id = ?12",
                 params![
                     final_title,
-                    cleaned_original,
-                    sort,
-                    payload.year,
-                    payload.overview,
-                    payload.rating.map(f64::from),
-                    payload.poster_path,
-                    payload.backdrop_path,
-                    payload.tmdb_id,
-                    payload.bangumi_id,
+                    final_original,
+                    final_sort,
+                    final_year,
+                    final_overview,
+                    final_rating,
+                    final_poster,
+                    final_backdrop,
+                    final_tmdb,
+                    final_bangumi,
                     now,
                     item_id.0,
                 ],
             )
             .db()?;
+
+            if overwrite {
+                overlay_obj.insert("manual_overwrite".to_string(), json!(true));
+                let overlay_val = JsonValue::Object(overlay_obj.clone());
+                let overlay_str = serde_json::to_string(&overlay_val)
+                    .map_err(|e| FiraError::internal(format!("encode overlay_json: {e}")))?;
+                tx.execute(
+                    "UPDATE media_item SET overlay_json = ?1, updated_at = ?2 WHERE id = ?3",
+                    params![overlay_str, now, item_id.0],
+                )
+                .db()?;
+            }
 
             // 刷新 FTS5 搜索索引，使新刮削出的中英文片名立即可被拼音/简繁/全文检索命中。
             tx.execute(
@@ -512,15 +681,14 @@ impl Library {
                 .db()?;
 
                 // 用户手动采纳候选匹配属于人工绑定：记录到 overlay_json 并入队跨设备同步。
-                let mut overlay_obj = serde_json::from_str::<JsonValue>(&existing_overlay_raw)
-                    .ok()
-                    .and_then(|v| v.as_object().cloned())
-                    .unwrap_or_default();
                 overlay_obj.insert("manual_match".to_string(), json!(true));
-                if let Some(tid) = payload.tmdb_id {
+                if overwrite {
+                    overlay_obj.insert("manual_overwrite".to_string(), json!(true));
+                }
+                if let Some(tid) = final_tmdb {
                     overlay_obj.insert("tmdb_id".to_string(), json!(tid));
                 }
-                if let Some(bid) = payload.bangumi_id {
+                if let Some(bid) = final_bangumi {
                     overlay_obj.insert("bangumi_id".to_string(), json!(bid));
                 }
                 let overlay_val = JsonValue::Object(overlay_obj);
@@ -539,16 +707,14 @@ impl Library {
                     "overlay_json",
                     Some(overlay_val),
                 )?;
-                if let Some(t) = cleaned_title {
-                    enqueue_local_op(
-                        &tx,
-                        EntityKind::MediaOverlay,
-                        &item_uid,
-                        "title",
-                        Some(json!(t)),
-                    )?;
-                }
-                if let Some(o) = cleaned_original {
+                enqueue_local_op(
+                    &tx,
+                    EntityKind::MediaOverlay,
+                    &item_uid,
+                    "title",
+                    Some(json!(final_title)),
+                )?;
+                if let Some(o) = final_original {
                     enqueue_local_op(
                         &tx,
                         EntityKind::MediaOverlay,
@@ -557,7 +723,7 @@ impl Library {
                         Some(json!(o)),
                     )?;
                 }
-                if let Some(y) = payload.year {
+                if let Some(y) = final_year {
                     enqueue_local_op(
                         &tx,
                         EntityKind::MediaOverlay,
@@ -566,7 +732,7 @@ impl Library {
                         Some(json!(y)),
                     )?;
                 }
-                if let Some(ref ov) = payload.overview {
+                if let Some(ov) = final_overview {
                     enqueue_local_op(
                         &tx,
                         EntityKind::MediaOverlay,
@@ -575,16 +741,16 @@ impl Library {
                         Some(json!(ov)),
                     )?;
                 }
-                if let Some(r) = payload.rating {
+                if let Some(r) = final_rating {
                     enqueue_local_op(
                         &tx,
                         EntityKind::MediaOverlay,
                         &item_uid,
                         "rating",
-                        Some(json!(f64::from(r))),
+                        Some(json!(r)),
                     )?;
                 }
-                if let Some(tid) = payload.tmdb_id {
+                if let Some(tid) = final_tmdb {
                     enqueue_local_op(
                         &tx,
                         EntityKind::MediaOverlay,
@@ -593,7 +759,7 @@ impl Library {
                         Some(json!(tid)),
                     )?;
                 }
-                if let Some(bid) = payload.bangumi_id {
+                if let Some(bid) = final_bangumi {
                     enqueue_local_op(
                         &tx,
                         EntityKind::MediaOverlay,
@@ -939,38 +1105,66 @@ impl Library {
         .await
     }
 
-    /// 批量将分集标题、分集剧情简介（`overview`）、剧照与评分写回指定剧集下的子集条目。
-    ///
-    /// 优先按精确 `(season_no, episode_no)` 匹配；若剧集只有单季且远端提供方（如 Bangumi）
-    /// 仅返回第 1 季，则也兼容按 `episode_no` 匹配。返回实际更新的分集数。
+    /// 批量将分集标题、分集剧情简介（`overview`）、剧照与评分写回指定剧集下的子集条目（默认严格不覆写本地 NFO/侧车图）。
     pub async fn apply_episode_enrich_batch(
         &self,
         series_id: MediaItemId,
         updates: Vec<EpisodeEnrichPayload>,
+    ) -> Result<u32> {
+        self.apply_episode_enrich_batch_with_options(series_id, updates, false)
+            .await
+    }
+
+    /// 批量将分集元数据写回指定剧集下的子集条目；当 `overwrite_local == false` 时仅补填严格空字段，
+    /// 绝不覆写本地单集 `.nfo` 字段或本地 `<ep_stem>-thumb.*` 侧车图。
+    pub async fn apply_episode_enrich_batch_with_options(
+        &self,
+        series_id: MediaItemId,
+        updates: Vec<EpisodeEnrichPayload>,
+        overwrite_local: bool,
     ) -> Result<u32> {
         if updates.is_empty() {
             return Ok(0);
         }
         self.write(move |conn| {
             let tx = conn.transaction().db()?;
-            let mut ep_rows: Vec<(i64, u32, u32, String, Option<String>)> = Vec::new();
+            struct ExistingEpRow {
+                id: i64,
+                season_no: u32,
+                episode_no: u32,
+                title: String,
+                original_title: Option<String>,
+                overview: Option<String>,
+                rating: Option<f64>,
+                poster_path: Option<String>,
+                backdrop_path: Option<String>,
+                overlay_json: String,
+            }
+            let mut ep_rows: Vec<ExistingEpRow> = Vec::new();
             {
                 let mut stmt = tx
                     .prepare(
-                        "SELECT id, COALESCE(season_no, 1), COALESCE(episode_no, 0), title, original_title
+                        "SELECT id, COALESCE(season_no, 1), COALESCE(episode_no, 0),
+                                title, original_title, overview, rating,
+                                poster_path, backdrop_path, overlay_json
                          FROM media_item
                          WHERE parent_id = ?1 AND kind = 'episode'",
                     )
                     .db()?;
                 let rows = stmt
                     .query_map(params![series_id.0], |r| {
-                        Ok((
-                            r.get::<_, i64>(0)?,
-                            r.get::<_, u32>(1)?,
-                            r.get::<_, u32>(2)?,
-                            r.get::<_, String>(3)?,
-                            r.get::<_, Option<String>>(4)?,
-                        ))
+                        Ok(ExistingEpRow {
+                            id: r.get(0)?,
+                            season_no: r.get(1)?,
+                            episode_no: r.get(2)?,
+                            title: r.get(3)?,
+                            original_title: r.get(4)?,
+                            overview: r.get(5)?,
+                            rating: r.get(6)?,
+                            poster_path: r.get(7)?,
+                            backdrop_path: r.get(8)?,
+                            overlay_json: r.get(9)?,
+                        })
                     })
                     .db()?;
                 for row in rows {
@@ -983,25 +1177,25 @@ impl Library {
 
             let distinct_positive_seasons: std::collections::HashSet<u32> = ep_rows
                 .iter()
-                .filter_map(|(_, s, _, _, _)| (*s > 0).then_some(*s))
+                .filter_map(|r| (r.season_no > 0).then_some(r.season_no))
                 .collect();
             let single_season = distinct_positive_seasons.len() == 1;
 
             let now = now_ms();
             let mut updated_count = 0u32;
 
-            for (ep_id, s_no, e_no, existing_title, existing_orig) in ep_rows {
-                if e_no == 0 {
+            for ep in ep_rows {
+                if ep.episode_no == 0 {
                     continue;
                 }
                 let matched = updates
                     .iter()
-                    .find(|u| u.season_no == s_no && u.episode_no == e_no)
+                    .find(|u| u.season_no == ep.season_no && u.episode_no == ep.episode_no)
                     .or_else(|| {
-                        if single_season && s_no > 0 {
+                        if single_season && ep.season_no > 0 {
                             updates
                                 .iter()
-                                .find(|u| u.season_no == 1 && u.episode_no == e_no)
+                                .find(|u| u.season_no == 1 && u.episode_no == ep.episode_no)
                         } else {
                             None
                         }
@@ -1011,18 +1205,76 @@ impl Library {
                     continue;
                 };
 
+                let mut overlay_obj = serde_json::from_str::<JsonValue>(&ep.overlay_json)
+                    .ok()
+                    .and_then(|v| v.as_object().cloned())
+                    .unwrap_or_default();
+                let has_local_nfo = overlay_obj
+                    .get("local_nfo")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let has_local_poster = overlay_obj
+                    .get("local_poster")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let has_local_backdrop = overlay_obj
+                    .get("local_backdrop")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let local_fields: std::collections::HashSet<String> = overlay_obj
+                    .get("local_fields")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+
+                fn non_empty(opt: &Option<String>) -> Option<&str> {
+                    opt.as_deref().map(str::trim).filter(|s| !s.is_empty())
+                }
+                let protect = |field: &str, has_existing: bool| -> bool {
+                    !overwrite_local && has_existing && (has_local_nfo || local_fields.contains(field))
+                };
+
                 let cleaned_title = u.title.as_deref().map(str::trim).filter(|s| !s.is_empty());
-                let final_title = cleaned_title.unwrap_or(&existing_title);
+                let final_title = if protect("title", !ep.title.trim().is_empty()) {
+                    ep.title.as_str()
+                } else {
+                    cleaned_title.unwrap_or(ep.title.as_str())
+                };
+
                 let cleaned_orig = u
                     .original_title
                     .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty());
+                let existing_orig = non_empty(&ep.original_title);
+                let final_orig = if protect("original_title", existing_orig.is_some()) {
+                    existing_orig
+                } else {
+                    cleaned_orig.or(existing_orig)
+                };
+
                 let cleaned_overview = u
                     .overview
                     .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty());
+                let existing_overview = non_empty(&ep.overview);
+                let final_overview = if protect("overview", existing_overview.is_some()) {
+                    existing_overview
+                } else {
+                    cleaned_overview.or(existing_overview)
+                };
+
+                let final_rating = if protect("rating", ep.rating.is_some()) {
+                    ep.rating
+                } else {
+                    u.rating.map(f64::from).or(ep.rating)
+                };
+
                 let cleaned_backdrop = u
                     .backdrop_path
                     .as_deref()
@@ -1034,6 +1286,26 @@ impl Library {
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .or(cleaned_backdrop);
+
+                let existing_poster = non_empty(&ep.poster_path);
+                let poster_protected = !overwrite_local
+                    && existing_poster.is_some()
+                    && (has_local_poster || has_local_nfo);
+                let final_poster = if poster_protected {
+                    existing_poster
+                } else {
+                    cleaned_poster.or(existing_poster)
+                };
+
+                let existing_backdrop = non_empty(&ep.backdrop_path);
+                let backdrop_protected = !overwrite_local
+                    && existing_backdrop.is_some()
+                    && (has_local_backdrop || has_local_nfo);
+                let final_backdrop = if backdrop_protected {
+                    existing_backdrop
+                } else {
+                    cleaned_backdrop.or(existing_backdrop)
+                };
 
                 if cleaned_title.is_none()
                     && cleaned_overview.is_none()
@@ -1048,42 +1320,53 @@ impl Library {
                 tx.execute(
                     "UPDATE media_item SET
                         title = ?1,
-                        original_title = COALESCE(?2, original_title),
+                        original_title = ?2,
                         sort_title = ?3,
-                        overview = COALESCE(?4, overview),
-                        rating = COALESCE(?5, rating),
-                        poster_path = COALESCE(?6, poster_path),
-                        backdrop_path = COALESCE(?7, backdrop_path),
+                        overview = ?4,
+                        rating = ?5,
+                        poster_path = ?6,
+                        backdrop_path = ?7,
                         duration_ms = CASE WHEN duration_ms = 0 AND ?8 IS NOT NULL THEN ?8 ELSE duration_ms END,
                         updated_at = ?9
                      WHERE id = ?10",
                     params![
                         final_title,
-                        cleaned_orig,
+                        final_orig,
                         sort,
-                        cleaned_overview,
-                        u.rating.map(f64::from),
-                        cleaned_poster,
-                        cleaned_backdrop,
+                        final_overview,
+                        final_rating,
+                        final_poster,
+                        final_backdrop,
                         u.duration_ms.map(|d| d as i64),
                         now,
-                        ep_id,
+                        ep.id,
                     ],
                 )
                 .db()?;
 
+                if overwrite_local {
+                    overlay_obj.insert("manual_overwrite".to_string(), json!(true));
+                    if let Ok(overlay_str) = serde_json::to_string(&JsonValue::Object(overlay_obj))
+                    {
+                        tx.execute(
+                            "UPDATE media_item SET overlay_json = ?1, updated_at = ?2 WHERE id = ?3",
+                            params![overlay_str, now, ep.id],
+                        )
+                        .db()?;
+                    }
+                }
+
                 // 同步刷新该单集的 FTS5 索引（支持按单集标题检索）
-                let final_orig = cleaned_orig.or(existing_orig.as_deref());
                 let mut parts: Vec<&str> = vec![final_title];
                 if let Some(o) = final_orig {
                     parts.push(o);
                 }
                 let keys = search_keys(&parts);
-                tx.execute("DELETE FROM search_index WHERE item_id = ?1", params![ep_id])
+                tx.execute("DELETE FROM search_index WHERE item_id = ?1", params![ep.id])
                     .db()?;
                 tx.execute(
                     "INSERT INTO search_index(item_id, title, keys) VALUES (?1, ?2, ?3)",
-                    params![ep_id, final_title, keys],
+                    params![ep.id, final_title, keys],
                 )
                 .db()?;
 
@@ -1132,11 +1415,13 @@ impl Library {
                                  WHERE ep.parent_id = m.id AND ep.kind = 'episode'
                                  ORDER BY COALESCE(ep.season_no, 1) ASC, COALESCE(ep.episode_no, 0) ASC, ep.id ASC
                                  LIMIT 1)
-                            ) AS rep_file_path
+                            ) AS rep_file_path,
+                            COALESCE(json_extract(m.overlay_json, '$.local_nfo'), 0) AS has_local_nfo
                      FROM media_item m
                      WHERE m.kind IN ('movie', 'series')
                        AND COALESCE(m.is_nsfw, 0) = 0
-                       AND ((m.tmdb_id IS NULL AND m.bangumi_id IS NULL AND (m.imdb_id IS NULL OR m.imdb_id = ''))
+                       AND ((COALESCE(json_extract(m.overlay_json, '$.local_nfo'), 0) = 0
+                             AND m.tmdb_id IS NULL AND m.bangumi_id IS NULL AND (m.imdb_id IS NULL OR m.imdb_id = ''))
                             OR m.poster_path IS NULL OR m.poster_path = ''
                             OR m.overview IS NULL OR m.overview = ''
                             OR (m.kind = 'series' AND EXISTS (
@@ -1176,6 +1461,7 @@ impl Library {
                         bangumi_id: r.get(7)?,
                         source_id: r.get::<_, Option<i64>>(8)?.map(SourceId),
                         file_path: r.get(9)?,
+                        has_local_nfo: r.get::<_, i64>(10).unwrap_or(0) != 0,
                     })
                 })
                 .db()?;
@@ -1715,6 +2001,9 @@ mod tests {
             sidecar_poster: None,
             sidecar_backdrop: None,
             sidecar_episode_thumb: None,
+            season_nfo: None,
+            sidecar_clearlogo: None,
+            sidecar_season_poster: None,
         }];
         lib.ingest_scanned_videos(sid, scanned)
             .await
@@ -1795,6 +2084,7 @@ mod tests {
                 tmdb_id: Some(27205),
                 bangumi_id: None,
                 accepted_candidate_id: Some(pending[0].id),
+                ..Default::default()
             },
         )
         .await

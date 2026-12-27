@@ -626,6 +626,7 @@ mod tests {
                     tmdb_id: Some(209523),
                     bangumi_id: None,
                     accepted_candidate_id: None,
+                    ..Default::default()
                 },
             )
             .await

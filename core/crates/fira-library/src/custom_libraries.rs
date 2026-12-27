@@ -1582,6 +1582,9 @@ mod tests {
             sidecar_poster: poster.and_then(VfsPath::parse),
             sidecar_backdrop: None,
             sidecar_episode_thumb: None,
+            season_nfo: None,
+            sidecar_clearlogo: None,
+            sidecar_season_poster: None,
         }
     }
 

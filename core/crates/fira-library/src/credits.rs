@@ -537,6 +537,17 @@ impl Library {
         item_id: MediaItemId,
         credits: Vec<CreditInput>,
     ) -> Result<Vec<ItemCredit>> {
+        self.upsert_item_credits_with_options(item_id, credits, true)
+            .await
+    }
+
+    /// 保存单部影视条目的演职员清单；当 `overwrite_local == false` 且条目已有演职员记录时绝不删除覆盖。
+    pub async fn upsert_item_credits_with_options(
+        &self,
+        item_id: MediaItemId,
+        credits: Vec<CreditInput>,
+        overwrite_local: bool,
+    ) -> Result<Vec<ItemCredit>> {
         let now = now_ms();
         self.write(move |conn| {
             let exists: Option<i64> = conn
@@ -554,6 +565,19 @@ impl Library {
             }
 
             let tx = conn.transaction().db()?;
+            if !overwrite_local {
+                let existing_count: i64 = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM media_credit WHERE item_id = ?1",
+                        params![item_id.0],
+                        |r| r.get(0),
+                    )
+                    .db()?;
+                if existing_count > 0 {
+                    tx.commit().db()?;
+                    return query_item_credits(conn, item_id.0);
+                }
+            }
             upsert_item_credits_tx(&tx, item_id.0, &credits, now)?;
             tx.commit().db()?;
             query_item_credits(conn, item_id.0)
@@ -688,6 +712,17 @@ impl Library {
         item_id: MediaItemId,
         genres: Vec<String>,
     ) -> Result<Vec<String>> {
+        self.upsert_item_genres_with_options(item_id, genres, true)
+            .await
+    }
+
+    /// 保存单部影视条目的类型标签列表；当 `overwrite_local == false` 且条目已有类型标签时绝不删除覆盖。
+    pub async fn upsert_item_genres_with_options(
+        &self,
+        item_id: MediaItemId,
+        genres: Vec<String>,
+        overwrite_local: bool,
+    ) -> Result<Vec<String>> {
         self.write(move |conn| {
             let exists: Option<i64> = conn
                 .query_row(
@@ -704,6 +739,36 @@ impl Library {
             }
 
             let tx = conn.transaction().db()?;
+            if !overwrite_local {
+                let existing_count: i64 = tx
+                    .query_row(
+                        "SELECT COUNT(*) FROM media_genre WHERE item_id = ?1",
+                        params![item_id.0],
+                        |r| r.get(0),
+                    )
+                    .db()?;
+                if existing_count > 0 {
+                    let mut stmt = tx
+                        .prepare(
+                            "SELECT g.name
+                             FROM media_genre mg
+                             INNER JOIN genre g ON g.id = mg.genre_id
+                             WHERE mg.item_id = ?1
+                             ORDER BY g.id ASC",
+                        )
+                        .db()?;
+                    let rows = stmt
+                        .query_map(params![item_id.0], |r| r.get::<_, String>(0))
+                        .db()?;
+                    let mut existing = Vec::new();
+                    for r in rows {
+                        existing.push(r.db()?);
+                    }
+                    drop(stmt);
+                    tx.commit().db()?;
+                    return Ok(existing);
+                }
+            }
             let saved = upsert_item_genres_tx(&tx, item_id.0, &genres)?;
             tx.commit().db()?;
             Ok(saved)
@@ -1019,6 +1084,9 @@ mod tests {
                 sidecar_poster: None,
                 sidecar_backdrop: None,
                 sidecar_episode_thumb: None,
+                season_nfo: None,
+                sidecar_clearlogo: None,
+                sidecar_season_poster: None,
             },
             ScannedVideo {
                 path: VfsPath::parse("Interstellar (2014) 1080p.mkv").expect("p2"),
@@ -1050,6 +1118,9 @@ mod tests {
                 sidecar_poster: None,
                 sidecar_backdrop: None,
                 sidecar_episode_thumb: None,
+                season_nfo: None,
+                sidecar_clearlogo: None,
+                sidecar_season_poster: None,
             },
             ScannedVideo {
                 path: VfsPath::parse("Frieren/Frieren S01E01.mkv").expect("p3"),
@@ -1079,6 +1150,9 @@ mod tests {
                 sidecar_poster: None,
                 sidecar_backdrop: None,
                 sidecar_episode_thumb: None,
+                season_nfo: None,
+                sidecar_clearlogo: None,
+                sidecar_season_poster: None,
             },
         ];
 
