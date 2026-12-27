@@ -201,11 +201,13 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
     this.volumeListenable,
     this.brightnessListenable,
     this.zoomScale = 1.0,
+    this.zoomScaleListenable,
     this.osdVisibleListenable,
     this.transientFeedback,
     this.transientFeedbackListenable,
     required this.onSkipTo,
     required this.onPlayNextEpisode,
+    this.onPrefetchNextEpisode,
     required this.onCancelAutoNext,
     required this.onToggleStatsHud,
     required this.onUnlockScreen,
@@ -255,11 +257,13 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
   final ValueListenable<double>? volumeListenable;
   final ValueListenable<double>? brightnessListenable;
   final double zoomScale;
+  final ValueListenable<double>? zoomScaleListenable;
   final ValueListenable<bool>? osdVisibleListenable;
   final FiraTransientFeedback? transientFeedback;
   final ValueListenable<FiraTransientFeedback?>? transientFeedbackListenable;
   final ValueChanged<Duration> onSkipTo;
   final VoidCallback? onPlayNextEpisode;
+  final ValueChanged<FiraMediaItem>? onPrefetchNextEpisode;
   final VoidCallback onCancelAutoNext;
   final VoidCallback onToggleStatsHud;
   final VoidCallback onUnlockScreen;
@@ -286,7 +290,7 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
         volume: volumeListenable?.value ?? volume,
         seekOrigin: seekOrigin,
         scrubPreviewPos: scrubPreviewPosListenable?.value ?? scrubPreviewPos,
-        zoomScale: zoomScale,
+        zoomScale: zoomScaleListenable?.value ?? zoomScale,
         transientFeedback:
             transientFeedbackListenable?.value ?? transientFeedback,
       );
@@ -300,10 +304,10 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
       ?scrubPreviewPosListenable,
       ?volumeListenable,
       ?brightnessListenable,
+      ?zoomScaleListenable,
     ]);
 
-    final upNextGateListenable = Listenable.merge([
-      positionVN,
+    final suppressListenable = Listenable.merge([
       durationVN,
       ?isInPipModeListenable,
     ]);
@@ -315,33 +319,28 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
           (skipSegments.isEmpty && !(osdVisible && onMarkIntroHere != null))) {
         return const SizedBox.shrink();
       }
-      return AnimatedBuilder(
-        animation: upNextGateListenable,
-        builder: (_, _) {
-          final upNextActive = evaluateUpNextTrigger(
-            nextItem: queue?.nextItem,
-            position: positionVN.value,
-            duration: durationVN.value,
-            skipSegments: skipSegments,
-            chapters: chapters,
-            externalSecondsLeft: autoNextSecondsLeft,
-            dismissed: autoNextDismissed,
-            isInPipMode: isInPipMode || (isInPipModeListenable?.value ?? false),
-            isDiscMenuActive: isDiscMenuActive,
-            isLocked: locked,
-          ).shouldShow;
-          if (upNextActive) return const SizedBox.shrink();
-          return IntroSkipOverlay(
-            positionListenable: positionVN,
-            skipSegments: skipSegments,
-            hasNextEpisode: queue?.hasNext ?? false,
-            autoSkipEnabled: autoSkipIntro,
-            showMarkIntroAction: osdVisible,
-            onSkipTo: onSkipTo,
-            onNextEpisode: onPlayNextEpisode,
-            onMarkIntroHere: onMarkIntroHere,
-          );
-        },
+      return IntroSkipOverlay(
+        positionListenable: positionVN,
+        skipSegments: skipSegments,
+        hasNextEpisode: queue?.hasNext ?? false,
+        autoSkipEnabled: autoSkipIntro,
+        showMarkIntroAction: osdVisible,
+        onSkipTo: onSkipTo,
+        onNextEpisode: onPlayNextEpisode,
+        onMarkIntroHere: onMarkIntroHere,
+        suppressListenable: suppressListenable,
+        suppressWhen: (pos) => evaluateUpNextTrigger(
+          nextItem: queue?.nextItem,
+          position: pos,
+          duration: durationVN.value,
+          skipSegments: skipSegments,
+          chapters: chapters,
+          externalSecondsLeft: autoNextSecondsLeft,
+          dismissed: autoNextDismissed,
+          isInPipMode: isInPipMode || (isInPipModeListenable?.value ?? false),
+          isDiscMenuActive: isDiscMenuActive,
+          isLocked: locked,
+        ).shouldShow,
       );
     }
 
@@ -428,6 +427,7 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
                   isDiscMenuActive: isDiscMenuActive,
                   isLocked: locked,
                   autoAdvanceOnCountdown: autoAdvanceOnOutro,
+                  onPrefetchNextEpisode: onPrefetchNextEpisode,
                   onPlayNow: onPlayNextEpisode ?? () {},
                   onDismiss: onCancelAutoNext,
                 ),
@@ -451,6 +451,7 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
                 isDiscMenuActive: isDiscMenuActive,
                 isLocked: locked,
                 autoAdvanceOnCountdown: autoAdvanceOnOutro,
+                onPrefetchNextEpisode: onPrefetchNextEpisode,
                 onPlayNow: onPlayNextEpisode ?? () {},
                 onDismiss: onCancelAutoNext,
               ),
@@ -851,8 +852,8 @@ class OsdActiveChapterPill extends StatelessWidget {
   }
 }
 
-/// 底部控制栏进度条上方的实时规格条 + 当前章节微胶囊组合行。
-class OsdBottomMetaRow extends StatelessWidget {
+/// 底部控制栏进度条上方的实时规格条 + 当前章节微胶囊组合行（按章节索引跳变门控重建）。
+class OsdBottomMetaRow extends StatefulWidget {
   const OsdBottomMetaRow({
     super.key,
     required this.seekAnimation,
@@ -877,56 +878,104 @@ class OsdBottomMetaRow extends StatelessWidget {
   final VoidCallback? onOpenChapters;
 
   @override
+  State<OsdBottomMetaRow> createState() => _OsdBottomMetaRowState();
+}
+
+class _OsdBottomMetaRowState extends State<OsdBottomMetaRow> {
+  int _activeChapterIdx = -1;
+
+  int _computeChapterIdx() {
+    if (widget.chapters.isEmpty) return -1;
+    final activeScrub =
+        widget.scrubPreviewPosListenable?.value ?? widget.scrubPreviewPos;
+    final activeDrag =
+        widget.sliderDragMsListenable?.value ?? widget.sliderDragMs;
+    final livePos = activeScrub ??
+        (activeDrag != null
+            ? Duration(milliseconds: activeDrag.round())
+            : widget.positionVN.value);
+    return resolveActiveChapterIndex(widget.chapters, livePos);
+  }
+
+  void _onSeekSignal() {
+    if (!mounted || widget.chapters.isEmpty) return;
+    final nextIdx = _computeChapterIdx();
+    if (nextIdx != _activeChapterIdx) {
+      setState(() => _activeChapterIdx = nextIdx);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _activeChapterIdx = _computeChapterIdx();
+    if (widget.chapters.isNotEmpty) {
+      widget.seekAnimation.addListener(_onSeekSignal);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant OsdBottomMetaRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.chapters.isNotEmpty &&
+        (oldWidget.seekAnimation != widget.seekAnimation ||
+            widget.chapters.isEmpty)) {
+      oldWidget.seekAnimation.removeListener(_onSeekSignal);
+    }
+    if (widget.chapters.isNotEmpty &&
+        (oldWidget.seekAnimation != widget.seekAnimation ||
+            oldWidget.chapters.isEmpty)) {
+      widget.seekAnimation.addListener(_onSeekSignal);
+    }
+    _activeChapterIdx = _computeChapterIdx();
+  }
+
+  @override
+  void dispose() {
+    if (widget.chapters.isNotEmpty) {
+      widget.seekAnimation.removeListener(_onSeekSignal);
+    }
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (liveSpecStrip == null && chapters.isEmpty) {
+    if (widget.liveSpecStrip == null && widget.chapters.isEmpty) {
       return const SizedBox.shrink();
     }
-    if (chapters.isEmpty) return liveSpecStrip!;
-    return AnimatedBuilder(
-      animation: seekAnimation,
-      builder: (_, _) {
-        final activeScrub =
-            scrubPreviewPosListenable?.value ?? scrubPreviewPos;
-        final activeDrag = sliderDragMsListenable?.value ?? sliderDragMs;
-        final livePos = activeScrub ??
-            (activeDrag != null
-                ? Duration(milliseconds: activeDrag.round())
-                : positionVN.value);
-        final chIdx = resolveActiveChapterIndex(chapters, livePos);
-        final ch = chIdx >= 0 ? chapters[chIdx] : chapters.first;
-        final chNum = chIdx >= 0 ? chIdx + 1 : 1;
-        final chapterPill = OsdActiveChapterPill(
-          title: ch.title,
-          chapterNumber: chNum,
-          totalChapters: chapters.length,
-          onTap: onOpenChapters,
-        );
-        if (liveSpecStrip == null) {
-          return Align(
-            alignment: Alignment.centerLeft,
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: FiraSpacing.xxs),
-              child: chapterPill,
-            ),
-          );
-        }
-        return Padding(
+    if (widget.chapters.isEmpty) return widget.liveSpecStrip!;
+    final chIdx = _activeChapterIdx;
+    final ch = (chIdx >= 0 && chIdx < widget.chapters.length)
+        ? widget.chapters[chIdx]
+        : widget.chapters.first;
+    final chNum = (chIdx >= 0 && chIdx < widget.chapters.length) ? chIdx + 1 : 1;
+    final chapterPill = OsdActiveChapterPill(
+      title: ch.title,
+      chapterNumber: chNum,
+      totalChapters: widget.chapters.length,
+      onTap: widget.onOpenChapters,
+    );
+    if (widget.liveSpecStrip == null) {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: Padding(
           padding: const EdgeInsets.only(bottom: FiraSpacing.xxs),
-          child: Row(
-            children: [
-              Flexible(flex: 3, child: liveSpecStrip!),
-              const SizedBox(width: FiraSpacing.xs + 2),
-              Flexible(
-                flex: 2,
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: chapterPill,
-                ),
-              ),
-            ],
+          child: chapterPill,
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: FiraSpacing.xxs),
+      child: Row(
+        children: [
+          Flexible(flex: 3, child: widget.liveSpecStrip!),
+          const SizedBox(width: FiraSpacing.xs + 2),
+          Flexible(
+            flex: 2,
+            child: Align(alignment: Alignment.centerRight, child: chapterPill),
           ),
-        );
-      },
+        ],
+      ),
     );
   }
 }

@@ -60,11 +60,12 @@ void main() {
       expect(props['gpu-shader-cache-dir'], 'C:/tmp/shaders');
       expect(props['dither'], 'fruit');
       expect(props['dither-depth'], 'auto');
-      expect(props['fbo-format'], 'rgba16hf');
-      expect(props['linear-downscaling'], 'yes');
-      expect(props['sigmoid-upscaling'], 'yes');
-      expect(props['hdr-compute-peak'], 'yes');
-      expect(props['target-colorspace-hint'], 'yes');
+      expect(props['fbo-format'], 'auto');
+      expect(props['scale'], 'spline36');
+      expect(props['hdr-compute-peak'], 'no');
+      expect(props['target-colorspace-hint'], 'no');
+      expect(props['deinterlace'], 'auto');
+      expect(props['sub-codepage'], 'auto');
       expect(props['sub-file-paths'], 'subs;subtitles;字幕');
       expect(props['slang'], contains('zh-CN'));
       expect(props['alang'], contains('jpn'));

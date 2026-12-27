@@ -137,12 +137,67 @@ void sanitizeLocalAssFileIfNeeded(File file) {
   } catch (_) {}
 }
 
+/// Frozen Rust FFI `getSetting` query prefix for transcoding local legacy-encoded
+/// subtitles (GB18030 / Big5 / Shift-JIS / UTF-16) into clean UTF-8 files.
+const String kSubtitleEnsureUtf8QueryPrefix = '__fira_query__:subtitle:ensure_utf8:';
+
+FiraCoreService? _lastKnownSubtitleCore;
+
+/// Test helper to override or reset the cached [FiraCoreService] used for
+/// local subtitle UTF-8 normalization when callers omit an explicit `core`.
+@visibleForTesting
+void setLastKnownSubtitleCoreForTest(FiraCoreService? core) {
+  _lastKnownSubtitleCore = core;
+}
+
+/// Queries the frozen Rust helper (`__fira_query__:subtitle:ensure_utf8:<path>`)
+/// to ensure a local text subtitle is valid UTF-8 before libass sanitization or
+/// mounting. Falls back safely to the normalized original path if unavailable,
+/// null, invalid, or running in headless unit tests.
+Future<String> ensureLocalSubtitleUtf8Path(
+  String localPath, {
+  FiraCoreService? core,
+  Future<String?> Function(String key)? settingLookup,
+}) async {
+  final normalized = normalizeSubtitleLocalPath(localPath);
+  if (normalized.isEmpty || isRemoteSubtitleUri(normalized)) {
+    return normalized;
+  }
+  final ext = _extOf(normalized);
+  // Skip binary bitmap subtitles (PGS .sup) — UTF-8 transcoding only applies to text subs.
+  if (ext == 'sup') return normalized;
+
+  Future<String?> Function(String key)? lookup = settingLookup;
+  if (lookup == null) {
+    if (core != null) {
+      lookup = core.getSetting;
+    } else if (_lastKnownSubtitleCore?.nativeAvailable == true) {
+      lookup = _lastKnownSubtitleCore!.getSetting;
+    }
+  }
+  if (lookup == null) return normalized;
+
+  try {
+    final raw = await lookup('$kSubtitleEnsureUtf8QueryPrefix$normalized');
+    if (raw == null) return normalized;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty || isRemoteSubtitleUri(trimmed)) return normalized;
+    final candidate = normalizeSubtitleLocalPath(trimmed);
+    final file = File(candidate);
+    if (file.existsSync() && file.lengthSync() > 0) {
+      return candidate;
+    }
+  } catch (_) {}
+  return normalized;
+}
+
 /// Authoritative subtitle track mount & visibility helper for `media_kit` + `libmpv`.
 ///
 /// Guarantees:
 /// - Selecting Off (`SubtitleTrack.no()`) explicitly sets `sid=no` & `sub-visibility=no`.
 /// - Selecting an external URI validates local file existence & non-empty size, normalizes
-///   Windows paths with spaces/CJK safely, enables `sub-visibility=yes`, mounts via
+///   Windows paths with spaces/CJK safely, transcodes non-UTF-8 local text subtitles via
+///   Rust before ASS PlayResY sanitization, enables `sub-visibility=yes`, mounts via
 ///   `player.setSubtitleTrack(...)`, and re-applies [subtitleStyle].
 /// - Selecting an embedded track enables `sub-visibility=yes`, selects the track, and
 ///   re-applies [subtitleStyle].
@@ -151,6 +206,8 @@ Future<SubtitleTrack> mountSubtitleTrackOnPlayer({
   required SubtitleTrack track,
   SubtitleStyleConfig? subtitleStyle,
   Future<void> Function(String key, String value)? propertySetterOverride,
+  FiraCoreService? core,
+  Future<String?> Function(String key)? utf8SettingLookup,
 }) async {
   Future<void> setProp(String key, String value) async {
     if (propertySetterOverride != null) {
@@ -192,16 +249,21 @@ Future<SubtitleTrack> mountSubtitleTrackOnPlayer({
     }
     if (!isRemoteSubtitleUri(rawUri)) {
       final normalized = normalizeSubtitleLocalPath(rawUri);
-      final file = File(normalized);
-      if (!file.existsSync()) {
+      final originalFile = File(normalized);
+      if (!originalFile.existsSync()) {
         throw FileSystemException('Subtitle file does not exist', normalized);
       }
-      if (file.lengthSync() <= 0) {
+      if (originalFile.lengthSync() <= 0) {
         throw FileSystemException('Subtitle file is empty', normalized);
       }
-      sanitizeLocalAssFileIfNeeded(file);
-      effectiveTrack = SubtitleTrack.uri(
+      final utf8Path = await ensureLocalSubtitleUtf8Path(
         normalized,
+        core: core,
+        settingLookup: utf8SettingLookup,
+      );
+      sanitizeLocalAssFileIfNeeded(File(utf8Path));
+      effectiveTrack = SubtitleTrack.uri(
+        utf8Path,
         title: (track.title?.trim().isNotEmpty ?? false)
             ? track.title!.trim()
             : normalized.split(RegExp(r'[/\\]')).last,
@@ -576,6 +638,7 @@ abstract final class DownloadedSubtitleStore {
     required FiraPlaybackTarget target,
     List<Directory>? extraCacheDirs,
   }) async {
+    _lastKnownSubtitleCore = core;
     final persisted = await loadPersisted(
       core,
       itemId: target.itemId,
@@ -619,13 +682,14 @@ abstract final class DownloadedSubtitleStore {
 
     final sidecarsAndTarget = <FiraExternalSubtitle>[];
     for (final sub in [...sidecars, ...target.externalSubtitles]) {
-      final normUri = isRemoteSubtitleUri(sub.uri)
+      var normUri = isRemoteSubtitleUri(sub.uri)
           ? sub.uri.trim()
           : normalizeSubtitleLocalPath(sub.uri);
       if (normUri.isEmpty) continue;
       if (!isRemoteSubtitleUri(normUri)) {
         final f = File(normUri);
         if (!f.existsSync() || f.lengthSync() <= 0) continue;
+        normUri = await ensureLocalSubtitleUtf8Path(normUri, core: core);
       }
       if (seen.add(normUri.toLowerCase())) {
         sidecarsAndTarget.add(

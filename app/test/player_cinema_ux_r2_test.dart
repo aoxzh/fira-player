@@ -404,7 +404,15 @@ void main() {
   group('3. PlayerSettingsSheet Engine Status Strip & Max Quality Preset Restore', () {
     test('isMaxQualityEnginePreset and buildMaxQualityEnginePreset preserve custom prefs', () {
       const defaults = PlayerEngineSettings();
-      expect(isMaxQualityEnginePreset(defaults), isTrue);
+      // Fresh installs default to balanced (4K60-safe) with cinema opt-in via Max Quality Preset.
+      expect(defaults.renderProfile, FiraRenderProfile.balanced);
+      expect(isMaxQualityEnginePreset(defaults), isFalse);
+      expect(
+        isMaxQualityEnginePreset(
+          defaults.copyWith(renderProfile: FiraRenderProfile.cinema),
+        ),
+        isTrue,
+      );
 
       final lowered = defaults.copyWith(
         hwdecMode: FiraHwdecMode.software,

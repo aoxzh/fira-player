@@ -25,9 +25,10 @@ Widget _wrapApp(Widget child, {Locale locale = const Locale('zh')}) {
 
 void main() {
   group('Windows libmpv A/V Sync, Zero-Copy HW Decode & Cinema Quality Config', () {
-    test('Windows defaults maximize HW decode, cinema GPU scaling, HDR & 4K remux cache', () {
+    test('Windows defaults maximize HW decode, balanced GPU scaling, auto deinterlace, HDR & 4K remux cache', () {
       const defaults = PlayerEngineSettings();
-      expect(defaults.renderProfile, FiraRenderProfile.cinema);
+      expect(defaults.renderProfile, FiraRenderProfile.balanced);
+      expect(defaults.deinterlaceMode, FiraDeinterlaceMode.auto);
       expect(defaults.hwdecMode, FiraHwdecMode.auto);
       expect(defaults.bufferSizeMb, 256);
       expect(defaults.deband, isTrue);
@@ -59,19 +60,18 @@ void main() {
       expect(winProps['demuxer-max-back-bytes'], '85MiB');
       expect(winProps['demuxer-readahead-secs'], '60');
 
-      // Maximum-quality Cinema GPU scaling, 16-bit FBO & debanding on default
-      expect(winProps['scale'], 'ewa_lanczossharp');
+      // Balanced 4K60 GPU scaling (prevents mobile/iGPU thermal throttle) + auto deinterlace
+      expect(winProps['scale'], 'spline36');
       expect(winProps['dscale'], 'mitchell');
-      expect(winProps['cscale'], 'ewa_lanczos');
+      expect(winProps['cscale'], 'spline36');
       expect(winProps['correct-downscaling'], 'yes');
-      expect(winProps['linear-downscaling'], 'yes');
-      expect(winProps['sigmoid-upscaling'], 'yes');
-      expect(winProps['fbo-format'], 'rgba16hf');
+      expect(winProps['fbo-format'], 'auto');
       expect(winProps['dither'], 'fruit');
       expect(winProps['dither-depth'], 'auto');
+      expect(winProps['deinterlace'], 'auto');
       expect(winProps['deband'], 'yes');
-      expect(winProps['hdr-compute-peak'], 'yes');
-      expect(winProps['target-colorspace-hint'], 'yes');
+      expect(winProps['hdr-compute-peak'], 'no');
+      expect(winProps['target-colorspace-hint'], 'no');
 
       // Heavy third-party GLSL shaders OFF by default; high-precision audio & pitch protection ON
       expect(winProps['glsl-shaders'], '');

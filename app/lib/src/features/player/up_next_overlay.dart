@@ -177,6 +177,133 @@ UpNextTriggerState evaluateUpNextTrigger({
   return UpNextTriggerState.hidden;
 }
 
+/// Deduplicated speculative next-episode playback target pre-resolver.
+///
+/// Resolves a queued next episode at most once per `(nextIndex, nextMediaId)`
+/// when playback enters the final 30s/outro window, ignores stale completions
+/// after cancel/switch/dispose, and lets `_playQueuedEpisode` reuse either an
+/// already-resolved or still-in-flight target immediately.
+class NextEpisodePrefetchCoordinator {
+  int? _activeMediaId;
+  int? _activeIndex;
+  int _generation = 0;
+  Future<(FiraPlaybackTarget, Map<String, String>?)?>? _inFlight;
+  (FiraPlaybackTarget, Map<String, String>?)? _resolved;
+
+  int? get prefetchedMediaId => _activeMediaId;
+  int? get prefetchedIndex => _activeIndex;
+  bool get hasResolvedTarget => _resolved != null;
+  bool get isPrefetching => _inFlight != null && _resolved == null;
+
+  /// Starts a background resolve once per `(nextIndex, nextMediaId)`.
+  void triggerIfNeeded({
+    required int nextIndex,
+    required int nextMediaId,
+    required Future<(FiraPlaybackTarget, Map<String, String>?)?> Function()
+    resolver,
+  }) {
+    if (_activeMediaId == nextMediaId && _activeIndex == nextIndex) return;
+    cancelAndClear();
+    final gen = _generation;
+    _activeMediaId = nextMediaId;
+    _activeIndex = nextIndex;
+    final future = () async {
+      try {
+        final result = await resolver();
+        if (_generation != gen) return null;
+        if (result == null) {
+          _activeMediaId = null;
+          _activeIndex = null;
+          _inFlight = null;
+          return null;
+        }
+        _resolved = result;
+        return result;
+      } catch (_) {
+        if (_generation == gen) {
+          _activeMediaId = null;
+          _activeIndex = null;
+          _inFlight = null;
+        }
+        return null;
+      }
+    }();
+    _inFlight = future;
+    unawaited(future);
+  }
+
+  /// Consumes a matching pre-resolved (or in-flight) target for
+  /// `(nextIndex, nextMediaId)` and clears the cache afterwards.
+  Future<(FiraPlaybackTarget, Map<String, String>?)?> takeFor({
+    required int nextIndex,
+    required int nextMediaId,
+  }) async {
+    if (_activeMediaId != nextMediaId || _activeIndex != nextIndex) {
+      cancelAndClear();
+      return null;
+    }
+    final ready = _resolved;
+    if (ready != null) {
+      cancelAndClear();
+      return ready;
+    }
+    final pending = _inFlight;
+    if (pending == null) {
+      cancelAndClear();
+      return null;
+    }
+    final result = await pending;
+    cancelAndClear();
+    return result;
+  }
+
+  /// Cancels any in-flight speculative resolve (ignoring its result) and drops
+  /// any cached target. Safe to invoke on episode switch or dispose.
+  void cancelAndClear() {
+    _generation++;
+    _activeMediaId = null;
+    _activeIndex = null;
+    _inFlight = null;
+    _resolved = null;
+  }
+}
+
+/// Discrete render-state key used by [UpNextOverlay] to gate rebuilds so
+/// hidden playback triggers 0 rebuilds/s and visible playback updates at most
+/// once per whole-second countdown or pause/visibility transition.
+@immutable
+class _UpNextDiscreteState {
+  const _UpNextDiscreteState({
+    required this.shouldShow,
+    required this.reason,
+    required this.displaySeconds,
+    required this.isPaused,
+  });
+
+  static const _UpNextDiscreteState hidden = _UpNextDiscreteState(
+    shouldShow: false,
+    reason: UpNextTriggerReason.none,
+    displaySeconds: 0,
+    isPaused: false,
+  );
+
+  final bool shouldShow;
+  final UpNextTriggerReason reason;
+  final int displaySeconds;
+  final bool isPaused;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _UpNextDiscreteState &&
+      other.shouldShow == shouldShow &&
+      other.reason == reason &&
+      other.displaySeconds == displaySeconds &&
+      other.isPaused == isPaused;
+
+  @override
+  int get hashCode => Object.hash(shouldShow, reason, displaySeconds, isPaused);
+}
+
 /// Sleek Infuse 8 floating "Up Next / 即将播放下一集" glassmorphic overlay card.
 class UpNextOverlay extends StatefulWidget {
   const UpNextOverlay({
@@ -198,6 +325,7 @@ class UpNextOverlay extends StatefulWidget {
     this.isLocked = false,
     this.autoAdvanceOnCountdown = false,
     this.autoAdvanceSeconds = kUpNextDefaultOutroCountdownSeconds,
+    this.onPrefetchNextEpisode,
     required this.onPlayNow,
     required this.onDismiss,
   });
@@ -225,6 +353,10 @@ class UpNextOverlay extends StatefulWidget {
   final bool autoAdvanceOnCountdown;
   final int autoAdvanceSeconds;
 
+  /// Optional callback invoked at most once per [nextItem] when playback enters
+  /// the Up Next trigger window, enabling speculative target pre-resolution.
+  final ValueChanged<FiraMediaItem>? onPrefetchNextEpisode;
+
   final VoidCallback onPlayNow;
   final VoidCallback onDismiss;
 
@@ -238,6 +370,9 @@ class _UpNextOverlayState extends State<UpNextOverlay> {
   int _timerInitialSeconds = kUpNextDefaultOutroCountdownSeconds;
   bool _localDismissed = false;
   bool _autoAdvanceFired = false;
+  String? _prefetchedItemUid;
+  UpNextTriggerState _lastTrigger = UpNextTriggerState.hidden;
+  _UpNextDiscreteState _lastDisplayState = _UpNextDiscreteState.hidden;
 
   bool get _isPlaying => widget.playingListenable?.value ?? widget.playing;
   bool get _inPip =>
@@ -248,7 +383,7 @@ class _UpNextOverlayState extends State<UpNextOverlay> {
   void initState() {
     super.initState();
     _attachListeners(widget);
-    _reconcileTimer();
+    _syncFromSignals(allowSetState: false);
   }
 
   @override
@@ -264,9 +399,10 @@ class _UpNextOverlayState extends State<UpNextOverlay> {
     if (oldWidget.nextItem?.uid != widget.nextItem?.uid) {
       _localDismissed = false;
       _autoAdvanceFired = false;
+      _prefetchedItemUid = null;
       _cancelTimer(resetRemaining: true);
     }
-    _reconcileTimer();
+    _syncFromSignals(allowSetState: false);
   }
 
   void _attachListeners(UpNextOverlay w) {
@@ -285,8 +421,38 @@ class _UpNextOverlayState extends State<UpNextOverlay> {
 
   void _onSignalChanged() {
     if (!mounted) return;
-    _reconcileTimer();
-    setState(() {});
+    _syncFromSignals(allowSetState: true);
+  }
+
+  _UpNextDiscreteState _deriveDisplayState(UpNextTriggerState trigger) {
+    if (!trigger.shouldShow || widget.nextItem == null) {
+      return _UpNextDiscreteState.hidden;
+    }
+    return _UpNextDiscreteState(
+      shouldShow: true,
+      reason: trigger.reason,
+      displaySeconds: _timerSecondsLeft ?? trigger.countdownSeconds,
+      isPaused: !_isPlaying && widget.externalSecondsLeft == null,
+    );
+  }
+
+  void _syncFromSignals({required bool allowSetState}) {
+    final trigger = _currentTrigger();
+    _reconcileTimer(trigger);
+    final nextItem = widget.nextItem;
+    if (trigger.shouldShow &&
+        nextItem != null &&
+        _prefetchedItemUid != nextItem.uid) {
+      _prefetchedItemUid = nextItem.uid;
+      widget.onPrefetchNextEpisode?.call(nextItem);
+    }
+    final nextDisplay = _deriveDisplayState(trigger);
+    _lastTrigger = trigger;
+    if (nextDisplay == _lastDisplayState) return;
+    _lastDisplayState = nextDisplay;
+    if (allowSetState && mounted) {
+      setState(() {});
+    }
   }
 
   UpNextTriggerState _currentTrigger() => evaluateUpNextTrigger(
@@ -312,8 +478,7 @@ class _UpNextOverlayState extends State<UpNextOverlay> {
     }
   }
 
-  void _reconcileTimer() {
-    final trigger = _currentTrigger();
+  void _reconcileTimer(UpNextTriggerState trigger) {
     if (!widget.autoAdvanceOnCountdown ||
         widget.externalSecondsLeft != null ||
         !trigger.shouldShow ||
@@ -350,17 +515,27 @@ class _UpNextOverlayState extends State<UpNextOverlay> {
         timer.cancel();
         _countdownTimer = null;
         _autoAdvanceFired = true;
-        setState(() => _timerSecondsLeft = 0);
+        setState(() {
+          _timerSecondsLeft = 0;
+          _lastDisplayState = _deriveDisplayState(_lastTrigger);
+        });
         widget.onPlayNow();
       } else {
-        setState(() => _timerSecondsLeft = next);
+        setState(() {
+          _timerSecondsLeft = next;
+          _lastDisplayState = _deriveDisplayState(_lastTrigger);
+        });
       }
     });
   }
 
   void _handleDismiss() {
     _cancelTimer(resetRemaining: true);
-    setState(() => _localDismissed = true);
+    setState(() {
+      _localDismissed = true;
+      _lastTrigger = UpNextTriggerState.hidden;
+      _lastDisplayState = _UpNextDiscreteState.hidden;
+    });
     widget.onDismiss();
   }
 
@@ -379,7 +554,7 @@ class _UpNextOverlayState extends State<UpNextOverlay> {
 
   @override
   Widget build(BuildContext context) {
-    final trigger = _currentTrigger();
+    final trigger = _lastTrigger;
     final nextItem = widget.nextItem;
     if (!trigger.shouldShow || nextItem == null) {
       return const SizedBox.shrink();
