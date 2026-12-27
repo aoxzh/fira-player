@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.graphics.Typeface
-import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -24,7 +23,9 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ColorInfo
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Metadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
@@ -37,20 +38,25 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.source.MediaSource
-import androidx.media3.exoplayer.source.MergingMediaSource
-import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
@@ -58,8 +64,9 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
-import kotlin.math.log10
+import java.util.concurrent.Executors
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 /**
  * Process-wide ref-counted holder for Media3 [SimpleCache] in `cacheDir/fira_media3_cache`.
@@ -158,7 +165,7 @@ class FiraMedia3Controller(
         const val METHOD_CHANNEL = "dev.fira.player/media3"
         const val EVENT_CHANNEL = "dev.fira.player/media3_events"
         private const val POSITION_POLL_MS = 250L
-        private const val MAX_LOUDNESS_GAIN_MB = 1200
+        private const val TELEMETRY_POLL_EVERY_TICKS = 4
         private val DV_DECODER_TOKEN_RE = Regex(
             """(^|[._-])(dv|dolby|dovi)($|[._-])""",
             RegexOption.IGNORE_CASE,
@@ -267,10 +274,36 @@ class FiraMedia3Controller(
     private var previousColorMode: Int? = null
     private var hasEmittedCompleted: Boolean = false
 
-    // Volume + LoudnessEnhancer (>100% boost) state.
+    // Live Stats HUD telemetry & bandwidth meter state.
+    private var bandwidthMeter: DefaultBandwidthMeter? = null
+    private var latestVideoInputFormat: Format? = null
+    private var latestAudioInputFormat: Format? = null
+    private var latestBandwidthBitrateBps: Double? = null
+    private var latestNetworkSpeedBytesPerSec: Double? = null
+    private var telemetryPollTick: Int = 0
+
+    // AudioFX (LoudnessEnhancer >100% + API 28+ DynamicsProcessing Night Mode DRC / Dialogue Boost),
+    // HDMI/eARC passthrough mode, and BaseAudioProcessor audio-sync delay state.
     private var requestedVolumeGain: Float = 1.0f
-    private var loudnessEnhancer: LoudnessEnhancer? = null
-    private var loudnessSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+    private var nightModeDrcEnabled: Boolean = false
+    private var voiceBoostEnabled: Boolean = false
+    private var audioPassthroughMode: String = FiraMedia3PassthroughHelper.MODE_OFF
+    private val audioEffects = FiraMedia3AudioEffects()
+    private val audioDelayProcessor = FiraAudioDelayProcessor()
+
+    // Subtitle sync delay (cue scheduler for positive delay + parser offset for negative delay).
+    private var subtitleDelayMs: Int = 0
+    private val subtitleParserFactory = FiraOffsetSubtitleParserFactory()
+    private val subtitleDelayScheduler = FiraSubtitleDelayScheduler(mainHandler) { cues ->
+        subtitleView?.setCues(cues)
+    }
+
+    // Chapter extraction state (ID3 CHAP + background MKV EBML SeekHead/Chapters probe).
+    private var hasEmittedChaptersForCurrentMedia: Boolean = false
+    private var chapterProbeGeneration: Long = 0L
+    private val chapterProbeExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "fira-media3-chapters").apply { isDaemon = true }
+    }
 
     // Aspect ratio override state.
     private var naturalVideoAspectRatio: Float? = null
@@ -280,6 +313,7 @@ class FiraMedia3Controller(
     private var lastSubtitleStyle: SubtitleStyleSpec = SubtitleStyleSpec()
     private var currentMediaUri: String? = null
     private var currentHeaders: Map<String, String> = emptyMap()
+    private var currentAllowInsecureTls: Boolean = false
     private var currentCacheEnabled: Boolean = false
     private var currentCacheMaxBytes: Long = 0L
     private var activeSimpleCache: SimpleCache? = null
@@ -303,6 +337,10 @@ class FiraMedia3Controller(
                     "durationMs" to exo.duration.takeIf { it != C.TIME_UNSET && it > 0L },
                 ),
             )
+            telemetryPollTick++
+            if (telemetryPollTick % TELEMETRY_POLL_EVERY_TICKS == 0) {
+                emitTelemetrySnapshot()
+            }
             if (isInitialized) {
                 mainHandler.postDelayed(this, POSITION_POLL_MS)
             }
@@ -320,7 +358,11 @@ class FiraMedia3Controller(
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "initialize" -> {
+                val passthroughMode = call.argument<String>("audioPassthroughMode")
                 mainHandler.post {
+                    if (passthroughMode != null) {
+                        audioPassthroughMode = FiraMedia3PassthroughHelper.normalizeMode(passthroughMode)
+                    }
                     result.success(initializeInternal())
                 }
             }
@@ -336,6 +378,9 @@ class FiraMedia3Controller(
                 val externalSubs = call.argument<List<Map<String, Any?>>>("externalSubtitles") ?: emptyList()
                 val cacheEnabled = call.argument<Boolean>("cacheEnabled") ?: false
                 val cacheMaxBytes = (call.argument<Number>("cacheMaxBytes")?.toLong()) ?: 0L
+                val allowInsecureTls = call.argument<Boolean>("allowInsecureTls") ?: false
+                val passthroughMode = call.argument<String>("audioPassthroughMode")
+                val selectedExternalSubUri = call.argument<String>("selectedExternalSubUri")?.trim()?.takeIf { it.isNotEmpty() }
                 mainHandler.post {
                     result.success(
                         openInternal(
@@ -346,12 +391,16 @@ class FiraMedia3Controller(
                             externalSubtitles = externalSubs,
                             cacheEnabled = cacheEnabled,
                             cacheMaxBytes = cacheMaxBytes,
+                            allowInsecureTls = allowInsecureTls,
+                            audioPassthroughModeArg = passthroughMode,
+                            selectedExternalSubUri = selectedExternalSubUri,
                         ),
                     )
                 }
             }
             "play" -> {
                 mainHandler.post {
+                    player?.setSeekParameters(SeekParameters.DEFAULT)
                     player?.play()
                     result.success(true)
                 }
@@ -366,6 +415,7 @@ class FiraMedia3Controller(
                 val posMs = (call.argument<Number>("positionMs")?.toLong()) ?: 0L
                 mainHandler.post {
                     hasEmittedCompleted = false
+                    subtitleDelayScheduler.clearPendingAndResetHistory(clearView = true)
                     player?.seekTo(posMs.coerceAtLeast(0L))
                     result.success(true)
                 }
@@ -382,6 +432,52 @@ class FiraMedia3Controller(
                 mainHandler.post {
                     requestedVolumeGain = vol
                     applyVolumeAndBoostInternal()
+                    applyAudioOffloadPreferencesInternal()
+                    result.success(true)
+                }
+            }
+            "setAudioEnhance" -> {
+                val drc = call.argument<Boolean>("nightModeDrc") ?: false
+                val voiceBoost = call.argument<Boolean>("voiceBoost") ?: false
+                val gainPercent = call.argument<Number>("gainPercent")?.toFloat()
+                mainHandler.post {
+                    nightModeDrcEnabled = drc
+                    voiceBoostEnabled = voiceBoost
+                    if (gainPercent != null && gainPercent.isFinite()) {
+                        requestedVolumeGain = (gainPercent / 100f).coerceIn(0f, 2f)
+                    }
+                    applyVolumeAndBoostInternal()
+                    applyAudioOffloadPreferencesInternal()
+                    result.success(true)
+                }
+            }
+            "setAudioPassthroughMode" -> {
+                val mode = call.argument<String>("mode")
+                mainHandler.post {
+                    audioPassthroughMode = FiraMedia3PassthroughHelper.normalizeMode(mode)
+                    applyAudioOffloadPreferencesInternal()
+                    result.success(true)
+                }
+            }
+            "setAudioDelayMs" -> {
+                val delayMs = (call.argument<Number>("delayMs")?.toInt()) ?: 0
+                mainHandler.post {
+                    audioDelayProcessor.setDelayMs(delayMs)
+                    applyAudioOffloadPreferencesInternal()
+                    result.success(true)
+                }
+            }
+            "setSubtitleDelayMs" -> {
+                val delayMs = (call.argument<Number>("delayMs")?.toInt()) ?: 0
+                mainHandler.post {
+                    applySubtitleDelayInternal(delayMs)
+                    result.success(true)
+                }
+            }
+            "stepFrame" -> {
+                val forward = call.argument<Boolean>("forward") ?: true
+                mainHandler.post {
+                    stepFrameInternal(forward)
                     result.success(true)
                 }
             }
@@ -632,31 +728,59 @@ class FiraMedia3Controller(
             contentView.addView(container, 0)
             FiraFlutterOverlayHelper.ensureFlutterOverlayOnTop(contentView, container)
 
+            val audioAttributes = AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build()
+
             val selector = DefaultTrackSelector(activity).apply {
                 setParameters(
                     buildUponParameters()
                         .setAllowVideoMixedMimeTypeAdaptiveness(true)
                         .setAllowVideoNonSeamlessAdaptiveness(true)
-                        .setExceedRendererCapabilitiesIfNecessary(true),
+                        .setExceedRendererCapabilitiesIfNecessary(true)
+                        .setAudioOffloadPreferences(
+                            FiraMedia3PassthroughHelper.buildAudioOffloadPreferences(
+                                mode = audioPassthroughMode,
+                                hasPcmProcessing = hasActivePcmAudioProcessing(),
+                            ),
+                        ),
                 )
             }
 
-            val renderersFactory = DefaultRenderersFactory(activity)
-                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+            val renderersFactory = object : DefaultRenderersFactory(activity) {
+                override fun buildAudioSink(
+                    context: Context,
+                    enableFloatOutput: Boolean,
+                    enableAudioTrackPlaybackParams: Boolean,
+                ): AudioSink {
+                    val caps = FiraMedia3PassthroughHelper.resolveAudioCapabilities(
+                        context = context,
+                        mode = audioPassthroughMode,
+                        audioAttributes = audioAttributes,
+                    )
+                    @Suppress("DEPRECATION")
+                    val sinkBuilder = DefaultAudioSink.Builder(context)
+                        .setAudioCapabilities(caps)
+                    return sinkBuilder
+                        .setAudioProcessors(arrayOf(audioDelayProcessor))
+                        .setEnableFloatOutput(enableFloatOutput)
+                        .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                        .build()
+                }
+            }
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
                 .setEnableDecoderFallback(true)
 
             val loadControl = buildAdaptiveLoadControl()
-
-            val audioAttributes = AudioAttributes.Builder()
-                .setUsage(C.USAGE_MEDIA)
-                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                .build()
+            val bwMeter = DefaultBandwidthMeter.Builder(activity).build()
 
             // FiraMediaPlaybackService owns system AudioFocus; pass handleAudioFocus = false
             // here so ExoPlayer and FiraMediaPlaybackService do not self-evict each other.
             val exo = ExoPlayer.Builder(activity, renderersFactory)
                 .setTrackSelector(selector)
                 .setLoadControl(loadControl)
+                .setBandwidthMeter(bwMeter)
                 .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
                 .build()
 
@@ -669,10 +793,16 @@ class FiraMedia3Controller(
             surfaceView = sv
             subtitleView = subView
             trackSelector = selector
+            bandwidthMeter = bwMeter
             player = exo
             droppedFramesTotal = 0
             currentVideoDecoderName = null
             currentAudioDecoderName = null
+            latestVideoInputFormat = null
+            latestAudioInputFormat = null
+            latestBandwidthBitrateBps = null
+            latestNetworkSpeedBytesPerSec = null
+            telemetryPollTick = 0
             hasEmittedCompleted = false
             naturalVideoAspectRatio = null
             aspectRatioOverride = null
@@ -763,6 +893,9 @@ class FiraMedia3Controller(
         externalSubtitles: List<Map<String, Any?>>,
         cacheEnabled: Boolean,
         cacheMaxBytes: Long,
+        allowInsecureTls: Boolean = false,
+        audioPassthroughModeArg: String? = null,
+        selectedExternalSubUri: String? = null,
     ): Boolean {
         val exo = player ?: return false
         if (rawUri.isEmpty()) return false
@@ -770,6 +903,7 @@ class FiraMedia3Controller(
             // Stop and detach previous MediaSource loader threads BEFORE releasing/re-acquiring SimpleCache.
             exo.stop()
             exo.clearMediaItems()
+            exo.setSeekParameters(SeekParameters.DEFAULT)
 
             val willUseDiskCache = cacheEnabled && isRemoteHttpUri(rawUri)
             if (holdsCacheRef && (!willUseDiskCache || cacheMaxBytes != currentCacheMaxBytes)) {
@@ -780,23 +914,41 @@ class FiraMedia3Controller(
             droppedFramesTotal = 0
             currentVideoDecoderName = null
             currentAudioDecoderName = null
+            latestVideoInputFormat = null
+            latestAudioInputFormat = null
+            latestBandwidthBitrateBps = null
+            latestNetworkSpeedBytesPerSec = null
+            telemetryPollTick = 0
             hasEmittedCompleted = false
+            hasEmittedChaptersForCurrentMedia = false
             naturalVideoAspectRatio = null
             pendingSelectExternalSubtitleId = null
             currentExternalSubtitles.clear()
             nextExternalSubtitleOrdinal = 1
+            subtitleDelayScheduler.clearPendingAndResetHistory(clearView = true)
+
+            if (audioPassthroughModeArg != null) {
+                audioPassthroughMode = FiraMedia3PassthroughHelper.normalizeMode(audioPassthroughModeArg)
+            }
 
             trackSelector?.let { sel ->
                 sel.setParameters(
                     sel.buildUponParameters()
                         .clearOverrides()
                         .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
-                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false),
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .setAudioOffloadPreferences(
+                            FiraMedia3PassthroughHelper.buildAudioOffloadPreferences(
+                                mode = audioPassthroughMode,
+                                hasPcmProcessing = hasActivePcmAudioProcessing(),
+                            ),
+                        ),
                 )
             }
 
             currentMediaUri = rawUri
             currentHeaders = headers
+            currentAllowInsecureTls = allowInsecureTls
             currentCacheEnabled = cacheEnabled
             currentCacheMaxBytes = cacheMaxBytes
 
@@ -816,11 +968,29 @@ class FiraMedia3Controller(
                 )
             }
 
-            val mediaSource = buildCurrentMediaSource(selectedExternalSubId = null) ?: return false
+            var initialSelectedSubId: String? = null
+            val desiredSubUri = selectedExternalSubUri?.trim()?.takeIf { it.isNotEmpty() }
+            if (desiredSubUri != null) {
+                val existing = currentExternalSubtitles.firstOrNull {
+                    it.uri.equals(desiredSubUri, ignoreCase = true)
+                }
+                val targetSpec = existing ?: ExternalSubtitleSpec(
+                    id = "ext_sub_${nextExternalSubtitleOrdinal++}",
+                    uri = desiredSubUri,
+                    title = null,
+                    language = null,
+                    mimeType = guessSubtitleMime(desiredSubUri, null) ?: MimeTypes.APPLICATION_SUBRIP,
+                ).also { currentExternalSubtitles.add(it) }
+                initialSelectedSubId = targetSpec.id
+                pendingSelectExternalSubtitleId = targetSpec.id
+            }
+
+            val mediaSource = buildCurrentMediaSource(selectedExternalSubId = initialSelectedSubId) ?: return false
             exo.setMediaSource(mediaSource, startPositionMs.coerceAtLeast(0L))
             exo.playWhenReady = autoPlay
             exo.prepare()
             applyVolumeAndBoostInternal()
+            launchBackgroundChapterProbe(rawUri, headers, allowInsecureTls)
             return true
         } catch (t: Throwable) {
             Log.e(TAG, "openInternal failed", t)
@@ -830,19 +1000,29 @@ class FiraMedia3Controller(
     }
 
     private fun isRemoteHttpUri(rawUri: String): Boolean {
-        val lower = rawUri.trim().lowercase()
-        return lower.startsWith("http://") || lower.startsWith("https://")
+        val trimmed = rawUri.trim()
+        val lower = trimmed.lowercase()
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            return false
+        }
+        val host = try {
+            Uri.parse(trimmed).host?.trim()?.lowercase().orEmpty()
+        } catch (_: Throwable) {
+            ""
+        }
+        // Exclude local loopback Rust proxy (SMB/NFS/WebDAV/Blu-ray concat) from SimpleCache
+        // so high-bitrate streams never contend on cache span locks during seek/subtitle reloads.
+        if (host.isEmpty() || host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]") {
+            return false
+        }
+        return true
     }
 
-    private fun createHttpDataSourceFactory(headers: Map<String, String>): DefaultHttpDataSource.Factory {
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(20_000)
-        if (headers.isNotEmpty()) {
-            httpFactory.setDefaultRequestProperties(headers)
-        }
-        return httpFactory
+    private fun createHttpDataSourceFactory(headers: Map<String, String>): OkHttpDataSource.Factory {
+        return FiraMedia3HttpClientHolder.createDataSourceFactory(
+            headers = headers,
+            allowInsecureTls = currentAllowInsecureTls,
+        )
     }
 
     private fun createVideoDataSourceFactory(
@@ -890,6 +1070,12 @@ class FiraMedia3Controller(
         }
     }
 
+    /**
+     * Builds the active Media3 [MediaSource] using `MediaItem.SubtitleConfiguration` via
+     * [DefaultMediaSourceFactory] (replacing deprecated `MergingMediaSource` +
+     * `SingleSampleMediaSource(C.TIME_UNSET)` so MPEG-TS / Blu-ray / HDR streams never stall
+     * or black-screen on subtitle timeline merging).
+     */
     private fun buildCurrentMediaSource(selectedExternalSubId: String?): MediaSource? {
         val rawUri = currentMediaUri?.takeIf { it.isNotBlank() } ?: return null
         val mediaUri = toAndroidUri(rawUri)
@@ -899,22 +1085,9 @@ class FiraMedia3Controller(
             cacheEnabled = currentCacheEnabled,
             cacheMaxBytes = currentCacheMaxBytes,
         )
-        val baseSource = DefaultMediaSourceFactory(videoDataSourceFactory)
-            .createMediaSource(MediaItem.Builder().setUri(mediaUri).build())
 
-        if (currentExternalSubtitles.isEmpty()) {
-            return baseSource
-        }
-
-        // External subtitles use uncached DefaultDataSource (handles local files, content://, and HTTP).
-        val subDataSourceFactory = DefaultDataSource.Factory(
-            activity,
-            createHttpDataSourceFactory(currentHeaders),
-        )
-        @Suppress("DEPRECATION")
-        val singleSampleFactory = SingleSampleMediaSource.Factory(subDataSourceFactory)
-        val subSources = currentExternalSubtitles.map { sub ->
-            val subConfig = MediaItem.SubtitleConfiguration.Builder(toAndroidUri(sub.uri))
+        val subConfigs = currentExternalSubtitles.map { sub ->
+            MediaItem.SubtitleConfiguration.Builder(toAndroidUri(sub.uri))
                 .setId(sub.id)
                 .setMimeType(sub.mimeType)
                 .setLabel(sub.title ?: "External")
@@ -927,15 +1100,39 @@ class FiraMedia3Controller(
                     },
                 )
                 .build()
-            singleSampleFactory.createMediaSource(subConfig, C.TIME_UNSET)
         }
 
-        return MergingMediaSource(
-            /* adjustPeriodTimeOffsets = */ true,
-            /* clipDurations = */ false,
-            baseSource,
-            *subSources.toTypedArray(),
-        )
+        val mediaItem = MediaItem.Builder()
+            .setUri(mediaUri)
+            .setSubtitleConfigurations(subConfigs)
+            .build()
+
+        return DefaultMediaSourceFactory(videoDataSourceFactory)
+            .setSubtitleParserFactory(subtitleParserFactory)
+            .createMediaSource(mediaItem)
+    }
+
+    private fun selectLoadedExternalSubtitleWithoutReload(specId: String): Boolean {
+        val exo = player ?: return false
+        val selector = trackSelector ?: return false
+        val tracks = exo.currentTracks
+        for (group in tracks.groups) {
+            if (group.type != C.TRACK_TYPE_TEXT) continue
+            for (i in 0 until group.length) {
+                val fmt = group.getTrackFormat(i)
+                if (fmt.id == specId) {
+                    pendingSelectExternalSubtitleId = null
+                    selector.setParameters(
+                        selector.buildUponParameters()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                            .addOverride(TrackSelectionOverride(group.mediaTrackGroup, listOf(i))),
+                    )
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     private fun mountExternalSubtitleInternal(
@@ -948,7 +1145,18 @@ class FiraMedia3Controller(
         if (currentMediaUri.isNullOrBlank() || subUriRaw.isBlank()) return false
         try {
             val mime = guessSubtitleMime(subUriRaw, formatHint) ?: MimeTypes.APPLICATION_SUBRIP
-            val existingIndex = currentExternalSubtitles.indexOfFirst { it.uri == subUriRaw }
+            val existingIndex = currentExternalSubtitles.indexOfFirst {
+                it.uri.equals(subUriRaw, ignoreCase = true)
+            }
+            if (existingIndex >= 0) {
+                val existing = currentExternalSubtitles[existingIndex]
+                // Zero-reload path: if this external subtitle is already mounted in ExoPlayer's
+                // active track list, switch to it instantly via TrackSelectionOverride!
+                if (selectLoadedExternalSubtitleWithoutReload(existing.id)) {
+                    return true
+                }
+            }
+
             val spec = if (existingIndex >= 0) {
                 val existing = currentExternalSubtitles[existingIndex]
                 val updated = existing.copy(
@@ -968,14 +1176,16 @@ class FiraMedia3Controller(
                 ).also { currentExternalSubtitles.add(it) }
             }
 
-            // Preserve current playback position, play/pause state, and playback speed across re-prepare.
+            // Brand-new runtime external subtitle: safely stop decoder, re-assert valid HDR/DV
+            // SurfaceView, and restore position/rate/playWhenReady before re-preparing.
             val savedPositionMs = exo.currentPosition.coerceAtLeast(0L)
             val wasPlaying = exo.playWhenReady
             val savedParams = exo.playbackParameters
 
-            val mergedSource = buildCurrentMediaSource(selectedExternalSubId = spec.id) ?: return false
+            val updatedSource = buildCurrentMediaSource(selectedExternalSubId = spec.id) ?: return false
             pendingSelectExternalSubtitleId = spec.id
             hasEmittedCompleted = false
+            subtitleDelayScheduler.clearPendingAndResetHistory(clearView = true)
 
             trackSelector?.let { sel ->
                 sel.setParameters(
@@ -985,7 +1195,14 @@ class FiraMedia3Controller(
                 )
             }
 
-            exo.setMediaSource(mergedSource, savedPositionMs)
+            exo.stop()
+            exo.clearMediaItems()
+            surfaceView?.let { sv ->
+                if (sv.holder?.surface?.isValid == true) {
+                    exo.setVideoSurfaceView(sv)
+                }
+            }
+            exo.setMediaSource(updatedSource, savedPositionMs)
             exo.playbackParameters = savedParams
             exo.playWhenReady = wasPlaying
             exo.prepare()
@@ -1027,64 +1244,123 @@ class FiraMedia3Controller(
         }
     }
 
+    private fun hasActivePcmAudioProcessing(): Boolean =
+        audioDelayProcessor.hasNonZeroDelay() ||
+            nightModeDrcEnabled ||
+            voiceBoostEnabled ||
+            requestedVolumeGain > 1.001f
+
+    private fun applyAudioOffloadPreferencesInternal() {
+        val selector = trackSelector ?: return
+        selector.setParameters(
+            selector.buildUponParameters()
+                .setAudioOffloadPreferences(
+                    FiraMedia3PassthroughHelper.buildAudioOffloadPreferences(
+                        mode = audioPassthroughMode,
+                        hasPcmProcessing = hasActivePcmAudioProcessing(),
+                    ),
+                ),
+        )
+    }
+
     private fun applyVolumeAndBoostInternal() {
         val exo = player ?: return
         val gain = requestedVolumeGain.coerceIn(0f, 2f)
         exo.volume = gain.coerceIn(0f, 1f)
+        audioEffects.update(
+            audioSessionId = exo.audioSessionId,
+            volumeGain = gain,
+            nightModeDrc = nightModeDrcEnabled,
+            voiceBoost = voiceBoostEnabled,
+        )
+    }
 
-        if (gain <= 1.001f) {
-            loudnessEnhancer?.let { enhancer ->
-                try {
-                    enhancer.setTargetGain(0)
-                    enhancer.enabled = false
-                } catch (_: Throwable) {
-                    releaseLoudnessEnhancer()
-                }
-            }
-            return
-        }
+    private fun applySubtitleDelayInternal(rawDelayMs: Int) {
+        val clamped = rawDelayMs.coerceIn(
+            FiraSubtitleDelayScheduler.MIN_DELAY_MS,
+            FiraSubtitleDelayScheduler.MAX_DELAY_MS,
+        )
+        val previous = subtitleDelayMs
+        subtitleDelayMs = clamped
+        val currentPosMs = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
 
-        val sessionId = exo.audioSessionId
-        if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId <= 0) {
-            // Audio session not yet assigned; onAudioSessionIdChanged will re-invoke this.
-            return
-        }
-
-        try {
-            val enhancer = if (loudnessEnhancer != null && loudnessSessionId == sessionId) {
-                loudnessEnhancer
-            } else {
-                releaseLoudnessEnhancer()
-                LoudnessEnhancer(sessionId).also {
-                    loudnessEnhancer = it
-                    loudnessSessionId = sessionId
-                }
+        if (clamped >= 0) {
+            val wasNegative = subtitleParserFactory.negativeOffsetUs != 0L
+            subtitleParserFactory.negativeOffsetUs = 0L
+            subtitleDelayScheduler.setPositiveDelayMs(clamped.toLong(), currentPosMs)
+            if (wasNegative) {
+                player?.seekTo(currentPosMs)
             }
-            if (enhancer != null) {
-                // Perceptual loudness boost in millibels: 1.0x -> 0 mB, 1.5x -> ~528 mB, 2.0x -> ~903 mB.
-                val targetGainMb = (3000.0 * log10(gain.toDouble()))
-                    .roundToInt()
-                    .coerceIn(0, MAX_LOUDNESS_GAIN_MB)
-                enhancer.setTargetGain(targetGainMb)
-                enhancer.enabled = true
+        } else {
+            subtitleDelayScheduler.setPositiveDelayMs(0L, currentPosMs)
+            subtitleDelayScheduler.clearPendingAndResetHistory(clearView = true)
+            subtitleParserFactory.negativeOffsetUs = clamped.toLong() * 1_000L
+            if (clamped != previous) {
+                // Re-sync text renderer so Media3 re-parses subtitle chunks with shifted timestamps.
+                player?.seekTo(currentPosMs)
             }
-        } catch (t: Throwable) {
-            Log.w(TAG, "LoudnessEnhancer attach/gain failed (session=$sessionId)", t)
-            releaseLoudnessEnhancer()
         }
     }
 
-    private fun releaseLoudnessEnhancer() {
-        val enhancer = loudnessEnhancer
-        loudnessEnhancer = null
-        loudnessSessionId = C.AUDIO_SESSION_ID_UNSET
-        if (enhancer != null) {
-            try {
-                enhancer.enabled = false
-                enhancer.release()
-            } catch (_: Throwable) {
+    private fun stepFrameInternal(forward: Boolean) {
+        val exo = player ?: return
+        exo.pause()
+        val fps = exo.videoFormat?.frameRate?.takeIf { it.isFinite() && it > 1f && it <= 240f }
+            ?: latestVideoInputFormat?.frameRate?.takeIf { it.isFinite() && it > 1f && it <= 240f }
+            ?: 24f
+        val frameDurationMs = (1000.0 / fps.toDouble()).roundToLong().coerceIn(8L, 100L)
+        val currentMs = exo.currentPosition.coerceAtLeast(0L)
+        val durationMs = exo.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: Long.MAX_VALUE
+        val targetMs = if (forward) {
+            (currentMs + frameDurationMs).coerceAtMost(durationMs)
+        } else {
+            (currentMs - frameDurationMs).coerceAtLeast(0L)
+        }
+        hasEmittedCompleted = false
+        subtitleDelayScheduler.clearPendingAndResetHistory(clearView = false)
+        exo.setSeekParameters(SeekParameters.EXACT)
+        exo.seekTo(targetMs)
+        emitEvent(
+            mapOf(
+                "type" to "position",
+                "positionMs" to targetMs,
+                "bufferedMs" to exo.bufferedPosition.coerceAtLeast(targetMs),
+                "durationMs" to exo.duration.takeIf { it != C.TIME_UNSET && it > 0L },
+            ),
+        )
+    }
+
+    private fun launchBackgroundChapterProbe(
+        rawUri: String,
+        headers: Map<String, String>,
+        allowInsecureTls: Boolean,
+    ) {
+        val gen = ++chapterProbeGeneration
+        chapterProbeExecutor.execute {
+            val probed = FiraMedia3ChapterExtractor.probeMatroskaChapters(
+                rawUri = rawUri,
+                headers = headers,
+                allowInsecureTls = allowInsecureTls,
+            )
+            if (probed.isEmpty()) return@execute
+            mainHandler.post {
+                if (!isInitialized || gen != chapterProbeGeneration || hasEmittedChaptersForCurrentMedia) {
+                    return@post
+                }
+                emitChaptersSnapshot(probed)
             }
         }
+    }
+
+    private fun emitChaptersSnapshot(chapters: List<FiraMedia3ChapterExtractor.ChapterItem>) {
+        if (chapters.isEmpty()) return
+        hasEmittedChaptersForCurrentMedia = true
+        emitEvent(
+            mapOf(
+                "type" to "chapters",
+                "chapters" to chapters.map { it.toEventMap() },
+            ),
+        )
     }
 
     private fun applyBoxFitInternal(mode: Int) {
@@ -1270,12 +1546,21 @@ class FiraMedia3Controller(
         }
 
         override fun onCues(cueGroup: CueGroup) {
-            subtitleView?.setCues(cueGroup.cues)
+            val posMs = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+            subtitleDelayScheduler.onIncomingCues(cueGroup.cues, posMs)
+        }
+
+        override fun onMetadata(metadata: Metadata) {
+            if (hasEmittedChaptersForCurrentMedia) return
+            val id3Chapters = FiraMedia3ChapterExtractor.extractFromMetadata(metadata)
+            if (id3Chapters.isNotEmpty()) {
+                emitChaptersSnapshot(id3Chapters)
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
             Log.w(TAG, "Media3 PlaybackException (${error.errorCodeName}): ${error.message}")
-            releaseLoudnessEnhancer()
+            audioEffects.release()
             emitEvent(
                 mapOf(
                     "type" to "error",
@@ -1329,6 +1614,53 @@ class FiraMedia3Controller(
         ) {
             currentAudioDecoderName = decoderName
             emitTelemetrySnapshot()
+        }
+
+        override fun onVideoInputFormatChanged(
+            eventTime: AnalyticsListener.EventTime,
+            format: Format,
+            decoderReuseEvaluation: DecoderReuseEvaluation?,
+        ) {
+            latestVideoInputFormat = format
+            emitTelemetrySnapshot()
+        }
+
+        override fun onAudioInputFormatChanged(
+            eventTime: AnalyticsListener.EventTime,
+            format: Format,
+            decoderReuseEvaluation: DecoderReuseEvaluation?,
+        ) {
+            latestAudioInputFormat = format
+            emitTelemetrySnapshot()
+        }
+
+        override fun onBandwidthEstimate(
+            eventTime: AnalyticsListener.EventTime,
+            totalLoadTimeMs: Int,
+            totalBytesLoaded: Long,
+            bitrateEstimate: Long,
+        ) {
+            if (bitrateEstimate > 0L) {
+                latestBandwidthBitrateBps = bitrateEstimate.toDouble()
+            }
+            if (totalLoadTimeMs > 0 && totalBytesLoaded > 0L) {
+                latestNetworkSpeedBytesPerSec =
+                    (totalBytesLoaded.toDouble() * 1000.0) / totalLoadTimeMs.toDouble()
+            } else if (bitrateEstimate > 0L) {
+                latestNetworkSpeedBytesPerSec = bitrateEstimate.toDouble() / 8.0
+            }
+        }
+
+        override fun onLoadCompleted(
+            eventTime: AnalyticsListener.EventTime,
+            loadEventInfo: LoadEventInfo,
+            mediaLoadData: MediaLoadData,
+        ) {
+            if (loadEventInfo.bytesLoaded > 0L && loadEventInfo.loadDurationMs > 0L) {
+                latestNetworkSpeedBytesPerSec =
+                    (loadEventInfo.bytesLoaded.toDouble() * 1000.0) /
+                        loadEventInfo.loadDurationMs.toDouble()
+            }
         }
 
         override fun onDroppedVideoFrames(
@@ -1429,8 +1761,8 @@ class FiraMedia3Controller(
 
     private fun emitTelemetrySnapshot() {
         val exo = player ?: return
-        val vf = exo.videoFormat
-        val af = exo.audioFormat
+        val vf = exo.videoFormat ?: latestVideoInputFormat
+        val af = exo.audioFormat ?: latestAudioInputFormat
         val colorInfo = vf?.colorInfo
         val mime = vf?.sampleMimeType?.lowercase().orEmpty()
         val codecs = vf?.codecs?.lowercase().orEmpty()
@@ -1453,11 +1785,23 @@ class FiraMedia3Controller(
         }
         val isHdr = isDv || ColorInfo.isTransferHdr(colorInfo)
 
+        val meterBitrate = bandwidthMeter?.bitrateEstimate?.takeIf { it > 0L }?.toDouble()
+        val liveBitrateBps = vf?.bitrate?.takeIf { it > 0 }?.toDouble()
+            ?: latestVideoInputFormat?.bitrate?.takeIf { it > 0 }?.toDouble()
+            ?: latestBandwidthBitrateBps
+            ?: meterBitrate
+        val cacheSpeedBytesPerSec = latestNetworkSpeedBytesPerSec
+            ?: meterBitrate?.div(8.0)
+            ?: latestBandwidthBitrateBps?.div(8.0)
+        val bufferedAheadSec =
+            ((exo.bufferedPosition - exo.currentPosition).coerceAtLeast(0L)).toDouble() / 1000.0
+
         emitEvent(
             mapOf(
                 "type" to "telemetry",
                 "decoderName" to (currentVideoDecoderName ?: "MediaCodec HW"),
                 "videoCodec" to (vf?.codecs ?: vf?.sampleMimeType),
+                "videoCodecDesc" to vf?.sampleMimeType,
                 "audioCodec" to (af?.sampleMimeType ?: currentAudioDecoderName),
                 "audioCodecDesc" to (af?.codecs ?: af?.sampleMimeType),
                 "audioChannels" to af?.channelCount?.takeIf { it > 0 },
@@ -1465,7 +1809,9 @@ class FiraMedia3Controller(
                 "height" to vf?.height?.takeIf { it > 0 },
                 "fps" to vf?.frameRate?.takeIf { it > 0f }?.toDouble(),
                 "droppedFrames" to droppedFramesTotal,
-                "videoBitrateBps" to vf?.bitrate?.takeIf { it > 0 }?.toDouble(),
+                "videoBitrateBps" to liveBitrateBps,
+                "cacheSpeedBps" to cacheSpeedBytesPerSec,
+                "cacheDurationSec" to bufferedAheadSec,
                 "isDolbyVision" to isDv,
                 "dolbyVisionProfile" to dvProfile,
                 "isHdr" to isHdr,
@@ -1496,18 +1842,29 @@ class FiraMedia3Controller(
 
     fun dispose() {
         isInitialized = false
+        chapterProbeGeneration++
         mainHandler.removeCallbacks(positionPoller)
+        subtitleDelayScheduler.clearPendingAndResetHistory(clearView = false)
+        subtitleParserFactory.negativeOffsetUs = 0L
+        subtitleDelayMs = 0
         audioTrackMap.clear()
         subtitleTrackMap.clear()
         currentExternalSubtitles.clear()
         currentMediaUri = null
         currentHeaders = emptyMap()
+        currentAllowInsecureTls = false
         pendingSelectExternalSubtitleId = null
         hasEmittedCompleted = false
+        hasEmittedChaptersForCurrentMedia = false
         naturalVideoAspectRatio = null
         aspectRatioOverride = null
+        latestVideoInputFormat = null
+        latestAudioInputFormat = null
+        latestBandwidthBitrateBps = null
+        latestNetworkSpeedBytesPerSec = null
+        bandwidthMeter = null
 
-        releaseLoudnessEnhancer()
+        audioEffects.release()
 
         val exo = player
         player = null

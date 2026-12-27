@@ -60,6 +60,12 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
   Future<void> _backendSetVolume(double vol) async {
     if (_isMedia3Active) {
       await _androidMedia3!.setVolume(vol);
+      if (_androidMedia3!.lastAudioEnhance.nightModeDrc !=
+              _audioEnhance.nightModeDrc ||
+          _androidMedia3!.lastAudioEnhance.voiceBoost !=
+              _audioEnhance.voiceBoost) {
+        await _androidMedia3!.setAudioEnhance(_audioEnhance);
+      }
     } else {
       await _player.setVolume(vol);
     }
@@ -104,20 +110,29 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
     if (preset == FiraAspectRatioPreset.auto && _isMedia3Active) {
       await _androidMedia3!.setBoxFit(_videoFit);
     }
+    if (_isMedia3Active) {
+      final settings = ref.read(playerEngineSettingsProvider);
+      await _androidMedia3!.setAudioPassthroughMode(
+        settings.effectiveAudioPassthroughMode,
+      );
+      await _androidMedia3!.setAudioEnhance(_audioEnhance);
+      await _androidMedia3!.setAudioDelayMs((_audioDelaySec * 1000).round());
+      await _androidMedia3!.setSubtitleDelayMs((_subDelaySec * 1000).round());
+    }
   }
 
   /// Selects a subtitle track on the active backend.
-  /// Returns `true` if selecting an ASS/SSA track triggered a live kernel switch
-  /// from Media3 to `libmpvTexture` (so callers do not persist stale Media3 IDs).
+  /// Returns `true` if selecting an ASS/SSA or PGS/VobSub track triggered a live
+  /// kernel switch from Media3 to `libmpvTexture` (so callers do not persist stale Media3 IDs).
   Future<bool> _backendSelectSubtitleTrack(SubtitleTrack track) async {
     if (_isMedia3Active) {
-      final codec = '${track.codec ?? ''} ${track.title ?? ''}'.toLowerCase();
-      final isAss = codec.contains('ass') || codec.contains('ssa');
+      final fallbackReason =
+          AndroidMedia3Engine.libmpvFallbackReasonForSubtitle(track);
       final mode = ref.read(playerEngineSettingsProvider).playbackBackendMode;
-      if (isAss && mode == FiraPlaybackBackendMode.auto) {
+      if (fallbackReason != null && mode == FiraPlaybackBackendMode.auto) {
         await _switchPlaybackKernelLive(
           FiraActivePlaybackKernel.libmpvTexture,
-          reason: 'ASS/SSA → libmpv',
+          reason: fallbackReason,
           pendingSubtitleTrack: track,
         );
         return true;
@@ -182,6 +197,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         _startPlatformMediaSession(engineSettings);
         unawaited(_loadSeriesSkipPreferences());
         unawaited(_loadPersistedIntros());
+        unawaited(_loadMedia3ChaptersAndSegments());
         return true;
       }
     }
@@ -208,25 +224,39 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
   }
 
   /// Restores Flutter texture rendering when switching back to `libmpvTexture`
-  /// from `pcNativeHdrMpv` or `androidMedia3`. Ensures `wid=0` and re-enables
-  /// `vo=libmpv` (or Android VO) when reusing an existing `VideoController`.
+  /// from `pcNativeHdrMpv` or `androidMedia3`.
+  ///
+  /// On Android, `AndroidVideoController` owns `--wid` (JNI Surface GlobalRef) and `vo`;
+  /// NEVER clobber `wid='0'` on Android or libmpv will render a permanent black screen!
   Future<void> _restoreTextureVideoOutput(
     PlayerEngineSettings settings, {
     bool forceRestoreVo = false,
   }) async {
     final hadController = _controller != null;
-    _ensureTextureVideoController(settings);
+    final ctrl = _ensureTextureVideoController(settings);
+    final isAndroid = !kIsWeb && Platform.isAndroid;
+    if (isAndroid) {
+      try {
+        await ctrl.platform.future;
+      } catch (_) {}
+      if (hadController || forceRestoreVo) {
+        final platform = _player.platform;
+        if (platform is NativePlayer) {
+          try {
+            await platform.setProperty('vid', 'auto');
+          } catch (_) {}
+        }
+      }
+      return;
+    }
     final platform = _player.platform;
     if (platform is NativePlayer) {
       try {
         await platform.setProperty('wid', '0');
       } catch (_) {}
       if (hadController || forceRestoreVo) {
-        final targetVo = !kIsWeb && Platform.isAndroid
-            ? settings.resolveAndroidVo()
-            : 'libmpv';
         try {
-          await platform.setProperty('vo', targetVo);
+          await platform.setProperty('vo', 'libmpv');
         } catch (_) {}
         try {
           await platform.setProperty('vid', 'auto');
@@ -282,7 +312,9 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
     if (_teardown.isDisposed || !mounted) return false;
     await _disposeAndroidMedia3Only();
     final m3 = AndroidMedia3Engine();
-    final ok = await m3.initialize();
+    final ok = await m3.initialize(
+      audioPassthroughMode: engineSettings.effectiveAudioPassthroughMode,
+    );
     if (!ok || _teardown.isDisposed || !mounted) {
       await m3.dispose();
       return false;
@@ -302,6 +334,40 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
     }
     if ((_speed - 1.0).abs() > 0.01) await m3.setRate(_speed);
     if ((_volume - 100.0).abs() > 0.5) await m3.setVolume(_volume);
+    if (_audioEnhance.hasFilters || _audioEnhance.clampedGain > 100.5) {
+      await m3.setAudioEnhance(_audioEnhance);
+    }
+    if (_audioDelaySec.abs() > 0.001) {
+      await m3.setAudioDelayMs((_audioDelaySec * 1000).round());
+    }
+    if (_subDelaySec.abs() > 0.001) {
+      await m3.setSubtitleDelayMs((_subDelaySec * 1000).round());
+    }
+
+    final allowInsecureTls = await AndroidMedia3Engine.resolveAllowInsecureTls(
+      core: _core,
+      uri: widget.target.uri,
+      directSourceId: _directMediaRef?.sourceId,
+    );
+    if (_teardown.isDisposed || !mounted) {
+      await _disposeAndroidMedia3Only();
+      return false;
+    }
+
+    final appLocale = mounted
+        ? Localizations.maybeLocaleOf(context)?.toLanguageTag()
+        : null;
+    final autoMountCandidate = selectAutoMountSubtitleCandidate(
+      downloadedSubtitles: _downloadedSubs,
+      sidecarsAndTargetSubtitles: _sidecarSubs,
+      engineSettings: engineSettings,
+      initialSubtitleIndex: widget.initialSubtitleIndex,
+      appLocale: appLocale,
+    );
+    final initialSelectedExternalSubUri =
+        (autoMountCandidate != null && autoMountCandidate.uri)
+            ? autoMountCandidate.id
+            : null;
 
     final opened = await m3.open(
       uri: widget.target.uri,
@@ -311,6 +377,9 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       externalSubtitles: _mergedExternalSubtitles,
       cacheEnabled: engineSettings.diskCacheEnabled,
       cacheMaxBytes: engineSettings.diskCacheMaxGb * 1024 * 1024 * 1024,
+      allowInsecureTls: allowInsecureTls,
+      audioPassthroughMode: engineSettings.effectiveAudioPassthroughMode,
+      selectedExternalSubUri: initialSelectedExternalSubUri,
     );
     if (!opened || _teardown.isDisposed || !mounted) {
       await _disposeAndroidMedia3Only();
@@ -423,22 +492,33 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       m3.telemetryStream.listen((snap) {
         if (_teardown.isDisposed || !mounted) return;
         _telemetryVN.value = snap;
-        final badges = detectPlayerMediaFormatBadges(
-          telemetry: snap,
-          videoParams: _videoParams,
-          activeTrack: _activeTrack,
-          videoWidth: _videoWidth,
-          videoHeight: _videoHeight,
-          mediaTitle: widget.target.title,
-        );
-        if (badges.isNotEmpty) {
-          _startupBadgesVN.value = badges;
-          _startupBadgesVisibleVN.value = true;
-          _badgeHideTimer?.cancel();
-          _badgeHideTimer = Timer(const Duration(milliseconds: 3600), () {
-            if (mounted && !_teardown.isDisposed) {
-              _startupBadgesVisibleVN.value = false;
-            }
+        if (_startupBadgesVN.value.isEmpty) {
+          final badges = detectPlayerMediaFormatBadges(
+            telemetry: snap,
+            videoParams: _videoParams,
+            activeTrack: _activeTrack,
+            videoWidth: _videoWidth,
+            videoHeight: _videoHeight,
+            mediaTitle: widget.target.title,
+          );
+          if (badges.isNotEmpty) {
+            _startupBadgesVN.value = badges;
+            _startupBadgesVisibleVN.value = true;
+            _badgeHideTimer?.cancel();
+            _badgeHideTimer = Timer(const Duration(milliseconds: 3600), () {
+              if (mounted && !_teardown.isDisposed) {
+                _startupBadgesVisibleVN.value = false;
+              }
+            });
+          }
+        }
+      }),
+      m3.chaptersStream.listen((chapters) {
+        if (_teardown.isDisposed || !mounted || chapters.isEmpty) return;
+        if (_chapters.isEmpty) {
+          _update(() {
+            _chapters = chapters;
+            _skipSegments = _computeSkipSegments();
           });
         }
       }),
@@ -642,12 +722,22 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
     _playbackEndedVN.value = false;
     final resumePos = _positionVN.value;
     if (_isMedia3Active) {
+      final allowInsecureTls =
+          await AndroidMedia3Engine.resolveAllowInsecureTls(
+            core: _core,
+            uri: widget.target.uri,
+            directSourceId: _directMediaRef?.sourceId,
+          );
+      if (_teardown.isDisposed || !mounted || !_isMedia3Active) return;
       await _androidMedia3!.open(
         uri: widget.target.uri,
         httpHeaders: widget.httpHeaders,
         start: resumePos,
         autoPlay: true,
         externalSubtitles: _mergedExternalSubtitles,
+        allowInsecureTls: allowInsecureTls,
+        audioPassthroughMode:
+            ref.read(playerEngineSettingsProvider).effectiveAudioPassthroughMode,
       );
       return;
     }
@@ -788,6 +878,55 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         _skipSegments = _computeSkipSegments();
       });
     } catch (_) {}
+  }
+
+  Future<void> _loadMedia3ChaptersAndSegments() async {
+    if (!mounted || _teardown.isDisposed) return;
+
+    // 1. Blu-ray playlist metadata chapters already available in widget.blurayMenu.
+    final bluray = widget.blurayMenu;
+    if (bluray != null && bluray.playlists.isNotEmpty && _chapters.isEmpty) {
+      final activePl = bluray.playlists.firstWhere(
+        (p) => p.playlistId == bluray.activePlaylistId,
+        orElse: () => bluray.playlists.first,
+      );
+      if (activePl.chapters.isNotEmpty) {
+        final mapped = <FiraPlayerChapter>[
+          for (final ch in activePl.chapters)
+            FiraPlayerChapter(
+              index: ch.index,
+              title: ch.title,
+              start: ch.start,
+            ),
+        ]..sort((a, b) => a.start.compareTo(b.start));
+        _update(() {
+          _chapters = mapped;
+          _skipSegments = _computeSkipSegments();
+        });
+      }
+    }
+
+    // 2. Direct Mode server chapters + intro/outro segments (Jellyfin/Emby/Plex).
+    final directRef = _directMediaRef;
+    if (directRef != null) {
+      final loaded = await AndroidMedia3Engine.loadDirectChaptersAndSegments(
+        core: _core,
+        sourceId: directRef.sourceId,
+        remoteId: directRef.remoteId,
+      );
+      if (!mounted || _teardown.isDisposed) return;
+      if (loaded.chapters.isNotEmpty || loaded.segments.isNotEmpty) {
+        _update(() {
+          if (loaded.chapters.isNotEmpty) {
+            _chapters = loaded.chapters;
+          }
+          if (loaded.segments.isNotEmpty) {
+            _persistedIntros = [..._persistedIntros, ...loaded.segments];
+          }
+          _skipSegments = _computeSkipSegments();
+        });
+      }
+    }
   }
 
   Future<void> _loadChaptersDelayed() async {
