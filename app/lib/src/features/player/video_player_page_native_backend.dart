@@ -60,7 +60,12 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
   Future<void> _backendSetVolume(double vol) async {
     if (_isMedia3Active) {
       await _androidMedia3!.setVolume(vol);
-      await _androidMedia3!.setAudioEnhance(_audioEnhance);
+      if (_androidMedia3!.lastAudioEnhance.nightModeDrc !=
+              _audioEnhance.nightModeDrc ||
+          _androidMedia3!.lastAudioEnhance.voiceBoost !=
+              _audioEnhance.voiceBoost) {
+        await _androidMedia3!.setAudioEnhance(_audioEnhance);
+      }
     } else {
       await _player.setVolume(vol);
     }

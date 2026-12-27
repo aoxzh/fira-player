@@ -78,6 +78,7 @@ class AndroidMedia3Engine {
   Tracks _lastTracks = const Tracks();
   Track _lastActiveTrack = const Track();
   List<FiraPlayerChapter> _lastChapters = const [];
+  PlayerAudioEnhanceState _lastAudioEnhance = const PlayerAudioEnhanceState();
   FiraLivePlaybackTelemetry _lastTelemetry = const FiraLivePlaybackTelemetry(
     playbackKernel: 'Media3',
     isNativeHdrOutput: true,
@@ -89,6 +90,7 @@ class AndroidMedia3Engine {
   Tracks get tracks => _lastTracks;
   Track get activeTrack => _lastActiveTrack;
   List<FiraPlayerChapter> get chapters => _lastChapters;
+  PlayerAudioEnhanceState get lastAudioEnhance => _lastAudioEnhance;
   FiraLivePlaybackTelemetry get telemetry => _lastTelemetry;
   bool get isInitialized => _initialized && !_disposed;
 
@@ -367,15 +369,23 @@ class AndroidMedia3Engine {
     } catch (_) {}
   }
 
-  /// Applies Night Mode multiband DRC, 2.5 kHz Dialogue Boost (`DynamicsProcessing`
-  /// on API 28+), and software gain (`LoudnessEnhancer`) on Media3.
-  Future<void> setAudioEnhance(PlayerAudioEnhanceState enhance) async {
+  /// Applies Night Mode multiband DRC and 2.5 kHz Dialogue Boost (`DynamicsProcessing`
+  /// on API 28+) on Media3.
+  ///
+  /// By default [applyGain] is `false` so volume/mute (`0%..200%`) set via [setVolume]
+  /// is never clobbered by `enhance.clampedGain` (`100%..200%`). Pass `applyGain: true`
+  /// only when explicitly applying the software boost slider alongside DRC/Voice Boost.
+  Future<void> setAudioEnhance(
+    PlayerAudioEnhanceState enhance, {
+    bool applyGain = false,
+  }) async {
     if (!isInitialized) return;
+    _lastAudioEnhance = enhance;
     try {
       await _method.invokeMethod<void>('setAudioEnhance', {
         'nightModeDrc': enhance.nightModeDrc,
         'voiceBoost': enhance.voiceBoost,
-        'gainPercent': enhance.clampedGain,
+        if (applyGain) 'gainPercent': enhance.clampedGain,
       });
     } catch (_) {}
   }

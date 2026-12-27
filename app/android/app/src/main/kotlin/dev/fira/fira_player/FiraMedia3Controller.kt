@@ -759,8 +759,10 @@ class FiraMedia3Controller(
                         mode = audioPassthroughMode,
                         audioAttributes = audioAttributes,
                     )
-                    return DefaultAudioSink.Builder(context)
+                    @Suppress("DEPRECATION")
+                    val sinkBuilder = DefaultAudioSink.Builder(context)
                         .setAudioCapabilities(caps)
+                    return sinkBuilder
                         .setAudioProcessors(arrayOf(audioDelayProcessor))
                         .setEnableFloatOutput(enableFloatOutput)
                         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)

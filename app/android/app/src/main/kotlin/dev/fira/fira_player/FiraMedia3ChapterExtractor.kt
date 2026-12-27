@@ -125,6 +125,8 @@ internal object FiraMedia3ChapterExtractor {
         val firstId = readElementId(head, 0) ?: return emptyList()
         if (firstId.value != ID_EBML) return emptyList()
         val ebmlSize = readVintSize(head, firstId.nextPos) ?: return emptyList()
+        val ebmlRemaining = (head.size - ebmlSize.nextPos).coerceAtLeast(0).toLong()
+        if (ebmlSize.value < 0L || ebmlSize.value > ebmlRemaining) return emptyList()
         val segmentStart = ebmlSize.nextPos + ebmlSize.value.toInt()
         if (segmentStart < 0 || segmentStart >= head.size) return emptyList()
 
@@ -142,17 +144,18 @@ internal object FiraMedia3ChapterExtractor {
             val childSize = readVintSize(head, childId.nextPos) ?: break
             val childDataStart = childSize.nextPos
             val childDataLen = childSize.value
+            val remaining = (head.size - childDataStart).coerceAtLeast(0).toLong()
             if (childDataLen < 0L) break
 
             if (childId.value == ID_CHAPTERS) {
-                val endPos = childDataStart + childDataLen.toInt()
-                if (endPos <= head.size && childDataLen <= MAX_CHAPTERS_BYTES) {
+                if (childDataLen <= remaining && childDataLen <= MAX_CHAPTERS_BYTES.toLong()) {
+                    val endPos = childDataStart + childDataLen.toInt()
                     return parseChaptersElement(head, childDataStart, endPos)
                 }
                 chaptersRelativeOffset = (pos - segmentDataOffset.toInt()).toLong()
                 break
             } else if (childId.value == ID_SEEK_HEAD) {
-                val endPos = min(head.size, childDataStart + childDataLen.toInt())
+                val endPos = childDataStart + childDataLen.coerceAtMost(remaining).toInt()
                 val found = findChaptersOffsetInSeekHead(head, childDataStart, endPos)
                 if (found != null) {
                     chaptersRelativeOffset = found
@@ -160,11 +163,14 @@ internal object FiraMedia3ChapterExtractor {
                 }
             }
 
-            if (childDataLen > head.size.toLong()) break
-            pos = childDataStart + childDataLen.toInt()
+            if (childDataLen > remaining) break
+            val nextPos = childDataStart + childDataLen.toInt()
+            if (nextPos <= pos) break
+            pos = nextPos
         }
 
         val relOffset = chaptersRelativeOffset ?: return emptyList()
+        if (relOffset < 0L || relOffset > Long.MAX_VALUE - segmentDataOffset) return emptyList()
         val absOffset = segmentDataOffset + relOffset
         if (absOffset < 0L) return emptyList()
 
@@ -172,7 +178,13 @@ internal object FiraMedia3ChapterExtractor {
         val chapId = readElementId(chapChunk, 0) ?: return emptyList()
         if (chapId.value != ID_CHAPTERS) return emptyList()
         val chapSize = readVintSize(chapChunk, chapId.nextPos) ?: return emptyList()
-        val chapEnd = min(chapChunk.size, chapSize.nextPos + chapSize.value.coerceAtMost(MAX_CHAPTERS_BYTES.toLong()).toInt())
+        val chapRemaining = (chapChunk.size - chapSize.nextPos).coerceAtLeast(0).toLong()
+        val chapLen = if (chapSize.value < 0L) {
+            chapRemaining
+        } else {
+            chapSize.value.coerceAtMost(chapRemaining)
+        }
+        val chapEnd = chapSize.nextPos + chapLen.toInt()
         return parseChaptersElement(chapChunk, chapSize.nextPos, chapEnd)
     }
 
@@ -181,7 +193,10 @@ internal object FiraMedia3ChapterExtractor {
         while (pos < end - 2) {
             val id = readElementId(buf, pos) ?: break
             val size = readVintSize(buf, id.nextPos) ?: break
-            val dataEnd = min(end, size.nextPos + size.value.coerceAtMost(end.toLong()).toInt())
+            val remaining = (end - size.nextPos).coerceAtLeast(0).toLong()
+            if (size.value < 0L) break
+            val dataEnd = size.nextPos + size.value.coerceAtMost(remaining).toInt()
+            if (dataEnd <= pos) break
             if (id.value == ID_SEEK) {
                 var seekPos = size.nextPos
                 var targetId: Long? = null
@@ -189,7 +204,10 @@ internal object FiraMedia3ChapterExtractor {
                 while (seekPos < dataEnd - 1) {
                     val fId = readElementId(buf, seekPos) ?: break
                     val fSize = readVintSize(buf, fId.nextPos) ?: break
-                    val fEnd = min(dataEnd, fSize.nextPos + fSize.value.toInt())
+                    val fRemaining = (dataEnd - fSize.nextPos).coerceAtLeast(0).toLong()
+                    if (fSize.value < 0L) break
+                    val fEnd = fSize.nextPos + fSize.value.coerceAtMost(fRemaining).toInt()
+                    if (fEnd <= seekPos) break
                     when (fId.value) {
                         ID_SEEK_ID -> targetId = readUnsignedInt(buf, fSize.nextPos, fEnd - fSize.nextPos)
                         ID_SEEK_POSITION -> targetOffset = readUnsignedInt(buf, fSize.nextPos, fEnd - fSize.nextPos)
@@ -211,7 +229,10 @@ internal object FiraMedia3ChapterExtractor {
         while (pos < end - 2) {
             val id = readElementId(buf, pos) ?: break
             val size = readVintSize(buf, id.nextPos) ?: break
-            val dataEnd = min(end, size.nextPos + size.value.coerceAtMost(end.toLong()).toInt())
+            val remaining = (end - size.nextPos).coerceAtLeast(0).toLong()
+            if (size.value < 0L) break
+            val dataEnd = size.nextPos + size.value.coerceAtMost(remaining).toInt()
+            if (dataEnd <= pos) break
             if (id.value == ID_EDITION_ENTRY) {
                 parseEditionEntry(buf, size.nextPos, dataEnd, raw)
                 if (raw.isNotEmpty()) break // Use primary EditionEntry.
@@ -226,7 +247,10 @@ internal object FiraMedia3ChapterExtractor {
         while (pos < end - 2) {
             val id = readElementId(buf, pos) ?: break
             val size = readVintSize(buf, id.nextPos) ?: break
-            val dataEnd = min(end, size.nextPos + size.value.coerceAtMost(end.toLong()).toInt())
+            val remaining = (end - size.nextPos).coerceAtLeast(0).toLong()
+            if (size.value < 0L) break
+            val dataEnd = size.nextPos + size.value.coerceAtMost(remaining).toInt()
+            if (dataEnd <= pos) break
             if (id.value == ID_CHAPTER_ATOM) {
                 parseChapterAtom(buf, size.nextPos, dataEnd, out)
             }
@@ -241,7 +265,10 @@ internal object FiraMedia3ChapterExtractor {
         while (pos < end - 1) {
             val id = readElementId(buf, pos) ?: break
             val size = readVintSize(buf, id.nextPos) ?: break
-            val dataEnd = min(end, size.nextPos + size.value.coerceAtMost(end.toLong()).toInt())
+            val remaining = (end - size.nextPos).coerceAtLeast(0).toLong()
+            if (size.value < 0L) break
+            val dataEnd = size.nextPos + size.value.coerceAtMost(remaining).toInt()
+            if (dataEnd <= pos) break
             when (id.value) {
                 ID_CHAPTER_TIME_START -> startNs = readUnsignedInt(buf, size.nextPos, dataEnd - size.nextPos)
                 ID_CHAPTER_DISPLAY -> {
@@ -269,7 +296,10 @@ internal object FiraMedia3ChapterExtractor {
         while (pos < end - 1) {
             val id = readElementId(buf, pos) ?: break
             val size = readVintSize(buf, id.nextPos) ?: break
-            val dataEnd = min(end, size.nextPos + size.value.coerceAtMost(end.toLong()).toInt())
+            val remaining = (end - size.nextPos).coerceAtLeast(0).toLong()
+            if (size.value < 0L) break
+            val dataEnd = size.nextPos + size.value.coerceAtMost(remaining).toInt()
+            if (dataEnd <= pos) break
             if (id.value == ID_CHAP_STRING && dataEnd > size.nextPos) {
                 return String(buf, size.nextPos, dataEnd - size.nextPos, Charsets.UTF_8).trim()
             }
@@ -320,7 +350,10 @@ internal object FiraMedia3ChapterExtractor {
         for (i in 1 until length) {
             value = (value shl 8) or (buf[offset + i].toInt() and 0xFF).toLong()
         }
-        return VintToken(value, offset + length)
+        // In Matroska EBML, all data bits set to 1 encodes "unknown size".
+        val allOnes = (1L shl (7 * length)) - 1L
+        val decoded = if (value == allOnes) -1L else value
+        return VintToken(decoded, offset + length)
     }
 
     private fun readUnsignedInt(buf: ByteArray, offset: Int, length: Int): Long {
@@ -368,6 +401,7 @@ internal object FiraMedia3ChapterExtractor {
         val client = FiraMedia3HttpClientHolder.client(allowInsecureTls)
         client.newCall(reqBuilder.build()).execute().use { resp ->
             if (!resp.isSuccessful) return null
+            if (offset > 0L && resp.code != 206) return null
             val body = resp.body ?: return null
             val stream = body.byteStream()
             val out = ByteArray(length)

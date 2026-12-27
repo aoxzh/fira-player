@@ -124,6 +124,11 @@ void main() {
         );
         await engine.initialize();
 
+        // Default setAudioEnhance updates DRC / Voice Boost WITHOUT clobbering volume/mute.
+        await engine.setVolume(0.0);
+        expect(calls.last.method, 'setVolume');
+        expect((calls.last.arguments as Map)['volume'], closeTo(0.0, 0.001));
+
         await engine.setAudioEnhance(
           const PlayerAudioEnhanceState(
             gainPercent: 145.0,
@@ -135,7 +140,23 @@ void main() {
         final enhanceArgs = calls.last.arguments as Map;
         expect(enhanceArgs['nightModeDrc'], isTrue);
         expect(enhanceArgs['voiceBoost'], isTrue);
-        expect(enhanceArgs['gainPercent'], closeTo(145.0, 0.01));
+        expect(enhanceArgs.containsKey('gainPercent'), isFalse);
+        expect(engine.lastAudioEnhance.nightModeDrc, isTrue);
+        expect(engine.lastAudioEnhance.voiceBoost, isTrue);
+
+        // Explicit applyGain: true forwards gainPercent when requested.
+        await engine.setAudioEnhance(
+          const PlayerAudioEnhanceState(
+            gainPercent: 145.0,
+            nightModeDrc: true,
+            voiceBoost: false,
+          ),
+          applyGain: true,
+        );
+        final enhanceGainArgs = calls.last.arguments as Map;
+        expect(enhanceGainArgs['nightModeDrc'], isTrue);
+        expect(enhanceGainArgs['voiceBoost'], isFalse);
+        expect(enhanceGainArgs['gainPercent'], closeTo(145.0, 0.01));
 
         await engine.setAudioDelayMs(250);
         expect(calls.last.method, 'setAudioDelayMs');
@@ -418,9 +439,13 @@ void main() {
         expect(controllerKt, contains('"cacheSpeedBps"'));
         expect(controllerKt, contains('"cacheDurationSec"'));
 
-        // P0-4: Chapter extraction
+        // P0-4: Chapter extraction + malformed/unknown-size EBML VINT & HTTP 206 guards
         expect(chapKt, contains('ChapterFrame'));
         expect(chapKt, contains('ID_CHAPTERS'));
+        expect(chapKt, contains('if (fEnd <= seekPos) break'));
+        expect(chapKt, contains('if (dataEnd <= pos) break'));
+        expect(chapKt, contains('val allOnes = (1L shl (7 * length)) - 1L'));
+        expect(chapKt, contains('if (offset > 0L && resp.code != 206) return null'));
         expect(controllerKt, contains('"chapters"'));
       },
     );
