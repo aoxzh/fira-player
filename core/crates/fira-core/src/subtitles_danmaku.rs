@@ -765,147 +765,154 @@ impl FiraCore {
 
         // 1. 尝试写入媒体源所属目录（本地源或可写远端 VFS）
         if let (Some(source_id), Some(rel_path)) = (target_source_id, target_rel_path.as_deref()) {
-            if let Ok(source) = self.library.get_source(source_id).await {
-                let sidecar_rel = build_sidecar_rel_path(rel_path, &lang_suffix, &clean_ext);
-                let sidecar_file_name = sidecar_rel
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or(&sidecar_rel)
-                    .to_string();
-                let stream_lang = (!lang_suffix.is_empty()).then(|| lang_suffix.clone());
+            let sidecar_rel = build_sidecar_rel_path(rel_path, &lang_suffix, &clean_ext);
+            let validated_vpaths = VfsPath::parse(rel_path)
+                .filter(|p| !p.is_root())
+                .zip(VfsPath::parse(&sidecar_rel).filter(|p| !p.is_root()));
+            if let Some((_, validated_sidecar_vpath)) = validated_vpaths {
+                if let Ok(source) = self.library.get_source(source_id).await {
+                    let safe_sidecar_rel = validated_sidecar_vpath.as_str().to_string();
+                    let sidecar_file_name = safe_sidecar_rel
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or(&safe_sidecar_rel)
+                        .to_string();
+                    let stream_lang = (!lang_suffix.is_empty()).then(|| lang_suffix.clone());
 
-                if source.config.kind == SourceKind::Local {
-                    if let Some(base) = source.config.addresses.first() {
-                        let target = PathBuf::from(crate::join_local_path(base, &sidecar_rel));
-                        if let Some(parent) = target.parent() {
-                            if let Err(err) = std::fs::create_dir_all(parent) {
-                                tracing::warn!(
-                                    target: "fira_core::subtitles",
-                                    path = %target.display(),
-                                    error = %err,
-                                    "failed to create parent directory for local subtitle sidecar"
-                                );
+                    if source.config.kind == SourceKind::Local {
+                        if let Some(base) = source.config.addresses.first() {
+                            let target =
+                                PathBuf::from(crate::join_local_path(base, &safe_sidecar_rel));
+                            if let Some(parent) = target.parent() {
+                                if let Err(err) = std::fs::create_dir_all(parent) {
+                                    tracing::warn!(
+                                        target: "fira_core::subtitles",
+                                        path = %target.display(),
+                                        error = %err,
+                                        "failed to create parent directory for local subtitle sidecar"
+                                    );
+                                }
+                            }
+                            match std::fs::write(&target, &normalized_bytes) {
+                                Ok(()) => {
+                                    let abs = target.to_string_lossy().to_string();
+                                    sidecar_path = Some(abs.clone());
+                                    local_sidecar_written = Some(abs);
+                                    if let Some(id) = item_id {
+                                        match self
+                                            .library
+                                            .upsert_external_subtitle_stream(
+                                                id,
+                                                source_id,
+                                                rel_path,
+                                                &safe_sidecar_rel,
+                                                &clean_ext,
+                                                stream_lang.clone(),
+                                                Some(sidecar_file_name.clone()),
+                                            )
+                                            .await
+                                        {
+                                            Ok(_) => registered_in_db = true,
+                                            Err(err) => {
+                                                tracing::warn!(
+                                                    target: "fira_core::subtitles",
+                                                    item_id = id.0,
+                                                    path = %safe_sidecar_rel,
+                                                    error = %err,
+                                                    "failed to register saved local sidecar subtitle in media_stream"
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                                Err(err) => {
+                                    tracing::warn!(
+                                        target: "fira_core::subtitles",
+                                        path = %target.display(),
+                                        error = %err,
+                                        "failed to write local subtitle sidecar; falling back to local cache"
+                                    );
+                                }
                             }
                         }
-                        match std::fs::write(&target, &normalized_bytes) {
-                            Ok(()) => {
-                                let abs = target.to_string_lossy().to_string();
-                                sidecar_path = Some(abs.clone());
-                                local_sidecar_written = Some(abs);
-                                if let Some(id) = item_id {
-                                    match self
-                                        .library
-                                        .upsert_external_subtitle_stream(
-                                            id,
-                                            source_id,
-                                            rel_path,
-                                            &sidecar_rel,
-                                            &clean_ext,
-                                            stream_lang.clone(),
-                                            Some(sidecar_file_name.clone()),
+                    } else if source.config.kind.is_filesystem() {
+                        match self.vfs_for_source(&source.config) {
+                            Ok(vfs) => {
+                                if vfs.capabilities().writable {
+                                    match vfs
+                                        .write_atomic(
+                                            &validated_sidecar_vpath,
+                                            Bytes::copy_from_slice(&normalized_bytes),
                                         )
                                         .await
                                     {
-                                        Ok(_) => registered_in_db = true,
+                                        Ok(()) => {
+                                            sidecar_path = Some(safe_sidecar_rel.clone());
+                                            if let Some(id) = item_id {
+                                                match self
+                                                    .library
+                                                    .upsert_external_subtitle_stream(
+                                                        id,
+                                                        source_id,
+                                                        rel_path,
+                                                        &safe_sidecar_rel,
+                                                        &clean_ext,
+                                                        stream_lang,
+                                                        Some(sidecar_file_name),
+                                                    )
+                                                    .await
+                                                {
+                                                    Ok(_) => registered_in_db = true,
+                                                    Err(err) => {
+                                                        tracing::warn!(
+                                                            target: "fira_core::subtitles",
+                                                            item_id = id.0,
+                                                            path = %safe_sidecar_rel,
+                                                            error = %err,
+                                                            "failed to register remote VFS sidecar subtitle in media_stream"
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                        }
                                         Err(err) => {
                                             tracing::warn!(
                                                 target: "fira_core::subtitles",
-                                                item_id = id.0,
-                                                path = %sidecar_rel,
-                                                error = %err,
-                                                "failed to register saved local sidecar subtitle in media_stream"
+                                                source_id = source_id.0,
+                                                path = %safe_sidecar_rel,
+                                                error = %fira_vfs::redact_url_credentials(&err.to_string()),
+                                                "failed to persist subtitle sidecar to remote VFS; using deterministic local cache"
                                             );
                                         }
                                     }
+                                } else {
+                                    tracing::debug!(
+                                        target: "fira_core::subtitles",
+                                        source_id = source_id.0,
+                                        kind = ?source.config.kind,
+                                        path = %safe_sidecar_rel,
+                                        "source VFS is read-only; persisting subtitle to deterministic local cache"
+                                    );
                                 }
                             }
                             Err(err) => {
                                 tracing::warn!(
                                     target: "fira_core::subtitles",
-                                    path = %target.display(),
-                                    error = %err,
-                                    "failed to write local subtitle sidecar; falling back to local cache"
-                                );
-                            }
-                        }
-                    }
-                } else if source.config.kind.is_filesystem() {
-                    match (
-                        self.vfs_for_source(&source.config),
-                        VfsPath::parse(&sidecar_rel),
-                    ) {
-                        (Ok(vfs), Some(vpath)) => {
-                            if vfs.capabilities().writable {
-                                match vfs
-                                    .write_atomic(&vpath, Bytes::copy_from_slice(&normalized_bytes))
-                                    .await
-                                {
-                                    Ok(()) => {
-                                        sidecar_path = Some(sidecar_rel.clone());
-                                        if let Some(id) = item_id {
-                                            match self
-                                                .library
-                                                .upsert_external_subtitle_stream(
-                                                    id,
-                                                    source_id,
-                                                    rel_path,
-                                                    &sidecar_rel,
-                                                    &clean_ext,
-                                                    stream_lang,
-                                                    Some(sidecar_file_name),
-                                                )
-                                                .await
-                                            {
-                                                Ok(_) => registered_in_db = true,
-                                                Err(err) => {
-                                                    tracing::warn!(
-                                                        target: "fira_core::subtitles",
-                                                        item_id = id.0,
-                                                        path = %sidecar_rel,
-                                                        error = %err,
-                                                        "failed to register remote VFS sidecar subtitle in media_stream"
-                                                    );
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Err(err) => {
-                                        tracing::warn!(
-                                            target: "fira_core::subtitles",
-                                            source_id = source_id.0,
-                                            path = %sidecar_rel,
-                                            error = %fira_vfs::redact_url_credentials(&err.to_string()),
-                                            "failed to persist subtitle sidecar to remote VFS; using deterministic local cache"
-                                        );
-                                    }
-                                }
-                            } else {
-                                tracing::debug!(
-                                    target: "fira_core::subtitles",
                                     source_id = source_id.0,
-                                    kind = ?source.config.kind,
-                                    path = %sidecar_rel,
-                                    "source VFS is read-only; persisting subtitle to deterministic local cache"
+                                    error = %fira_vfs::redact_url_credentials(&err.to_string()),
+                                    "failed to open VFS for subtitle sidecar save; using local cache"
                                 );
                             }
-                        }
-                        (Err(err), _) => {
-                            tracing::warn!(
-                                target: "fira_core::subtitles",
-                                source_id = source_id.0,
-                                error = %fira_vfs::redact_url_credentials(&err.to_string()),
-                                "failed to open VFS for subtitle sidecar save; using local cache"
-                            );
-                        }
-                        (_, None) => {
-                            tracing::warn!(
-                                target: "fira_core::subtitles",
-                                path = %sidecar_rel,
-                                "invalid VFS relative path for subtitle sidecar; using local cache"
-                            );
                         }
                     }
                 }
+            } else {
+                tracing::warn!(
+                    target: "fira_core::subtitles",
+                    source_id = source_id.0,
+                    rel_path = %rel_path,
+                    "rejected unsafe or traversal subtitle sidecar path; falling back to deterministic local cache"
+                );
             }
         } else if let Some(local_vid) = local_video_path {
             // 未入库本机文件或 BDMV 光盘目录：直接将侧车字幕写入影片同目录或 BDMV 根目录
@@ -3435,6 +3442,83 @@ mod tests {
             .unwrap();
         assert_eq!(direct_movie.item_id, MediaItemId(0));
         assert_eq!(direct_movie.external_subtitles.len(), 2);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn local_sidecar_save_and_live_discovery_reject_path_traversal() {
+        let dir = temp_test_dir("sidecar_traversal_guard");
+        let outside_dir = dir.join("outside");
+        let source_root = outside_dir.join("nested").join("media");
+        std::fs::create_dir_all(&source_root).unwrap();
+        // Put a decoy subtitle outside the source root to prove live discovery never reads it
+        std::fs::write(
+            outside_dir.join("escape.zh-cn.srt"),
+            "1\n00:00:01,000 --> 00:00:02,000\nsecret\n",
+        )
+        .unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let source_cfg = SourceConfig {
+            id: None,
+            kind: SourceKind::Local,
+            name: "LocalGuard".into(),
+            addresses: vec![source_root.to_string_lossy().to_string()],
+            root_path: String::new(),
+            credential_ref: None,
+            options: BTreeMap::new(),
+            enabled: true,
+            allow_insecure_tls: false,
+        };
+        let sid = core.add_source(source_cfg.clone()).await.unwrap();
+
+        // 1. Traversal via save_next_to_rel_path must NOT write outside source_root
+        let cmd_json = serde_json::json!({
+            "req_id": "trav_1",
+            "item_id": 0,
+            "save_next_to_source_id": sid.0,
+            "save_next_to_rel_path": "../../escape.mkv",
+            "language": "en",
+            "format": "srt",
+            "content_utf8": "1\n00:00:01,000 --> 00:00:02,000\nblocked\n"
+        })
+        .to_string();
+        core.set_setting(CMD_SUBTITLE_SAVE_SIDECAR.to_string(), cmd_json)
+            .await
+            .unwrap();
+        let raw_resp = core
+            .get_setting(format!("{CMD_RESULT_SUBTITLE_PREFIX}trav_1"))
+            .await
+            .unwrap()
+            .expect("traversal rpc result");
+        let outcome: SaveSubtitleSidecarOutcome = serde_json::from_str(&raw_resp).unwrap();
+        assert!(outcome.sidecar_path.is_none());
+        assert!(!outside_dir.join("escape.en.srt").exists());
+        assert!(Path::new(&outcome.cache_path).is_file());
+        assert_eq!(outcome.saved_path, outcome.cache_path);
+
+        // 2. Traversal via item_uid="remote:<sid>:../../escape.mkv" is also blocked
+        let uid_outcome = core
+            .save_subtitle_sidecar_for_target(SaveSubtitleSidecarRequest {
+                item_uid: Some(format!("remote:{}:../../escape.mkv", sid.0)),
+                language: "ja".to_string(),
+                format: "srt".to_string(),
+                content_utf8: Some("1\n00:00:01,000 --> 00:00:02,000\nblocked\n".to_string()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(uid_outcome.sidecar_path.is_none());
+        assert!(!outside_dir.join("escape.ja.srt").exists());
+        assert!(Path::new(&uid_outcome.cache_path).is_file());
+
+        // 3. discover_live_sidecar_subtitles rejects ".." paths on Local sources
+        let empty = std::collections::HashSet::new();
+        let leaked = core
+            .discover_live_sidecar_subtitles(&source_cfg, None, "../../escape.mkv", &empty)
+            .await;
+        assert!(leaked.is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -3543,7 +3543,14 @@ impl FiraCore {
         const PLAYABLE_SUB_EXTS: &[&str] = &["srt", "ass", "ssa", "vtt", "sup", "sub"];
 
         let normalized = video_rel_path.trim().replace('\\', "/");
-        let parts: Vec<&str> = normalized.split('/').filter(|s| !s.is_empty()).collect();
+        let Some(safe_vpath) = VfsPath::parse(&normalized).filter(|p| !p.is_root()) else {
+            return Vec::new();
+        };
+        let parts: Vec<&str> = safe_vpath
+            .as_str()
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .collect();
         if parts.is_empty() {
             return Vec::new();
         }
