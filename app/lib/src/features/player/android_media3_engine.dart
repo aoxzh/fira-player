@@ -125,6 +125,33 @@ class AndroidMedia3Engine {
         FiraAudioPassthroughMode.dtsOnly => 'dtsOnly',
       };
 
+  /// Returns a non-null kernel-switch reason if selecting [track] on Android Media3
+  /// should live-switch to `libmpv` (ASS/SSA styled subtitles or Blu-ray/DVD bitmap
+  /// PGS/VobSub tracks that Media3 cannot render natively).
+  static String? libmpvFallbackReasonForSubtitle(SubtitleTrack track) {
+    final uriPart = track.uri
+        ? track.id.split('?').first.split('#').first
+        : '';
+    final probe =
+        '${track.codec ?? ''} ${track.title ?? ''} $uriPart'.toLowerCase();
+    final isAss =
+        probe.contains('ass') ||
+        probe.contains('ssa') ||
+        uriPart.toLowerCase().endsWith('.ass') ||
+        uriPart.toLowerCase().endsWith('.ssa');
+    if (isAss) return 'ASS/SSA → libmpv';
+    final isBitmap =
+        probe.contains('pgs') ||
+        probe.contains('hdmv_pgs') ||
+        probe.contains('dvd_subtitle') ||
+        probe.contains('vobsub') ||
+        probe.contains('dvdsub') ||
+        uriPart.toLowerCase().endsWith('.sup') ||
+        uriPart.toLowerCase().endsWith('.idx');
+    if (isBitmap) return 'PGS/VobSub → libmpv';
+    return null;
+  }
+
   /// Resolves whether a direct HTTPS [uri] belongs to a configured source with
   /// `allowInsecureTls` enabled. Local files, HTTP, and `127.0.0.1` loopback proxy
   /// streams always return `false`.
@@ -290,6 +317,7 @@ class AndroidMedia3Engine {
     int? cacheMaxBytes,
     bool allowInsecureTls = false,
     FiraAudioPassthroughMode? audioPassthroughMode,
+    String? selectedExternalSubUri,
   }) async {
     if (!isInitialized) return false;
     try {
@@ -297,6 +325,7 @@ class AndroidMedia3Engine {
         cacheEnabled: cacheEnabled,
         cacheMaxBytes: cacheMaxBytes,
       );
+      final cleanSelectedSubUri = selectedExternalSubUri?.trim();
       final ok = await _method.invokeMethod<bool>('open', {
         'uri': uri,
         'headers': httpHeaders ?? const <String, String>{},
@@ -309,6 +338,8 @@ class AndroidMedia3Engine {
           'audioPassthroughMode': passthroughModeWireValue(
             audioPassthroughMode,
           ),
+        if (cleanSelectedSubUri != null && cleanSelectedSubUri.isNotEmpty)
+          'selectedExternalSubUri': cleanSelectedSubUri,
         'externalSubtitles': [
           for (final s in externalSubtitles)
             {

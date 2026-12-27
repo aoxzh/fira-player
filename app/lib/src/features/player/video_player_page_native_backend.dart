@@ -122,17 +122,17 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
   }
 
   /// Selects a subtitle track on the active backend.
-  /// Returns `true` if selecting an ASS/SSA track triggered a live kernel switch
-  /// from Media3 to `libmpvTexture` (so callers do not persist stale Media3 IDs).
+  /// Returns `true` if selecting an ASS/SSA or PGS/VobSub track triggered a live
+  /// kernel switch from Media3 to `libmpvTexture` (so callers do not persist stale Media3 IDs).
   Future<bool> _backendSelectSubtitleTrack(SubtitleTrack track) async {
     if (_isMedia3Active) {
-      final codec = '${track.codec ?? ''} ${track.title ?? ''}'.toLowerCase();
-      final isAss = codec.contains('ass') || codec.contains('ssa');
+      final fallbackReason =
+          AndroidMedia3Engine.libmpvFallbackReasonForSubtitle(track);
       final mode = ref.read(playerEngineSettingsProvider).playbackBackendMode;
-      if (isAss && mode == FiraPlaybackBackendMode.auto) {
+      if (fallbackReason != null && mode == FiraPlaybackBackendMode.auto) {
         await _switchPlaybackKernelLive(
           FiraActivePlaybackKernel.libmpvTexture,
-          reason: 'ASS/SSA → libmpv',
+          reason: fallbackReason,
           pendingSubtitleTrack: track,
         );
         return true;
@@ -224,25 +224,39 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
   }
 
   /// Restores Flutter texture rendering when switching back to `libmpvTexture`
-  /// from `pcNativeHdrMpv` or `androidMedia3`. Ensures `wid=0` and re-enables
-  /// `vo=libmpv` (or Android VO) when reusing an existing `VideoController`.
+  /// from `pcNativeHdrMpv` or `androidMedia3`.
+  ///
+  /// On Android, `AndroidVideoController` owns `--wid` (JNI Surface GlobalRef) and `vo`;
+  /// NEVER clobber `wid='0'` on Android or libmpv will render a permanent black screen!
   Future<void> _restoreTextureVideoOutput(
     PlayerEngineSettings settings, {
     bool forceRestoreVo = false,
   }) async {
     final hadController = _controller != null;
-    _ensureTextureVideoController(settings);
+    final ctrl = _ensureTextureVideoController(settings);
+    final isAndroid = !kIsWeb && Platform.isAndroid;
+    if (isAndroid) {
+      try {
+        await ctrl.platform.future;
+      } catch (_) {}
+      if (hadController || forceRestoreVo) {
+        final platform = _player.platform;
+        if (platform is NativePlayer) {
+          try {
+            await platform.setProperty('vid', 'auto');
+          } catch (_) {}
+        }
+      }
+      return;
+    }
     final platform = _player.platform;
     if (platform is NativePlayer) {
       try {
         await platform.setProperty('wid', '0');
       } catch (_) {}
       if (hadController || forceRestoreVo) {
-        final targetVo = !kIsWeb && Platform.isAndroid
-            ? settings.resolveAndroidVo()
-            : 'libmpv';
         try {
-          await platform.setProperty('vo', targetVo);
+          await platform.setProperty('vo', 'libmpv');
         } catch (_) {}
         try {
           await platform.setProperty('vid', 'auto');
@@ -340,6 +354,21 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       return false;
     }
 
+    final appLocale = mounted
+        ? Localizations.maybeLocaleOf(context)?.toLanguageTag()
+        : null;
+    final autoMountCandidate = selectAutoMountSubtitleCandidate(
+      downloadedSubtitles: _downloadedSubs,
+      sidecarsAndTargetSubtitles: _sidecarSubs,
+      engineSettings: engineSettings,
+      initialSubtitleIndex: widget.initialSubtitleIndex,
+      appLocale: appLocale,
+    );
+    final initialSelectedExternalSubUri =
+        (autoMountCandidate != null && autoMountCandidate.uri)
+            ? autoMountCandidate.id
+            : null;
+
     final opened = await m3.open(
       uri: widget.target.uri,
       httpHeaders: widget.httpHeaders,
@@ -350,6 +379,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       cacheMaxBytes: engineSettings.diskCacheMaxGb * 1024 * 1024 * 1024,
       allowInsecureTls: allowInsecureTls,
       audioPassthroughMode: engineSettings.effectiveAudioPassthroughMode,
+      selectedExternalSubUri: initialSelectedExternalSubUri,
     );
     if (!opened || _teardown.isDisposed || !mounted) {
       await _disposeAndroidMedia3Only();

@@ -7,6 +7,7 @@ import 'package:fira_player/src/features/player/player_engine_types.dart';
 import 'package:fira_player/src/features/player/player_pro_controls.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:media_kit/media_kit.dart';
 
 class _FakeMedia3CoreService extends FiraCoreService
     with FiraLibraryBridgeHooks {
@@ -92,6 +93,7 @@ void main() {
             uri: 'https://nas.local:8920/stream/movie.mkv',
             allowInsecureTls: true,
             audioPassthroughMode: FiraAudioPassthroughMode.all,
+            selectedExternalSubUri: '/storage/emulated/0/Movies/movie.zh.srt',
             cacheEnabled: false,
           ),
           isTrue,
@@ -99,6 +101,10 @@ void main() {
         final openArgs = calls.last.arguments as Map;
         expect(openArgs['allowInsecureTls'], isTrue);
         expect(openArgs['audioPassthroughMode'], 'all');
+        expect(
+          openArgs['selectedExternalSubUri'],
+          '/storage/emulated/0/Movies/movie.zh.srt',
+        );
 
         for (final entry in <FiraAudioPassthroughMode, String>{
           FiraAudioPassthroughMode.off: 'off',
@@ -281,6 +287,42 @@ void main() {
     );
 
     test(
+      'libmpvFallbackReasonForSubtitle detects ASS/SSA URIs and PGS/VobSub bitmap tracks',
+      () {
+        expect(
+          AndroidMedia3Engine.libmpvFallbackReasonForSubtitle(
+            SubtitleTrack.uri('/storage/Movies/anime.zh.ass?v=1'),
+          ),
+          'ASS/SSA → libmpv',
+        );
+        expect(
+          AndroidMedia3Engine.libmpvFallbackReasonForSubtitle(
+            SubtitleTrack.uri('http://127.0.0.1:8080/sub/track.SSA'),
+          ),
+          'ASS/SSA → libmpv',
+        );
+        expect(
+          AndroidMedia3Engine.libmpvFallbackReasonForSubtitle(
+            const SubtitleTrack('s_1', 'English', 'en', codec: 'hdmv_pgs_subtitle'),
+          ),
+          'PGS/VobSub → libmpv',
+        );
+        expect(
+          AndroidMedia3Engine.libmpvFallbackReasonForSubtitle(
+            const SubtitleTrack('s_2', 'Chinese', 'zh', codec: 'dvd_subtitle'),
+          ),
+          'PGS/VobSub → libmpv',
+        );
+        expect(
+          AndroidMedia3Engine.libmpvFallbackReasonForSubtitle(
+            SubtitleTrack.uri('/storage/Movies/movie.zh.srt'),
+          ),
+          isNull,
+        );
+      },
+    );
+
+    test(
       'resolveAllowInsecureTls and loadDirectChaptersAndSegments integrate cleanly with FiraCoreService',
       () async {
         final core = _FakeMedia3CoreService(
@@ -438,6 +480,20 @@ void main() {
         expect(controllerKt, contains('onAudioInputFormatChanged'));
         expect(controllerKt, contains('"cacheSpeedBps"'));
         expect(controllerKt, contains('"cacheDurationSec"'));
+
+        // Slice C & Slice B #4 (#231): loopback SimpleCache exclusion, MediaItem.SubtitleConfiguration,
+        // zero-reload external sub switch, safe HDR/DV Surface recovery, and Android wid guard
+        expect(controllerKt, contains('host == "127.0.0.1"'));
+        expect(controllerKt, contains('setSubtitleConfigurations(subConfigs)'));
+        expect(controllerKt, contains('selectLoadedExternalSubtitleWithoutReload'));
+        expect(controllerKt, contains('selectedExternalSubUri'));
+        expect(controllerKt, contains('exo.setVideoSurfaceView(sv)'));
+        final nativeBackendDart = File(
+          'lib/src/features/player/video_player_page_native_backend.dart',
+        ).readAsStringSync();
+        expect(nativeBackendDart, contains('selectAutoMountSubtitleCandidate'));
+        expect(nativeBackendDart, contains('libmpvFallbackReasonForSubtitle'));
+        expect(nativeBackendDart, contains('await ctrl.platform.future'));
 
         // P0-4: Chapter extraction + malformed/unknown-size EBML VINT & HTTP 206 guards
         expect(chapKt, contains('ChapterFrame'));

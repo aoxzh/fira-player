@@ -55,8 +55,6 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.source.MediaSource
-import androidx.media3.exoplayer.source.MergingMediaSource
-import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -382,6 +380,7 @@ class FiraMedia3Controller(
                 val cacheMaxBytes = (call.argument<Number>("cacheMaxBytes")?.toLong()) ?: 0L
                 val allowInsecureTls = call.argument<Boolean>("allowInsecureTls") ?: false
                 val passthroughMode = call.argument<String>("audioPassthroughMode")
+                val selectedExternalSubUri = call.argument<String>("selectedExternalSubUri")?.trim()?.takeIf { it.isNotEmpty() }
                 mainHandler.post {
                     result.success(
                         openInternal(
@@ -394,6 +393,7 @@ class FiraMedia3Controller(
                             cacheMaxBytes = cacheMaxBytes,
                             allowInsecureTls = allowInsecureTls,
                             audioPassthroughModeArg = passthroughMode,
+                            selectedExternalSubUri = selectedExternalSubUri,
                         ),
                     )
                 }
@@ -895,6 +895,7 @@ class FiraMedia3Controller(
         cacheMaxBytes: Long,
         allowInsecureTls: Boolean = false,
         audioPassthroughModeArg: String? = null,
+        selectedExternalSubUri: String? = null,
     ): Boolean {
         val exo = player ?: return false
         if (rawUri.isEmpty()) return false
@@ -967,7 +968,24 @@ class FiraMedia3Controller(
                 )
             }
 
-            val mediaSource = buildCurrentMediaSource(selectedExternalSubId = null) ?: return false
+            var initialSelectedSubId: String? = null
+            val desiredSubUri = selectedExternalSubUri?.trim()?.takeIf { it.isNotEmpty() }
+            if (desiredSubUri != null) {
+                val existing = currentExternalSubtitles.firstOrNull {
+                    it.uri.equals(desiredSubUri, ignoreCase = true)
+                }
+                val targetSpec = existing ?: ExternalSubtitleSpec(
+                    id = "ext_sub_${nextExternalSubtitleOrdinal++}",
+                    uri = desiredSubUri,
+                    title = null,
+                    language = null,
+                    mimeType = guessSubtitleMime(desiredSubUri, null) ?: MimeTypes.APPLICATION_SUBRIP,
+                ).also { currentExternalSubtitles.add(it) }
+                initialSelectedSubId = targetSpec.id
+                pendingSelectExternalSubtitleId = targetSpec.id
+            }
+
+            val mediaSource = buildCurrentMediaSource(selectedExternalSubId = initialSelectedSubId) ?: return false
             exo.setMediaSource(mediaSource, startPositionMs.coerceAtLeast(0L))
             exo.playWhenReady = autoPlay
             exo.prepare()
@@ -982,8 +1000,22 @@ class FiraMedia3Controller(
     }
 
     private fun isRemoteHttpUri(rawUri: String): Boolean {
-        val lower = rawUri.trim().lowercase()
-        return lower.startsWith("http://") || lower.startsWith("https://")
+        val trimmed = rawUri.trim()
+        val lower = trimmed.lowercase()
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            return false
+        }
+        val host = try {
+            Uri.parse(trimmed).host?.trim()?.lowercase().orEmpty()
+        } catch (_: Throwable) {
+            ""
+        }
+        // Exclude local loopback Rust proxy (SMB/NFS/WebDAV/Blu-ray concat) from SimpleCache
+        // so high-bitrate streams never contend on cache span locks during seek/subtitle reloads.
+        if (host.isEmpty() || host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "[::1]") {
+            return false
+        }
+        return true
     }
 
     private fun createHttpDataSourceFactory(headers: Map<String, String>): OkHttpDataSource.Factory {
@@ -1038,6 +1070,12 @@ class FiraMedia3Controller(
         }
     }
 
+    /**
+     * Builds the active Media3 [MediaSource] using `MediaItem.SubtitleConfiguration` via
+     * [DefaultMediaSourceFactory] (replacing deprecated `MergingMediaSource` +
+     * `SingleSampleMediaSource(C.TIME_UNSET)` so MPEG-TS / Blu-ray / HDR streams never stall
+     * or black-screen on subtitle timeline merging).
+     */
     private fun buildCurrentMediaSource(selectedExternalSubId: String?): MediaSource? {
         val rawUri = currentMediaUri?.takeIf { it.isNotBlank() } ?: return null
         val mediaUri = toAndroidUri(rawUri)
@@ -1047,23 +1085,9 @@ class FiraMedia3Controller(
             cacheEnabled = currentCacheEnabled,
             cacheMaxBytes = currentCacheMaxBytes,
         )
-        val baseSource = DefaultMediaSourceFactory(videoDataSourceFactory)
-            .setSubtitleParserFactory(subtitleParserFactory)
-            .createMediaSource(MediaItem.Builder().setUri(mediaUri).build())
 
-        if (currentExternalSubtitles.isEmpty()) {
-            return baseSource
-        }
-
-        // External subtitles use uncached DefaultDataSource (handles local files, content://, and HTTP).
-        val subDataSourceFactory = DefaultDataSource.Factory(
-            activity,
-            createHttpDataSourceFactory(currentHeaders),
-        )
-        @Suppress("DEPRECATION")
-        val singleSampleFactory = SingleSampleMediaSource.Factory(subDataSourceFactory)
-        val subSources = currentExternalSubtitles.map { sub ->
-            val subConfig = MediaItem.SubtitleConfiguration.Builder(toAndroidUri(sub.uri))
+        val subConfigs = currentExternalSubtitles.map { sub ->
+            MediaItem.SubtitleConfiguration.Builder(toAndroidUri(sub.uri))
                 .setId(sub.id)
                 .setMimeType(sub.mimeType)
                 .setLabel(sub.title ?: "External")
@@ -1076,15 +1100,39 @@ class FiraMedia3Controller(
                     },
                 )
                 .build()
-            singleSampleFactory.createMediaSource(subConfig, C.TIME_UNSET)
         }
 
-        return MergingMediaSource(
-            /* adjustPeriodTimeOffsets = */ true,
-            /* clipDurations = */ false,
-            baseSource,
-            *subSources.toTypedArray(),
-        )
+        val mediaItem = MediaItem.Builder()
+            .setUri(mediaUri)
+            .setSubtitleConfigurations(subConfigs)
+            .build()
+
+        return DefaultMediaSourceFactory(videoDataSourceFactory)
+            .setSubtitleParserFactory(subtitleParserFactory)
+            .createMediaSource(mediaItem)
+    }
+
+    private fun selectLoadedExternalSubtitleWithoutReload(specId: String): Boolean {
+        val exo = player ?: return false
+        val selector = trackSelector ?: return false
+        val tracks = exo.currentTracks
+        for (group in tracks.groups) {
+            if (group.type != C.TRACK_TYPE_TEXT) continue
+            for (i in 0 until group.length) {
+                val fmt = group.getTrackFormat(i)
+                if (fmt.id == specId) {
+                    pendingSelectExternalSubtitleId = null
+                    selector.setParameters(
+                        selector.buildUponParameters()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                            .addOverride(TrackSelectionOverride(group.mediaTrackGroup, listOf(i))),
+                    )
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     private fun mountExternalSubtitleInternal(
@@ -1097,7 +1145,18 @@ class FiraMedia3Controller(
         if (currentMediaUri.isNullOrBlank() || subUriRaw.isBlank()) return false
         try {
             val mime = guessSubtitleMime(subUriRaw, formatHint) ?: MimeTypes.APPLICATION_SUBRIP
-            val existingIndex = currentExternalSubtitles.indexOfFirst { it.uri == subUriRaw }
+            val existingIndex = currentExternalSubtitles.indexOfFirst {
+                it.uri.equals(subUriRaw, ignoreCase = true)
+            }
+            if (existingIndex >= 0) {
+                val existing = currentExternalSubtitles[existingIndex]
+                // Zero-reload path: if this external subtitle is already mounted in ExoPlayer's
+                // active track list, switch to it instantly via TrackSelectionOverride!
+                if (selectLoadedExternalSubtitleWithoutReload(existing.id)) {
+                    return true
+                }
+            }
+
             val spec = if (existingIndex >= 0) {
                 val existing = currentExternalSubtitles[existingIndex]
                 val updated = existing.copy(
@@ -1117,14 +1176,16 @@ class FiraMedia3Controller(
                 ).also { currentExternalSubtitles.add(it) }
             }
 
-            // Preserve current playback position, play/pause state, and playback speed across re-prepare.
+            // Brand-new runtime external subtitle: safely stop decoder, re-assert valid HDR/DV
+            // SurfaceView, and restore position/rate/playWhenReady before re-preparing.
             val savedPositionMs = exo.currentPosition.coerceAtLeast(0L)
             val wasPlaying = exo.playWhenReady
             val savedParams = exo.playbackParameters
 
-            val mergedSource = buildCurrentMediaSource(selectedExternalSubId = spec.id) ?: return false
+            val updatedSource = buildCurrentMediaSource(selectedExternalSubId = spec.id) ?: return false
             pendingSelectExternalSubtitleId = spec.id
             hasEmittedCompleted = false
+            subtitleDelayScheduler.clearPendingAndResetHistory(clearView = true)
 
             trackSelector?.let { sel ->
                 sel.setParameters(
@@ -1134,7 +1195,14 @@ class FiraMedia3Controller(
                 )
             }
 
-            exo.setMediaSource(mergedSource, savedPositionMs)
+            exo.stop()
+            exo.clearMediaItems()
+            surfaceView?.let { sv ->
+                if (sv.holder?.surface?.isValid == true) {
+                    exo.setVideoSurfaceView(sv)
+                }
+            }
+            exo.setMediaSource(updatedSource, savedPositionMs)
             exo.playbackParameters = savedParams
             exo.playWhenReady = wasPlaying
             exo.prepare()
