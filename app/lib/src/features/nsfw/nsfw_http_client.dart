@@ -16,6 +16,8 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 
 import 'nsfw_online_models.dart';
+import 'nsfw_source_diagnostics.dart';
+import 'nsfw_surfsave_session.dart' show SurfSaveOriginCookieJar;
 
 /// Maximum allowed HTTP response body size (5 MiB).
 const int kNsfwMaxResponseBytes = 5 * 1024 * 1024;
@@ -263,6 +265,7 @@ class NsfwHttpClient {
     this.fetcher,
     this.methodFetcher,
     this.dio,
+    this.cookieJar,
     this.maxBytes = kNsfwMaxResponseBytes,
     this.timeout = kNsfwHttpTimeout,
   });
@@ -270,6 +273,7 @@ class NsfwHttpClient {
   final NsfwHttpFetcher? fetcher;
   final NsfwHttpMethodFetcher? methodFetcher;
   final Dio? dio;
+  final SurfSaveOriginCookieJar? cookieJar;
   final int maxBytes;
   final Duration timeout;
 
@@ -320,13 +324,22 @@ class NsfwHttpClient {
     final originUri = currentUri;
 
     final secretHeaders = secret?.buildCredentialHeaders() ?? const {};
+    final jarCookie = cookieJar?.cookieForUrl(currentUri.toString());
+    final jarUa = cookieJar?.userAgentForUrl(currentUri.toString());
     var activeHeaders = <String, String>{
-      'User-Agent': 'FiraPlayer/1.0',
+      'User-Agent': jarUa ?? 'FiraPlayer/1.0',
       'Accept': 'application/json, text/plain, */*',
       if (body != null) 'Content-Type': 'application/json',
       ...customHeaders,
+      if (jarCookie != null && jarCookie.isNotEmpty) 'Cookie': jarCookie,
       ...secretHeaders,
     };
+    if (jarCookie != null &&
+        jarCookie.isNotEmpty &&
+        secretHeaders['Cookie'] != null &&
+        secretHeaders['Cookie']!.trim().isNotEmpty) {
+      activeHeaders['Cookie'] = '${secretHeaders['Cookie']}; $jarCookie';
+    }
 
     for (var hop = 0; hop <= kNsfwMaxRedirects; hop++) {
       NsfwSsrfGuard.validateUri(currentUri, allowLan: allowLan);
@@ -375,7 +388,13 @@ class NsfwHttpClient {
       }
 
       if (code >= 400) {
-        throw classifyHttpStatus(code, host: currentUri.host);
+        throw classifyHttpStatus(
+          code,
+          host: currentUri.host,
+          headers: response.headers,
+          body: response.body,
+          url: currentUri.toString(),
+        );
       }
       if (utf8.encode(response.body).length > maxBytes) {
         throw NsfwSourceFailure(
@@ -415,6 +434,21 @@ class NsfwHttpClient {
     try {
       return jsonDecode(resp.body);
     } catch (e) {
+      if (NsfwCfDetector.isCloudflareChallenge(
+        statusCode: resp.statusCode,
+        headers: resp.headers,
+        body: resp.body,
+      )) {
+        throw NsfwSourceFailure(
+          code: NsfwSourceFailureCode.cloudflareChallenge,
+          message:
+              'Cloudflare human verification challenge on ${resp.finalUri.host}',
+          statusCode: resp.statusCode,
+          host: resp.finalUri.host,
+          challengeUrl: resp.finalUri.toString(),
+          cause: e,
+        );
+      }
       throw NsfwSourceFailure(
         code: NsfwSourceFailureCode.parseError,
         message: 'Failed to parse JSON response: $e',
@@ -455,6 +489,21 @@ class NsfwHttpClient {
     try {
       return jsonDecode(resp.body);
     } catch (e) {
+      if (NsfwCfDetector.isCloudflareChallenge(
+        statusCode: resp.statusCode,
+        headers: resp.headers,
+        body: resp.body,
+      )) {
+        throw NsfwSourceFailure(
+          code: NsfwSourceFailureCode.cloudflareChallenge,
+          message:
+              'Cloudflare human verification challenge on ${resp.finalUri.host}',
+          statusCode: resp.statusCode,
+          host: resp.finalUri.host,
+          challengeUrl: resp.finalUri.toString(),
+          cause: e,
+        );
+      }
       throw NsfwSourceFailure(
         code: NsfwSourceFailureCode.parseError,
         message: 'Failed to parse JSON response: $e',
@@ -554,8 +603,29 @@ class NsfwHttpClient {
     }
   }
 
-  /// Classifies an HTTP >= 400 status into the Peach failure taxonomy.
-  static NsfwSourceFailure classifyHttpStatus(int statusCode, {String? host}) {
+  /// Classifies an HTTP >= 400 status into the Peach failure taxonomy,
+  /// detecting Cloudflare human-verification challenges first.
+  static NsfwSourceFailure classifyHttpStatus(
+    int statusCode, {
+    String? host,
+    Map<String, String> headers = const {},
+    String? body,
+    String? url,
+  }) {
+    if (NsfwCfDetector.isCloudflareChallenge(
+      statusCode: statusCode,
+      headers: headers,
+      body: body,
+    )) {
+      return NsfwSourceFailure(
+        code: NsfwSourceFailureCode.cloudflareChallenge,
+        message:
+            'Cloudflare human verification required (HTTP $statusCode) on ${host ?? 'source'}',
+        statusCode: statusCode,
+        host: host,
+        challengeUrl: url,
+      );
+    }
     final code = switch (statusCode) {
       401 || 403 => NsfwSourceFailureCode.authRequired,
       404 => NsfwSourceFailureCode.notFound,
@@ -570,24 +640,66 @@ class NsfwHttpClient {
       message: 'HTTP $statusCode from ${host ?? 'source'}',
       statusCode: statusCode,
       host: host,
+      challengeUrl: url,
     );
   }
 
-  /// Classifies arbitrary Dio/Socket/Timeout/Format exceptions.
-  static NsfwSourceFailure classifyException(Object error, {String? host}) {
+  /// Classifies arbitrary Dio/Socket/TLS/DNS/Timeout/Format exceptions.
+  static NsfwSourceFailure classifyException(
+    Object error, {
+    String? host,
+    String? url,
+  }) {
     if (error is NsfwSourceFailure) return error;
     if (error is FormatException) {
       return NsfwSourceFailure(
         code: NsfwSourceFailureCode.parseError,
         message: error.message,
         host: host,
+        challengeUrl: url,
+        cause: error,
+      );
+    }
+    if (error is HandshakeException || error is TlsException) {
+      return NsfwSourceFailure(
+        code: NsfwSourceFailureCode.tlsError,
+        message: error.toString(),
+        host: host,
+        challengeUrl: url,
         cause: error,
       );
     }
     if (error is DioException) {
       final status = error.response?.statusCode;
       if (status != null && status >= 400) {
-        return classifyHttpStatus(status, host: host);
+        final flatHeaders = <String, String>{};
+        error.response?.headers.forEach((name, values) {
+          if (values.isNotEmpty) flatHeaders[name] = values.join(', ');
+        });
+        final rawData = error.response?.data;
+        final body = rawData is String
+            ? rawData
+            : (rawData is List<int>
+                  ? utf8.decode(rawData, allowMalformed: true)
+                  : null);
+        return classifyHttpStatus(
+          status,
+          host: host ?? error.requestOptions.uri.host,
+          headers: flatHeaders,
+          body: body,
+          url: url ?? error.requestOptions.uri.toString(),
+        );
+      }
+      if (error.type == DioExceptionType.badCertificate ||
+          error.error is HandshakeException ||
+          error.error is TlsException) {
+        return NsfwSourceFailure(
+          code: NsfwSourceFailureCode.tlsError,
+          message: error.message ?? 'SSL/TLS certificate handshake failed.',
+          host: host ?? error.requestOptions.uri.host,
+          challengeUrl: url ?? error.requestOptions.uri.toString(),
+          cause: error,
+        );
       }
       if (error.type == DioExceptionType.connectionTimeout ||
           error.type == DioExceptionType.receiveTimeout ||
@@ -595,23 +707,64 @@ class NsfwHttpClient {
         return NsfwSourceFailure(
           code: NsfwSourceFailureCode.timeout,
           message: 'Connection timed out.',
-          host: host,
+          host: host ?? error.requestOptions.uri.host,
+          challengeUrl: url ?? error.requestOptions.uri.toString(),
+          cause: error,
+        );
+      }
+      final innerText = '${error.error ?? ''} ${error.message ?? ''}'
+          .toLowerCase();
+      if (_looksLikeDnsError(innerText)) {
+        return NsfwSourceFailure(
+          code: NsfwSourceFailureCode.dnsError,
+          message: error.message ?? 'Failed host DNS lookup.',
+          host: host ?? error.requestOptions.uri.host,
+          challengeUrl: url ?? error.requestOptions.uri.toString(),
+          cause: error,
+        );
+      }
+      if (_looksLikeTlsError(innerText)) {
+        return NsfwSourceFailure(
+          code: NsfwSourceFailureCode.tlsError,
+          message: error.message ?? 'TLS handshake error.',
+          host: host ?? error.requestOptions.uri.host,
+          challengeUrl: url ?? error.requestOptions.uri.toString(),
           cause: error,
         );
       }
       return NsfwSourceFailure(
         code: NsfwSourceFailureCode.network,
         message: error.message ?? 'Network transport error.',
-        host: host,
+        host: host ?? error.requestOptions.uri.host,
+        challengeUrl: url ?? error.requestOptions.uri.toString(),
         cause: error,
       );
     }
     final text = error.toString().toLowerCase();
+    if (_looksLikeTlsError(text)) {
+      return NsfwSourceFailure(
+        code: NsfwSourceFailureCode.tlsError,
+        message: error.toString(),
+        host: host,
+        challengeUrl: url,
+        cause: error,
+      );
+    }
+    if (_looksLikeDnsError(text)) {
+      return NsfwSourceFailure(
+        code: NsfwSourceFailureCode.dnsError,
+        message: error.toString(),
+        host: host,
+        challengeUrl: url,
+        cause: error,
+      );
+    }
     if (text.contains('timeout') || text.contains('timed out')) {
       return NsfwSourceFailure(
         code: NsfwSourceFailureCode.timeout,
         message: error.toString(),
         host: host,
+        challengeUrl: url,
         cause: error,
       );
     }
@@ -619,9 +772,25 @@ class NsfwHttpClient {
       code: NsfwSourceFailureCode.network,
       message: error.toString(),
       host: host,
+      challengeUrl: url,
       cause: error,
     );
   }
+
+  static bool _looksLikeDnsError(String lower) =>
+      lower.contains('failed host lookup') ||
+      lower.contains('no address associated with hostname') ||
+      lower.contains('nodename nor servname') ||
+      lower.contains('name or service not known') ||
+      lower.contains('getaddrinfo') ||
+      lower.contains('enotfound');
+
+  static bool _looksLikeTlsError(String lower) =>
+      lower.contains('handshakeexception') ||
+      lower.contains('certificate_verify_failed') ||
+      lower.contains('bad certificate') ||
+      lower.contains('tlsexception') ||
+      lower.contains('ssl handshake');
 
   static String? _findHeader(Map<String, String> headers, String key) {
     final target = key.toLowerCase();

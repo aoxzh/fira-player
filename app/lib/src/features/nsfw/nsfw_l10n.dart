@@ -333,6 +333,12 @@ class NsfwL10n {
 
   // Failure taxonomy
   String failureLabel(NsfwSourceFailureCode code) => switch (code) {
+    NsfwSourceFailureCode.cloudflareChallenge => _pick(
+      en: 'Cloudflare human verification required',
+      zh: '目标网站需要 Cloudflare 人机验证',
+      zhHant: '目標網站需要 Cloudflare 人機驗證',
+      ja: 'Cloudflare 人間認証が必要です',
+    ),
     NsfwSourceFailureCode.authRequired => _pick(
       en: 'Auth required (401/403)',
       zh: '需要鉴权或凭据已失效',
@@ -363,11 +369,29 @@ class NsfwL10n {
       zhHant: '內容已下架 (410)',
       ja: '削除されました (410)',
     ),
+    NsfwSourceFailureCode.emptyStream => _pick(
+      en: 'No playable stream returned',
+      zh: '对方片源未返回有效播放流',
+      zhHant: '對方片源未回傳有效播放串流',
+      ja: '再生可能なストリームがありません',
+    ),
     NsfwSourceFailureCode.parseError => _pick(
       en: 'Invalid payload / parse error',
       zh: '响应解析失败或超出体积限制',
       zhHant: '回應解析失敗或超出大小限制',
       ja: '解析エラー / サイズ超過',
+    ),
+    NsfwSourceFailureCode.dnsError => _pick(
+      en: 'Domain unreachable (DNS)',
+      zh: '对方网站域名无法解析 (DNS)',
+      zhHant: '對方網站網域無法解析 (DNS)',
+      ja: 'ドメイン解決失敗 (DNS)',
+    ),
+    NsfwSourceFailureCode.tlsError => _pick(
+      en: 'SSL/TLS certificate error',
+      zh: '对方网站 SSL/TLS 证书异常',
+      zhHant: '對方網站 SSL/TLS 憑證異常',
+      ja: 'SSL/TLS 証明書エラー',
     ),
     NsfwSourceFailureCode.timeout => _pick(
       en: 'Request timed out',

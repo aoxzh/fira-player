@@ -27,10 +27,11 @@ String? surfSaveOriginKey(Uri? uri) =>
     ? null
     : uri.origin.toLowerCase();
 
-/// Origin-scoped in-memory cookie jar preventing Site A cookies from leaking
-/// to Site B or unrelated media origins in SurfSave.
+/// Origin-scoped in-memory cookie & session jar preventing Site A cookies from
+/// leaking to Site B or unrelated media origins in SurfSave and NSFW Online Hub.
 class SurfSaveOriginCookieJar {
   final Map<String, String> _byOrigin = <String, String>{};
+  final Map<String, String> _uaByOrigin = <String, String>{};
 
   static String? originKeyForUrl(String rawUrl) =>
       surfSaveOriginKey(Uri.tryParse(rawUrl.trim()));
@@ -53,7 +54,59 @@ class SurfSaveOriginCookieJar {
     }
   }
 
-  void clear() => _byOrigin.clear();
+  /// Merges `name=value` cookie pairs into the existing origin cookie string,
+  /// overriding keys with the same name while preserving other pairs.
+  void mergeCookieForUrl(String rawUrl, String incomingCookie) {
+    final origin = originKeyForUrl(rawUrl);
+    if (origin == null) return;
+    final trimmed = incomingCookie.trim();
+    if (trimmed.isEmpty) return;
+    final existing = _byOrigin[origin];
+    if (existing == null || existing.isEmpty) {
+      _byOrigin[origin] = trimmed;
+      return;
+    }
+    final merged = <String, String>{};
+    for (final raw in [existing, trimmed]) {
+      for (final part in raw.split(';')) {
+        final pair = part.trim();
+        if (pair.isEmpty) continue;
+        final eq = pair.indexOf('=');
+        if (eq <= 0) continue;
+        final key = pair.substring(0, eq).trim();
+        final val = pair.substring(eq + 1).trim();
+        if (key.isNotEmpty) merged[key] = val;
+      }
+    }
+    if (merged.isNotEmpty) {
+      _byOrigin[origin] = merged.entries
+          .map((e) => '${e.key}=${e.value}')
+          .join('; ');
+    }
+  }
+
+  String? userAgentForUrl(String rawUrl) {
+    final origin = originKeyForUrl(rawUrl);
+    if (origin == null) return null;
+    final value = _uaByOrigin[origin];
+    return (value != null && value.isNotEmpty) ? value : null;
+  }
+
+  void setUserAgentForUrl(String rawUrl, String? userAgent) {
+    final origin = originKeyForUrl(rawUrl);
+    if (origin == null) return;
+    final trimmed = userAgent?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      _uaByOrigin.remove(origin);
+    } else {
+      _uaByOrigin[origin] = trimmed;
+    }
+  }
+
+  void clear() {
+    _byOrigin.clear();
+    _uaByOrigin.clear();
+  }
 }
 
 /// Normalizes a webpage URL into a stable page-scope key (strips `#fragment`,

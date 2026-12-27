@@ -14,6 +14,7 @@ import 'package:flutter/services.dart' show MethodChannel, MissingPluginExceptio
 
 import 'nsfw_http_client.dart';
 import 'nsfw_online_models.dart';
+import 'nsfw_source_diagnostics.dart';
 import 'nsfw_surfsave_probe.dart';
 
 export 'nsfw_surfsave_hls.dart';
@@ -183,6 +184,7 @@ class SurfSaveSniffResult {
     this.posterUrl,
     this.usedNativeWebView = false,
     this.error,
+    this.failure,
   });
 
   final String pageUrl;
@@ -191,6 +193,10 @@ class SurfSaveSniffResult {
   final String? posterUrl;
   final bool usedNativeWebView;
   final String? error;
+  final NsfwSourceFailure? failure;
+
+  bool get requiresHumanVerification =>
+      failure?.code == NsfwSourceFailureCode.cloudflareChallenge;
 }
 
 /// Pure zero-rule web video sniffer (HTML DOM + OpenGraph + JSON-LD + inline JS +
@@ -690,6 +696,7 @@ class SurfSaveMediaSniffer {
       var pageTitle = Uri.parse(normalized).host;
       String? posterUrl;
       var usedNativeWebView = false;
+      NsfwSourceFailure? pageFailure;
 
       void mergeCandidate(SurfSaveDetectedMedia item) {
         if (seenUrls.add(item.url)) candidates.add(item);
@@ -703,11 +710,38 @@ class SurfSaveMediaSniffer {
           headers: headers,
           responseType: ResponseType.plain,
           allowLan: allowLan,
+          acceptNon2xx: true,
         );
         final finalPageUrl = pageResp.finalUri.toString();
         effectivePageUrl = finalPageUrl;
+        final statusCode = pageResp.response.statusCode ?? 0;
+        final flatHeaders = <String, String>{};
+        pageResp.response.headers.forEach((name, values) {
+          if (values.isNotEmpty) flatHeaders[name] = values.join(', ');
+        });
         final html = pageResp.response.data ?? '';
-        if (html.isNotEmpty) {
+        if (NsfwCfDetector.isCloudflareChallenge(
+          statusCode: statusCode,
+          headers: flatHeaders,
+          body: html,
+        )) {
+          pageFailure = NsfwSourceFailure(
+            code: NsfwSourceFailureCode.cloudflareChallenge,
+            message:
+                'Cloudflare human verification required (HTTP $statusCode) on ${pageResp.finalUri.host}',
+            statusCode: statusCode,
+            host: pageResp.finalUri.host,
+            challengeUrl: finalPageUrl,
+          );
+        } else if (statusCode >= 400) {
+          pageFailure = NsfwHttpClient.classifyHttpStatus(
+            statusCode,
+            host: pageResp.finalUri.host,
+            headers: flatHeaders,
+            body: html,
+            url: finalPageUrl,
+          );
+        } else if (html.isNotEmpty) {
           final parsed = extractFromHtml(
             html: html,
             pageUrl: finalPageUrl,
@@ -772,9 +806,17 @@ class SurfSaveMediaSniffer {
             pageTitle: pageTitle,
             candidates: const [],
             error: e.toString(),
+            failure: e,
           );
         }
-      } catch (_) {}
+        pageFailure = e;
+      } catch (e) {
+        pageFailure = NsfwHttpClient.classifyException(
+          e,
+          host: Uri.tryParse(normalized)?.host,
+          url: normalized,
+        );
+      }
 
       // 3. On Android, verify HTTP candidates aren't exclusively `< 10s` ads; if
       //    0 surviving non-ad candidates remain, invoke native Chromium
@@ -877,12 +919,15 @@ class SurfSaveMediaSniffer {
       }
 
       candidates.sort(compareSurfSaveCandidatesBySizeDesc);
+      final effectiveFailure = candidates.isEmpty ? pageFailure : null;
       return SurfSaveSniffResult(
         pageUrl: effectivePageUrl,
         pageTitle: pageTitle,
         candidates: candidates,
         posterUrl: posterUrl,
         usedNativeWebView: usedNativeWebView,
+        error: effectiveFailure?.message,
+        failure: effectiveFailure,
       );
     } finally {
       if (dio == null) client.close();

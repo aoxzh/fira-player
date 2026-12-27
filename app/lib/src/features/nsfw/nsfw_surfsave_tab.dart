@@ -24,14 +24,17 @@ import '../../bridge/fira_core_service.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../player/video_player_page.dart';
+import 'nsfw_cf_challenge_sheet.dart';
 import 'nsfw_download_manager.dart';
 import 'nsfw_l10n.dart';
 import 'nsfw_online_models.dart';
+import 'nsfw_online_store.dart' show nsfwOriginCookieJarProvider;
 import 'nsfw_surfsave_engine.dart';
 import 'nsfw_surfsave_mobile_webview.dart';
 import 'nsfw_surfsave_session.dart' show SurfSaveOriginCookieJar;
 import 'nsfw_surfsave_store.dart';
 import 'nsfw_surfsave_tray.dart';
+import 'nsfw_ux_l10n.dart';
 
 export 'nsfw_surfsave_session.dart' show SurfSaveOriginCookieJar;
 
@@ -54,12 +57,18 @@ class NsfwSurfSaveTab extends ConsumerStatefulWidget {
     this.bottomPadding = FiraSpacing.xxxl,
     this.sniffPageOverride,
     this.probeCandidateOverride,
+    this.openCfChallengeOverride,
   });
 
   final double gutter;
   final double bottomPadding;
   final SurfSaveSniffPageFn? sniffPageOverride;
   final SurfSaveProbeCandidateFn? probeCandidateOverride;
+  final Future<NsfwCfVerificationResult?> Function(
+    BuildContext context, {
+    required String url,
+  })?
+  openCfChallengeOverride;
 
   @override
   ConsumerState<NsfwSurfSaveTab> createState() => _NsfwSurfSaveTabState();
@@ -85,10 +94,11 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
 
   String _currentUrl = '';
   String _currentTitle = '';
-  final SurfSaveOriginCookieJar _cookieJar = SurfSaveOriginCookieJar();
+  SurfSaveOriginCookieJar get _cookieJar => ref.read(nsfwOriginCookieJarProvider);
   bool _sniffing = false;
   bool _candidatesExpanded = true;
   String? _statusError;
+  NsfwSourceFailure? _statusFailure;
 
   static bool get _supportsEmbeddedWindowsWebView =>
       !kIsWeb &&
@@ -440,6 +450,7 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
       _currentUrl = targetUrl;
       _currentTitle = '';
       _statusError = null;
+      _statusFailure = null;
       _sniffing = true;
     });
 
@@ -464,9 +475,11 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
     }
 
     // Run zero-rule sniffer (HTTP HTML/iframe/HLS variants + Android WebViewSniffer).
-    final ua = prefs.desktopUserAgent
-        ? SurfSaveMediaSniffer.desktopUserAgent
-        : SurfSaveMediaSniffer.mobileUserAgent;
+    final ua =
+        _cookieJar.userAgentForUrl(targetUrl) ??
+        (prefs.desktopUserAgent
+            ? SurfSaveMediaSniffer.desktopUserAgent
+            : SurfSaveMediaSniffer.mobileUserAgent);
     final cookie = _cookieJar.cookieForUrl(targetUrl);
     final res = widget.sniffPageOverride != null
         ? await widget.sniffPageOverride!(
@@ -516,6 +529,7 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
       }
       _currentTitle = res.pageTitle.isNotEmpty ? res.pageTitle : _currentTitle;
       _statusError = res.error;
+      _statusFailure = res.failure;
       _sniffing = false;
       if (visible.isNotEmpty) _candidatesExpanded = true;
     });
@@ -909,36 +923,52 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
     );
   }
 
+  Future<void> _openBrowserVerification() async {
+    final target = _activeCookieTargetUrl;
+    if (target.isEmpty) return;
+    final res = widget.openCfChallengeOverride != null
+        ? await widget.openCfChallengeOverride!(context, url: target)
+        : await showNsfwCfChallengeSheet(context, url: target);
+    if (!mounted || res == null || !res.completed) return;
+    res.applyToCookieJar(_cookieJar);
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(NsfwUxL10n.of(context).cfVerifiedSyncedSnack)),
+    );
+    await _openAndSniff(target);
+  }
+
   Widget _buildMainViewport(
     BuildContext context,
     SurfSaveState store,
     ColorScheme colors,
   ) {
+    Widget? embedded;
     if (_winWebViewReady && _winWebView != null && _currentUrl.isNotEmpty) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(FiraRadius.md),
-        child: Container(
-          decoration: BoxDecoration(
-            border: Border.all(color: colors.outlineVariant),
-            borderRadius: BorderRadius.circular(FiraRadius.md),
-          ),
-          child: Webview(_winWebView!),
-        ),
-      );
+      embedded = Webview(_winWebView!);
+    } else if (_currentUrl.isNotEmpty) {
+      embedded = _mobileWebView?.buildView();
     }
-    final mobileView = _currentUrl.isNotEmpty
-        ? _mobileWebView?.buildView()
-        : null;
-    if (mobileView != null) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(FiraRadius.md),
-        child: Container(
-          decoration: BoxDecoration(
-            border: Border.all(color: colors.outlineVariant),
-            borderRadius: BorderRadius.circular(FiraRadius.md),
+    if (embedded != null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_statusFailure?.isCloudflareChallenge == true)
+            NsfwSurfSaveCfInlineBanner(
+              onRetry: () => unawaited(_openAndSniff(_currentUrl)),
+            ),
+          Expanded(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(FiraRadius.md),
+              child: Container(
+                decoration: BoxDecoration(
+                  border: Border.all(color: colors.outlineVariant),
+                  borderRadius: BorderRadius.circular(FiraRadius.md),
+                ),
+                child: embedded,
+              ),
+            ),
           ),
-          child: mobileView,
-        ),
+        ],
       );
     }
 
@@ -946,6 +976,13 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
       store: store,
       sniffing: _sniffing,
       statusError: _statusError,
+      statusFailure: _statusFailure,
+      onRetryCurrent: _activeCookieTargetUrl.isNotEmpty
+          ? () => unawaited(_openAndSniff(_activeCookieTargetUrl))
+          : null,
+      onOpenBrowserVerify: _activeCookieTargetUrl.isNotEmpty
+          ? () => unawaited(_openBrowserVerification())
+          : null,
       onOpenUrl: (url) => unawaited(_openAndSniff(url)),
       onRemoveBookmark: (id) =>
           unawaited(ref.read(surfSaveStoreProvider.notifier).removeBookmark(id)),

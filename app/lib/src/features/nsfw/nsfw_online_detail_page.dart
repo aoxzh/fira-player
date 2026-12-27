@@ -22,14 +22,15 @@ import '../../bridge/fira_official_plugins_provider.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
-import '../../widgets/fira_mascot.dart';
 import '../player/player_cinema_drawers.dart';
 import '../player/video_player_page.dart';
+import 'nsfw_cf_challenge_sheet.dart';
 import 'nsfw_creator_profile_page.dart';
 import 'nsfw_detail_iwara_sections.dart';
 import 'nsfw_l10n.dart';
 import 'nsfw_online_store.dart';
 import 'nsfw_online_widgets.dart';
+import 'nsfw_ux_l10n.dart';
 import 'nsfw_vault_widgets.dart';
 
 /// Returned via `Navigator.pop` when the user taps a performer or tag chip
@@ -46,12 +47,20 @@ class NsfwOnlineDetailPage extends ConsumerStatefulWidget {
     required this.source,
     required this.summary,
     this.initialBlurThumbnails = true,
+    this.openCfChallengeOverride,
     this.onLaunchPlayer,
   });
 
   final NsfwSourceConfig source;
   final NsfwVideoSummary summary;
   final bool initialBlurThumbnails;
+  final Future<NsfwCfVerificationResult?> Function(
+    BuildContext context, {
+    required String url,
+    String? sourceName,
+    bool allowLan,
+  })?
+  openCfChallengeOverride;
 
   /// Optional test seam for intercepting `VideoPlayerPage` launches in widget tests.
   final Future<void> Function(
@@ -75,6 +84,7 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
   int _selectedStreamIdx = 0;
   bool _liked = false;
   bool _togglingLike = false;
+  bool _autoOpenedCfForDetail = false;
 
   @override
   void initState() {
@@ -111,6 +121,15 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
           _failure = f;
           _loading = false;
         });
+        if (f.isCloudflareChallenge && !_autoOpenedCfForDetail) {
+          _autoOpenedCfForDetail = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            unawaited(
+              _openBrowserVerification(challengeUrl: f.challengeUrl),
+            );
+          });
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -138,6 +157,48 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
     resumePositionMs: stream.isPreview ? 0 : resumeMs,
     durationMs: (detail.mergedDurationSec ?? 0) * 1000,
   );
+
+  Future<void> _openBrowserVerification({String? challengeUrl}) async {
+    final targetUrl =
+        (challengeUrl != null && challengeUrl.trim().isNotEmpty)
+        ? challengeUrl.trim()
+        : (widget.summary.detailUrl?.trim().isNotEmpty == true
+              ? widget.summary.detailUrl!.trim()
+              : widget.source.baseUrl);
+    final res = widget.openCfChallengeOverride != null
+        ? await widget.openCfChallengeOverride!(
+            context,
+            url: targetUrl,
+            sourceName: widget.source.name,
+            allowLan: widget.source.allowLan,
+          )
+        : await showNsfwCfChallengeSheet(
+            context,
+            url: targetUrl,
+            sourceName: widget.source.name,
+            allowLan: widget.source.allowLan,
+          );
+    if (!mounted || res == null || !res.completed) return;
+    res.applyToCookieJar(ref.read(nsfwOriginCookieJarProvider));
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(NsfwUxL10n.of(context).cfVerifiedSyncedSnack)),
+    );
+    await _loadDetail();
+  }
+
+  Map<String, String>? _effectiveStreamHeaders(NsfwStreamOption stream) {
+    final jar = ref.read(nsfwOriginCookieJarProvider);
+    final jarCookie = jar.cookieForUrl(stream.url);
+    final jarUa = jar.userAgentForUrl(stream.url);
+    final merged = <String, String>{
+      ...stream.headers,
+      if (jarUa != null && !stream.headers.containsKey('User-Agent'))
+        'User-Agent': jarUa,
+      if (jarCookie != null && !stream.headers.containsKey('Cookie'))
+        'Cookie': jarCookie,
+    };
+    return merged.isEmpty ? null : merged;
+  }
 
   Future<void> _playStream(
     NsfwVideoDetail detail,
@@ -175,10 +236,11 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
         ),
     ];
 
+    final headers = _effectiveStreamHeaders(chosen);
     if (widget.onLaunchPlayer != null) {
       await widget.onLaunchPlayer!(
         target,
-        chosen.headers.isEmpty ? null : chosen.headers,
+        headers,
         routes,
         isPreview ? 0 : safeIdx,
       );
@@ -190,7 +252,7 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
       MaterialPageRoute<void>(
         builder: (_) => VideoPlayerPage(
           target: target,
-          httpHeaders: chosen.headers.isEmpty ? null : chosen.headers,
+          httpHeaders: headers,
           routes: isPreview ? const [] : routes,
           initialRouteIndex: isPreview ? 0 : safeIdx,
           onResolveRouteEpisode: isPreview
@@ -202,7 +264,7 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
                   final alt = detail.streams[routeIdx];
                   return (
                     _buildTarget(detail, alt, resumeMs: 0),
-                    alt.headers.isEmpty ? null : alt.headers,
+                    _effectiveStreamHeaders(alt),
                   );
                 },
         ),
@@ -395,6 +457,13 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
                             NsfwFailureBanner(
                               failure: _failure!,
                               sourceName: widget.source.name,
+                              onOpenBrowser: () => unawaited(
+                                _openBrowserVerification(
+                                  challengeUrl: _failure!.challengeUrl,
+                                ),
+                              ),
+                              onSwitchSource: () =>
+                                  Navigator.of(context).maybePop(),
                               onRetry: _loadDetail,
                             )
                           else if (detail != null) ...[
@@ -555,6 +624,76 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
       fallbackLabel: summary.code ?? summary.title,
     );
 
+    Widget buildActionButtons({required bool includeStreamLabel}) => Wrap(
+      spacing: FiraSpacing.sm,
+      runSpacing: FiraSpacing.sm,
+      children: [
+        FilledButton.icon(
+          key: const Key('nsfw_detail_play_btn'),
+          onPressed: (detail == null || streams.isEmpty)
+              ? null
+              : () => unawaited(_playStream(detail, _selectedStreamIdx)),
+          icon: const Icon(Icons.play_arrow_rounded, size: 18),
+          label: Text(
+            includeStreamLabel && selectedStream != null
+                ? '${hasResume ? nl.resume : nl.play} · ${selectedStream.label}'
+                : (hasResume ? nl.resume : nl.play),
+          ),
+        ),
+        if (detail != null && detail.streams.isNotEmpty)
+          OutlinedButton.icon(
+            key: const Key('nsfw_detail_download_btn'),
+            onPressed: () => unawaited(_promptDownload(detail)),
+            icon: const Icon(Icons.download_rounded, size: 17),
+            label: Text(nl.downloadAction),
+          ),
+        if (detail != null &&
+            widget.source.adapterType == NsfwSourceAdapterType.iwaraApi)
+          OutlinedButton.icon(
+            key: const Key('nsfw_detail_like_btn'),
+            onPressed: _togglingLike
+                ? null
+                : () => unawaited(_toggleIwaraLike(detail)),
+            icon: Icon(
+              _liked ? Icons.thumb_up_rounded : Icons.thumb_up_outlined,
+              size: 17,
+              color: _liked ? colors.accent : null,
+            ),
+            label: Text(_liked ? nl.likedAction : nl.likeAction),
+          ),
+        if (detail != null && detail.previewStreams.isNotEmpty)
+          OutlinedButton.icon(
+            key: const Key('nsfw_detail_preview_btn'),
+            onPressed: () => unawaited(_playStream(detail, 0, isPreview: true)),
+            icon: const Icon(Icons.movie_filter_outlined, size: 17),
+            label: Text(nl.previewTrailer),
+          ),
+        OutlinedButton.icon(
+          key: const Key('nsfw_detail_favorite_btn'),
+          onPressed: () => ref
+              .read(nsfwOnlineLibraryProvider.notifier)
+              .toggleFavorite(summary),
+          icon: Icon(
+            isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+            size: 17,
+            color: isFavorite ? colors.danger : null,
+          ),
+          label: Text(nl.favorite),
+        ),
+        OutlinedButton.icon(
+          key: const Key('nsfw_detail_want_btn'),
+          onPressed: () =>
+              ref.read(nsfwOnlineLibraryProvider.notifier).toggleWanted(summary),
+          icon: Icon(
+            isWanted ? Icons.bookmark_rounded : Icons.bookmark_add_outlined,
+            size: 17,
+            color: isWanted ? colors.accent : null,
+          ),
+          label: Text(nl.want),
+        ),
+      ],
+    );
+
     final infoColumn = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -583,84 +722,7 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
           ),
         ],
         const SizedBox(height: FiraSpacing.md),
-        // Aligned action row: 1 Primary CTA + 2 Secondary + optional Trailer
-        Wrap(
-          spacing: FiraSpacing.sm,
-          runSpacing: FiraSpacing.sm,
-          children: [
-            FilledButton.icon(
-              key: const Key('nsfw_detail_play_btn'),
-              onPressed: (detail == null || streams.isEmpty)
-                  ? null
-                  : () => unawaited(_playStream(detail, _selectedStreamIdx)),
-              icon: const Icon(Icons.play_arrow_rounded, size: 18),
-              label: Text(
-                selectedStream != null
-                    ? '${hasResume ? nl.resume : nl.play} · ${selectedStream.label}'
-                    : (hasResume ? nl.resume : nl.play),
-              ),
-            ),
-            if (detail != null && detail.streams.isNotEmpty)
-              OutlinedButton.icon(
-                key: const Key('nsfw_detail_download_btn'),
-                onPressed: () => unawaited(_promptDownload(detail)),
-                icon: const Icon(Icons.download_rounded, size: 17),
-                label: Text(nl.downloadAction),
-              ),
-            if (detail != null &&
-                widget.source.adapterType == NsfwSourceAdapterType.iwaraApi)
-              OutlinedButton.icon(
-                key: const Key('nsfw_detail_like_btn'),
-                onPressed: _togglingLike
-                    ? null
-                    : () => unawaited(_toggleIwaraLike(detail)),
-                icon: Icon(
-                  _liked
-                      ? Icons.thumb_up_rounded
-                      : Icons.thumb_up_outlined,
-                  size: 17,
-                  color: _liked ? colors.accent : null,
-                ),
-                label: Text(_liked ? nl.likedAction : nl.likeAction),
-              ),
-            if (detail != null && detail.previewStreams.isNotEmpty)
-              OutlinedButton.icon(
-                key: const Key('nsfw_detail_preview_btn'),
-                onPressed: () =>
-                    unawaited(_playStream(detail, 0, isPreview: true)),
-                icon: const Icon(Icons.movie_filter_outlined, size: 17),
-                label: Text(nl.previewTrailer),
-              ),
-            OutlinedButton.icon(
-              key: const Key('nsfw_detail_favorite_btn'),
-              onPressed: () => ref
-                  .read(nsfwOnlineLibraryProvider.notifier)
-                  .toggleFavorite(summary),
-              icon: Icon(
-                isFavorite
-                    ? Icons.favorite_rounded
-                    : Icons.favorite_border_rounded,
-                size: 17,
-                color: isFavorite ? colors.danger : null,
-              ),
-              label: Text(nl.favorite),
-            ),
-            OutlinedButton.icon(
-              key: const Key('nsfw_detail_want_btn'),
-              onPressed: () => ref
-                  .read(nsfwOnlineLibraryProvider.notifier)
-                  .toggleWanted(summary),
-              icon: Icon(
-                isWanted
-                    ? Icons.bookmark_rounded
-                    : Icons.bookmark_add_outlined,
-                size: 17,
-                color: isWanted ? colors.accent : null,
-              ),
-              label: Text(nl.want),
-            ),
-          ],
-        ),
+        buildActionButtons(includeStreamLabel: true),
       ],
     );
 
@@ -714,79 +776,7 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
             ],
           ),
           const SizedBox(height: FiraSpacing.md),
-          Wrap(
-            spacing: FiraSpacing.sm,
-            runSpacing: FiraSpacing.sm,
-            children: [
-              FilledButton.icon(
-                key: const Key('nsfw_detail_play_btn'),
-                onPressed: (detail == null || streams.isEmpty)
-                    ? null
-                    : () => unawaited(_playStream(detail, _selectedStreamIdx)),
-                icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                label: Text(hasResume ? nl.resume : nl.play),
-              ),
-              if (detail != null && detail.streams.isNotEmpty)
-                OutlinedButton.icon(
-                  key: const Key('nsfw_detail_download_btn'),
-                  onPressed: () => unawaited(_promptDownload(detail)),
-                  icon: const Icon(Icons.download_rounded, size: 17),
-                  label: Text(nl.downloadAction),
-                ),
-              if (detail != null &&
-                  widget.source.adapterType == NsfwSourceAdapterType.iwaraApi)
-                OutlinedButton.icon(
-                  key: const Key('nsfw_detail_like_btn'),
-                  onPressed: _togglingLike
-                      ? null
-                      : () => unawaited(_toggleIwaraLike(detail)),
-                  icon: Icon(
-                    _liked
-                        ? Icons.thumb_up_rounded
-                        : Icons.thumb_up_outlined,
-                    size: 17,
-                    color: _liked ? colors.accent : null,
-                  ),
-                  label: Text(_liked ? nl.likedAction : nl.likeAction),
-                ),
-              if (detail != null && detail.previewStreams.isNotEmpty)
-                OutlinedButton.icon(
-                  key: const Key('nsfw_detail_preview_btn'),
-                  onPressed: () =>
-                      unawaited(_playStream(detail, 0, isPreview: true)),
-                  icon: const Icon(Icons.movie_filter_outlined, size: 17),
-                  label: Text(nl.previewTrailer),
-                ),
-              OutlinedButton.icon(
-                key: const Key('nsfw_detail_favorite_btn'),
-                onPressed: () => ref
-                    .read(nsfwOnlineLibraryProvider.notifier)
-                    .toggleFavorite(summary),
-                icon: Icon(
-                  isFavorite
-                      ? Icons.favorite_rounded
-                      : Icons.favorite_border_rounded,
-                  size: 17,
-                  color: isFavorite ? colors.danger : null,
-                ),
-                label: Text(nl.favorite),
-              ),
-              OutlinedButton.icon(
-                key: const Key('nsfw_detail_want_btn'),
-                onPressed: () => ref
-                    .read(nsfwOnlineLibraryProvider.notifier)
-                    .toggleWanted(summary),
-                icon: Icon(
-                  isWanted
-                      ? Icons.bookmark_rounded
-                      : Icons.bookmark_add_outlined,
-                  size: 17,
-                  color: isWanted ? colors.accent : null,
-                ),
-                label: Text(nl.want),
-              ),
-            ],
-          ),
+          buildActionButtons(includeStreamLabel: false),
         ],
       );
     }
@@ -804,14 +794,21 @@ class _NsfwOnlineDetailPageState extends ConsumerState<NsfwOnlineDetailPage> {
   Widget _buildStreamsSection(BuildContext context, NsfwVideoDetail detail) {
     final nl = NsfwL10n.of(context);
     if (detail.streams.isEmpty) {
-      return FiraEmptyState(
-        pose: FiraMascotPose.thinking,
-        title: nl.streamsHeader,
-        body: nl.noStreamsAvailable,
-        primaryAction: OutlinedButton(
-          onPressed: _loadDetail,
-          child: Text(nl.retry),
+      return NsfwFailureBanner(
+        key: const Key('nsfw_detail_empty_streams_banner'),
+        failure: NsfwSourceFailure(
+          code: NsfwSourceFailureCode.emptyStream,
+          message: nl.noStreamsAvailable,
+          challengeUrl: detail.summary.detailUrl ?? widget.source.baseUrl,
         ),
+        sourceName: widget.source.name,
+        onOpenBrowser: () => unawaited(
+          _openBrowserVerification(
+            challengeUrl: detail.summary.detailUrl ?? widget.source.baseUrl,
+          ),
+        ),
+        onSwitchSource: () => Navigator.of(context).maybePop(),
+        onRetry: _loadDetail,
       );
     }
 

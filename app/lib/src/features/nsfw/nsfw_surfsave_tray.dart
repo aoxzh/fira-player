@@ -8,8 +8,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../theme/theme.dart';
 import 'nsfw_l10n.dart';
+import 'nsfw_online_models.dart';
+import 'nsfw_online_widgets.dart';
 import 'nsfw_surfsave_engine.dart';
 import 'nsfw_surfsave_store.dart';
+import 'nsfw_ux_l10n.dart';
 
 class NsfwSurfSaveDetectedTray extends StatelessWidget {
   const NsfwSurfSaveDetectedTray({
@@ -248,6 +251,45 @@ class NsfwSurfSaveDetectedTray extends StatelessWidget {
   }
 }
 
+/// Inline Cloudflare human-verification guidance banner rendered above an
+/// active embedded SurfSave WebView so the user can verify manually and retry.
+class NsfwSurfSaveCfInlineBanner extends StatelessWidget {
+  const NsfwSurfSaveCfInlineBanner({super.key, required this.onRetry});
+
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: FiraSpacing.xs),
+      child: FiraSurfaceCard(
+        key: const Key('nsfw_surfsave_cf_inline_banner'),
+        padding: const EdgeInsets.symmetric(
+          horizontal: FiraSpacing.sm,
+          vertical: FiraSpacing.xs,
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.verified_user_outlined, size: 16, color: colors.primary),
+            const SizedBox(width: FiraSpacing.xs),
+            Expanded(
+              child: Text(
+                NsfwUxL10n.of(context).cfSurfSaveInlineHint,
+                style: Theme.of(context).textTheme.labelSmall,
+              ),
+            ),
+            TextButton(
+              onPressed: onRetry,
+              child: Text(NsfwL10n.of(context).retry),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Start surface shown inside [NsfwSurfSaveTab] whenever no embedded WebView is
 /// currently active (bookmarks, recent history, sniffing status & errors).
 class NsfwSurfSaveStartSurface extends StatelessWidget {
@@ -256,6 +298,9 @@ class NsfwSurfSaveStartSurface extends StatelessWidget {
     required this.store,
     required this.sniffing,
     required this.statusError,
+    this.statusFailure,
+    this.onRetryCurrent,
+    this.onOpenBrowserVerify,
     required this.onOpenUrl,
     required this.onRemoveBookmark,
     required this.onClearHistory,
@@ -264,6 +309,9 @@ class NsfwSurfSaveStartSurface extends StatelessWidget {
   final SurfSaveState store;
   final bool sniffing;
   final String? statusError;
+  final NsfwSourceFailure? statusFailure;
+  final VoidCallback? onRetryCurrent;
+  final VoidCallback? onOpenBrowserVerify;
   final ValueChanged<String> onOpenUrl;
   final ValueChanged<String> onRemoveBookmark;
   final VoidCallback onClearHistory;
@@ -277,7 +325,15 @@ class NsfwSurfSaveStartSurface extends StatelessWidget {
       child: ListView(
         padding: const EdgeInsets.all(FiraSpacing.md),
         children: [
-          if (statusError != null) ...[
+          if (statusFailure != null) ...[
+            NsfwFailureBanner(
+              key: const Key('nsfw_surfsave_failure_banner'),
+              failure: statusFailure!,
+              onOpenBrowser: onOpenBrowserVerify,
+              onRetry: onRetryCurrent,
+            ),
+            const SizedBox(height: FiraSpacing.sm),
+          ] else if (statusError != null) ...[
             Container(
               padding: const EdgeInsets.all(FiraSpacing.sm),
               decoration: BoxDecoration(
