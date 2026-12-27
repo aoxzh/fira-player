@@ -20,6 +20,9 @@ import '../../widgets/fira_mascot.dart';
 import '../nsfw/nsfw_l10n.dart';
 import '../nsfw/nsfw_online_panel.dart';
 import '../nsfw/nsfw_sources_sheet.dart';
+import '../nsfw/nsfw_ux_l10n.dart';
+import '../nsfw/nsfw_vault_import_sheet.dart';
+import '../nsfw/nsfw_vault_sources_store.dart';
 import '../nsfw/nsfw_vault_widgets.dart';
 import 'media_detail_page.dart';
 import 'nsfw_pin_dialog.dart';
@@ -54,6 +57,8 @@ class NsfwVaultPage extends ConsumerStatefulWidget {
     super.key,
     this.embeddedInShell = false,
     this.initialMode,
+    this.pickLocalDirectoryOverride,
+    this.pickRemoteFolderOverride,
   });
 
   /// True when hosted as a top-level tab inside `FiraAppShell` (omits the
@@ -64,6 +69,8 @@ class NsfwVaultPage extends ConsumerStatefulWidget {
   /// when [embeddedInShell] is true, and [NsfwHubMode.vault] when pushed as a
   /// standalone Private Vault route).
   final NsfwHubMode? initialMode;
+  final VaultLocalDirectoryPicker? pickLocalDirectoryOverride;
+  final VaultRemoteFolderPicker? pickRemoteFolderOverride;
 
   @override
   ConsumerState<NsfwVaultPage> createState() => _NsfwVaultPageState();
@@ -90,6 +97,7 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
   String _sortBy = 'added_desc';
 
   bool _loadingData = false;
+  bool _rescanningFolders = false;
   String? _loadError;
   List<FiraNsfwMediaItem> _items = const [];
   FiraNsfwFacets _facets = const FiraNsfwFacets();
@@ -208,6 +216,7 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
     if (_activeMode == NsfwHubMode.vault) {
       _vaultLoadedInSession = true;
       await _loadVaultData(includeFacets: true);
+      unawaited(_syncBoundVaultSources());
     }
   }
 
@@ -217,8 +226,61 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
     if (next == NsfwHubMode.vault && _unlocked && !_vaultLoadedInSession) {
       _vaultLoadedInSession = true;
       unawaited(_loadVaultData(includeFacets: true));
+      unawaited(_syncBoundVaultSources());
     }
   }
+
+  Future<void> _syncBoundVaultSources() async {
+    if (!_unlocked) return;
+    try {
+      await ref
+          .read(nsfwVaultBoundFoldersProvider.notifier)
+          .syncFromCore(ref.read(firaCoreProvider));
+    } catch (_) {}
+  }
+
+  Future<void> _openVaultImportSheet() async {
+    final changed = await showNsfwVaultImportSheet(
+      context,
+      pickLocalDirectoryOverride: widget.pickLocalDirectoryOverride,
+      pickRemoteFolderOverride: widget.pickRemoteFolderOverride,
+    );
+    if (changed && mounted && _unlocked) {
+      await _loadVaultData(includeFacets: true);
+    }
+  }
+
+  Future<void> _runBoundFolderOp(Future<String> Function(FiraCoreService core, NsfwUxL10n ux) op) async {
+    if (_rescanningFolders) return;
+    final ux = NsfwUxL10n.of(context);
+    setState(() => _rescanningFolders = true);
+    try {
+      final msg = await op(ref.read(firaCoreProvider), ux);
+      ref.read(libraryRefreshTickProvider.notifier).bump();
+      if (!mounted) return;
+      _showSnack(msg);
+      await _loadVaultData(includeFacets: true);
+    } catch (e) {
+      _showSnack('$e');
+    } finally {
+      if (mounted) setState(() => _rescanningFolders = false);
+    }
+  }
+
+  Future<void> _rescanBoundFolder(NsfwVaultBoundFolder folder) => _runBoundFolderOp((core, ux) async {
+    final res = await ref.read(nsfwVaultBoundFoldersProvider.notifier).rescanFolder(core, folder);
+    return ux.vaultRescannedSnack(res.folder.displayName, res.added, res.updated);
+  });
+
+  Future<void> _rescanAllBoundFolders() => _runBoundFolderOp((core, ux) async {
+    final (added, updated) = await ref.read(nsfwVaultBoundFoldersProvider.notifier).rescanAll(core);
+    return ux.vaultRescannedSnack(ux.vaultBoundFoldersLabel, added, updated);
+  });
+
+  Future<void> _unbindBoundFolder(NsfwVaultBoundFolder folder) => _runBoundFolderOp((core, ux) async {
+    await ref.read(nsfwVaultBoundFoldersProvider.notifier).unbindFolder(core, folder.sourceId);
+    return ux.vaultUnboundSnack(folder.displayName);
+  });
 
   Future<void> _loadVaultData({bool includeFacets = false}) async {
     if (!_unlocked) return;
@@ -689,6 +751,13 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
                   ),
                 ),
                 const SizedBox(width: FiraSpacing.sm),
+                FilledButton.tonalIcon(
+                  key: const Key('nsfw_vault_import_sources_btn'),
+                  onPressed: () => unawaited(_openVaultImportSheet()),
+                  icon: const Icon(Icons.create_new_folder_outlined, size: 17),
+                  label: Text(NsfwUxL10n.of(context).vaultImportMediaBtn),
+                ),
+                const SizedBox(width: FiraSpacing.xs),
                 PopupMenuButton<String>(
                   key: const Key('nsfw_vault_sort_btn'),
                   tooltip: l10n.nsfwVaultSortTooltip,
@@ -708,6 +777,14 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
                 ),
               ],
             ),
+          ),
+          NsfwVaultBoundSourcesBar(
+            folders: ref.watch(nsfwVaultBoundFoldersProvider),
+            gutter: gutter,
+            rescanning: _rescanningFolders,
+            onRescanFolder: (f) => unawaited(_rescanBoundFolder(f)),
+            onRescanAll: () => unawaited(_rescanAllBoundFolders()),
+            onUnbindFolder: (f) => unawaited(_unbindBoundFolder(f)),
           ),
           _buildFilterBar(gutter, l10n),
           _buildFacetRows(gutter, l10n),
@@ -866,7 +943,12 @@ class _NsfwVaultPageState extends ConsumerState<NsfwVaultPage>
                 icon: const Icon(Icons.filter_alt_off_rounded, size: 17),
                 label: Text(l10n.nsfwVaultClearFilters),
               )
-            : null,
+            : FilledButton.icon(
+                key: const Key('nsfw_vault_empty_import_btn'),
+                onPressed: () => unawaited(_openVaultImportSheet()),
+                icon: const Icon(Icons.create_new_folder_outlined, size: 17),
+                label: Text(NsfwUxL10n.of(context).vaultImportMediaBtn),
+              ),
       );
     }
 

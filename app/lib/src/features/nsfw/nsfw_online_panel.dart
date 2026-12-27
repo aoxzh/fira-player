@@ -19,6 +19,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
+import 'nsfw_cf_challenge_sheet.dart';
 import 'nsfw_l10n.dart';
 import 'nsfw_online_detail_page.dart';
 import 'nsfw_online_library_views.dart';
@@ -27,10 +28,18 @@ import 'nsfw_online_widgets.dart';
 import 'nsfw_search_history_bar.dart';
 import 'nsfw_sources_sheet.dart';
 import 'nsfw_surfsave_tab.dart';
+import 'nsfw_ux_l10n.dart';
 
 export 'nsfw_online_library_views.dart' show NsfwLibrarySection;
 
 enum NsfwOnlineSubTab { discover, search, entities, library, surfSave }
+
+typedef NsfwCfChallengeOpener = Future<NsfwCfVerificationResult?> Function(
+  BuildContext context, {
+  required String url,
+  String? sourceName,
+  bool allowLan,
+});
 
 class NsfwOnlinePanel extends ConsumerStatefulWidget {
   const NsfwOnlinePanel({
@@ -38,11 +47,13 @@ class NsfwOnlinePanel extends ConsumerStatefulWidget {
     required this.blurThumbnails,
     required this.gutter,
     this.bottomPadding = FiraSpacing.xxxl,
+    this.openCfChallengeOverride,
   });
 
   final bool blurThumbnails;
   final double gutter;
   final double bottomPadding;
+  final NsfwCfChallengeOpener? openCfChallengeOverride;
 
   @override
   ConsumerState<NsfwOnlinePanel> createState() => _NsfwOnlinePanelState();
@@ -64,6 +75,7 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
   bool _discoverLoading = false;
   NsfwSourceFailure? _discoverFailure;
   int _discoverGeneration = 0;
+  final Set<String> _autoOpenedCfKeys = <String>{};
 
   // Search state
   String _searchQuery = '';
@@ -197,6 +209,21 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
             .read(nsfwOnlineSourcesProvider.notifier)
             .recordHealth(source.id, ok: false, errorMessage: f.message),
       );
+      if (f.isCloudflareChallenge) {
+        final cfKey = 'discover:${source.id}:${f.challengeUrl ?? source.baseUrl}';
+        if (_autoOpenedCfKeys.add(cfKey)) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            unawaited(
+              _openBrowserVerificationForSource(
+                source,
+                challengeUrl: f.challengeUrl,
+                onVerifiedRetry: () => _loadDiscover(source, reset: true),
+              ),
+            );
+          });
+        }
+      }
     } catch (e) {
       if (!mounted || gen != _discoverGeneration) return;
       setState(() {
@@ -286,6 +313,59 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
           o.source.id == source.id ? outcome : o,
       ];
     });
+  }
+
+  Future<void> _openBrowserVerificationForSource(
+    NsfwSourceConfig source, {
+    String? challengeUrl,
+    required Future<void> Function() onVerifiedRetry,
+  }) async {
+    final targetUrl =
+        (challengeUrl != null && challengeUrl.trim().isNotEmpty)
+        ? challengeUrl.trim()
+        : source.baseUrl;
+    final res = widget.openCfChallengeOverride != null
+        ? await widget.openCfChallengeOverride!(
+            context,
+            url: targetUrl,
+            sourceName: source.name,
+            allowLan: source.allowLan,
+          )
+        : await showNsfwCfChallengeSheet(
+            context,
+            url: targetUrl,
+            sourceName: source.name,
+            allowLan: source.allowLan,
+          );
+    if (!mounted || res == null || !res.completed) return;
+    final jar = ref.read(nsfwOriginCookieJarProvider);
+    res.applyToCookieJar(jar);
+    // Also mirror cookie/UA to the source's baseUrl origin when same-host or verified target.
+    if (res.cookie != null && res.cookie!.trim().isNotEmpty) {
+      if (SurfSaveOriginCookieJar.originKeyForUrl(res.originUrl) ==
+          SurfSaveOriginCookieJar.originKeyForUrl(source.baseUrl)) {
+        jar.mergeCookieForUrl(source.baseUrl, res.cookie!.trim());
+        jar.setUserAgentForUrl(source.baseUrl, res.userAgent);
+      }
+    }
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(NsfwUxL10n.of(context).cfVerifiedSyncedSnack)),
+    );
+    await onVerifiedRetry();
+  }
+
+  void _switchToNextSourceOrManage(NsfwSourceConfig current) {
+    final enabled = ref
+        .read(nsfwOnlineSourcesProvider)
+        .where((s) => s.enabled)
+        .toList(growable: false);
+    if (enabled.length > 1) {
+      final idx = enabled.indexWhere((s) => s.id == current.id);
+      final next = enabled[(idx + 1) % enabled.length];
+      _selectSource(next.id);
+    } else {
+      unawaited(_openSourcesSheet());
+    }
   }
 
   Future<void> _openSourcesSheet() async {
@@ -615,6 +695,16 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
                     child: NsfwFailureBanner(
                       failure: _discoverFailure!,
                       sourceName: activeSource.name,
+                      onOpenBrowser: () => unawaited(
+                        _openBrowserVerificationForSource(
+                          activeSource,
+                          challengeUrl: _discoverFailure!.challengeUrl,
+                          onVerifiedRetry: () =>
+                              _loadDiscover(activeSource, reset: true),
+                        ),
+                      ),
+                      onSwitchSource: () =>
+                          _switchToNextSourceOrManage(activeSource),
                       onRetry: () =>
                           unawaited(_loadDiscover(activeSource, reset: true)),
                     ),
@@ -829,6 +919,14 @@ class _NsfwOnlinePanelState extends ConsumerState<NsfwOnlinePanel> {
         key: Key('nsfw_search_error_${outcome.source.id}'),
         failure: outcome.failure!,
         sourceName: outcome.source.name,
+        onOpenBrowser: () => unawaited(
+          _openBrowserVerificationForSource(
+            outcome.source,
+            challengeUrl: outcome.failure!.challengeUrl,
+            onVerifiedRetry: () => _retrySearchSource(outcome.source),
+          ),
+        ),
+        onSwitchSource: () => unawaited(_openSourcesSheet()),
         onRetry: () => unawaited(_retrySearchSource(outcome.source)),
       );
     }

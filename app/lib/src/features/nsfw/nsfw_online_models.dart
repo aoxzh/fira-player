@@ -39,12 +39,16 @@ enum NsfwSourceAdapterType {
 
 /// Structured failure taxonomy inspired by Peach-Mitao (`PARSER_CONTRACT.md`).
 enum NsfwSourceFailureCode {
+  cloudflareChallenge,
   authRequired,
   rateLimited,
   geoRestricted,
   notFound,
   gone,
+  emptyStream,
   parseError,
+  dnsError,
+  tlsError,
   timeout,
   serverError,
   ssrfBlocked,
@@ -59,6 +63,7 @@ class NsfwSourceFailure implements Exception {
     required this.message,
     this.statusCode,
     this.host,
+    this.challengeUrl,
     this.cause,
   });
 
@@ -66,7 +71,11 @@ class NsfwSourceFailure implements Exception {
   final String message;
   final int? statusCode;
   final String? host;
+  final String? challengeUrl;
   final Object? cause;
+
+  bool get isCloudflareChallenge =>
+      code == NsfwSourceFailureCode.cloudflareChallenge;
 
   @override
   String toString() =>

@@ -10,6 +10,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../theme/theme.dart';
 import 'nsfw_l10n.dart';
 import 'nsfw_online_models.dart';
+import 'nsfw_source_diagnostics.dart';
+import 'nsfw_ux_l10n.dart';
 import 'nsfw_vault_widgets.dart';
 
 /// Top Source Switcher bar: horizontal source pills + health indicator dot + Manage Sources CTA.
@@ -309,66 +311,138 @@ class _ArtworkOverlayPill extends StatelessWidget {
   }
 }
 
-/// Compact classified failure banner with per-source Retry CTA.
+/// Classified failure banner attributing upstream website/source faults clearly
+/// (explaining it is NOT a Fira Player bug) with quick actions for Built-in
+/// Browser Verification, Switch Source, and Retry.
 class NsfwFailureBanner extends StatelessWidget {
   const NsfwFailureBanner({
     super.key,
     required this.failure,
     this.sourceName,
     this.onRetry,
+    this.onOpenBrowser,
+    this.onSwitchSource,
   });
 
   final NsfwSourceFailure failure;
   final String? sourceName;
   final VoidCallback? onRetry;
+  final VoidCallback? onOpenBrowser;
+  final VoidCallback? onSwitchSource;
 
   @override
   Widget build(BuildContext context) {
     final nl = NsfwL10n.of(context);
+    final ux = NsfwUxL10n.of(context);
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
-    final label = nl.failureLabel(failure.code);
+    final locale = Localizations.localeOf(context);
+    final attribution = NsfwSourceDiagnostics.attribute(
+      failure,
+      locale,
+      sourceName: sourceName,
+    );
+    final accentIcon = attribution.isCloudflareChallenge
+        ? Icons.verified_user_outlined
+        : Icons.error_outline_rounded;
+    final iconColor = attribution.isCloudflareChallenge
+        ? colors.accent
+        : colors.danger;
+    final showBrowserBtn =
+        onOpenBrowser != null && attribution.canOpenBrowser;
+    final showSwitchBtn =
+        onSwitchSource != null && attribution.canSwitchSource;
 
     return FiraSurfaceCard(
-      padding: const EdgeInsets.symmetric(
-        horizontal: FiraSpacing.md,
-        vertical: FiraSpacing.sm,
-      ),
-      child: Row(
+      padding: const EdgeInsets.all(FiraSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.error_outline_rounded, size: 18, color: colors.danger),
-          const SizedBox(width: FiraSpacing.sm),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  sourceName != null ? '$sourceName · $label' : label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: colors.onSurface,
-                  ),
-                ),
-                if (failure.message.trim().isNotEmpty)
-                  Text(
-                    failure.message,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.labelSmall?.copyWith(
-                      color: colors.onSurfaceVariant,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(accentIcon, size: 19, color: iconColor),
+              ),
+              const SizedBox(width: FiraSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      attribution.headline,
+                      key: const Key('nsfw_failure_headline'),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: colors.onSurface,
+                      ),
                     ),
+                    const SizedBox(height: FiraSpacing.xs),
+                    Text(
+                      attribution.explanation,
+                      key: const Key('nsfw_failure_explanation'),
+                      style: textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                        height: 1.4,
+                      ),
+                    ),
+                    if (failure.message.trim().isNotEmpty &&
+                        !attribution.isLocalPolicyBlock) ...[
+                      const SizedBox(height: FiraSpacing.xs),
+                      Text(
+                        failure.message,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.labelSmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (showBrowserBtn || showSwitchBtn || onRetry != null) ...[
+            const SizedBox(height: FiraSpacing.sm),
+            Wrap(
+              spacing: FiraSpacing.xs,
+              runSpacing: FiraSpacing.xs,
+              children: [
+                if (showBrowserBtn)
+                  attribution.isCloudflareChallenge
+                      ? FilledButton.icon(
+                          key: const Key('nsfw_failure_open_browser_btn'),
+                          onPressed: onOpenBrowser,
+                          icon: const Icon(Icons.language_rounded, size: 16),
+                          label: Text(ux.cfOpenBrowserBtn),
+                        )
+                      : OutlinedButton.icon(
+                          key: const Key('nsfw_failure_open_browser_btn'),
+                          onPressed: onOpenBrowser,
+                          icon: const Icon(Icons.language_rounded, size: 16),
+                          label: Text(ux.cfOpenBrowserBtn),
+                        ),
+                if (showSwitchBtn)
+                  OutlinedButton.icon(
+                    key: const Key('nsfw_failure_switch_source_btn'),
+                    onPressed: onSwitchSource,
+                    icon: const Icon(Icons.swap_horiz_rounded, size: 16),
+                    label: Text(ux.cfSwitchSourceBtn),
+                  ),
+                if (onRetry != null)
+                  TextButton.icon(
+                    key: const Key('nsfw_failure_retry_btn'),
+                    onPressed: onRetry,
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: Text(nl.retry),
                   ),
               ],
-            ),
-          ),
-          if (onRetry != null) ...[
-            const SizedBox(width: FiraSpacing.sm),
-            TextButton(
-              onPressed: onRetry,
-              child: Text(nl.retry),
             ),
           ],
         ],

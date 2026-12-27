@@ -18,7 +18,9 @@ import 'nsfw_download_manager.dart';
 import 'nsfw_http_client.dart';
 import 'nsfw_online_models.dart';
 import 'nsfw_source_adapters.dart';
+import 'nsfw_surfsave_session.dart' show SurfSaveOriginCookieJar;
 import 'nsfw_surfsave_store.dart';
+import 'nsfw_vault_sources_store.dart';
 
 export 'nsfw_download_manager.dart';
 export 'nsfw_http_client.dart';
@@ -201,9 +203,15 @@ final nsfwOnlineStoreProvider = Provider<NsfwOnlineLocalStore>(
   (_) => const NsfwOnlineLocalStore(),
 );
 
+/// Origin-scoped in-memory session cookie jar shared across NSFW Online Hub,
+/// Cloudflare interactive browser verification, and SurfSave.
+final nsfwOriginCookieJarProvider = Provider<SurfSaveOriginCookieJar>(
+  (_) => SurfSaveOriginCookieJar(),
+);
+
 /// Shared bounded SSRF-guarded HTTP client provider (overrideable in tests).
 final nsfwHttpClientProvider = Provider<NsfwHttpClient>(
-  (_) => NsfwHttpClient(),
+  (ref) => NsfwHttpClient(cookieJar: ref.watch(nsfwOriginCookieJarProvider)),
 );
 
 /// Peach-Mitao multi-adapter source engine provider.
@@ -523,9 +531,11 @@ class NsfwOnlineLibraryNotifier extends Notifier<List<NsfwWatchEntry>> {
     if (!ref.mounted) return;
     if (includeFavorites) {
       state = const [];
+      ref.read(nsfwOriginCookieJarProvider).clear();
       await ref.read(nsfwDownloadManagerProvider.notifier).clearAllDownloads();
       await ref.read(surfSaveStoreProvider.notifier).clearAll();
       await ref.read(nsfwOnlineSearchHistoryProvider.notifier).clearAll();
+      await ref.read(nsfwVaultBoundFoldersProvider.notifier).clearAll();
     } else {
       state = state
           .where((e) => e.isFavorite || e.isWanted)
