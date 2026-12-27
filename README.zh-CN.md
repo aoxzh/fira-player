@@ -6,7 +6,7 @@
 
 **开源跨平台 NAS / 本地全能 4K HDR 影音播放器与个人海报墙 · 无需部署服务端，开箱即看**
 
-[![最新版本](https://img.shields.io/badge/Release-v0.3.9-FF6B1A.svg)](https://github.com/aoxzh/fira-player/releases)
+[![最新版本](https://img.shields.io/badge/Release-v0.4.0-FF6B1A.svg)](https://github.com/aoxzh/fira-player/releases)
 [![CI 状态](https://img.shields.io/github/actions/workflow/status/aoxzh/fira-player/ci.yml?branch=main&label=CI&color=5CE1FF)](https://github.com/aoxzh/fira-player/actions/workflows/ci.yml)
 [![开源协议: MPL-2.0](https://img.shields.io/badge/License-MPL--2.0-FFB838.svg)](LICENSE)
 [![核心: Rust](https://img.shields.io/badge/Core-Rust-FF6B1A.svg)](core/)
@@ -28,21 +28,21 @@
 <td width="50%" valign="top">
 
 ### 双内核 4K HDR / 杜比视界（`libmpv` + Android Media3）与蓝光原盘菜单
-桌面端采用 LGPL 动态链接 **`libmpv`**（Windows / Linux 原生 `gpu-next` 10-bit HDR、macOS Metal EDR、`libplacebo` 色调映射、完整 `libass`、实时 **Anime4K** 超分）；Android 与 Android TV 搭载 **Media3（ExoPlayer）SurfaceView 硬件杜比视界 / HDR10 内核**，自动探测屏幕 HDR、视频硬解与 HDMI/eARC 音频直通能力。内置**杜比视界 Profile（`P5`/`P7`/`P8.1`/`P8.4`/`P10`）与输出路径角标**、运行时 **硬解回退软解提示**、仅监听 `127.0.0.1` 的一次性 Token Rust Range 代理，以及 **Kodi 级蓝光 BDMV / DVD / ISO 交互式原盘菜单**（HDMV / BD-J，桌面内置隔离精简 JRE 21，并支持 NAS 远程 BDMV 目录及基于纯 Rust UDF/ISO-9660 `Vfs` 的**远程 NAS `.iso` 蓝光/DVD 原盘直连串流**）。
+桌面端采用 LGPL 动态链接 **`libmpv`**（Windows / Linux 原生 `gpu-next` 10-bit HDR、macOS Metal EDR、`libplacebo` 色调映射、完整 `libass`、实时 **Anime4K** 超分）；Android 与 Android TV 搭载 **Media3（ExoPlayer）SurfaceView 硬件杜比视界 / HDR10 内核**（`OkHttp` HTTP/2、HDMI/eARC 音频直通、API 28+ `DynamicsProcessing` 夜间 DRC 与人声增强、音画/字幕延迟、逐帧步进、1 Hz 实时统计浮层与章节/跳过片头）。内置**杜比视界 Profile（`P5`/`P7`/`P8.1`/`P8.4`/`P10`）与输出路径角标**、**4 路流水线预取 `127.0.0.1` Rust Range 代理**（`moka` SMB/NFS/WebDAV 缓存 + 8 深度流水线 SFTP），以及 **Kodi 级蓝光 BDMV / DVD / ISO 交互式原盘菜单**（HDMV / BD-J，支持远程 NAS BDMV 目录与纯 Rust UDF/ISO-9660 远程 `.iso` 原盘直连串流）。
 
 </td>
 <td width="50%" valign="top">
 
-### 免服务端直连 NAS、16:9 横版背景墙与智能合集规则
-直连 **本地目录、SMB 2/3、OpenList / Alist 原生 REST API v3、WebDAV（支持 Digest 鉴权轮换）、NFSv3、SFTP、`.strm` 与 DLNA/UPnP**，内置**流式增量扫库**、家庭/外出自动故障转移、**自签名 TLS 证书显式确认（默认严格关闭）**与**网络共享测速**。媒体库支持竖版海报墙、**16:9 横版背景墙**、列表与文件夹视图，提供**多维度高级筛选**（4K/1080p、DV/HDR10+/HDR10/HLG/SDR、Atmos/TrueHD/DTS-HD、HEVC/AV1/H.264/VP9、匹配状态、发行商、分级）、自定义**智能合集规则生成器**、**TMM / 飞牛 fnOS 级智能影片识别**与**无障碍减弱动态骨架屏**。
+### 自定义分类影库、本地 NFO 严格优先与 16:9 横版背景墙
+直连 **本地目录、SMB 2/3、OpenList / Alist 原生 REST API v3、WebDAV、NFSv3、SFTP、`.strm` 与 DLNA/UPnP**，搭载并发 `(size, mtime)` **增量扫库**、**无限自定义分类影库**（电影/剧集/番剧/混合/家庭视频，自由绑定多目录与首页 2×2 拼图媒体货架及儿童模式可见性）、家庭/外出故障转移、**自签名 TLS 显式确认**与**网络共享测速**。严格执行**本地 NFO / Emby 元数据优先、绝不自动覆写**（支持 `season.nfo`、扩展 Emby XML 与本地图片优先级排序，手动匹配时按需勾选覆写），搭配竖版海报墙、**16:9 横版背景墙**、多维筛选与**智能合集规则生成器**。
 
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
 
-### 双字幕、HDR 字幕降亮、AI 双语翻译与多源在线字幕
-完整支持 **`libass`** ASS/SSA、SRT、WebVTT、PGS/SUP，支持**双字幕（内封+外挂 / 双外挂自由组合）**及**副字幕垂直位置与时间偏移独立调节**。内置**播放器内远程 NAS 字幕浏览挂载**、**多源在线字幕搜索与整季批量下载**（**SubtitleCat / 迅雷 CID 哈希 / 射手 MD5 哈希 / 可选 OpenSubtitles**，支持跳过已有字幕、自动解压 `.zip`/`.gz` 与 CJK 编码识别，支持清理已下载缓存字幕）、**实时可视化字幕基线预览**、**HDR/杜比视界字幕亮度衰减（防 OLED 刺眼）**、**PGS 图形字幕样式保护提示**、一键恢复默认样式、无损 **AI 双语字幕翻译**（OpenAI / DeepSeek / Ollama / HY-MT）及 **B 站 / 弹弹 play 弹幕**。
+### 双字幕、字幕落盘持久化、CJK 自动编码与多源在线字幕
+完整支持 **`libass`** ASS/SSA、SRT、WebVTT、PGS/SUP，支持**双字幕**（内封+外挂 / 双外挂 + 副字幕高度与延迟独立调节）与 **Mozilla `chardetng` + `encoding_rs` CJK 编码自动识别**。在线下载字幕**直接落盘至影片/剧集/蓝光原盘根目录**（实时写入 SQLite 并支持重开自动发现及只读源 FNV-1a 缓存兜底）。内置**播放器内远程 NAS 字幕浏览**、**多源在线字幕搜刮与整季批量下载**（**SubtitleCat / 迅雷 CID / 射手 MD5 / 可选 OpenSubtitles**）、**可视化基线预览**、**HDR/DV 字幕亮度衰减**、无损 **AI 双语字幕翻译**及 **B 站 / 弹弹 play 弹幕**。
 
 </td>
 <td width="50%" valign="top">
@@ -62,7 +62,7 @@
 <td width="50%" valign="top">
 
 ### 纯净本地核心 + 默认关闭的官方模块化插件与隐私零遥测
-开箱即纯净本地与 NAS 影院体验，三大**官方模块化插件全部默认关闭**：**在线番剧（Kazumi JSON 规则）**、**IPTV 电视直播（M3U/M3U8 + XMLTV EPG + 多线路切换）**与 **NSFW 在线元数据 / SurfSave 嗅探与隐私片库**（加盐 PIN 锁、退后台自动上锁、缩略图模糊、启用前强制 18+ 合规确认，商店渠道永久隐藏），并支持 **Fira Plugin API 1.0**（QuickJS + `wasmi` WASM + Ed25519 验签）。**本体绝不内置任何第三方片源、频道或成人内容。** 采用 **Obsidian Cinema UI Kit**（液态玻璃 / Material 3 Expressive、折叠屏双栏与桌面悬停模式），支持 **简体中文、繁體中文、English、日本語**。
+开箱即纯净本地与 NAS 影院体验，三大**官方模块化插件全部默认关闭**：**在线番剧（Kazumi JSON 规则）**、**IPTV 电视直播（M3U/M3U8 + XMLTV EPG + 多线路切换）**与 **NSFW 在线元数据 / SurfSave 嗅探与隐私片库**（支持本地/NAS 目录直连导入 PIN 隐私片库、退后台自动上锁、缩略图模糊、启用前强制 18+ 合规确认，商店渠道永久隐藏），并内置用户手动完成的**可视化内嵌浏览器验证**与清晰的第三方片源故障归因提示；同时支持 **Fira Plugin API 1.0**（QuickJS + `wasmi` WASM + Ed25519 验签）。**本体绝不内置任何第三方片源、频道或成人内容。** 采用 **Obsidian Cinema UI Kit**，支持 **简体中文、繁體中文、English、日本語**。
 
 </td>
 </tr>
@@ -128,17 +128,17 @@
 
 <a id="安装与下载"></a>
 
-## 安装与下载（v0.3.9）
+## 安装与下载（v0.4.0）
 
 所有安装包与便携包均由 GitHub Actions 自动构建，并附带可供校验的 [`SHA256SUMS.txt`](https://github.com/aoxzh/fira-player/releases)。
 
 | 平台 | 当前版本 | 下载包与说明 |
 |---|---|---|
-| **Windows**（10/11 x64） | **v0.3.9** | [`fira-player-0.3.9-windows-x64-setup.exe`](https://github.com/aoxzh/fira-player/releases) *（免管理员安装器）* · [`fira-player-0.3.9-windows-x64.zip`](https://github.com/aoxzh/fira-player/releases) *（绿色便携 ZIP）* |
-| **Android 与 Android TV**（8.0+ arm64 · 手机 / 平板 / 折叠屏 / 电视） | **v0.3.9** | [`fira-player-0.3.9-android-arm64.apk`](https://github.com/aoxzh/fira-player/releases) *（正式签名 APK，内置 SHA-256 校验自动更新；无需 Google 服务）* |
-| **Linux**（x86_64） | **v0.3.9** | [`fira-player-0.3.9-linux-x64.AppImage`](https://github.com/aoxzh/fira-player/releases) *（AppImage 单文件）* · [`fira-player-0.3.9-linux-x64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *（便携压缩包）* |
-| **macOS**（Apple Silicon arm64） | **v0.3.9** | [`fira-player-0.3.9-macos-arm64.dmg`](https://github.com/aoxzh/fira-player/releases) *（DMG 安装镜像）* · [`fira-player-0.3.9-macos-arm64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *（压缩归档）* |
-| **`fira-node`**（可选无头 NAS 节点） | **v0.3.9** | [Linux / Windows / macOS 单二进制](https://github.com/aoxzh/fira-player/releases) · `ghcr.io/aoxzh/fira-node:latest`（`amd64` / `arm64`） |
+| **Windows**（10/11 x64） | **v0.4.0** | [`fira-player-0.4.0-windows-x64-setup.exe`](https://github.com/aoxzh/fira-player/releases) *（免管理员安装器）* · [`fira-player-0.4.0-windows-x64.zip`](https://github.com/aoxzh/fira-player/releases) *（绿色便携 ZIP）* |
+| **Android 与 Android TV**（8.0+ arm64 · 手机 / 平板 / 折叠屏 / 电视） | **v0.4.0** | [`fira-player-0.4.0-android-arm64.apk`](https://github.com/aoxzh/fira-player/releases) *（正式签名 APK，内置 SHA-256 校验自动更新；无需 Google 服务）* |
+| **Linux**（x86_64） | **v0.4.0** | [`fira-player-0.4.0-linux-x64.AppImage`](https://github.com/aoxzh/fira-player/releases) *（AppImage 单文件）* · [`fira-player-0.4.0-linux-x64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *（便携压缩包）* |
+| **macOS**（Apple Silicon arm64） | **v0.4.0** | [`fira-player-0.4.0-macos-arm64.dmg`](https://github.com/aoxzh/fira-player/releases) *（DMG 安装镜像）* · [`fira-player-0.4.0-macos-arm64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *（压缩归档）* |
+| **`fira-node`**（可选无头 NAS 节点） | **v0.4.0** | [Linux / Windows / macOS 单二进制](https://github.com/aoxzh/fira-player/releases) · `ghcr.io/aoxzh/fira-node:latest`（`amd64` / `arm64`） |
 
 ### 可选：在 NAS 上一行部署 `fira-node`（Docker）
 

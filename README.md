@@ -6,7 +6,7 @@
 
 **Open-Source Cross-Platform NAS & Local 4K HDR Media Player & Poster Wall — Zero Server Required**
 
-[![Release](https://img.shields.io/badge/Release-v0.3.9-FF6B1A.svg)](https://github.com/aoxzh/fira-player/releases)
+[![Release](https://img.shields.io/badge/Release-v0.4.0-FF6B1A.svg)](https://github.com/aoxzh/fira-player/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/aoxzh/fira-player/ci.yml?branch=main&label=CI&color=5CE1FF)](https://github.com/aoxzh/fira-player/actions/workflows/ci.yml)
 [![License: MPL-2.0](https://img.shields.io/badge/License-MPL--2.0-FFB838.svg)](LICENSE)
 [![Core: Rust](https://img.shields.io/badge/Core-Rust-FF6B1A.svg)](core/)
@@ -28,21 +28,21 @@
 <td width="50%" valign="top">
 
 ### Dual-Engine 4K HDR / Dolby Vision (`libmpv` + Android Media3) & Blu-ray Menus
-Dynamically linked **LGPL `libmpv`** (`gpu-next` native 10-bit HDR on Windows/Linux, macOS Metal EDR, `libplacebo` HDR/DV tone-mapping, `libass`, real-time **Anime4K** shaders) paired with **Android Media3 (ExoPlayer) SurfaceView hardware Dolby Vision / HDR10** with real-time display, codec & HDMI/eARC audio passthrough probing. Displays explicit **Dolby Vision Profile (`P5`/`P7`/`P8.1`/`P8.4`/`P10`) & Output Path** badges, detects runtime **HW→SW decode fallback**, streams via a **`127.0.0.1`-only one-time-token Rust Range proxy**, and plays **Kodi-grade interactive Blu-ray BDMV / DVD / ISO disc menus** (HDMV & BD-J with isolated JRE 21 on desktop, plus remote NAS BDMV folders and direct **remote NAS `.iso` Blu-ray/DVD streaming** via a pure-Rust UDF/ISO-9660 `Vfs`).
+Dynamically linked **LGPL `libmpv`** (`gpu-next` native 10-bit HDR on Windows/Linux, macOS Metal EDR, `libplacebo` HDR/DV tone-mapping, `libass`, real-time **Anime4K** shaders) paired with **Android Media3 (ExoPlayer) SurfaceView hardware Dolby Vision / HDR10** (`OkHttp` HTTP/2, HDMI/eARC passthrough, API 28+ `DynamicsProcessing` Night DRC & Dialogue Boost, audio/subtitle delay, frame-step, 1 Hz live Stats HUD, chapters & Skip Intro). Displays explicit **Dolby Vision Profile (`P5`/`P7`/`P8.1`/`P8.4`/`P10`) & Output Path** badges, detects runtime **HW→SW decode fallback**, streams 4K REMUX via a **4-way pipelined `127.0.0.1`-only Rust Range proxy** (`moka` SMB/NFS/WebDAV caches + 8-deep pipelined SFTP), and plays **Kodi-grade interactive Blu-ray BDMV / DVD / ISO disc menus** (HDMV & BD-J with isolated JRE 21 on desktop, plus remote NAS BDMV folders and direct **remote NAS `.iso` Blu-ray/DVD streaming** via a pure-Rust UDF/ISO-9660 `Vfs`).
 
 </td>
 <td width="50%" valign="top">
 
-### Zero-Server NAS Poster Wall, 16:9 Backdrop Wall & Smart Collections
-Connect directly to **local folders, SMB 2/3, OpenList / Alist native REST API v3, WebDAV (with Digest nonce rotation), NFSv3, SFTP, `.strm`, and DLNA/UPnP** with a **Streaming Incremental Scanner**, Home/Away failover, **opt-in Self-Signed TLS confirmation**, and **Network Share Speed Test**. Browse via Vertical Poster Grid, **16:9 Horizontal Backdrop Wall**, List, or Folder views with **faceted filtering** (4K/1080p, DV/HDR10+/HDR10/HLG/SDR, Atmos/TrueHD/DTS-HD, HEVC/AV1/H.264/VP9, Match Status, Studio, Rating), custom **Smart Collection rule builder**, **TinyMediaManager + fnOS-style Smart Recognition** (Fix Match, Match Workbench, `.nfo` export), and **reduced-motion-aware shimmer skeletons**.
+### Zero-Server Custom Media Libraries, Local-First NFO & 16:9 Backdrop Wall
+Connect directly to **local folders, SMB 2/3, OpenList / Alist native REST API v3, WebDAV (with Digest nonce rotation), NFSv3, SFTP, `.strm`, and DLNA/UPnP** with a concurrent `(size, mtime)` **Incremental Scanner**, **unlimited Custom Media Libraries** (Movies/TV/Anime/Mixed/Home Videos bound to 1+ folders with Home 2×2 collage shelf & per-profile visibility), Home/Away failover, **opt-in Self-Signed TLS confirmation**, and **Network Share Speed Test**. Enforces **Strict Local NFO / Emby Metadata Priority** (`season.nfo`, extended Emby XML tags, ranked local artwork, never overwritten on auto-scan/enrich unless explicitly opted in during Fix Match), alongside Vertical Poster Grid, **16:9 Horizontal Backdrop Wall**, faceted filtering, and custom **Smart Collections**.
 
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
 
-### Dual Subtitles, HDR Subtitle Dimming, AI Translation & Online Subtitles
-Full **`libass`** ASS/SSA, SRT, WebVTT, and PGS/SUP rendering with **Dual Subtitles** (embedded + external or external + external pairing, plus **secondary vertical position & timing delay**). Includes an **in-player NAS/remote subtitle browser**, **multi-provider online subtitle search & batch full-season download** (**SubtitleCat / Thunder CID hash / Shooter MD5 hash / optional OpenSubtitles**, `.zip`/`.gz` + CJK decoding, skip-existing, cached subtitle deletion), **live visual subtitle baseline preview**, **HDR/DV subtitle luminance dimming**, **PGS/bitmap format guard**, 1-click style reset, lossless **AI bilingual subtitle translation** (OpenAI / DeepSeek / Ollama / HY-MT), and **Bilibili / Dandanplay danmaku**.
+### Dual Subtitles, Folder Persistence, CJK Auto-Detect & Online Subtitles
+Full **`libass`** ASS/SSA, SRT, WebVTT, and PGS/SUP rendering with **Dual Subtitles** (embedded + external or external + external pairing, plus **secondary vertical position & timing delay**) and **Mozilla `chardetng` + `encoding_rs` CJK encoding auto-detection**. Downloaded subtitles **persist directly next to movie, TV, and BDMV disc-root folders** (with immediate SQLite registration, live directory discovery, and deterministic FNV-1a fallback cache). Includes an **in-player NAS/remote subtitle browser**, **multi-provider online subtitle search & batch full-season download** (**SubtitleCat / Thunder CID / Shooter MD5 / optional OpenSubtitles**), **live visual subtitle baseline preview**, **HDR/DV subtitle luminance dimming**, lossless **AI bilingual subtitle translation** (OpenAI / DeepSeek / Ollama / HY-MT), and **Bilibili / Dandanplay danmaku**.
 
 </td>
 <td width="50%" valign="top">
@@ -62,7 +62,7 @@ Unified 4-tab cinema drawer with **0.1× fine-grained speed control** (`0.2×–
 <td width="50%" valign="top">
 
 ### Pure Local Core, Default-OFF Modular Plugins & Privacy-First Design
-Ships as a pure Local & NAS Cinema Core out of the box. All three **Official Modular Plugins are strictly OFF by default**: **Online Anime (Kazumi JSON rules)**, **IPTV Live TV (M3U/M3U8 + XMLTV EPG with multi-line switching)**, and **NSFW Online Metadata / SurfSave & Private Vault** (salted PIN lock, auto-lock, discreet blur, mandatory 18+ compliance gate, hidden on App Store builds), plus **Fira Plugin API 1.0** (QuickJS + `wasmi` WASM + Ed25519). **Zero third-party streams, channels, or media are bundled.** Styled with **Obsidian Cinema UI Kit** (Liquid Glass / Material 3 Expressive, Foldable Two-Pane & Tabletop Mode) across **English, 简体中文, 繁體中文, and 日本語**.
+Ships as a pure Local & NAS Cinema Core out of the box. All three **Official Modular Plugins are strictly OFF by default**: **Online Anime (Kazumi JSON rules)**, **IPTV Live TV (M3U/M3U8 + XMLTV EPG with multi-line switching)**, and **NSFW Online Metadata / SurfSave & Private Vault** (direct local/NAS folder vault linking, salted PIN lock, auto-lock, discreet blur, mandatory 18+ compliance gate, hidden on App Store builds) — with user-completed visible built-in browser verification & clear upstream source error attribution — plus **Fira Plugin API 1.0** (QuickJS + `wasmi` WASM + Ed25519). **Zero third-party streams, channels, or media are bundled.** Styled with **Obsidian Cinema UI Kit** across **English, 简体中文, 繁體中文, and 日本語**.
 
 </td>
 </tr>
@@ -128,17 +128,17 @@ How does **Fira Player** compare to **Infuse**, **Nova Video Player**, **Kodi**,
 
 <a id="installation"></a>
 
-## Installation (v0.3.9)
+## Installation (v0.4.0)
 
 All release binaries and installers are built automatically by GitHub Actions and published with a verifiable [`SHA256SUMS.txt`](https://github.com/aoxzh/fira-player/releases).
 
 | Platform | Version | Download / Package |
 |---|---|---|
-| **Windows** (10/11 x64) | **v0.3.9** | [`fira-player-0.3.9-windows-x64-setup.exe`](https://github.com/aoxzh/fira-player/releases) *(Per-User Installer)* · [`fira-player-0.3.9-windows-x64.zip`](https://github.com/aoxzh/fira-player/releases) *(Portable ZIP)* |
-| **Android & Android TV** (8.0+, arm64 · Phone / Tablet / Foldable / TV) | **v0.3.9** | [`fira-player-0.3.9-android-arm64.apk`](https://github.com/aoxzh/fira-player/releases) *(Signed APK with in-app SHA-256 auto-updater; zero Google Play Services)* |
-| **Linux** (x86_64) | **v0.3.9** | [`fira-player-0.3.9-linux-x64.AppImage`](https://github.com/aoxzh/fira-player/releases) *(AppImage)* · [`fira-player-0.3.9-linux-x64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *(Portable Tarball)* |
-| **macOS** (Apple Silicon arm64) | **v0.3.9** | [`fira-player-0.3.9-macos-arm64.dmg`](https://github.com/aoxzh/fira-player/releases) *(DMG Installer)* · [`fira-player-0.3.9-macos-arm64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *(Archive)* |
-| **`fira-node`** (Optional Headless NAS Hub) | **v0.3.9** | [Linux / Windows / macOS binaries](https://github.com/aoxzh/fira-player/releases) · `ghcr.io/aoxzh/fira-node:latest` (`amd64` / `arm64`) |
+| **Windows** (10/11 x64) | **v0.4.0** | [`fira-player-0.4.0-windows-x64-setup.exe`](https://github.com/aoxzh/fira-player/releases) *(Per-User Installer)* · [`fira-player-0.4.0-windows-x64.zip`](https://github.com/aoxzh/fira-player/releases) *(Portable ZIP)* |
+| **Android & Android TV** (8.0+, arm64 · Phone / Tablet / Foldable / TV) | **v0.4.0** | [`fira-player-0.4.0-android-arm64.apk`](https://github.com/aoxzh/fira-player/releases) *(Signed APK with in-app SHA-256 auto-updater; zero Google Play Services)* |
+| **Linux** (x86_64) | **v0.4.0** | [`fira-player-0.4.0-linux-x64.AppImage`](https://github.com/aoxzh/fira-player/releases) *(AppImage)* · [`fira-player-0.4.0-linux-x64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *(Portable Tarball)* |
+| **macOS** (Apple Silicon arm64) | **v0.4.0** | [`fira-player-0.4.0-macos-arm64.dmg`](https://github.com/aoxzh/fira-player/releases) *(DMG Installer)* · [`fira-player-0.4.0-macos-arm64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *(Archive)* |
+| **`fira-node`** (Optional Headless NAS Hub) | **v0.4.0** | [Linux / Windows / macOS binaries](https://github.com/aoxzh/fira-player/releases) · `ghcr.io/aoxzh/fira-node:latest` (`amd64` / `arm64`) |
 
 ### Optional: Deploy `fira-node` on Your NAS (Docker 1-Liner)
 

@@ -2,6 +2,30 @@
 
 All notable changes to **Fira Player (焰狮影院)** are documented in this file.
 
+## [0.4.0] - 2026-12-27
+
+### Added
+- **Custom Media Libraries (自定义分类影库)**:
+  - Create unlimited custom category libraries (Movies, TV, Anime, Mixed, Home Videos) bound to one or more folders across Local, SMB, WebDAV, NFS, SFTP, and OpenList sources.
+  - Added the Home **"My Media" 2×2 collage shelf**, Library switcher bar, single-library incremental rescan, and per-profile / Kids Mode visibility controls.
+- **4K REMUX Streaming & Large-Library Performance**:
+  - Added `moka` TTL handle/filehandle/302-redirect caches for SMB, NFS, and WebDAV, **8-deep pipelined SFTP reads**, and **4-way pipelined `stream_proxy` prefetch + edge block caching** for smooth 4K REMUX playback and fast seeking.
+  - Upgraded the scanner to concurrent incremental `(size, mtime)` traversal, added SQLite covering partial indexes plus `watch_progress`-first Next Up and SQL Similar Items queries, eliminated hidden player overlay rebuilds, and added speculative next-episode pre-fetching.
+- **Android Media3 Parity & CJK Subtitle Detection**:
+  - Upgraded Android Media3 with `OkHttpDataSource` (HTTP/2 connection pooling), HDMI/eARC audio passthrough, API 28+ `DynamicsProcessing` (Night Mode DRC & Dialogue Boost), real-time audio/subtitle sync delay, exact frame-step, 1 Hz live Stats HUD telemetry, and Media3 chapters / Skip Intro support.
+  - Integrated Mozilla `chardetng` + `encoding_rs` automatic CJK/legacy subtitle encoding detection and UTF-8 transcoding.
+- **Strict Local NFO / Emby Metadata Priority**:
+  - Added `season.nfo` parsing, extended Emby/Kodi XML tags (`sorttitle`, `tagline`, `credits`, `runtime`, `releasedate`, bare `set`, typed `thumb` aspects), UTF-16 BOM decoding, `.fira/index` NFO mtime cache invalidation, and deterministic Emby/Kodi local artwork ranking.
+  - Enforced a strict local-first, never-overwrite metadata policy across all automatic scans and enrichment paths, with an explicit opt-in **"Overwrite local NFO & artwork"** toggle (off by default) in Fix Match.
+- **NSFW Vault Local/NAS Sources & Online Cloudflare Interactive Verification**:
+  - Added direct linking of local or NAS folders and library items into the PIN-locked NSFW Vault (`setSourceNsfw` applied strictly prior to scanning so private media never leaks into normal libraries).
+  - Added user-completed visible built-in browser Cloudflare verification (capturing native `HttpOnly` `cf_clearance` cookies across Windows and mobile WebViews) paired with clear upstream site/source error attribution for both Online Anime and NSFW playback.
+
+### Fixed
+- **Subtitle Folder Persistence & Blu-ray / HDR Subtitle Black-Screen Fixes**:
+  - Downloaded subtitles now persist directly alongside movie, TV episode, and Blu-ray BDMV/VIDEO_TS disc-root folders with immediate SQLite `media_stream` upsert, live same-directory sidecar discovery on reopen, deterministic FNV-1a cache fallback for read-only sources, duplicate `sub-add` suppression, and gated Play/Start Over track selection so embedded subtitle `#0` is never forced over downloaded sidecars.
+  - Eliminated black screens when selecting subtitles on Blu-ray/HDR content: fixed Android Media3→`libmpv` `wid=0` surface teardown, replaced `MergingMediaSource` with `MediaItem.SubtitleConfiguration` + zero-reload external subtitle switching + safe `SurfaceView` recovery, bypassed `SimpleCache` for loopback proxy streams, kept Blu-ray M2TS/ISO/BDMV targets on `libmpv`, guarded Dolby Vision Profile 5 re-probing to initial video load only, and kept desktop 8-bit `vo=libmpv` `target-colorspace-hint=no` unless in passthrough mode.
+
 ## [0.3.9] - 2026-12-27
 
 ### Added & Improved
