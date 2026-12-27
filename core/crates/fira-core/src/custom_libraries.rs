@@ -274,8 +274,7 @@ impl FiraCore {
 
         if let Some(sub_path) = key.strip_prefix(QUERY_SUBTITLE_ENSURE_UTF8_PREFIX) {
             let resolved = self.ensure_utf8_subtitle_file(sub_path).await?;
-            let json = serde_json::json!({ "path": resolved }).to_string();
-            return Ok(Some(json));
+            return Ok(Some(resolved));
         }
 
         Ok(None)
@@ -640,8 +639,15 @@ fn ensure_utf8_subtitle_blocking(src_path: &Path, ext: &str, cache_dir: &Path) -
     }
 
     let bytes = std::fs::read(src_path)?;
-    // 若已经是严格合法的 UTF-8 且无 UTF-8 BOM，直接返回原路径，零多余 IO。
-    if !bytes.starts_with(&[0xEF, 0xBB, 0xBF]) && std::str::from_utf8(&bytes).is_ok() {
+    // 二进制 VobSub `.sub`（MPEG-PS 包头 `00 00 01 BA`）不可当文本转码，原样返回路径。
+    if ext == "sub" && bytes.starts_with(&[0x00, 0x00, 0x01, 0xBA]) {
+        return Ok(src_path.to_string_lossy().into_owned());
+    }
+    // 若已经是严格合法的无 BOM UTF-8 且不含 NUL 字节（排除无 BOM UTF-16LE/BE），直接返回原路径，零多余 IO。
+    if !bytes.starts_with(&[0xEF, 0xBB, 0xBF])
+        && !bytes.contains(&0)
+        && std::str::from_utf8(&bytes).is_ok()
+    {
         return Ok(src_path.to_string_lossy().into_owned());
     }
 
@@ -662,7 +668,10 @@ fn ensure_utf8_subtitle_blocking(src_path: &Path, ext: &str, cache_dir: &Path) -
     }
 
     let decoded = fira_enrich::decode_subtitle_bytes(&bytes);
-    let tmp_path = cache_dir.join(format!("{hash_hex}.{ext}.tmp"));
+    let tmp_path = cache_dir.join(format!(
+        "{hash_hex}.{}.{ext}.tmp",
+        uuid::Uuid::new_v4().simple()
+    ));
     std::fs::write(&tmp_path, decoded.as_bytes())?;
     if let Err(err) = std::fs::rename(&tmp_path, &out_path) {
         let _ = std::fs::remove_file(&tmp_path);
@@ -835,7 +844,7 @@ mod tests {
         let sub_dir = temp_dir("sub_utf8_files");
         let core = FiraCore::open(&data_dir, None).await.expect("open core");
 
-        // 1. Already clean UTF-8 -> returns original path directly
+        // 1. Already clean UTF-8 -> returns original plain path string directly
         let utf8_sub = sub_dir.join("clean.srt");
         std::fs::write(&utf8_sub, "1\n00:00:01,000 --> 00:00:03,000\n你好世界\n").unwrap();
         let utf8_resp = core
@@ -845,16 +854,12 @@ mod tests {
             ))
             .await
             .expect("utf8 query")
-            .expect("json");
-        let utf8_val: serde_json::Value = serde_json::from_str(&utf8_resp).unwrap();
-        assert_eq!(
-            utf8_val["path"].as_str(),
-            Some(utf8_sub.to_string_lossy().as_ref())
-        );
+            .expect("plain path");
+        assert_eq!(utf8_resp, utf8_sub.to_string_lossy());
 
-        // 2. Non-UTF-8 GBK/GB18030 subtitle -> transcoded to cached UTF-8 file
+        // 2. Non-UTF-8 GBK/GB18030 subtitle -> transcoded to cached UTF-8 file (plain path returned)
         let gbk_sub = sub_dir.join("legacy_gbk.srt");
-        // GBK bytes for "1\r\n00:00:01,000 --> 00:00:04,000\r\n你好，焰狮影院！\r\n"
+        // GBK bytes for "1\r\n00:00:01,000 --> 00:00:04,000\r\n你好世界\r\n"
         let mut gbk_bytes = b"1\r\n00:00:01,000 --> 00:00:04,000\r\n".to_vec();
         // "你好" in GBK: C4 E3 BA C3, "世界" in GBK: CA C0 BD E7
         gbk_bytes.extend_from_slice(&[0xC4, 0xE3, 0xBA, 0xC3, 0xCA, 0xC0, 0xBD, 0xE7]);
@@ -868,15 +873,54 @@ mod tests {
             ))
             .await
             .expect("gbk query")
-            .expect("json");
-        let gbk_val: serde_json::Value = serde_json::from_str(&gbk_resp).unwrap();
-        let cached_path = PathBuf::from(gbk_val["path"].as_str().unwrap());
+            .expect("plain path");
+        let cached_path = PathBuf::from(&gbk_resp);
         assert_ne!(cached_path, gbk_sub);
         assert!(cached_path.is_file());
         let transcoded = std::fs::read_to_string(&cached_path).expect("valid utf8 output");
         assert!(transcoded.contains("你好世界"));
 
-        // 3. Security validation: reject non-subtitle extension & URLs
+        // 3. BOM-less UTF-16LE subtitle (even with ASCII-only bytes that pass str::from_utf8!) -> MUST be transcoded
+        let utf16_sub = sub_dir.join("bomless_utf16le.srt");
+        let utf16_text = "1\r\n00:00:01,000 --> 00:00:03,000\r\nHello World\r\n";
+        let utf16le_bytes: Vec<u8> = utf16_text
+            .encode_utf16()
+            .flat_map(|u| u.to_le_bytes())
+            .collect();
+        assert!(
+            std::str::from_utf8(&utf16le_bytes).is_ok(),
+            "sanity check: ASCII UTF-16LE passes raw from_utf8 due to 0x00"
+        );
+        std::fs::write(&utf16_sub, &utf16le_bytes).unwrap();
+        let utf16_resp = core
+            .get_setting(format!(
+                "{QUERY_SUBTITLE_ENSURE_UTF8_PREFIX}{}",
+                utf16_sub.display()
+            ))
+            .await
+            .expect("utf16 query")
+            .expect("plain path");
+        let utf16_cached = PathBuf::from(&utf16_resp);
+        assert_ne!(utf16_cached, utf16_sub);
+        assert!(utf16_cached.is_file());
+        let utf16_decoded = std::fs::read_to_string(&utf16_cached).expect("valid utf8 output");
+        assert!(utf16_decoded.contains("Hello World"));
+        assert!(!utf16_decoded.contains('\0'));
+
+        // 4. Binary VobSub .sub (MPEG-PS header 00 00 01 BA) -> returned untouched as original path
+        let vobsub = sub_dir.join("movie.sub");
+        std::fs::write(&vobsub, [0x00, 0x00, 0x01, 0xBA, 0x44, 0x00, 0x04, 0xFF]).unwrap();
+        let vobsub_resp = core
+            .get_setting(format!(
+                "{QUERY_SUBTITLE_ENSURE_UTF8_PREFIX}{}",
+                vobsub.display()
+            ))
+            .await
+            .expect("vobsub query")
+            .expect("plain path");
+        assert_eq!(vobsub_resp, vobsub.to_string_lossy());
+
+        // 5. Security validation: reject non-subtitle extension & URLs
         let secret_file = sub_dir.join("secret.sqlite");
         std::fs::write(&secret_file, b"not-a-subtitle").unwrap();
         assert!(core
