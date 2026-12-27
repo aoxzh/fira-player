@@ -130,13 +130,17 @@ class KazumiWebViewSniffer {
   bool get _useAndroidNative => isAndroidOverride ?? (!kIsWeb && Platform.isAndroid);
   bool get _useWindowsWebView => isWindowsOverride ?? (!kIsWeb && Platform.isWindows);
 
-  /// Sniffs a direct playable stream URL from [pageUrl] using [rule] headers.
+  /// Sniffs a direct playable stream URL from [pageUrl] using [rule] headers
+  /// plus any origin-scoped verified session cookies/UA.
   Future<KazumiSniffResult> sniff({
     required KazumiRuleModel rule,
     required String pageUrl,
     Duration timeout = const Duration(seconds: 15),
   }) async {
-    final headers = rule.buildRequestHeaders();
+    final headers = KazumiDioClient.instance.headersForOrigin(
+      pageUrl,
+      baseHeaders: rule.buildRequestHeaders(),
+    );
     if (!isValidKazumiHttpUrl(pageUrl)) {
       return KazumiSniffResult(
         pageUrl: pageUrl,
@@ -155,6 +159,13 @@ class KazumiWebViewSniffer {
     );
     if (fastHit.isPlayable) return fastHit;
 
+    // If the fast-path already hit an explicit Cloudflare human challenge,
+    // surface it directly so the UI can open the visible interactive browser
+    // for the user instead of timing out inside a hidden headless WebView.
+    if (fastHit.error != null && isCloudflareChallengeError(fastHit.error)) {
+      return fastHit;
+    }
+
     if (_useAndroidNative) {
       return _sniffViaAndroidMethodChannel(
         rule: rule,
@@ -172,9 +183,13 @@ class KazumiWebViewSniffer {
         acceptCandidate: (u) => !rule.adBlocker || !isKazumiAdOrTrackerUrl(u),
       );
       if (winUrl != null && winUrl.isNotEmpty) {
+        final streamHeaders = KazumiDioClient.instance.headersForOrigin(
+          winUrl,
+          baseHeaders: rule.buildRequestHeaders(),
+        );
         return KazumiSniffResult(
           pageUrl: pageUrl,
-          httpHeaders: headers,
+          httpHeaders: streamHeaders,
           streamUrl: winUrl,
           usedNativeWebView: true,
         );
@@ -257,6 +272,7 @@ class KazumiWebViewSniffer {
   }) async {
     final visited = <String>{};
     var queue = <String>[pageUrl];
+    String? lastError;
 
     for (var depth = 0; depth < maxDepth && queue.isNotEmpty; depth++) {
       final nextQueue = <String>[];
@@ -264,19 +280,41 @@ class KazumiWebViewSniffer {
         if (!visited.add(currentUrl)) continue;
         if (rule.adBlocker && isKazumiAdOrTrackerUrl(currentUrl)) continue;
 
-        final hopHeaders = <String, String>{
-          ...headers,
-          'Referer': depth == 0 ? (headers['Referer'] ?? pageUrl) : pageUrl,
-        };
+        final hopHeaders = KazumiDioClient.instance.headersForOrigin(
+          currentUrl,
+          baseHeaders: <String, String>{
+            ...rule.buildRequestHeaders(),
+            'Referer': depth == 0 ? (headers['Referer'] ?? pageUrl) : pageUrl,
+          },
+        );
         String html;
         try {
           html = await _fetcher(currentUrl, headers: hopHeaders);
-        } catch (_) {
+        } catch (e) {
+          if (isCloudflareChallengeError(e)) {
+            return KazumiSniffResult(
+              pageUrl: pageUrl,
+              httpHeaders: headers,
+              error: e.toString(),
+            );
+          }
+          lastError ??= '$e';
           continue;
         }
 
+        if (isLikelyCloudflareOrBotWall(html)) {
+          return KazumiSniffResult(
+            pageUrl: pageUrl,
+            httpHeaders: headers,
+            error: AnimeCloudflareChallengeException(
+              url: currentUrl,
+              statusCode: 403,
+            ).toString(),
+          );
+        }
+
         final streamHeaders = <String, String>{
-          ...headers,
+          ...rule.buildRequestHeaders(),
           'Referer': headers['Referer'] ?? currentUrl,
         };
 
@@ -291,9 +329,13 @@ class KazumiWebViewSniffer {
               direct.streamUrl!,
               adBlocker: rule.adBlocker,
             )) {
+          final originHeaders = KazumiDioClient.instance.headersForOrigin(
+            direct.streamUrl!,
+            baseHeaders: streamHeaders,
+          );
           return KazumiSniffResult(
             pageUrl: pageUrl,
-            httpHeaders: streamHeaders,
+            httpHeaders: originHeaders,
             streamUrl: direct.streamUrl,
           );
         }
@@ -305,9 +347,13 @@ class KazumiWebViewSniffer {
           adBlocker: rule.adBlocker,
         );
         if (extracted != null) {
+          final originHeaders = KazumiDioClient.instance.headersForOrigin(
+            extracted,
+            baseHeaders: streamHeaders,
+          );
           return KazumiSniffResult(
             pageUrl: pageUrl,
-            httpHeaders: streamHeaders,
+            httpHeaders: originHeaders,
             streamUrl: extracted,
           );
         }
@@ -329,7 +375,7 @@ class KazumiWebViewSniffer {
     return KazumiSniffResult(
       pageUrl: pageUrl,
       httpHeaders: headers,
-      error: 'NO_STREAM_FOUND',
+      error: lastError ?? 'NO_STREAM_FOUND',
     );
   }
 

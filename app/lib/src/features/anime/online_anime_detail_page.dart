@@ -14,10 +14,11 @@ import '../../widgets/fira_mascot.dart';
 import '../player/player_cinema_drawers.dart';
 import '../player/player_features.dart';
 import '../player/video_player_page.dart';
+import 'anime_cf_verify_dialog.dart';
 import 'bangumi_anime_enricher.dart';
 import 'kazumi_rule_service.dart';
+import 'kazumi_source_sheet.dart';
 import 'kazumi_webview_sniffer.dart';
-import 'online_anime_cards.dart';
 import 'online_anime_detail_widgets.dart';
 
 class OnlineAnimeDetailPage extends ConsumerStatefulWidget {
@@ -57,7 +58,9 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
   bool _synopsisExpanded = false;
   bool _reverseEpisodeOrder = false;
   String? _error;
-  String? _lastResolveDiagnostic;
+  AnimeSourceDiagnostic? _errorDiagnostic;
+  AnimeSourceDiagnostic? _lastResolveDiagnosticInfo;
+  final Set<String> _autoPromptedCfUrls = {};
   List<KazumiRoad> _roads = const [];
   int _selectedRoad = 0;
 
@@ -70,10 +73,11 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
     unawaited(_loadRoads());
   }
 
-  Future<void> _loadRoads() async {
+  Future<void> _loadRoads({bool allowAutoCfPrompt = true}) async {
     setState(() {
       _loading = true;
       _error = null;
+      _errorDiagnostic = null;
     });
     try {
       final roads = await ref
@@ -88,16 +92,92 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
       });
     } catch (e) {
       if (mounted) {
-        final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-        final label = formatKazumiFailureLabel(
-          classifyKazumiFailure(e),
-          isZh: zh,
+        final diag = AnimeSourceDiagnostic.diagnose(
+          e,
+          sourceName: _activeRule.name,
+          targetUrl: _activeItem.detailUrl,
         );
-        setState(() => _error = '$label\n$e');
+        final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+        setState(() {
+          _errorDiagnostic = diag;
+          _error = '${diag.message(isZh: zh)}\n$e';
+        });
+        if (allowAutoCfPrompt &&
+            diag.isCloudflare &&
+            ref.read(animeAutoPromptCfVerifyProvider) &&
+            _autoPromptedCfUrls.add(_activeItem.detailUrl)) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            unawaited(
+              _openBuiltInBrowserForRoads(
+                mode: AnimeBrowserDialogMode.cloudflareVerify,
+              ),
+            );
+          });
+        }
       }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  Future<void> _openBuiltInBrowserForRoads({
+    required AnimeBrowserDialogMode mode,
+  }) async {
+    final targetUrl =
+        _errorDiagnostic?.targetUrl ??
+        (isValidKazumiHttpUrl(_activeItem.detailUrl)
+            ? _activeItem.detailUrl
+            : _activeRule.baseURL);
+    final launcher = ref.read(animeCfVerifyLauncherProvider);
+    final result = await launcher(
+      context,
+      url: targetUrl,
+      sourceName: _activeRule.name,
+      mode: mode,
+    );
+    if (!mounted || result == null || !result.verified) return;
+    await KazumiDioClient.instance.saveVerifiedSession(
+      url: result.finalUrl,
+      secondaryUrl: _activeRule.baseURL,
+      cookieHeader: result.cookieHeader,
+      userAgent: result.userAgent,
+    );
+    if (mounted) {
+      await _loadRoads(allowAutoCfPrompt: false);
+    }
+  }
+
+  Future<void> _switchToAnotherSource(String? coverUrl) async {
+    if (widget.alternatives.length > 1) {
+      final currentIdx = widget.alternatives.indexWhere(
+        (alt) => alt.$1.name == _activeRule.name,
+      );
+      final next =
+          widget.alternatives[(currentIdx + 1) % widget.alternatives.length];
+      setState(() {
+        _activeRule = next.$1;
+        _activeItem = next.$2;
+        _selectedRoad = 0;
+      });
+      await _loadRoads();
+      return;
+    }
+    await showKazumiSourceSheet(
+      context,
+      keyword: _activeItem.title,
+      bangumiSubjectId: widget.bangumiSubjectId,
+      coverUrl: coverUrl ?? _activeItem.coverUrl,
+      onSelectResult: (rule, item, _) {
+        if (!mounted) return;
+        setState(() {
+          _activeRule = rule;
+          _activeItem = item;
+          _selectedRoad = 0;
+        });
+        unawaited(_loadRoads());
+      },
+    );
   }
 
   Future<(FiraPlaybackTarget, Map<String, String>?)?> _resolveEpisodeAt(
@@ -151,7 +231,10 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
         final altUri = Uri.tryParse(altEp.url);
         if (altUri != null && isDirectPlayableMediaUri(altUri)) {
           streamUrl = altEp.url;
-          headers = _activeRule.buildRequestHeaders();
+          headers = KazumiDioClient.instance.headersForOrigin(
+            altEp.url,
+            baseHeaders: _activeRule.buildRequestHeaders(),
+          );
           break;
         }
         try {
@@ -163,21 +246,26 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
             headers = altResolved.httpHeaders;
             break;
           }
-        } catch (_) {}
+        } catch (e) {
+          lastError ??= e;
+        }
       }
     }
 
     if (streamUrl == null || streamUrl.isEmpty) {
-      if (mounted) {
-        final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-        _lastResolveDiagnostic = formatKazumiFailureLabel(
-          classifyKazumiFailure(lastError, needsWebView: true),
-          isZh: zh,
-        );
-      }
+      _lastResolveDiagnosticInfo = AnimeSourceDiagnostic.diagnose(
+        lastError,
+        sourceName: _activeRule.name,
+        targetUrl: ep.url,
+        emptyStreamOrEpisodes: lastError == null,
+      );
       return null;
     }
-    _lastResolveDiagnostic = null;
+    _lastResolveDiagnosticInfo = null;
+    headers = KazumiDioClient.instance.headersForOrigin(
+      streamUrl,
+      baseHeaders: headers,
+    );
 
     final existingRec = ref
         .read(kazumiHistoryProvider)
@@ -218,67 +306,158 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
     return (target, headers);
   }
 
+  Future<bool> _verifyEpisodeInBuiltInBrowser(
+    String pageUrl, {
+    required AnimeBrowserDialogMode mode,
+  }) async {
+    final launcher = ref.read(animeCfVerifyLauncherProvider);
+    final result = await launcher(
+      context,
+      url: pageUrl,
+      sourceName: _activeRule.name,
+      mode: mode,
+    );
+    if (!mounted || result == null || !result.verified) return false;
+    await KazumiDioClient.instance.saveVerifiedSession(
+      url: result.finalUrl,
+      secondaryUrl: _activeRule.baseURL,
+      cookieHeader: result.cookieHeader,
+      userAgent: result.userAgent,
+    );
+    return true;
+  }
+
   Future<void> _showWebviewFallbackDialog(
     KazumiRoad road,
     int epIndex,
     String pageUrl,
+    String? coverUrl,
   ) async {
     final l10n = AppLocalizations.of(context);
     final ep = road.episodes[epIndex];
-    final pasted = await showKazumiManualStreamFallbackDialog(
+    final diag =
+        _lastResolveDiagnosticInfo ??
+        AnimeSourceDiagnostic.diagnose(
+          null,
+          sourceName: _activeRule.name,
+          targetUrl: pageUrl,
+          emptyStreamOrEpisodes: true,
+        );
+
+    final action = await showAnimeStreamErrorDialog(
       context,
+      diagnostic: diag,
       pageUrl: pageUrl,
-      diagnosticReason: _lastResolveDiagnostic,
+      autoPromptEnabled: ref.read(animeAutoPromptCfVerifyProvider),
+      onToggleAutoPrompt: (v) =>
+          ref.read(animeAutoPromptCfVerifyProvider.notifier).setEnabled(v),
     );
-    if (pasted == null || pasted.isEmpty || !mounted) return;
-    if (!isValidKazumiHttpUrl(pasted)) {
-      ScaffoldMessenger.maybeOf(
-        context,
-      )?.showSnackBar(SnackBar(content: Text(l10n.animeStreamFailed)));
-      return;
+    if (action == null || !mounted) return;
+
+    switch (action.kind) {
+      case AnimeStreamErrorActionKind.verifyCloudflare:
+        final verified = await _verifyEpisodeInBuiltInBrowser(
+          diag.targetUrl ?? pageUrl,
+          mode: AnimeBrowserDialogMode.cloudflareVerify,
+        );
+        if (verified && mounted) {
+          unawaited(
+            _playEpisode(road, epIndex, coverUrl, allowAutoCfPrompt: false),
+          );
+        }
+      case AnimeStreamErrorActionKind.checkInBuiltInBrowser:
+        final retryRequested = await _verifyEpisodeInBuiltInBrowser(
+          diag.targetUrl ?? pageUrl,
+          mode: AnimeBrowserDialogMode.inspectSite,
+        );
+        if (retryRequested && mounted) {
+          unawaited(
+            _playEpisode(road, epIndex, coverUrl, allowAutoCfPrompt: false),
+          );
+        }
+      case AnimeStreamErrorActionKind.switchSource:
+        await _switchToAnotherSource(coverUrl);
+      case AnimeStreamErrorActionKind.retry:
+        unawaited(
+          _playEpisode(road, epIndex, coverUrl, allowAutoCfPrompt: false),
+        );
+      case AnimeStreamErrorActionKind.playManualUrl:
+        final pasted = action.manualUrl?.trim() ?? '';
+        if (pasted.isEmpty) return;
+        if (!isValidKazumiHttpUrl(pasted)) {
+          ScaffoldMessenger.maybeOf(
+            context,
+          )?.showSnackBar(SnackBar(content: Text(l10n.animeStreamFailed)));
+          return;
+        }
+        final target = FiraPlaybackTarget(
+          itemId: 0,
+          itemUid: 'kazumi:${_activeRule.name}:${ep.url.hashCode}',
+          title: _activeItem.title,
+          subtitle: '${_activeRule.name} · ${ep.name}',
+          uri: pasted,
+          viaProxy: false,
+          container: pasted.toLowerCase().contains('.m3u8') ? 'hls' : 'mp4',
+          sizeBytes: 0,
+          resumePositionMs: 0,
+          durationMs: 0,
+        );
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => VideoPlayerPage(
+              target: target,
+              httpHeaders: KazumiDioClient.instance.headersForOrigin(
+                pasted,
+                baseHeaders: _activeRule.buildRequestHeaders(),
+              ),
+            ),
+          ),
+        );
     }
-    final target = FiraPlaybackTarget(
-      itemId: 0,
-      itemUid: 'kazumi:${_activeRule.name}:${ep.url.hashCode}',
-      title: _activeItem.title,
-      subtitle: '${_activeRule.name} · ${ep.name}',
-      uri: pasted,
-      viaProxy: false,
-      container: pasted.toLowerCase().contains('.m3u8') ? 'hls' : 'mp4',
-      sizeBytes: 0,
-      resumePositionMs: 0,
-      durationMs: 0,
-    );
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => VideoPlayerPage(
-          target: target,
-          httpHeaders: _activeRule.buildRequestHeaders(),
-        ),
-      ),
-    );
   }
 
   Future<void> _playEpisode(
     KazumiRoad road,
     int epIndex,
-    String? coverUrl,
-  ) async {
+    String? coverUrl, {
+    bool allowAutoCfPrompt = true,
+  }) async {
     if (_resolving) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     setState(() => _resolving = true);
     try {
-      final resolved = await _resolveEpisodeAt(road, epIndex, coverUrl);
+      var resolved = await _resolveEpisodeAt(road, epIndex, coverUrl);
       if (!mounted) return;
+      final epUrl = road.episodes[epIndex].url;
+      if (resolved == null &&
+          allowAutoCfPrompt &&
+          (_lastResolveDiagnosticInfo?.isCloudflare ?? false) &&
+          ref.read(animeAutoPromptCfVerifyProvider) &&
+          _autoPromptedCfUrls.add(epUrl)) {
+        setState(() => _resolving = false);
+        final verified = await _verifyEpisodeInBuiltInBrowser(
+          _lastResolveDiagnosticInfo?.targetUrl ?? epUrl,
+          mode: AnimeBrowserDialogMode.cloudflareVerify,
+        );
+        if (!mounted) return;
+        if (verified) {
+          setState(() => _resolving = true);
+          resolved = await _resolveEpisodeAt(road, epIndex, coverUrl);
+          if (!mounted) return;
+        }
+      }
       if (resolved == null) {
         setState(() => _resolving = false);
         await _showWebviewFallbackDialog(
           road,
           epIndex,
-          road.episodes[epIndex].url,
+          epUrl,
+          coverUrl,
         );
         return;
       }
+      final playbackTarget = resolved.$1;
+      final playbackHeaders = resolved.$2;
       final queueItems = [
         for (var i = 0; i < road.episodes.length; i++)
           FiraMediaItem(
@@ -307,8 +486,8 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => VideoPlayerPage(
-            target: resolved.$1,
-            httpHeaders: resolved.$2,
+            target: playbackTarget,
+            httpHeaders: playbackHeaders,
             queue: FiraPlaybackQueue(items: queueItems, currentIndex: epIndex),
             onResolveQueueEpisode: (nextIdx) => _resolveEpisodeAt(road, nextIdx, coverUrl),
             routes: routeOptions,
@@ -418,234 +597,44 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
                 gutter,
                 FiraSpacing.lg,
               ),
-              child: FiraSurfaceCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        AnimeDetailPosterCover(url: effectiveCover),
-                        const SizedBox(width: FiraSpacing.lg),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Wrap(
-                                spacing: FiraSpacing.sm,
-                                runSpacing: FiraSpacing.xs,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  FiraMetaTag(label: _activeRule.name),
-                                  if (subject?.rating != null &&
-                                      subject!.rating! > 0)
-                                    FiraMetaTag(
-                                      label:
-                                          '★ ${subject.rating!.toStringAsFixed(1)}',
-                                    ),
-                                  if (isFavorite)
-                                    FiraMetaTag(
-                                      label: l10n.animeTrackedBadge,
-                                      tone: FiraMetaTagTone.accent,
-                                    ),
-                                  if (record != null &&
-                                      record.lastEpisodeName.isNotEmpty)
-                                    FiraMetaTag(label: record.lastEpisodeName),
-                                ],
-                              ),
-                              const SizedBox(height: FiraSpacing.sm),
-                              Text(
-                                _activeItem.title,
-                                style: textTheme.headlineSmall?.copyWith(
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                              if (subject?.originalTitle != null &&
-                                  subject!.originalTitle!.isNotEmpty) ...[
-                                const SizedBox(height: 2),
-                                Text(
-                                  subject.originalTitle!,
-                                  style: textTheme.bodySmall?.copyWith(
-                                    color: colors.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
-                              if (subject?.airDate != null &&
-                                  subject!.airDate!.isNotEmpty) ...[
-                                const SizedBox(height: FiraSpacing.xs),
-                                Text(
-                                  subject.airDate!,
-                                  style: textTheme.labelMedium?.copyWith(
-                                    color: colors.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
-                              if (subject != null &&
-                                  subject.tags.isNotEmpty) ...[
-                                const SizedBox(height: FiraSpacing.sm),
-                                Wrap(
-                                  spacing: FiraSpacing.xs,
-                                  runSpacing: FiraSpacing.xs,
-                                  children: [
-                                    for (final tag in subject.tags)
-                                      FiraMetaTag(label: tag),
-                                  ],
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                      if (subject?.summary != null &&
-                          subject!.summary!.isNotEmpty) ...[
-                        const SizedBox(height: FiraSpacing.md),
-                        Text(
-                          l10n.animeSynopsisTitle,
-                          style: textTheme.labelLarge?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: FiraSpacing.xs),
-                        GestureDetector(
-                          onTap: () => setState(
-                            () => _synopsisExpanded = !_synopsisExpanded,
-                          ),
-                          child: AnimatedSize(
-                            duration: MediaQuery.disableAnimationsOf(context)
-                                ? Duration.zero
-                                : FiraDurations.fast,
-                            curve: Curves.easeOutCubic,
-                            alignment: Alignment.topLeft,
-                            child: Text(
-                              subject.summary!,
-                              maxLines: _synopsisExpanded ? null : 3,
-                              overflow: _synopsisExpanded
-                                  ? TextOverflow.visible
-                                  : TextOverflow.ellipsis,
-                              style: textTheme.bodySmall?.copyWith(
-                                color: colors.onSurfaceVariant,
-                                height: 1.5,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                      if (widget.alternatives.length > 1) ...[
-                        const SizedBox(height: FiraSpacing.md),
-                        Wrap(
-                          spacing: FiraSpacing.xs,
-                          runSpacing: FiraSpacing.xs,
-                          children: [
-                            for (final alt in widget.alternatives)
-                              ChoiceChip(
-                                label: Text(alt.$1.name),
-                                selected: alt.$1.name == _activeRule.name,
-                                onSelected: (_) {
-                                  if (alt.$1.name == _activeRule.name) return;
-                                  setState(() {
-                                    _activeRule = alt.$1;
-                                    _activeItem = alt.$2;
-                                    _selectedRoad = 0;
-                                  });
-                                  unawaited(_loadRoads());
-                                },
-                              ),
-                          ],
-                        ),
-                      ],
-                      const SizedBox(height: FiraSpacing.md),
-                      Wrap(
-                        spacing: FiraSpacing.sm,
-                        runSpacing: FiraSpacing.xs,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          if (activeRoad != null &&
-                              activeRoad.episodes.isNotEmpty)
-                            FilledButton.icon(
-                              key: const Key('anime_resume_play_btn'),
-                              onPressed: _resolving
-                                  ? null
-                                  : () {
-                                      final targetEp =
-                                          (record != null &&
-                                              record.lastRoadIndex ==
-                                                  _selectedRoad)
-                                          ? record.lastEpisodeIndex.clamp(
-                                              0,
-                                              activeRoad.episodes.length - 1,
-                                            )
-                                          : 0;
-                                      unawaited(
-                                        _playEpisode(
-                                          activeRoad,
-                                          targetEp,
-                                          effectiveCover,
-                                        ),
-                                      );
-                                    },
-                              icon: const Icon(
-                                Icons.play_arrow_rounded,
-                                size: 18,
-                              ),
-                              label: Text(
-                                record != null &&
-                                        record.lastEpisodeName.isNotEmpty
-                                    ? '${Localizations.localeOf(context).languageCode.startsWith('zh') ? '续播' : 'Resume'} · ${record.lastEpisodeName}'
-                                    : l10n.actionPlay,
-                              ),
-                            ),
-                          PopupMenuButton<KazumiWatchStatus>(
-                            key: const Key('anime_status_selector'),
-                            initialValue:
-                                record?.watchStatus ??
-                                KazumiWatchStatus.watching,
-                            onSelected: (st) => ref
-                                .read(kazumiHistoryProvider.notifier)
-                                .setWatchStatus(
-                                  ruleName: _activeRule.name,
-                                  title: _activeItem.title,
-                                  detailUrl: _activeItem.detailUrl,
-                                  status: st,
-                                  coverUrl: effectiveCover,
-                                ),
-                            itemBuilder: (_) {
-                              final zh = Localizations.localeOf(
-                                context,
-                              ).languageCode.startsWith('zh');
-                              return [
-                                for (final st in KazumiWatchStatus.values)
-                                  PopupMenuItem(
-                                    value: st,
-                                    child: Text(
-                                      kazumiWatchStatusLabel(st, l10n, zh),
-                                    ),
-                                  ),
-                              ];
-                            },
-                            child: Chip(
-                              avatar: const Icon(
-                                Icons.bookmark_add_outlined,
-                                size: 16,
-                              ),
-                              label: Text(
-                                kazumiWatchStatusLabel(
-                                  record?.watchStatus ??
-                                      KazumiWatchStatus.watching,
-                                  l10n,
-                                  Localizations.localeOf(
-                                    context,
-                                  ).languageCode.startsWith('zh'),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
+              child: AnimeDetailHeroCard(
+                activeRule: _activeRule,
+                activeItem: _activeItem,
+                effectiveCover: effectiveCover,
+                subject: subject,
+                record: record,
+                isFavorite: isFavorite,
+                synopsisExpanded: _synopsisExpanded,
+                onToggleSynopsis: () => setState(
+                  () => _synopsisExpanded = !_synopsisExpanded,
                 ),
+                alternatives: widget.alternatives,
+                onSelectAlternative: (rule, item) {
+                  if (rule.name == _activeRule.name) return;
+                  setState(() {
+                    _activeRule = rule;
+                    _activeItem = item;
+                    _selectedRoad = 0;
+                  });
+                  unawaited(_loadRoads());
+                },
+                activeRoad: activeRoad,
+                selectedRoad: _selectedRoad,
+                resolving: _resolving,
+                onPlayEpisode: (road, epIndex) => unawaited(
+                  _playEpisode(road, epIndex, effectiveCover),
+                ),
+                onChangeWatchStatus: (st) => ref
+                    .read(kazumiHistoryProvider.notifier)
+                    .setWatchStatus(
+                      ruleName: _activeRule.name,
+                      title: _activeItem.title,
+                      detailUrl: _activeItem.detailUrl,
+                      status: st,
+                      coverUrl: effectiveCover,
+                    ),
               ),
+            ),
           ),
           if (_resolving)
             SliverToBoxAdapter(
@@ -671,20 +660,67 @@ class _OnlineAnimeDetailPageState extends ConsumerState<OnlineAnimeDetailPage> {
               ),
             )
           else if (_error != null)
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: FiraEmptyState(
-                pose: FiraMascotPose.shocked,
-                title: l10n.animeStreamFailed,
-                body: _error,
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  gutter,
+                  FiraSpacing.md,
+                  gutter,
+                  FiraSpacing.xxxl,
+                ),
+                child: AnimeSourceErrorCard(
+                  diagnostic:
+                      _errorDiagnostic ??
+                      AnimeSourceDiagnostic.diagnose(
+                        _error,
+                        sourceName: _activeRule.name,
+                        targetUrl: _activeItem.detailUrl,
+                      ),
+                  autoPromptEnabled: ref.watch(animeAutoPromptCfVerifyProvider),
+                  onToggleAutoPrompt: (v) => ref
+                      .read(animeAutoPromptCfVerifyProvider.notifier)
+                      .setEnabled(v),
+                  onVerifyInBuiltInBrowser: () => unawaited(
+                    _openBuiltInBrowserForRoads(
+                      mode: AnimeBrowserDialogMode.cloudflareVerify,
+                    ),
+                  ),
+                  onSwitchSource: () =>
+                      unawaited(_switchToAnotherSource(effectiveCover)),
+                  onCheckInBuiltInBrowser: () => unawaited(
+                    _openBuiltInBrowserForRoads(
+                      mode: AnimeBrowserDialogMode.inspectSite,
+                    ),
+                  ),
+                  onRetry: () => unawaited(_loadRoads()),
+                ),
               ),
             )
           else if (_roads.isEmpty)
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: FiraEmptyState(
-                pose: FiraMascotPose.thinking,
-                title: l10n.animeNoSearchResults,
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  gutter,
+                  FiraSpacing.md,
+                  gutter,
+                  FiraSpacing.xxxl,
+                ),
+                child: AnimeSourceErrorCard(
+                  diagnostic: AnimeSourceDiagnostic.diagnose(
+                    null,
+                    sourceName: _activeRule.name,
+                    targetUrl: _activeItem.detailUrl,
+                    emptyStreamOrEpisodes: true,
+                  ),
+                  onSwitchSource: () =>
+                      unawaited(_switchToAnotherSource(effectiveCover)),
+                  onCheckInBuiltInBrowser: () => unawaited(
+                    _openBuiltInBrowserForRoads(
+                      mode: AnimeBrowserDialogMode.inspectSite,
+                    ),
+                  ),
+                  onRetry: () => unawaited(_loadRoads()),
+                ),
               ),
             )
           else ...[

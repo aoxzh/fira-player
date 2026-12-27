@@ -6,10 +6,10 @@
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'anime_source_diagnostics.dart';
 import 'kazumi_api_engine.dart';
 import 'kazumi_local_store.dart';
 import 'kazumi_models.dart';
@@ -17,6 +17,7 @@ import 'kazumi_ported_engine.dart';
 import 'kazumi_stream_extractor.dart';
 import 'kazumi_xpath.dart';
 
+export 'anime_source_diagnostics.dart';
 export 'kazumi_api_engine.dart';
 export 'kazumi_local_store.dart';
 export 'kazumi_models.dart';
@@ -166,15 +167,20 @@ class KazumiRuleEngine {
 
   KazumiApiHttpFetcher get _effectiveApiFetcher =>
       apiFetcher ??
-      (url, {usePost = false, headers = const {}, body}) =>
-          identical(fetcher, defaultKazumiHttpFetch)
-          ? defaultKazumiHttpFetch(
-              url,
-              usePost: usePost,
-              headers: headers,
-              body: body,
-            )
-          : fetcher(url, usePost: usePost, headers: headers);
+      (url, {usePost = false, headers = const {}, body}) {
+        final mergedHeaders = KazumiDioClient.instance.headersForOrigin(
+          url,
+          baseHeaders: headers,
+        );
+        return identical(fetcher, defaultKazumiHttpFetch)
+            ? defaultKazumiHttpFetch(
+                url,
+                usePost: usePost,
+                headers: mergedHeaders,
+                body: body,
+              )
+            : fetcher(url, usePost: usePost, headers: mergedHeaders);
+      };
 
   Future<List<KazumiSearchItem>> search(
     KazumiRuleModel rule,
@@ -195,19 +201,29 @@ class KazumiRuleEngine {
         vars: {'@keyword': q},
         fetcher: _effectiveApiFetcher,
       );
+      if (isLikelyCloudflareOrBotWall(raw)) {
+        throw AnimeCloudflareChallengeException(
+          url: rule.baseURL,
+          statusCode: 403,
+        );
+      }
       return parseKazumiApiSearchResponse(rule: rule, config: cfg, rawJson: raw);
     }
     final url = rule.searchURL.replaceAll(
       '@keyword',
       Uri.encodeComponent(q),
     );
+    final reqHeaders = KazumiDioClient.instance.headersForOrigin(
+      url,
+      baseHeaders: rule.buildRequestHeaders(),
+    );
     final html = await fetcher(
       url,
       usePost: rule.usePost,
-      headers: rule.buildRequestHeaders(),
+      headers: reqHeaders,
     );
     if (isLikelyCloudflareOrBotWall(html)) {
-      throw const HttpException('HTTP 403 Cloudflare anti-bot challenge');
+      throw AnimeCloudflareChallengeException(url: url, statusCode: 403);
     }
     return parseSearchResults(rule, html, pageUrl: url);
   }
@@ -421,6 +437,12 @@ class KazumiRuleEngine {
         vars: {'@source': detailUrl},
         fetcher: _effectiveApiFetcher,
       );
+      if (isLikelyCloudflareOrBotWall(raw)) {
+        throw AnimeCloudflareChallengeException(
+          url: isValidKazumiHttpUrl(detailUrl) ? detailUrl : rule.baseURL,
+          statusCode: 403,
+        );
+      }
       return parseKazumiApiChapterResponse(
         rule: rule,
         config: cfg,
@@ -428,12 +450,16 @@ class KazumiRuleEngine {
         rawJson: raw,
       );
     }
+    final reqHeaders = KazumiDioClient.instance.headersForOrigin(
+      detailUrl,
+      baseHeaders: rule.buildRequestHeaders(),
+    );
     final raw = await fetcher(
       detailUrl,
-      headers: rule.buildRequestHeaders(),
+      headers: reqHeaders,
     );
     if (isLikelyCloudflareOrBotWall(raw)) {
-      throw const HttpException('HTTP 403 Cloudflare anti-bot challenge');
+      throw AnimeCloudflareChallengeException(url: detailUrl, statusCode: 403);
     }
     return parseRoads(rule, raw, detailUrl: detailUrl);
   }
@@ -487,7 +513,10 @@ class KazumiRuleEngine {
     KazumiRuleModel rule,
     String episodeUrl,
   ) async {
-    final headers = rule.buildRequestHeaders();
+    final headers = KazumiDioClient.instance.headersForOrigin(
+      episodeUrl,
+      baseHeaders: rule.buildRequestHeaders(),
+    );
     // API rules (e.g. `useWebview: false` MacCMS APIs) often return direct
     // `.m3u8` / `.mp4` stream URLs straight from `chapterApiConfig`.
     final lowerEp = episodeUrl.toLowerCase();
@@ -499,12 +528,28 @@ class KazumiRuleEngine {
       );
     }
     final html = await fetcher(episodeUrl, headers: headers);
+    if (isLikelyCloudflareOrBotWall(html)) {
+      throw AnimeCloudflareChallengeException(
+        url: episodeUrl,
+        statusCode: 403,
+      );
+    }
     final direct = extractDirectVideoStreamFromHtml(
       html: html,
       pageUrl: episodeUrl,
       headers: headers,
     );
-    if (direct.isPlayable) return direct;
+    if (direct.isPlayable) {
+      final streamHeaders = KazumiDioClient.instance.headersForOrigin(
+        direct.streamUrl!,
+        baseHeaders: rule.buildRequestHeaders(),
+      );
+      return KazumiResolvedStream(
+        streamUrl: direct.streamUrl,
+        pageUrl: direct.pageUrl,
+        httpHeaders: streamHeaders,
+      );
+    }
 
     final originUri = Uri.tryParse(episodeUrl);
     final visited = <String>{episodeUrl};
@@ -512,7 +557,7 @@ class KazumiRuleEngine {
       html: html,
       currentUrl: episodeUrl,
       originUri: originUri,
-      baseHeaders: headers,
+      baseHeaders: rule.buildRequestHeaders(),
       remainingHops: 3,
       visited: visited,
     );
@@ -543,16 +588,35 @@ class KazumiRuleEngine {
         continue;
       }
       try {
+        final iframeHeaders = KazumiDioClient.instance.headersForOrigin(
+          iframeUrl,
+          baseHeaders: {...baseHeaders, 'Referer': currentUrl},
+        );
         final iframeHtml = await fetcher(
           iframeUrl,
-          headers: {...baseHeaders, 'Referer': currentUrl},
+          headers: iframeHeaders,
         );
+        if (isLikelyCloudflareOrBotWall(iframeHtml)) {
+          throw AnimeCloudflareChallengeException(
+            url: iframeUrl,
+            statusCode: 403,
+          );
+        }
         final resolved = extractDirectVideoStreamFromHtml(
           html: iframeHtml,
           pageUrl: iframeUrl,
           headers: {...baseHeaders, 'Referer': iframeUrl},
         );
-        if (resolved.isPlayable) return resolved;
+        if (resolved.isPlayable) {
+          return KazumiResolvedStream(
+            streamUrl: resolved.streamUrl,
+            pageUrl: resolved.pageUrl,
+            httpHeaders: KazumiDioClient.instance.headersForOrigin(
+              resolved.streamUrl!,
+              baseHeaders: resolved.httpHeaders,
+            ),
+          );
+        }
         final deeper = await _followIframes(
           html: iframeHtml,
           currentUrl: iframeUrl,
@@ -562,6 +626,8 @@ class KazumiRuleEngine {
           visited: visited,
         );
         if (deeper != null && deeper.isPlayable) return deeper;
+      } on AnimeCloudflareChallengeException {
+        rethrow;
       } catch (_) {}
     }
     return null;
