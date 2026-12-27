@@ -186,10 +186,12 @@ void main() {
           reason: 'Android 14+ gpu-next uses Vulkan/OpenGL managed by AndroidVideoController');
       expect(props['framedrop'], 'vo');
       expect(props['video-sync'], 'audio');
-      expect(props['scale'], 'ewa_lanczossharp');
+      expect(props['scale'], 'spline36');
       expect(props['dscale'], 'mitchell');
-      expect(props['cscale'], 'ewa_lanczos');
-      expect(props['fbo-format'], 'rgba16hf');
+      expect(props['cscale'], 'spline36');
+      expect(props['fbo-format'], 'auto');
+      expect(props['hdr-compute-peak'], 'no');
+      expect(props['deinterlace'], 'auto');
       expect(props['demuxer-max-bytes'], '${128 * 1024 * 1024}');
       expect(props['demuxer-readahead-secs'], '30');
       expect(props['sub-ass'], 'yes');

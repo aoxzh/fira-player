@@ -741,27 +741,46 @@ class VideoPlayerBottomBar extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-          if (liveSpecStrip != null || chapters.isNotEmpty)
-            OsdBottomMetaRow(
-              seekAnimation: seekAnimation,
-              positionVN: positionVN,
-              sliderDragMsListenable: sliderDragMsListenable,
-              scrubPreviewPosListenable: scrubPreviewPosListenable,
-              sliderDragMs: sliderDragMs,
-              scrubPreviewPos: scrubPreviewPos,
-              chapters: chapters,
-              liveSpecStrip: liveSpecStrip,
-              onOpenChapters: onOpenChapters,
-            ),
           if (osdVisibleListenable != null)
             ValueListenableBuilder<bool>(
               valueListenable: osdVisibleListenable!,
-              builder: (_, visible, _) => visible
-                  ? buildSeekRow()
-                  : const SizedBox(height: 48),
+              builder: (_, visible, _) {
+                if (!visible) return const SizedBox(height: 48);
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (liveSpecStrip != null || chapters.isNotEmpty)
+                      OsdBottomMetaRow(
+                        seekAnimation: seekAnimation,
+                        positionVN: positionVN,
+                        sliderDragMsListenable: sliderDragMsListenable,
+                        scrubPreviewPosListenable: scrubPreviewPosListenable,
+                        sliderDragMs: sliderDragMs,
+                        scrubPreviewPos: scrubPreviewPos,
+                        chapters: chapters,
+                        liveSpecStrip: liveSpecStrip,
+                        onOpenChapters: onOpenChapters,
+                      ),
+                    buildSeekRow(),
+                  ],
+                );
+              },
             )
-          else
+          else ...[
+            if (liveSpecStrip != null || chapters.isNotEmpty)
+              OsdBottomMetaRow(
+                seekAnimation: seekAnimation,
+                positionVN: positionVN,
+                sliderDragMsListenable: sliderDragMsListenable,
+                scrubPreviewPosListenable: scrubPreviewPosListenable,
+                sliderDragMs: sliderDragMs,
+                scrubPreviewPos: scrubPreviewPos,
+                chapters: chapters,
+                liveSpecStrip: liveSpecStrip,
+                onOpenChapters: onOpenChapters,
+              ),
             buildSeekRow(),
+          ],
           Row(
             children: [
               if (hasPreviousEpisode && onPreviousEpisode != null && !compact)

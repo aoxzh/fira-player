@@ -177,10 +177,11 @@ void main() {
     expect(find.text('原生 libass 特效字幕与内嵌字体渲染'), findsOneWidget);
   });
 
-  group('Issue #6 — Max-Quality Hardware & Picture/Audio Defaults', () {
-    test('fresh install defaults maximize cinema GPU rendering, HW decode, HDR, 4K cache & AFR', () {
+  group('Issue #6 — Smart Balanced Defaults, Auto Deinterlace & Opt-in Cinema Quality', () {
+    test('fresh install defaults use balanced 4K60 profile, auto deinterlace, HW decode, HDR, 4K cache & AFR', () {
       const defaults = PlayerEngineSettings();
-      expect(defaults.renderProfile, FiraRenderProfile.cinema);
+      expect(defaults.renderProfile, FiraRenderProfile.balanced);
+      expect(defaults.deinterlaceMode, FiraDeinterlaceMode.auto);
       expect(defaults.hwdecMode, FiraHwdecMode.auto);
       expect(defaults.androidVideoRenderer, FiraAndroidVideoRenderer.auto);
       expect(defaults.hdrToneMapping, FiraHdrToneMapping.bt2446a);
@@ -190,7 +191,7 @@ void main() {
       expect(defaults.autoFrameRateMatching, isTrue);
       expect(defaults.afrAllowNonSeamless, isFalse);
 
-      // Empty persisted JSON also hydrates to max-quality defaults.
+      // Empty persisted JSON also hydrates to balanced + auto-deinterlace defaults.
       expect(PlayerEngineSettings.fromJson(const {}), equals(defaults));
 
       final winProps = defaults.buildMpvProperties(
@@ -201,26 +202,26 @@ void main() {
         isLinux: false,
       );
       expect(winProps['hwdec'], 'd3d11va,d3d11va-copy,auto-safe');
-      expect(winProps['scale'], 'ewa_lanczossharp');
+      expect(winProps['scale'], 'spline36');
       expect(winProps['dscale'], 'mitchell');
-      expect(winProps['cscale'], 'ewa_lanczos');
+      expect(winProps['cscale'], 'spline36');
       expect(winProps['correct-downscaling'], 'yes');
-      expect(winProps['linear-downscaling'], 'yes');
-      expect(winProps['sigmoid-upscaling'], 'yes');
-      expect(winProps['scale-antiring'], '0.7');
-      expect(winProps['cscale-antiring'], '0.7');
-      expect(winProps['dscale-antiring'], '0.7');
-      expect(winProps['fbo-format'], 'rgba16hf');
+      expect(winProps['fbo-format'], 'auto');
       expect(winProps['dither'], 'fruit');
       expect(winProps['dither-depth'], 'auto');
+      expect(winProps['deinterlace'], 'auto');
       expect(winProps['deband'], 'yes');
       expect(winProps['deband-iterations'], '2');
       expect(winProps['tone-mapping'], 'bt.2446a');
       expect(winProps['gamut-mapping-mode'], 'perceptual');
-      expect(winProps['hdr-compute-peak'], 'yes');
-      expect(winProps['target-colorspace-hint'], 'yes');
+      expect(winProps['hdr-compute-peak'], 'no');
+      expect(winProps['target-colorspace-hint'], 'no');
       expect(winProps['demuxer-max-bytes'], '256MiB');
       expect(winProps['demuxer-readahead-secs'], '60');
+      expect(winProps['stream-lavf-o'], contains('reconnect_on_network_error=1'));
+      expect(winProps['stream-lavf-o'], contains('reconnect_on_http_error=[4xx,5xx]'));
+      expect(winProps['stream-lavf-o'], contains('http_persistent=1'));
+      expect(winProps['sub-codepage'], 'auto');
       expect(winProps['audio-pitch-correction'], 'yes');
       expect(winProps['audio-channels'], 'auto-safe');
       expect(winProps['audio-normalize-downmix'], 'no');
@@ -228,6 +229,27 @@ void main() {
       expect(winProps['audio-resample-cutoff'], '0.97');
       expect(winProps['blend-subtitles'], 'no');
       expect(winProps['sub-scale-by-window'], 'yes');
+
+      // Opt-in cinema profile still unlocks full ewa_lanczossharp + rgba16hf + hdr-compute-peak.
+      final cinemaProps = defaults
+          .copyWith(renderProfile: FiraRenderProfile.cinema)
+          .buildMpvProperties(
+            isWindows: true,
+            isAndroid: false,
+            isMacOS: false,
+            isIOS: false,
+            isLinux: false,
+          );
+      expect(cinemaProps['scale'], 'ewa_lanczossharp');
+      expect(cinemaProps['cscale'], 'ewa_lanczos');
+      expect(cinemaProps['linear-downscaling'], 'yes');
+      expect(cinemaProps['sigmoid-upscaling'], 'yes');
+      expect(cinemaProps['scale-antiring'], '0.7');
+      expect(cinemaProps['cscale-antiring'], '0.7');
+      expect(cinemaProps['dscale-antiring'], '0.7');
+      expect(cinemaProps['fbo-format'], 'rgba16hf');
+      expect(cinemaProps['hdr-compute-peak'], 'yes');
+      expect(cinemaProps['target-colorspace-hint'], 'yes');
 
       // Cross-platform hardware-first auto hwdec chains
       expect(

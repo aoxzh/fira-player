@@ -18,12 +18,12 @@ import 'player_pro_controls.dart';
 export 'player_engine_mpv.dart';
 export 'player_engine_types.dart';
 
-/// 持久化播放引擎配置（全新安装默认最大化硬件解码、GPU 影院级渲染与高保真音画规格）。
+/// 持久化播放引擎配置（全新安装默认硬件解码、Balanced 4K60 防降频档位、自动去隔行与高保真音画规格，支持一键切换 Cinema 影院画质）。
 @immutable
 class PlayerEngineSettings {
   const PlayerEngineSettings({
     this.hwdecMode = FiraHwdecMode.auto,
-    this.renderProfile = FiraRenderProfile.cinema,
+    this.renderProfile = FiraRenderProfile.balanced,
     this.hdrToneMapping = FiraHdrToneMapping.bt2446a,
     this.hdrBrightnessPreset = FiraHdrBrightnessPreset.bright,
     this.bufferSizeMb = 256,
@@ -32,7 +32,7 @@ class PlayerEngineSettings {
     this.audioPassthroughMode,
     this.audioChannelMode = FiraAudioChannelMode.auto,
     this.defaultVideoFit = FiraVideoFit.contain,
-    this.deinterlaceMode = FiraDeinterlaceMode.no,
+    this.deinterlaceMode = FiraDeinterlaceMode.auto,
     this.deband = true,
     this.aspectRatio = FiraAspectRatioPreset.auto,
     this.audioLoudnorm = false,
@@ -333,7 +333,7 @@ class PlayerEngineSettings {
       renderProfile: parseEnum(
         FiraRenderProfile.values,
         json['renderProfile'],
-        FiraRenderProfile.cinema,
+        FiraRenderProfile.balanced,
       ),
       hdrToneMapping: parseEnum(
         FiraHdrToneMapping.values,
@@ -366,7 +366,7 @@ class PlayerEngineSettings {
       deinterlaceMode: parseEnum(
         FiraDeinterlaceMode.values,
         json['deinterlaceMode'],
-        FiraDeinterlaceMode.no,
+        FiraDeinterlaceMode.auto,
       ),
       deband: json['deband'] is bool ? json['deband'] as bool : true,
       aspectRatio: parseEnum(
@@ -596,7 +596,9 @@ class PlayerEngineSettings {
       'hr-seek-framedrop': 'yes',
       'network-timeout': '15',
       'stream-lavf-o':
-          'reconnect=1,reconnect_streamed=1,reconnect_delay_max=3',
+          'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,'
+          'reconnect_on_http_error=[4xx,5xx],reconnect_delay_max=3,'
+          'http_persistent=1',
       if (demuxerCacheDir != null && demuxerCacheDir.isNotEmpty)
         'demuxer-cache-dir': demuxerCacheDir,
       if (gpuShaderCacheDir != null && gpuShaderCacheDir.isNotEmpty)
@@ -697,6 +699,7 @@ class PlayerEngineSettings {
         'sub-font': 'Noto Sans CJK SC',
       },
       'sub-ass-override': 'no',
+      'sub-codepage': 'auto',
       'sub-auto': 'fuzzy',
       'sub-file-paths': isWindows ? 'subs;subtitles;字幕' : 'subs:subtitles:字幕',
       'slang': preferredSubtitleLanguage.resolveMpvSlang(appLocale: appLocale),

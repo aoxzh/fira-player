@@ -2,7 +2,13 @@
 
 part of 'video_player_page.dart';
 
+final Expando<NextEpisodePrefetchCoordinator> _playerPrefetchCoordinators =
+    Expando<NextEpisodePrefetchCoordinator>('fira_next_ep_prefetch');
+
 extension _VideoPlayerSheets on _VideoPlayerPageState {
+  NextEpisodePrefetchCoordinator get _nextEpisodePrefetch =>
+      _playerPrefetchCoordinators[this] ??= NextEpisodePrefetchCoordinator();
+
   bool get _hasOpticalDiscSupport =>
       widget.opticalDisc != null ||
       widget.target.uri.toLowerCase().startsWith('bd://') ||
@@ -57,14 +63,19 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   }
 
   void _onPinchZoomChanged(double nextZoom) {
-    _update(() => _videoZoom = nextZoom);
+    final prevPct = (_videoZoom * 100).round();
+    final nextPct = (nextZoom * 100).round();
+    _videoZoom = nextZoom;
     unawaited(_backendSetZoom(nextZoom));
+    if (nextPct != prevPct) _update(() {});
   }
 
   void _onPinchZoomEnd(double finalZoom) {
     if ((finalZoom - 1.0).abs() < 0.06) {
       unawaited(HapticFeedback.lightImpact());
       _resetVideoZoom();
+    } else {
+      _update(() => _videoZoom = finalZoom);
     }
   }
 
@@ -99,20 +110,51 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     unawaited(MpvEngineConfigurator.applyVideoEq(_player, eq));
   }
 
+  void _maybePrefetchNextEpisode(Duration pos) {
+    if (_teardown.isDisposed || !mounted || _switchingEpisode || _autoNextDismissed || _discMenuInteractive || _androidPip.isInPipMode.value) return;
+    final queue = _queue;
+    final nextIdx = queue?.nextIndex;
+    final nextItem = queue?.nextItem;
+    if (queue == null || nextIdx == null || nextItem == null) return;
+    final coord = _nextEpisodePrefetch;
+    if (coord.prefetchedMediaId == nextItem.id && coord.prefetchedIndex == nextIdx) return;
+    final trigger = evaluateUpNextTrigger(
+      nextItem: nextItem, position: pos, duration: _durationVN.value,
+      skipSegments: _skipSegments, chapters: _chapters,
+      dismissed: _autoNextDismissed, isInPipMode: _androidPip.isInPipMode.value,
+      isDiscMenuActive: _discMenuInteractive, isLocked: _locked,
+    );
+    if (!trigger.shouldShow) return;
+    coord.triggerIfNeeded(
+      nextIndex: nextIdx, nextMediaId: nextItem.id,
+      resolver: () async {
+        if (_teardown.isDisposed || !mounted) return null;
+        if (widget.onResolveQueueEpisode != null) return widget.onResolveQueueEpisode!(nextIdx);
+        final t = await _core.resolvePlayback(nextItem.id);
+        return t == null ? null : (t, widget.httpHeaders);
+      },
+    );
+  }
+
   Future<void> _playQueuedEpisode(int nextIndex) async {
     final queue = _queue;
     if (queue == null || _switchingEpisode || _teardown.isDisposed || nextIndex < 0 || nextIndex >= queue.items.length) return;
     _switchingEpisode = true; _autoNextTimer?.cancel();
+    final nextMediaId = queue.items[nextIndex].id;
     try {
+      final prefetchedFuture = _nextEpisodePrefetch.takeFor(nextIndex: nextIndex, nextMediaId: nextMediaId);
       await _persistProgress();
-      if (_teardown.isDisposed || !mounted) return;
+      if (_teardown.isDisposed || !mounted) { _nextEpisodePrefetch.cancelAndClear(); return; }
       FiraPlaybackTarget? target;
       Map<String, String>? nextHeaders = widget.httpHeaders;
-      if (widget.onResolveQueueEpisode != null) {
+      final prefetched = await prefetchedFuture;
+      if (prefetched != null) {
+        target = prefetched.$1; nextHeaders = prefetched.$2;
+      } else if (widget.onResolveQueueEpisode != null) {
         final resolved = await widget.onResolveQueueEpisode!(nextIndex);
         target = resolved?.$1; nextHeaders = resolved?.$2;
       } else {
-        target = await _core.resolvePlayback(queue.items[nextIndex].id);
+        target = await _core.resolvePlayback(nextMediaId);
       }
       if (target == null || !mounted || _teardown.isDisposed) { _switchingEpisode = false; return; }
       _handingOffToReplacement = true;
@@ -129,6 +171,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
         ),
       ));
     } catch (_) {
+      _nextEpisodePrefetch.cancelAndClear();
       _switchingEpisode = false;
     }
   }
@@ -470,24 +513,13 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   }
 
   void _maybeTriggerScrobble(Duration pos) {
+    _maybePrefetchNextEpisode(pos);
     final durMs = _durationVN.value.inMilliseconds > 0
-        ? _durationVN.value.inMilliseconds
-        : widget.target.durationMs;
+        ? _durationVN.value.inMilliseconds : widget.target.durationMs;
     if (durMs <= 0 || widget.target.itemId <= 0) return;
     final dur = Duration(milliseconds: durMs);
-    if (!_scrobbleGuard.shouldTrigger(
-      itemId: widget.target.itemId,
-      position: pos,
-      duration: dur,
-    )) {
-      return;
-    }
-    unawaited(_scrobbleGuard.maybeScrobble(
-      core: _core,
-      itemId: widget.target.itemId,
-      position: pos,
-      duration: dur,
-    ));
+    if (!_scrobbleGuard.shouldTrigger(itemId: widget.target.itemId, position: pos, duration: dur)) return;
+    unawaited(_scrobbleGuard.maybeScrobble(core: _core, itemId: widget.target.itemId, position: pos, duration: dur));
   }
 
   void _openModalWithOsdHold(Future<void> modal) { _hideTimer?.cancel(); modal.whenComplete(_scheduleHideOsd); }
@@ -500,37 +532,26 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   void _openQueueDrawer() {
     if (_queue == null || _queue!.items.isEmpty) return;
     _openModalWithOsdHold(showPlayerQueueDrawer(
-      context,
-      getQueue: () => _queue!,
-      onJumpToIndex: (index) {
-        if (index == _queue?.currentIndex) return;
-        unawaited(_playQueuedEpisode(index));
-      },
+      context, getQueue: () => _queue!,
+      onJumpToIndex: (index) { if (index != _queue?.currentIndex) unawaited(_playQueuedEpisode(index)); },
       onToggleShuffle: () => _update(() => _queue = _queue?.toggleShuffle()),
       onCycleLoopMode: () => _update(() => _queue = _queue?.cycleLoopMode()),
-      onMoveItem: (oldIdx, newIdx) =>
-          _update(() => _queue = _queue?.moveItem(oldIdx, newIdx)),
+      onMoveItem: (oldIdx, newIdx) => _update(() => _queue = _queue?.moveItem(oldIdx, newIdx)),
     ));
   }
 
   void _openShortcutsSheet() {
     if (_shortcutsDialogOpen || !mounted) return;
     _shortcutsDialogOpen = true;
-    _openModalWithOsdHold(showPlayerShortcutsDialog(context).whenComplete(() {
-      _shortcutsDialogOpen = false;
-    }));
+    _openModalWithOsdHold(showPlayerShortcutsDialog(context).whenComplete(() => _shortcutsDialogOpen = false));
   }
 
   void _openBlurayMenuSheet() => _openModalWithOsdHold(showBlurayMenuModal(
     context, player: _player, fallbackTitle: widget.target.title,
     uri: widget.target.uri, discMenu: widget.blurayMenu,
-    onSelectPlaylist: widget.onResolveBlurayPlaylist == null
-        ? null
-        : (pl) => unawaited(_switchBlurayPlaylist(pl)),
+    onSelectPlaylist: widget.onResolveBlurayPlaylist == null ? null : (pl) => unawaited(_switchBlurayPlaylist(pl)),
     onSeekChapter: (pos) => unawaited(_backendSeek(pos)),
-    onOpenInteractiveDiscMenu: (widget.opticalDisc != null ||
-            widget.target.uri.toLowerCase().startsWith('bd://') ||
-            widget.target.uri.toLowerCase().startsWith('dvd://'))
+    onOpenInteractiveDiscMenu: _hasOpticalDiscSupport
         ? () => unawaited(_openOrToggleInteractiveDiscMenu(popup: false))
         : null,
   ));
@@ -724,9 +745,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     context, player: _player,
     getVideoFit: () => _videoFit, getAudioDelaySec: () => _audioDelaySec,
     getSubDelaySec: () => _subDelaySec, getShaderPreset: () => _shaderPreset,
-    getShaderOnlySub4k: () => _shaderOnlySub4k,
-    getVideoEq: () => _videoEq,
-    getVideoZoom: () => _videoZoom,
+    getShaderOnlySub4k: () => _shaderOnlySub4k, getVideoEq: () => _videoEq, getVideoZoom: () => _videoZoom,
     onVideoFitChanged: (fit) {
       _update(() => _videoFit = fit);
       _backendSyncBoxFit(fit);
@@ -741,8 +760,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       unawaited(MpvEngineConfigurator.setDelays(_player, subDelaySec: sec)); _saveTrackPreferences();
     },
     onShaderPresetChanged: (preset) {
-      _customShaderPath = null;
-      _update(() => _shaderPreset = preset);
+      _customShaderPath = null; _update(() => _shaderPreset = preset);
       _persistEngineSettings((s) => s.copyWith(shaderPreset: preset));
       unawaited(_applyShaderPreset());
     },
@@ -751,21 +769,15 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       _persistEngineSettings((s) => s.copyWith(shaderOnlySub4k: v));
       unawaited(_applyShaderPreset(customPath: _customShaderPath));
     },
-    onImportCustomShader: (p) {
-      _customShaderPath = p;
-      unawaited(_applyShaderPreset(customPath: p));
-    },
-    onVideoEqChanged: _onVideoEqChanged,
-    onResetZoom: _resetVideoZoom,
+    onImportCustomShader: (p) { _customShaderPath = p; unawaited(_applyShaderPreset(customPath: p)); },
+    onVideoEqChanged: _onVideoEqChanged, onResetZoom: _resetVideoZoom,
     onEngineApplied: () {
       if (_shaderPreset != FiraShaderPreset.off || (_customShaderPath?.isNotEmpty ?? false)) {
         unawaited(_applyShaderPreset(customPath: _customShaderPath));
       }
       if (_audioEnhance.hasFilters || _audioEnhance.clampedGain > 100.5) {
         unawaited(MpvProControls.applyAudioEnhance(
-          _player,
-          _audioEnhance,
-          includeLoudnorm: ref.read(playerEngineSettingsProvider).audioLoudnorm,
+          _player, _audioEnhance, includeLoudnorm: ref.read(playerEngineSettingsProvider).audioLoudnorm,
         ));
       }
       unawaited(_refreshLiveTelemetryOnce());
@@ -825,6 +837,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     final resolver = widget.onResolveRouteEpisode;
     if (resolver == null || _switchingEpisode || _teardown.isDisposed) return;
     _switchingEpisode = true;
+    _nextEpisodePrefetch.cancelAndClear();
     try {
       await _persistProgress();
       if (_teardown.isDisposed || !mounted) return;
@@ -892,24 +905,14 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   void _handlePlayerLogForBluray(PlayerLog log) {
     if (_teardown.isDisposed || !mounted) return;
     final alert = classifyMpvBlurayLog(log.prefix, log.text);
-    if (alert == null) return;
-    if (_lastBlurayAlert?.kind == alert.kind) return;
+    if (alert == null || _lastBlurayAlert?.kind == alert.kind) return;
     _lastBlurayAlert = alert;
-    unawaited(
-      AppDiagnosticLog.instance.warn(
-        'BlurayMenu',
-        '${alert.kind.name}: ${alert.rawMessage}',
-      ),
-    );
+    unawaited(AppDiagnosticLog.instance.warn('BlurayMenu', '${alert.kind.name}: ${alert.rawMessage}'));
     final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-    _showTransient(
-      FiraTransientFeedback(
-        icon: Icons.album_rounded,
-        label: alert.title(zh),
-        subtitle: alert.detail(zh),
-        accentColor: FiraPalette.darkFlameGold,
-      ),
-    );
+    _showTransient(FiraTransientFeedback(
+      icon: Icons.album_rounded, label: alert.title(zh),
+      subtitle: alert.detail(zh), accentColor: FiraPalette.darkFlameGold,
+    ));
   }
 
   Future<void> _fallbackFromNativeDiscMenu(String fallbackUri) async {
