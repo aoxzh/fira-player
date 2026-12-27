@@ -18,6 +18,7 @@ const String homeShelvesConfigSettingKey = 'home.shelves_config';
 /// Shelf types available on the Home Screen.
 enum HomeShelfKind {
   heroBanner('hero'),
+  myMediaLibraries('my_media_libraries'),
   continueWatching('continue_watching'),
   nextUp('next_up'),
   recentlyAdded('recently_added'),
@@ -31,6 +32,7 @@ enum HomeShelfKind {
 
   static HomeShelfKind? fromWire(String? raw) => switch (raw?.trim()) {
     'hero' => HomeShelfKind.heroBanner,
+    'my_media_libraries' => HomeShelfKind.myMediaLibraries,
     'continue_watching' => HomeShelfKind.continueWatching,
     'next_up' => HomeShelfKind.nextUp,
     'recently_added' => HomeShelfKind.recentlyAdded,
@@ -103,6 +105,7 @@ class HomeShelfEntry {
 
   String displayTitle(AppLocalizations l10n) => switch (kind) {
     HomeShelfKind.heroBanner => l10n.homeShelfHeroBanner,
+    HomeShelfKind.myMediaLibraries => _myMediaShelfTitle(l10n.localeName),
     HomeShelfKind.continueWatching => l10n.homeContinueWatching,
     HomeShelfKind.nextUp => l10n.homeShelfNextUp,
     HomeShelfKind.recentlyAdded => l10n.homeRecentlyAdded,
@@ -117,6 +120,7 @@ class HomeShelfEntry {
 
   IconData get icon => switch (kind) {
     HomeShelfKind.heroBanner => Icons.view_carousel_rounded,
+    HomeShelfKind.myMediaLibraries => Icons.collections_bookmark_outlined,
     HomeShelfKind.continueWatching => Icons.play_circle_outline_rounded,
     HomeShelfKind.nextUp => Icons.skip_next_rounded,
     HomeShelfKind.recentlyAdded => Icons.new_releases_outlined,
@@ -127,11 +131,29 @@ class HomeShelfEntry {
   };
 }
 
+String _myMediaShelfTitle(String localeName) {
+  final lower = localeName.toLowerCase();
+  if (lower.startsWith('ja')) return 'マイメディア';
+  if (lower.startsWith('zh')) {
+    return (lower.contains('hant') ||
+            lower.contains('tw') ||
+            lower.contains('hk'))
+        ? '我的媒體庫'
+        : '我的媒体库';
+  }
+  return 'My Media';
+}
+
 /// Default Home Screen shelf order & visibility.
 List<HomeShelfEntry> defaultHomeShelves() => const <HomeShelfEntry>[
   HomeShelfEntry(
     id: 'hero',
     kind: HomeShelfKind.heroBanner,
+    enabled: true,
+  ),
+  HomeShelfEntry(
+    id: 'my_media_libraries',
+    kind: HomeShelfKind.myMediaLibraries,
     enabled: true,
   ),
   HomeShelfEntry(
