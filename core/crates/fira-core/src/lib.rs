@@ -7,6 +7,7 @@
 pub mod bluray;
 pub mod cast;
 pub mod connect;
+pub mod custom_libraries;
 pub mod direct_mode;
 pub mod discovery;
 pub mod enrich;
@@ -29,6 +30,7 @@ pub mod tmm_nfo;
 pub use bluray::{
     BlurayPlaybackPlan, RemoteIsoDiscKind, RemoteIsoPlaybackPlan, ResolvedStrmPlayback,
 };
+pub use custom_libraries::CustomLibraryRescanReport;
 pub use direct_mode::{
     DirectBrowsePage, DirectBrowseQuery, DirectChapter, DirectHomeSections, DirectIntroSegment,
     DirectItemDetail, DirectLibraryView, DirectMediaItem, DirectPerson, DirectPlaybackSession,
@@ -46,17 +48,18 @@ pub use fira_enrich::{
     WatchedHistoryEntry,
 };
 pub use fira_library::{
-    pick_best_version_for_network, CachedSubtitleTranslation, CollectionSummary,
-    CreateProfileInput, CreditInput, CreditRole, DeletedSourceReport, DuplicateVideoEntry,
-    DuplicateVideoGroup, EnrichApplyPayload, EnrichCandidateInput, EnrichCandidateRecord,
-    GenreCount, HealthIssueItem, HealthIssueKind, HealthSummary, IngestStats, IntroSegmentInput,
-    IntroSegmentKind, IntroSegmentRecord, ItemCredit, Library, LibraryFilter, LibraryHealthReport,
-    LibraryKindFilter, LibrarySortBy, ManualMetadataOverride, MediaItemDetail, MediaVersionEntry,
-    NsfwFacetCount, NsfwFacets, NsfwItemMetadata, NsfwLibraryFilter, NsfwMediaItem,
-    NsfwMetadataUpdate, NsfwSortBy, OfflineDownloadRecord, OfflineStatus, OrphanPurgeReport,
-    PersonCreditItem, PersonDetail, ProfileWatchProgress, SaveProfileProgressInput,
-    SmartCollectionRules, SourceRecord, UpdateProfileInput, UserProfile, ViewingStats,
-    WatchedStateFilter, DEFAULT_OWNER_PROFILE_UID,
+    normalize_folder_path, pick_best_version_for_network, CachedSubtitleTranslation,
+    CollectionSummary, CreateProfileInput, CreditInput, CreditRole, CustomLibraryFolder,
+    CustomLibraryFolderInput, CustomLibraryInput, CustomLibrarySummary, DeletedSourceReport,
+    DuplicateVideoEntry, DuplicateVideoGroup, EnrichApplyPayload, EnrichCandidateInput,
+    EnrichCandidateRecord, GenreCount, HealthIssueItem, HealthIssueKind, HealthSummary,
+    IngestStats, IntroSegmentInput, IntroSegmentKind, IntroSegmentRecord, ItemCredit, Library,
+    LibraryFilter, LibraryHealthReport, LibraryKindFilter, LibrarySortBy, ManualMetadataOverride,
+    MediaItemDetail, MediaVersionEntry, NsfwFacetCount, NsfwFacets, NsfwItemMetadata,
+    NsfwLibraryFilter, NsfwMediaItem, NsfwMetadataUpdate, NsfwSortBy, OfflineDownloadRecord,
+    OfflineStatus, OrphanPurgeReport, PersonCreditItem, PersonDetail, ProfileWatchProgress,
+    SaveProfileProgressInput, SmartCollectionRules, SourceRecord, UpdateProfileInput, UserProfile,
+    ViewingStats, WatchedStateFilter, DEFAULT_OWNER_PROFILE_UID,
 };
 
 /// 设置键：当前激活的家庭档案 ID（默认指向 `"owner"` 主档案）。
@@ -300,6 +303,7 @@ pub struct FiraCore {
     pub(crate) trickplay_sprite_urls: Arc<RwLock<HashMap<(MediaItemId, String), String>>>,
     pub(crate) search_candidate_cache:
         Arc<RwLock<HashMap<(String, String), fira_enrich::EnrichMatch>>>,
+    pub(crate) rpc_results: Arc<std::sync::Mutex<HashMap<String, String>>>,
     active_scans: Arc<RwLock<HashMap<SourceId, Arc<AtomicBool>>>>,
 }
 
@@ -404,7 +408,7 @@ impl FiraCore {
             .is_some_and(|v| v == "true");
 
         let plugins_hub = Arc::new(plugins::PluginHub::load_from_dir(&data_dir.join("plugins")));
-        Ok(Self {
+        let core = Self {
             data_dir,
             library,
             proxy,
@@ -427,8 +431,22 @@ impl FiraCore {
             trickplay_cache: Arc::new(RwLock::new(HashMap::new())),
             trickplay_sprite_urls: Arc::new(RwLock::new(HashMap::new())),
             search_candidate_cache: Arc::new(RwLock::new(HashMap::new())),
+            rpc_results: Arc::new(std::sync::Mutex::new(HashMap::new())),
             active_scans: Arc::new(RwLock::new(HashMap::new())),
-        })
+        };
+        // 启动自愈移至后台 post-boot 任务执行，避免冷启动被全库 FTS5 孤立扫描阻塞（P0-7）。
+        let bg_core = core.clone();
+        tokio::spawn(async move {
+            tokio::task::yield_now().await;
+            if let Err(err) = bg_core.purge_orphan_media().await {
+                tracing::warn!(
+                    target: "fira_core::maintenance",
+                    error = %err,
+                    "post-boot background orphan media purge failed"
+                );
+            }
+        });
+        Ok(core)
     }
 
     /// 数据目录。
@@ -526,8 +544,21 @@ impl FiraCore {
         }
     }
 
-    /// 写入应用设置，并透明路由 `__fira_cmd__:` 保留维护命令（孤立清理 / 全量重扫 / 清除应用数据）。
+    /// 读取应用设置，并透明分发 `__fira_query__:*` / `__fira_cmd_result__:custom_libraries:*` 内部通道。
+    pub async fn get_setting(&self, key: String) -> Result<Option<String>> {
+        if key.starts_with("__fira_query__:")
+            || key.starts_with(custom_libraries::CMD_RESULT_CUSTOM_LIBS_PREFIX)
+        {
+            return self.try_handle_setting_query(&key).await;
+        }
+        self.library.get_setting(key).await
+    }
+
+    /// 写入应用设置，并透明路由 `__fira_cmd__:` 保留维护命令（孤立清理 / 全量重扫 / 清除应用数据 / 自定义媒体库）。
     pub async fn set_setting(&self, key: String, value: String) -> Result<()> {
+        if key.starts_with("__fira_cmd__:custom_libraries:") {
+            return self.handle_custom_library_cmd(&key, &value).await;
+        }
         match key.as_str() {
             CMD_PURGE_ORPHANS => {
                 let purged = self.purge_orphan_media().await?;
@@ -643,11 +674,14 @@ impl FiraCore {
     /// 一键清除全部应用数据（重置）：取消全部进行中的扫描与离线下载、清空 SQLite 用户表、
     /// 清理磁盘缓存目录（海报/字幕/缩略图/离线/插件/规则/IPTV）与钥匙串凭据，并广播 `LibraryChanged`。
     pub async fn reset_all_data(&self) -> Result<()> {
-        // 1. 立即取消所有进行中的扫库任务。
+        // 1. 立即取消所有进行中的扫库任务并清空内存 RPC 缓存。
         if let Ok(mut scans) = self.active_scans.write() {
             for (_, flag) in scans.drain() {
                 flag.store(true, Ordering::Release);
             }
+        }
+        if let Ok(mut rpc) = self.rpc_results.lock() {
+            rpc.clear();
         }
 
         // 2. 取消并清理所有离线下载任务与本地文件。
@@ -2034,12 +2068,21 @@ impl FiraCore {
             .flatten()
             .is_none_or(|v| v != "false");
         let device_id = self.library.local_device_id().await.unwrap_or_default();
+        let known_files = if force_bypass_shared_index {
+            HashMap::new()
+        } else {
+            self.library
+                .list_known_source_files(source_id)
+                .await
+                .unwrap_or_default()
+        };
         let options = ScanOptions {
             probe_headers,
             read_nfo: true,
             use_shared_index: shared_index_enabled && !force_bypass_shared_index,
             write_shared_index: shared_index_enabled && record.config.kind != SourceKind::Local,
             device_id,
+            known_files,
         };
         let scan_mode = record.config.scan_mode();
         let started_at = std::time::Instant::now();
@@ -2379,7 +2422,13 @@ impl FiraCore {
             };
 
             match tokio::try_join!(scan_fut, ingest_fut) {
-                Ok((report, ())) => report.had_dir_errors,
+                Ok((report, ())) => {
+                    for p in report.skipped_paths {
+                        seen_paths.insert(p);
+                    }
+                    total_processed = seen_paths.len() as u64;
+                    report.had_dir_errors
+                }
                 Err(err) if scan_guard.is_cancelled() || err.code == ErrorCode::NotFound => {
                     tracing::info!(
                         target: "fira_core::scanner",
@@ -3640,18 +3689,31 @@ fn validate_source_config(config: &SourceConfig) -> Result<()> {
     Ok(())
 }
 
-/// 在 `SourceScanMode::Selected` 下仅扫描选定的子目录与视频文件，并按路径去重。
-async fn scan_selected_paths(
+/// `scan_selected_paths_with_report` 的完整扫描返回结构（含跳过未变更路径与目录错误标志）。
+pub(crate) struct SelectedPathsScanReport {
+    pub(crate) videos: Vec<ScannedVideo>,
+    pub(crate) skipped_paths: Vec<String>,
+    pub(crate) had_dir_errors: bool,
+}
+
+/// 在 `SourceScanMode::Selected` 或自定义媒体库定向重扫下仅扫描选定目录与文件，并保留 `skipped_paths` 与目录错误标志。
+pub(crate) async fn scan_selected_paths_with_report(
     vfs: &dyn Vfs,
     root: &VfsPath,
     selected_paths: &[String],
     options: &ScanOptions,
-) -> Result<Vec<ScannedVideo>> {
+) -> Result<SelectedPathsScanReport> {
     if selected_paths.is_empty() {
-        return Ok(Vec::new());
+        return Ok(SelectedPathsScanReport {
+            videos: Vec::new(),
+            skipped_paths: Vec::new(),
+            had_dir_errors: false,
+        });
     }
     let mut seen = std::collections::HashSet::new();
     let mut collected = Vec::new();
+    let mut skipped_paths = Vec::new();
+    let mut had_dir_errors = false;
     let mut succeeded_paths = 0usize;
     let mut last_error: Option<FiraError> = None;
     let root_str = root.as_str();
@@ -3688,14 +3750,19 @@ async fn scan_selected_paths(
                     error = %err,
                     "selected path stat failed; continuing remaining selected paths"
                 );
+                had_dir_errors = true;
                 last_error = Some(err);
                 continue;
             }
         };
         match meta.kind {
             fira_vfs::EntryKind::Dir => {
-                let batch = match fira_scanner::scan_directory(vfs, &target, options).await {
-                    Ok(b) => b,
+                let dir_report = match fira_scanner::scan_directory_with_report(
+                    vfs, &target, options,
+                )
+                .await
+                {
+                    Ok(r) => r,
                     Err(err) => {
                         tracing::warn!(
                             target: "fira_core",
@@ -3703,12 +3770,21 @@ async fn scan_selected_paths(
                             error = %err,
                             "selected directory scan failed; continuing remaining selected paths"
                         );
+                        had_dir_errors = true;
                         last_error = Some(err);
                         continue;
                     }
                 };
                 succeeded_paths += 1;
-                for video in batch {
+                if dir_report.had_dir_errors {
+                    had_dir_errors = true;
+                }
+                for p in dir_report.skipped_paths {
+                    if seen.insert(p.clone()) {
+                        skipped_paths.push(p);
+                    }
+                }
+                for video in dir_report.videos {
                     if seen.insert(video.path.as_str().to_string()) {
                         collected.push(video);
                     }
@@ -3726,6 +3802,12 @@ async fn scan_selected_paths(
                 }
                 if !seen.insert(target.as_str().to_string()) {
                     continue;
+                }
+                if let Some(&(known_size, known_mtime)) = options.known_files.get(target.as_str()) {
+                    if known_size == meta.size && known_mtime == meta.mtime_ms {
+                        skipped_paths.push(target.as_str().to_string());
+                        continue;
+                    }
                 }
                 let parent_name = target
                     .parent()
@@ -3759,13 +3841,31 @@ async fn scan_selected_paths(
         }
     }
 
-    if succeeded_paths == 0 && collected.is_empty() {
+    if succeeded_paths == 0 && collected.is_empty() && skipped_paths.is_empty() {
         if let Some(err) = last_error {
             return Err(err);
         }
     }
 
-    Ok(collected)
+    Ok(SelectedPathsScanReport {
+        videos: collected,
+        skipped_paths,
+        had_dir_errors,
+    })
+}
+
+/// 在 `SourceScanMode::Selected` 下仅扫描选定的子目录与视频文件，并按路径去重。
+async fn scan_selected_paths(
+    vfs: &dyn Vfs,
+    root: &VfsPath,
+    selected_paths: &[String],
+    options: &ScanOptions,
+) -> Result<Vec<ScannedVideo>> {
+    Ok(
+        scan_selected_paths_with_report(vfs, root, selected_paths, options)
+            .await?
+            .videos,
+    )
 }
 
 async fn cache_remote_sidecar(

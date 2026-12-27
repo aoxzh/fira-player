@@ -218,6 +218,87 @@ CREATE INDEX IF NOT EXISTS idx_media_item_parent_kind
     ON media_item(parent_id, kind) WHERE parent_id IS NOT NULL;
 "#;
 
+const MIGRATION_0013_CUSTOM_LIBRARIES: &str = r#"
+-- Fira Player（焰狮影院）自定义媒体库与热点覆盖部分索引（Migration 0013）
+
+CREATE TABLE IF NOT EXISTS custom_library (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    uid               TEXT NOT NULL UNIQUE,
+    name              TEXT NOT NULL,
+    content_type      TEXT NOT NULL DEFAULT 'mixed',
+    icon              TEXT NOT NULL DEFAULT 'video_library',
+    accent_color      TEXT,
+    cover_mode        TEXT NOT NULL DEFAULT 'auto_collage',
+    custom_cover_path TEXT,
+    default_view_mode TEXT,
+    sort_order        INTEGER NOT NULL DEFAULT 0,
+    show_on_home      INTEGER NOT NULL DEFAULT 1,
+    strict_kind       INTEGER NOT NULL DEFAULT 0,
+    hide_for_kids     INTEGER NOT NULL DEFAULT 0,
+    last_scanned_at   INTEGER,
+    created_at        INTEGER NOT NULL,
+    updated_at        INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS custom_library_folder (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    library_id  INTEGER NOT NULL REFERENCES custom_library(id) ON DELETE CASCADE,
+    source_id   INTEGER NOT NULL REFERENCES source(id) ON DELETE CASCADE,
+    folder_path TEXT NOT NULL DEFAULT '',
+    created_at  INTEGER NOT NULL,
+    UNIQUE(library_id, source_id, folder_path)
+);
+
+CREATE INDEX IF NOT EXISTS idx_custom_library_folder_lib
+    ON custom_library_folder(library_id);
+
+CREATE INDEX IF NOT EXISTS idx_custom_library_folder_src
+    ON custom_library_folder(source_id, folder_path);
+
+CREATE TABLE IF NOT EXISTS custom_library_profile (
+    library_id INTEGER NOT NULL REFERENCES custom_library(id) ON DELETE CASCADE,
+    profile_id INTEGER NOT NULL REFERENCES user_profile(id) ON DELETE CASCADE,
+    PRIMARY KEY(library_id, profile_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_custom_library_profile_prof
+    ON custom_library_profile(profile_id, library_id);
+
+-- 规范化 is_nsfw 空值，使标准资料库查询可直接命中 WHERE is_nsfw = 0 部分索引
+UPDATE media_item SET is_nsfw = 0 WHERE is_nsfw IS NULL;
+UPDATE source SET is_nsfw = 0 WHERE is_nsfw IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_media_item_sfw_top_added
+    ON media_item(kind, added_at DESC, sort_title ASC)
+    WHERE is_nsfw = 0 AND parent_id IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_media_item_sfw_top_title
+    ON media_item(kind, sort_title ASC, id ASC)
+    WHERE is_nsfw = 0 AND parent_id IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_media_item_sfw_top_year
+    ON media_item(kind, year DESC, sort_title ASC)
+    WHERE is_nsfw = 0 AND parent_id IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_media_item_sfw_top_rating
+    ON media_item(kind, rating DESC, sort_title ASC)
+    WHERE is_nsfw = 0 AND parent_id IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_media_item_sfw_all_added
+    ON media_item(added_at DESC, sort_title ASC)
+    WHERE is_nsfw = 0 AND parent_id IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_media_item_sfw_episode_parent
+    ON media_item(parent_id, season_no, episode_no, id)
+    WHERE is_nsfw = 0 AND kind = 'episode' AND parent_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_media_credit_person_item
+    ON media_credit(person_id, item_id);
+
+CREATE INDEX IF NOT EXISTS idx_watch_progress_item_uid_played
+    ON watch_progress(item_uid, last_played_at DESC);
+"#;
+
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_initial.sql")),
     (2, include_str!("../migrations/0002_enrich.sql")),
@@ -231,6 +312,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (10, MIGRATION_0010_PROFILES_AND_PARENTAL),
     (11, MIGRATION_0011_NSFW_VAULT_ISOLATION),
     (12, MIGRATION_0012_JELLYFIN_EXTRAS),
+    (13, MIGRATION_0013_CUSTOM_LIBRARIES),
 ];
 
 /// 执行所有未应用的 SQL 迁移，返回是否发生了结构变更。
@@ -483,5 +565,43 @@ mod tests {
             )
             .expect("check extra_type column");
         assert_eq!(extra_col, 1);
+
+        // 验证 Migration 13 的自定义媒体库表与部分覆盖索引已创建
+        for table in [
+            "custom_library",
+            "custom_library_folder",
+            "custom_library_profile",
+        ] {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                    rusqlite::params![table],
+                    |r| r.get(0),
+                )
+                .expect("check custom library table");
+            assert_eq!(exists, 1, "missing table {table}");
+        }
+        for idx in [
+            "idx_custom_library_folder_lib",
+            "idx_custom_library_folder_src",
+            "idx_custom_library_profile_prof",
+            "idx_media_item_sfw_top_added",
+            "idx_media_item_sfw_top_title",
+            "idx_media_item_sfw_top_year",
+            "idx_media_item_sfw_top_rating",
+            "idx_media_item_sfw_all_added",
+            "idx_media_item_sfw_episode_parent",
+            "idx_media_credit_person_item",
+            "idx_watch_progress_item_uid_played",
+        ] {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?1",
+                    rusqlite::params![idx],
+                    |r| r.get(0),
+                )
+                .expect("check migration 13 index");
+            assert_eq!(exists, 1, "missing index {idx}");
+        }
     }
 }

@@ -13,7 +13,7 @@ use fira_sync::EntityKind;
 use fira_types::{now_ms, MediaItemId, MediaItemSummary, MediaKind, MediaUid, Result};
 use rusqlite::{params, OptionalExtension, Row};
 use serde_json::json;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// 判定单集“接近看完”的播放进度阈值（90%）。
 const NEARLY_FINISHED_PERCENT: u64 = 90;
@@ -65,10 +65,24 @@ impl Library {
             return Ok(Vec::new());
         }
         self.read(move |conn| {
+            // 先从 watch_progress 定位有观看记录的剧集 parent_id（CROSS JOIN 强制以 watch_progress 为驱动表），
+            // 避免在无统计信息时扫描片库内所有未看剧集的分集。
             let mut stmt = conn
                 .prepare(
-                    "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
-                            m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
+                    "WITH watched_series AS (
+                         SELECT DISTINCT ep.parent_id AS series_id
+                         FROM watch_progress w
+                         CROSS JOIN media_item ep ON ep.uid = w.item_uid
+                         WHERE ep.kind = 'episode'
+                           AND ep.parent_id IS NOT NULL
+                           AND COALESCE(ep.season_no, 0) > 0
+                           AND ep.is_nsfw = 0
+                           AND (w.is_watched != 0 OR w.position_ms > 0)
+                     )
+                     SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
+                            m.title, m.original_title, m.year,
+                            CASE WHEN LENGTH(m.overview) > 240 THEN SUBSTR(m.overview, 1, 240) ELSE m.overview END,
+                            m.rating, m.duration_ms,
                             m.poster_path,
                             COALESCE(NULLIF(TRIM(m.backdrop_path), ''), p.backdrop_path),
                             m.resolution_badge, m.hdr_badge, m.video_codec,
@@ -76,14 +90,14 @@ impl Library {
                             0,
                             COALESCE(w.duration_ms, 0),
                             COALESCE(w.last_played_at, 0)
-                     FROM media_item m
-                     INNER JOIN media_item p ON p.id = m.parent_id
+                     FROM watched_series ws
+                     CROSS JOIN media_item p ON p.id = ws.series_id AND p.is_nsfw = 0
+                     CROSS JOIN media_item m ON m.parent_id = ws.series_id
                      LEFT JOIN watch_progress w ON w.item_uid = m.uid
                      WHERE m.kind = 'episode'
                        AND m.parent_id IS NOT NULL
                        AND COALESCE(m.season_no, 0) > 0
-                       AND COALESCE(m.is_nsfw, 0) = 0
-                       AND COALESCE(p.is_nsfw, 0) = 0
+                       AND m.is_nsfw = 0
                      ORDER BY m.parent_id ASC,
                               COALESCE(m.season_no, 0) ASC,
                               COALESCE(m.episode_no, 0) ASC,
@@ -229,201 +243,154 @@ impl Library {
                 )
             };
 
-            // 1. 读取目标条目的类型集合与演职员集合
-            let mut target_genres: HashSet<i64> = HashSet::new();
-            {
-                let mut stmt = conn
-                    .prepare("SELECT genre_id FROM media_genre WHERE item_id = ?1")
-                    .db()?;
-                let rows = stmt
-                    .query_map(params![target_id], |r| r.get::<_, i64>(0))
-                    .db()?;
-                for row in rows {
-                    target_genres.insert(row.db()?);
-                }
-            }
-
-            let mut target_credits: HashMap<i64, String> = HashMap::new();
-            {
-                let mut stmt = conn
-                    .prepare("SELECT person_id, role FROM media_credit WHERE item_id = ?1")
-                    .db()?;
-                let rows = stmt
-                    .query_map(params![target_id], |r| {
-                        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-                    })
-                    .db()?;
-                for row in rows {
-                    let (pid, role) = row.db()?;
-                    target_credits
-                        .entry(pid)
-                        .and_modify(|existing| {
-                            if role == "director" {
-                                *existing = role.clone();
-                            }
-                        })
-                        .or_insert(role);
-                }
-            }
-
-            // 2. 批量加载所有其他顶层条目的类型与演职员映射
-            let mut cand_genres: HashMap<i64, HashSet<i64>> = HashMap::new();
-            {
-                let mut stmt = conn
-                    .prepare(
-                        "SELECT mg.item_id, mg.genre_id
-                         FROM media_genre mg
-                         INNER JOIN media_item m ON m.id = mg.item_id
-                         WHERE m.kind IN ('movie', 'series', 'other') AND m.id != ?1",
-                    )
-                    .db()?;
-                let rows = stmt
-                    .query_map(params![target_id], |r| {
-                        Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
-                    })
-                    .db()?;
-                for row in rows {
-                    let (cid, gid) = row.db()?;
-                    cand_genres.entry(cid).or_default().insert(gid);
-                }
-            }
-
-            let mut cand_credits: HashMap<i64, Vec<(i64, String)>> = HashMap::new();
-            {
-                let mut stmt = conn
-                    .prepare(
-                        "SELECT mc.item_id, mc.person_id, mc.role
-                         FROM media_credit mc
-                         INNER JOIN media_item m ON m.id = mc.item_id
-                         WHERE m.kind IN ('movie', 'series', 'other') AND m.id != ?1",
-                    )
-                    .db()?;
-                let rows = stmt
-                    .query_map(params![target_id], |r| {
-                        Ok((
-                            r.get::<_, i64>(0)?,
-                            r.get::<_, i64>(1)?,
-                            r.get::<_, String>(2)?,
-                        ))
-                    })
-                    .db()?;
-                for row in rows {
-                    let (cid, pid, role) = row.db()?;
-                    cand_credits.entry(cid).or_default().push((pid, role));
-                }
-            }
-
-            // 3. 遍历候选条目并计算相似度得分
-            let mut stmt = conn
-                .prepare(
-                    "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
-                            m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
-                            m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
-                            COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
-                            (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
-                            m.added_at
-                     FROM media_item m
-                     LEFT JOIN watch_progress w ON w.item_uid = m.uid
-                     WHERE m.kind IN ('movie', 'series', 'other')
-                       AND m.parent_id IS NULL
-                       AND COALESCE(m.extra_type, '') = ''
-                       AND COALESCE(m.is_nsfw, 0) = 0
-                       AND m.id != ?1
-                       AND m.id != ?2",
+            // 将相似片库候选召回与打分完全下推至 SQL（命中 media_genre / media_credit 索引，避免全库扫描）
+            let target_genre_count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM media_genre WHERE item_id = ?1",
+                    params![target_id],
+                    |r| r.get(0),
                 )
                 .db()?;
 
-            let mut scored: Vec<(f64, f64, i64, MediaItemSummary)> = Vec::new();
-            let rows = stmt
-                .query_map(params![target_id, raw_id], |r| {
-                    let summary = map_summary_row(r)?;
-                    let added_at: i64 = r.get(21)?;
-                    Ok((summary, added_at))
-                })
+            let candidate_cap = i64::from(limit).saturating_mul(3).max(50);
+            let mut stmt = conn
+                .prepare(
+                    "WITH
+                     genre_hits AS (
+                         SELECT mg.item_id, COUNT(*) AS shared_genres
+                         FROM media_genre mg
+                         WHERE mg.genre_id IN (SELECT genre_id FROM media_genre WHERE item_id = ?1)
+                           AND mg.item_id != ?1
+                           AND mg.item_id != ?2
+                         GROUP BY mg.item_id
+                         ORDER BY shared_genres DESC
+                         LIMIT ?6
+                     ),
+                     credit_hits AS (
+                         SELECT item_id, SUM(person_weight) AS credit_score, COUNT(*) AS shared_people
+                         FROM (
+                             SELECT mc.item_id,
+                                    mc.person_id,
+                                    MAX(
+                                        CASE
+                                            WHEN mc.role = 'director' OR tc.role = 'director' THEN 4.5
+                                            WHEN mc.role IN ('writer', 'studio') OR tc.role IN ('writer', 'studio') THEN 2.5
+                                            ELSE 2.0
+                                        END
+                                    ) AS person_weight
+                             FROM media_credit mc
+                             INNER JOIN media_credit tc
+                                ON tc.person_id = mc.person_id AND tc.item_id = ?1
+                             WHERE mc.item_id != ?1
+                               AND mc.item_id != ?2
+                             GROUP BY mc.item_id, mc.person_id
+                         )
+                         GROUP BY item_id
+                         ORDER BY credit_score DESC
+                         LIMIT ?6
+                     ),
+                     year_hits AS (
+                         SELECT m.id AS item_id
+                         FROM media_item m
+                         WHERE ?4 IS NOT NULL
+                           AND m.is_nsfw = 0
+                           AND m.parent_id IS NULL
+                           AND COALESCE(m.extra_type, '') = ''
+                           AND m.kind = ?3
+                           AND m.id != ?1
+                           AND m.id != ?2
+                           AND m.year IS NOT NULL
+                           AND m.year BETWEEN (?4 - 10) AND (?4 + 10)
+                         ORDER BY ABS(m.year - ?4) ASC, COALESCE(m.rating, 0.0) DESC, m.added_at DESC
+                         LIMIT ?6
+                     ),
+                     candidate_ids AS (
+                         SELECT item_id FROM genre_hits
+                         UNION
+                         SELECT item_id FROM credit_hits
+                         UNION
+                         SELECT item_id FROM year_hits
+                     ),
+                     scored AS (
+                         SELECT m.id,
+                                (
+                                    COALESCE(gh.shared_genres, 0) * 3.0
+                                    + COALESCE(ch.credit_score, 0.0)
+                                    + CASE
+                                        WHEN COALESCE(gh.shared_genres, 0) > 0 THEN
+                                            2.0 * CAST(gh.shared_genres AS REAL) /
+                                            MAX(
+                                                1,
+                                                ?5 + (SELECT COUNT(*) FROM media_genre cmg WHERE cmg.item_id = m.id) - gh.shared_genres
+                                            )
+                                        ELSE 0.0
+                                      END
+                                    + CASE WHEN m.kind = ?3 THEN 1.5 ELSE 0.0 END
+                                    + CASE
+                                        WHEN ?4 IS NOT NULL AND m.year IS NOT NULL THEN
+                                            CASE
+                                                WHEN ABS(m.year - ?4) <= 3 THEN 1.2
+                                                WHEN ABS(m.year - ?4) <= 7 THEN 0.7
+                                                WHEN ABS(m.year - ?4) <= 15 THEN 0.3
+                                                ELSE 0.0
+                                            END
+                                        ELSE 0.0
+                                      END
+                                ) AS sim_score
+                         FROM candidate_ids c
+                         INNER JOIN media_item m ON m.id = c.item_id
+                         LEFT JOIN genre_hits gh ON gh.item_id = m.id
+                         LEFT JOIN credit_hits ch ON ch.item_id = m.id
+                         WHERE m.kind IN ('movie', 'series', 'other')
+                           AND m.parent_id IS NULL
+                           AND COALESCE(m.extra_type, '') = ''
+                           AND m.is_nsfw = 0
+                           AND m.id != ?1
+                           AND m.id != ?2
+                           AND (
+                               COALESCE(gh.shared_genres, 0) > 0
+                               OR COALESCE(ch.shared_people, 0) > 0
+                               OR (m.kind = ?3 AND ?4 IS NOT NULL AND m.year IS NOT NULL AND ABS(m.year - ?4) <= 10)
+                           )
+                     )
+                     SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
+                            m.title, m.original_title, m.year,
+                            CASE WHEN LENGTH(m.overview) > 240 THEN SUBSTR(m.overview, 1, 240) ELSE m.overview END,
+                            m.rating, m.duration_ms,
+                            m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
+                            COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
+                            0
+                     FROM scored sc
+                     INNER JOIN media_item m ON m.id = sc.id
+                     LEFT JOIN watch_progress w ON w.item_uid = m.uid
+                     ORDER BY sc.sim_score DESC,
+                              COALESCE(m.rating, 0.0) DESC,
+                              m.added_at DESC,
+                              m.id ASC
+                     LIMIT ?7",
+                )
                 .db()?;
 
+            let rows = stmt
+                .query_map(
+                    params![
+                        target_id,
+                        raw_id,
+                        target_kind.as_str(),
+                        target_year,
+                        target_genre_count,
+                        candidate_cap,
+                        i64::from(limit),
+                    ],
+                    map_summary_row,
+                )
+                .db()?;
+            let mut out = Vec::new();
             for row in rows {
-                let (summary, added_at) = row.db()?;
-                let cid = summary.id.0;
-
-                let shared_genres = cand_genres
-                    .get(&cid)
-                    .map(|g| g.intersection(&target_genres).count())
-                    .unwrap_or(0);
-                let union_genres = cand_genres
-                    .get(&cid)
-                    .map(|g| g.union(&target_genres).count())
-                    .unwrap_or(0);
-
-                let mut credit_score = 0.0_f64;
-                let mut shared_people: HashSet<i64> = HashSet::new();
-                if let Some(people) = cand_credits.get(&cid) {
-                    for (pid, role) in people {
-                        if let Some(target_role) = target_credits.get(pid) {
-                            if shared_people.insert(*pid) {
-                                let w = if role == "director" || target_role == "director" {
-                                    4.5
-                                } else if matches!(
-                                    role.as_str(),
-                                    "writer" | "studio"
-                                ) || matches!(target_role.as_str(), "writer" | "studio")
-                                {
-                                    2.5
-                                } else {
-                                    2.0
-                                };
-                                credit_score += w;
-                            }
-                        }
-                    }
-                }
-
-                let same_kind = summary.kind == target_kind;
-                let year_diff = match (target_year, summary.year) {
-                    (Some(a), Some(b)) => Some(a.abs_diff(b)),
-                    _ => None,
-                };
-
-                if shared_genres == 0
-                    && shared_people.is_empty()
-                    && !(same_kind && year_diff.is_some_and(|d| d <= 10))
-                {
-                    continue;
-                }
-
-                let mut score = (shared_genres as f64) * 3.0 + credit_score;
-                if shared_genres > 0 && union_genres > 0 {
-                    score += 2.0 * (shared_genres as f64 / union_genres as f64);
-                }
-                if same_kind {
-                    score += 1.5;
-                }
-                if let Some(diff) = year_diff {
-                    if diff <= 3 {
-                        score += 1.2;
-                    } else if diff <= 7 {
-                        score += 0.7;
-                    } else if diff <= 15 {
-                        score += 0.3;
-                    }
-                }
-
-                let rating = f64::from(summary.rating.unwrap_or(0.0));
-                scored.push((score, rating, added_at, summary));
+                out.push(row.db()?);
             }
-
-            scored.sort_by(|a, b| {
-                b.0.total_cmp(&a.0)
-                    .then_with(|| b.1.total_cmp(&a.1))
-                    .then_with(|| b.2.cmp(&a.2))
-                    .then_with(|| a.3.id.0.cmp(&b.3.id.0))
-            });
-
-            Ok(scored
-                .into_iter()
-                .take(limit as usize)
-                .map(|(_, _, _, s)| s)
-                .collect())
+            crate::populate_episode_counts(conn, &mut out)?;
+            Ok(out)
         })
         .await
     }
@@ -908,6 +875,74 @@ mod tests {
             .await
             .expect("next up empty")
             .is_empty());
+
+        let _ = std::fs::remove_file(&db);
+    }
+
+    #[tokio::test]
+    async fn query_plans_use_partial_sfw_indexes_and_watch_progress_first() {
+        let (lib, db, _sid) = setup_lib("query_plans").await;
+
+        let plans: (Vec<String>, Vec<String>, Vec<String>) = lib
+            .read(|conn| {
+                let explain = |sql: &str| -> Result<Vec<String>> {
+                    let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).db()?;
+                    let rows = stmt.query_map([], |r| r.get::<_, String>(3)).db()?;
+                    let mut out = Vec::new();
+                    for r in rows {
+                        out.push(r.db()?);
+                    }
+                    Ok(out)
+                };
+
+                let top_movies = explain(
+                    "SELECT mi.id FROM media_item mi
+                     WHERE mi.is_nsfw = 0 AND mi.kind = 'movie' AND mi.parent_id IS NULL
+                     ORDER BY mi.added_at DESC, mi.sort_title ASC LIMIT 50",
+                )?;
+                let next_up = explain(
+                    "WITH watched_series AS (
+                         SELECT DISTINCT ep.parent_id AS series_id
+                         FROM watch_progress w
+                         CROSS JOIN media_item ep ON ep.uid = w.item_uid
+                         WHERE ep.kind = 'episode' AND ep.parent_id IS NOT NULL
+                           AND COALESCE(ep.season_no, 0) > 0 AND ep.is_nsfw = 0
+                           AND (w.is_watched != 0 OR w.position_ms > 0)
+                     )
+                     SELECT m.id FROM watched_series ws
+                     CROSS JOIN media_item p ON p.id = ws.series_id AND p.is_nsfw = 0
+                     CROSS JOIN media_item m ON m.parent_id = ws.series_id
+                     WHERE m.kind = 'episode' AND m.parent_id IS NOT NULL
+                       AND COALESCE(m.season_no, 0) > 0 AND m.is_nsfw = 0",
+                )?;
+                let similar_genres = explain(
+                    "SELECT mg.item_id, COUNT(*) FROM media_genre mg
+                     WHERE mg.genre_id IN (SELECT genre_id FROM media_genre WHERE item_id = 1)
+                       AND mg.item_id != 1
+                     GROUP BY mg.item_id",
+                )?;
+                Ok((top_movies, next_up, similar_genres))
+            })
+            .await
+            .expect("explain plans");
+
+        let top_joined = plans.0.join(" | ");
+        assert!(
+            top_joined.contains("idx_media_item_sfw_top_added"),
+            "expected partial index idx_media_item_sfw_top_added, got: {top_joined}"
+        );
+        let next_up_joined = plans.1.join(" | ");
+        assert!(
+            next_up_joined.contains("SCAN w")
+                && (next_up_joined.contains("idx_media_item_sfw_episode_parent")
+                    || next_up_joined.contains("idx_media_item_parent_kind")),
+            "expected next_up to drive from watch_progress + episode parent index, got: {next_up_joined}"
+        );
+        let sim_joined = plans.2.join(" | ");
+        assert!(
+            sim_joined.contains("idx_media_genre_genre"),
+            "expected similar_genres to use idx_media_genre_genre, got: {sim_joined}"
+        );
 
         let _ = std::fs::remove_file(&db);
     }
