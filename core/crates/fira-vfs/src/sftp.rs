@@ -24,13 +24,17 @@ use crate::{DirEntry, EntryKind, FileMeta, Vfs, VfsCapabilities, VfsPath};
 use async_trait::async_trait;
 use bytes::Bytes;
 use fira_types::{ErrorCode, FiraError, Result, SourceKind};
+use futures_util::StreamExt;
+use moka::sync::Cache;
 use russh_sftp::client::error::Error as SftpError;
-use russh_sftp::client::SftpSession;
+use russh_sftp::client::rawsession::Limits;
+use russh_sftp::client::RawSftpSession;
 use russh_sftp::protocol::{FileAttributes, OpenFlags, StatusCode};
 use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
-use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use std::time::Duration;
 use tokio::sync::Mutex;
 
 /// 源配置 `options` 里表示认证方式的键。
@@ -42,9 +46,23 @@ pub const AUTH_KEY: &str = "key";
 /// 默认 SFTP 端口（跑在 SSH 上）。
 const DEFAULT_PORT: u16 = 22;
 
-/// 单次 `read` 的缓冲区大小。SFTP 的包长默认 256 KiB，这里取 128 KiB，
-/// 留出协议头空间，避免被服务器按包长切碎得太厉害。
-const READ_CHUNK: usize = 128 * 1024;
+/// 默认单次 `SSH_FXP_READ` 分片上限（128 KiB，遵守服务器 `limits@openssh.com` 与包长上限）。
+const MAX_READ_CHUNK: u32 = 128 * 1024;
+
+/// 流水线并发在途 `SSH_FXP_READ` 请求数（消除高延迟 WAN/Wi-Fi 下串行 1 RTT/块的吞吐瓶颈）。
+const READ_PIPELINE_DEPTH: usize = 8;
+
+/// SFTP `SSH_FXP_READ` 帧头开销（packet_len 4 + type 1 + id 4 + data_len 4）。
+const READ_PACKET_OVERHEAD: u32 = 13;
+
+/// 单次 `SSH_FXP_WRITE` 分片大小（32 KiB，兼容所有 SFTP v3 实现）。
+const WRITE_CHUNK: usize = 32 * 1024;
+
+/// 读文件句柄缓存上限（与 OpenSSH 默认句柄上限留足余量）。
+const READ_HANDLE_CACHE_MAX_ENTRIES: u64 = 16;
+
+/// 读文件句柄空闲 TTL（45 秒无读取自动关闭释放远端句柄）。
+const READ_HANDLE_CACHE_IDLE_TTL: Duration = Duration::from_secs(45);
 
 /// 单个目录最多返回多少个条目（防御性上限）。
 const MAX_ENTRIES: usize = 200_000;
@@ -80,8 +98,8 @@ pub struct SftpVfs {
     key_passphrase: Option<String>,
     /// 凭据库里直接存的私钥（OpenSSH / PEM 文本）。有它时优先于 `?key=` 和密码。
     inline_key: Option<InlineKey>,
-    /// 懒惰建立的会话。
-    session: Mutex<Option<SftpConn>>,
+    /// 懒惰建立的会话（仅在建连/重连时短暂加锁，所有 SFTP RPC 在锁外通过 `Arc<RawSftpSession>` 并发多路复用）。
+    session: Mutex<Option<Arc<SftpConn>>>,
 }
 
 /// 凭据库里存的私钥。刻意不实现 `Debug`。
@@ -202,24 +220,52 @@ impl SftpVfs {
         out
     }
 
-    /// 确保会话已建立，并在锁内执行 `f`。
-    ///
-    /// 连接失败时不缓存失败状态，下次调用会重连。
-    async fn with_session<T, F>(&self, f: F) -> Result<T>
-    where
-        F: for<'a> FnOnce(&'a SftpSession) -> futures_util::future::BoxFuture<'a, Result<T>>,
-    {
+    /// 获取当前活跃会话的 `Arc` 克隆；未连接时在锁内建连，**锁立即释放**，
+    /// 所有后续 SFTP 请求在锁外并发多路复用，不互相阻塞。
+    async fn get_conn(&self) -> Result<Arc<SftpConn>> {
         let mut guard = self.session.lock().await;
-        if guard.is_none() {
-            *guard = Some(self.open_session().await?);
+        if let Some(conn) = guard.as_ref() {
+            return Ok(Arc::clone(conn));
         }
-        let conn = guard
-            .as_ref()
-            .ok_or_else(|| FiraError::internal("sftp: 会话状态异常"))?;
-        f(&conn.sftp).await
+        let conn = Arc::new(self.open_session().await?);
+        *guard = Some(Arc::clone(&conn));
+        Ok(conn)
     }
 
-    /// 建立 SSH 会话 + SFTP 子系统。
+    /// 若当前缓存的会话仍是 `failed`，将其丢弃以便下次调用重连。
+    async fn reset_conn_if_same(&self, failed: &Arc<SftpConn>) {
+        let mut guard = self.session.lock().await;
+        if guard.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, failed)) {
+            failed.read_handles.invalidate_all();
+            *guard = None;
+        }
+    }
+
+    /// 在活跃会话上执行操作；若命中会话级致命错误（断连/超时）则自动丢弃旧会话并重连重试一次。
+    async fn with_conn<T, F>(&self, f: F) -> Result<T>
+    where
+        F: Fn(Arc<SftpConn>) -> futures_util::future::BoxFuture<'static, Result<T>>,
+    {
+        let conn = self.get_conn().await?;
+        match f(Arc::clone(&conn)).await {
+            Ok(v) => Ok(v),
+            Err(err) if err.code == ErrorCode::Network => {
+                tracing::debug!(
+                    target: "vfs::sftp",
+                    host = %self.target.host,
+                    port = self.target.port,
+                    error = %err,
+                    "SFTP 会话异常，丢弃并重连重试一次"
+                );
+                self.reset_conn_if_same(&conn).await;
+                let fresh = self.get_conn().await?;
+                f(fresh).await
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    /// 建立 SSH 会话 + `RawSftpSession` 子系统。
     async fn open_session(&self) -> Result<SftpConn> {
         tracing::debug!(
             target: "vfs::sftp",
@@ -285,15 +331,70 @@ impl SftpVfs {
             .request_subsystem(true, "sftp")
             .await
             .map_err(|e| ssh_err("请求 sftp 子系统失败（服务器可能禁用了 sftp）", e))?;
-        let sftp = SftpSession::new(channel.into_stream())
-            .await
-            .map_err(sftp_err)?;
-        // 单次请求超时（秒）。NAS 上的大目录偶尔会慢，给宽松一点。
-        sftp.set_timeout(30);
+
+        let cfg = russh_sftp::client::Config {
+            request_timeout_secs: 30,
+            ..russh_sftp::client::Config::default()
+        };
+        let default_max_packet = cfg.max_packet_len;
+        let mut raw = RawSftpSession::new_with_config(channel.into_stream(), cfg);
+        let version = raw.init().await.map_err(sftp_err)?;
+        let supports_fsync = version
+            .extensions
+            .get(russh_sftp::extensions::FSYNC)
+            .is_some_and(|v| v == "1");
+
+        let mut max_read_len =
+            MAX_READ_CHUNK.min(default_max_packet.saturating_sub(READ_PACKET_OVERHEAD));
+        let mut negotiated_read_len: u32 = 0;
+        let mut max_write_len = WRITE_CHUNK;
+        if version
+            .extensions
+            .get(russh_sftp::extensions::LIMITS)
+            .is_some_and(|v| v == "1")
+        {
+            if let Ok(ext) = raw.limits().await {
+                let limits = Limits::from(ext);
+                raw.set_limits(limits);
+                if let Some(plen) = limits.packet_len {
+                    let usable = u32::try_from(plen)
+                        .unwrap_or(u32::MAX)
+                        .saturating_sub(READ_PACKET_OVERHEAD);
+                    if usable > 0 {
+                        max_read_len = max_read_len.min(usable);
+                    }
+                }
+                if let Some(rlen) = limits.read_len {
+                    let rlen_u32 = u32::try_from(rlen).unwrap_or(u32::MAX);
+                    if rlen_u32 > 0 {
+                        max_read_len = max_read_len.min(rlen_u32);
+                        negotiated_read_len = max_read_len;
+                    }
+                }
+                if let Some(wlen) = limits.write_len {
+                    let wlen_usize = usize::try_from(wlen).unwrap_or(usize::MAX);
+                    if wlen_usize > 0 {
+                        max_write_len = max_write_len.min(wlen_usize);
+                    }
+                }
+            }
+        }
+        raw.set_timeout(30);
+
+        let read_handles = Cache::builder()
+            .max_capacity(READ_HANDLE_CACHE_MAX_ENTRIES)
+            .time_to_idle(READ_HANDLE_CACHE_IDLE_TTL)
+            .build();
+
         Ok(SftpConn {
             // `Handle` 必须保活：它持有到 SSH 会话任务的发送端，drop 掉会话就结束了。
             _ssh: handle,
-            sftp,
+            raw: Arc::new(raw),
+            supports_fsync,
+            max_read_len: max_read_len.max(1),
+            observed_read_len: AtomicU32::new(negotiated_read_len),
+            max_write_len: max_write_len.max(1),
+            read_handles,
         })
     }
 
@@ -308,12 +409,68 @@ impl SftpVfs {
     }
 }
 
-/// 一条活着的 SSH + SFTP 会话。
+/// 缓存的只读 SFTP 文件句柄；最后一份 `Arc` 释放时在后台异步发送 `SSH_FXP_CLOSE` 回收远端句柄。
+struct CachedSftpHandle {
+    raw: Arc<RawSftpSession>,
+    handle: String,
+}
+
+impl Drop for CachedSftpHandle {
+    fn drop(&mut self) {
+        let raw = Arc::clone(&self.raw);
+        let handle = std::mem::take(&mut self.handle);
+        if handle.is_empty() {
+            return;
+        }
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            rt.spawn(async move {
+                let _ = raw.close(handle).await;
+            });
+        }
+    }
+}
+
+/// 一条活着的 SSH + RawSftp 会话（所有请求无锁并发多路复用）。
 struct SftpConn {
     /// SSH 会话句柄（只用来保活，见 [`SftpVfs::open_session`]）。
     _ssh: russh::client::Handle<HostKeyVerifier>,
-    /// SFTP 子系统。
-    sftp: SftpSession,
+    /// 底层并发多路复用 SFTP 会话。
+    raw: Arc<RawSftpSession>,
+    /// 服务器是否支持 `fsync@openssh.com`。
+    supports_fsync: bool,
+    /// 允许请求的单次读上限（字节）。
+    max_read_len: u32,
+    /// 探测/协商得到的实际服务器单次 `SSH_FXP_READ` 返回长度（0 表示尚未探测）。
+    observed_read_len: AtomicU32,
+    /// 允许请求的单次写上限（字节）。
+    max_write_len: usize,
+    /// 带空闲 TTL 的只读文件句柄缓存（`remote_path -> Arc<CachedSftpHandle>`）。
+    read_handles: Cache<String, Arc<CachedSftpHandle>>,
+}
+
+impl SftpConn {
+    async fn open_or_get_read_handle(&self, remote: &str) -> Result<(Arc<CachedSftpHandle>, bool)> {
+        if let Some(hit) = self.read_handles.get(remote) {
+            return Ok((hit, true));
+        }
+        let opened = self
+            .raw
+            .open(remote.to_string(), OpenFlags::READ, FileAttributes::empty())
+            .await
+            .map_err(sftp_err)?;
+        let cached = Arc::new(CachedSftpHandle {
+            raw: Arc::clone(&self.raw),
+            handle: opened.handle,
+        });
+        self.read_handles
+            .insert(remote.to_string(), Arc::clone(&cached));
+        Ok((cached, false))
+    }
+
+    fn evict_read_handle(&self, remote: &str) {
+        self.read_handles.invalidate(remote);
+        self.read_handles.run_pending_tasks();
+    }
 }
 
 /// SSH 主机密钥校验器。
@@ -461,34 +618,55 @@ impl Vfs for SftpVfs {
             writable: true,
             watch: false,
             reliable_dir_mtime: true,
-            // SFTP 是单通道串行协议（同一 channel 上请求可流水线，但实现里按顺序发），
-            // 并发太高只会互相排队。
-            suggested_concurrency: 4,
+            // 底层已改为无锁 `RawSftpSession` 流水线多路复用，允许适度并发请求。
+            suggested_concurrency: 6,
         }
     }
 
     async fn list_dir(&self, dir: &VfsPath) -> Result<Vec<DirEntry>> {
         let remote = self.remote_path(dir);
         let dir = dir.clone();
-        self.with_session(move |sftp| {
+        self.with_conn(move |conn| {
+            let remote = remote.clone();
+            let dir = dir.clone();
             Box::pin(async move {
-                let iter = sftp.read_dir(remote).await.map_err(sftp_err)?;
+                let handle = conn.raw.opendir(remote).await.map_err(sftp_err)?.handle;
                 let mut out = Vec::new();
-                for entry in iter {
-                    if out.len() >= MAX_ENTRIES {
-                        return Err(crate::too_many_entries(&"SFTP", MAX_ENTRIES));
+                let res: Result<()> = async {
+                    loop {
+                        match conn.raw.readdir(handle.as_str()).await {
+                            Ok(name_pkt) => {
+                                for file in name_pkt.files {
+                                    if out.len() >= MAX_ENTRIES {
+                                        return Err(crate::too_many_entries(&"SFTP", MAX_ENTRIES));
+                                    }
+                                    let name = file.filename;
+                                    if name.is_empty()
+                                        || name == "."
+                                        || name == ".."
+                                        || name.contains('/')
+                                    {
+                                        continue;
+                                    }
+                                    out.push(DirEntry {
+                                        path: dir.join(&name),
+                                        meta: attrs_meta(&file.attrs),
+                                    });
+                                }
+                            }
+                            Err(SftpError::Status(status))
+                                if status.status_code == StatusCode::Eof =>
+                            {
+                                break;
+                            }
+                            Err(err) => return Err(sftp_err(err)),
+                        }
                     }
-                    let name = entry.file_name();
-                    // 防御：跳过空名和相对路径标记（ReadDir 已过滤 . 和 ..）。
-                    if name.is_empty() || name == "." || name == ".." || name.contains('/') {
-                        continue;
-                    }
-                    let meta = attrs_meta(&entry.metadata());
-                    out.push(DirEntry {
-                        path: dir.join(&name),
-                        meta,
-                    });
+                    Ok(())
                 }
+                .await;
+                let _ = conn.raw.close(handle).await;
+                res?;
                 Ok(out)
             })
         })
@@ -497,9 +675,10 @@ impl Vfs for SftpVfs {
 
     async fn stat(&self, path: &VfsPath) -> Result<FileMeta> {
         let remote = self.remote_path(path);
-        self.with_session(move |sftp| {
+        self.with_conn(move |conn| {
+            let remote = remote.clone();
             Box::pin(async move {
-                let attrs = sftp.metadata(remote).await.map_err(sftp_err)?;
+                let attrs = conn.raw.stat(remote).await.map_err(sftp_err)?.attrs;
                 Ok(attrs_meta(&attrs))
             })
         })
@@ -515,29 +694,30 @@ impl Vfs for SftpVfs {
             return Ok(Bytes::new());
         }
         let remote = self.remote_path(path);
-        self.with_session(move |sftp| {
+        self.with_conn(move |conn| {
+            let remote = remote.clone();
+            let range = range.clone();
             Box::pin(async move {
-                let mut file = sftp.open(remote).await.map_err(sftp_err)?;
-                file.seek(std::io::SeekFrom::Start(range.start))
-                    .await
-                    .map_err(sftp_io_err)?;
-                let mut out: Vec<u8> = Vec::new();
-                let mut scratch = vec![0u8; READ_CHUNK];
-                let mut remaining = want;
-                while remaining > 0 {
-                    let take =
-                        usize::try_from(remaining.min(READ_CHUNK as u64)).unwrap_or(READ_CHUNK);
-                    let read = file.read(&mut scratch[..take]).await.map_err(sftp_io_err)?;
-                    if read == 0 {
-                        // EOF：文件比 range 短，按实际长度返回（和本地实现一致）。
-                        break;
+                let (handle_guard, from_cache) = conn.open_or_get_read_handle(&remote).await?;
+                match read_sftp_range_pipelined(&conn, &handle_guard.handle, range.clone()).await {
+                    Ok(bytes) => Ok(bytes),
+                    Err(err) if from_cache && err.code != ErrorCode::Network => {
+                        // 缓存的远端句柄可能被服务器空闲关闭：失效后重新打开再试一次。
+                        conn.evict_read_handle(&remote);
+                        let (fresh, _) = conn.open_or_get_read_handle(&remote).await?;
+                        match read_sftp_range_pipelined(&conn, &fresh.handle, range).await {
+                            Ok(bytes) => Ok(bytes),
+                            Err(e) => {
+                                conn.evict_read_handle(&remote);
+                                Err(e)
+                            }
+                        }
                     }
-                    out.extend_from_slice(&scratch[..read]);
-                    remaining -= read as u64;
+                    Err(err) => {
+                        conn.evict_read_handle(&remote);
+                        Err(err)
+                    }
                 }
-                // 关掉句柄，避免服务器端句柄泄漏；已经读到数据了，关闭失败不算错误。
-                let _ = file.close().await;
-                Ok(Bytes::from(out))
             })
         })
         .await
@@ -546,30 +726,58 @@ impl Vfs for SftpVfs {
     async fn write_atomic(&self, path: &VfsPath, data: Bytes) -> Result<()> {
         let remote = self.remote_path(path);
         let tmp = format!("{remote}.fira-tmp");
-        self.with_session(move |sftp| {
+        self.with_conn(move |conn| {
+            let remote = remote.clone();
+            let tmp = tmp.clone();
+            let data = data.clone();
             Box::pin(async move {
-                {
-                    let mut file = sftp
-                        .open_with_flags(
-                            tmp.clone(),
-                            OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNCATE,
-                        )
-                        .await
-                        .map_err(sftp_err)?;
-                    file.write_all(&data).await.map_err(sftp_io_err)?;
-                    // 支持 fsync 扩展的服务器会真的刷盘，不支持的直接返回 Ok。
-                    file.sync_all().await.map_err(sftp_err)?;
-                    file.close().await.map_err(sftp_io_err)?;
-                }
-                // SFTP v3 的 RENAME 不保证覆盖已存在目标：失败时先删目标再试一次。
-                match sftp.rename(tmp.clone(), remote.clone()).await {
-                    Ok(()) => Ok(()),
-                    Err(first) => {
-                        // 目标可能不存在，删除失败无所谓。
-                        let _ = sftp.remove_file(remote.clone()).await;
-                        sftp.rename(tmp.clone(), remote.clone())
+                conn.evict_read_handle(&remote);
+                conn.evict_read_handle(&tmp);
+                let handle = conn
+                    .raw
+                    .open(
+                        tmp.clone(),
+                        OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::TRUNCATE,
+                        FileAttributes::empty(),
+                    )
+                    .await
+                    .map_err(sftp_err)?
+                    .handle;
+
+                let write_res: Result<()> = async {
+                    let mut pos = 0usize;
+                    while pos < data.len() {
+                        let end = (pos + conn.max_write_len).min(data.len());
+                        conn.raw
+                            .write(handle.as_str(), pos as u64, data[pos..end].to_vec())
                             .await
-                            .map_err(|_| sftp_err(first))
+                            .map_err(sftp_err)?;
+                        pos = end;
+                    }
+                    if conn.supports_fsync {
+                        conn.raw.fsync(handle.as_str()).await.map_err(sftp_err)?;
+                    }
+                    Ok(())
+                }
+                .await;
+                let close_res = conn.raw.close(handle).await.map_err(sftp_err);
+                write_res?;
+                close_res?;
+
+                // SFTP v3 的 RENAME 不保证覆盖已存在目标：失败时先删目标再试一次。
+                match conn.raw.rename(tmp.clone(), remote.clone()).await {
+                    Ok(_) => {
+                        conn.evict_read_handle(&remote);
+                        Ok(())
+                    }
+                    Err(first) => {
+                        let _ = conn.raw.remove(remote.clone()).await;
+                        conn.raw
+                            .rename(tmp.clone(), remote.clone())
+                            .await
+                            .map_err(|_| sftp_err(first))?;
+                        conn.evict_read_handle(&remote);
+                        Ok(())
                     }
                 }
             })
@@ -582,8 +790,12 @@ impl Vfs for SftpVfs {
             return Err(FiraError::invalid("sftp: 不能删除根目录"));
         }
         let remote = self.remote_path(path);
-        self.with_session(move |sftp| {
-            Box::pin(async move { sftp.remove_file(remote).await.map_err(sftp_err) })
+        self.with_conn(move |conn| {
+            let remote = remote.clone();
+            Box::pin(async move {
+                conn.evict_read_handle(&remote);
+                conn.raw.remove(remote).await.map(|_| ()).map_err(sftp_err)
+            })
         })
         .await
     }
@@ -602,18 +814,23 @@ impl Vfs for SftpVfs {
             acc = acc.join(segment);
             prefixes.push(self.remote_path(&acc));
         }
-        self.with_session(move |sftp| {
+        self.with_conn(move |conn| {
+            let prefixes = prefixes.clone();
             Box::pin(async move {
                 for remote in prefixes {
-                    if sftp.try_exists(remote.clone()).await.map_err(sftp_err)? {
+                    if sftp_try_exists(&conn.raw, &remote).await? {
                         continue;
                     }
-                    match sftp.create_dir(remote.clone()).await {
-                        Ok(()) => {}
+                    match conn
+                        .raw
+                        .mkdir(remote.clone(), FileAttributes::empty())
+                        .await
+                    {
+                        Ok(_) => {}
                         Err(err) => {
                             // 并发创建（另一个扫描线程抢先了）或服务器不支持 MKCOL
                             // 语义时，以「最终存在」为准。
-                            if sftp.try_exists(remote).await.unwrap_or(false) {
+                            if sftp_try_exists(&conn.raw, &remote).await.unwrap_or(false) {
                                 continue;
                             }
                             return Err(sftp_err(err));
@@ -625,6 +842,159 @@ impl Vfs for SftpVfs {
         })
         .await
     }
+}
+
+/// 判断远端路径是否存在。
+async fn sftp_try_exists(raw: &RawSftpSession, remote: &str) -> Result<bool> {
+    match raw.stat(remote.to_string()).await {
+        Ok(_) => Ok(true),
+        Err(SftpError::Status(status)) if status.status_code == StatusCode::NoSuchFile => Ok(false),
+        Err(err) => Err(sftp_err(err)),
+    }
+}
+
+/// 流水线并发执行 `SSH_FXP_READ` 读取 `[range.start, range.end)`。
+async fn read_sftp_range_pipelined(
+    conn: &SftpConn,
+    handle: &str,
+    range: Range<u64>,
+) -> Result<Bytes> {
+    let raw = Arc::clone(&conn.raw);
+    let handle = handle.to_string();
+    read_pipelined_chunks(
+        range,
+        conn.max_read_len,
+        &conn.observed_read_len,
+        READ_PIPELINE_DEPTH,
+        move |offset, len| {
+            let raw = Arc::clone(&raw);
+            let handle = handle.clone();
+            async move {
+                match raw.read(handle, offset, len).await {
+                    Ok(pkt) if pkt.data.is_empty() => Ok(None),
+                    Ok(pkt) => Ok(Some(pkt.data)),
+                    Err(SftpError::Status(status)) if status.status_code == StatusCode::Eof => {
+                        Ok(None)
+                    }
+                    Err(err) => Err(sftp_err(err)),
+                }
+            }
+        },
+    )
+    .await
+}
+
+/// 通用 SFTP 分块流水线读取器：
+/// - 首次多块读取先探测服务器实际单包上限（避免 OpenSSH 32 KiB 上限产生空洞）；
+/// - 之后按 `pipeline_depth` 并发发射多个 `SSH_FXP_READ`，严格按偏移顺序重组；
+/// - 遇到短读或 EOF 时绝不跳字节，从新偏移无缝续读或提前结束。
+async fn read_pipelined_chunks<F, Fut>(
+    range: Range<u64>,
+    max_chunk: u32,
+    observed_chunk: &AtomicU32,
+    pipeline_depth: usize,
+    read_fn: F,
+) -> Result<Bytes>
+where
+    F: Fn(u64, u32) -> Fut,
+    Fut: std::future::Future<Output = Result<Option<Vec<u8>>>>,
+{
+    let want = range.end.saturating_sub(range.start);
+    if want == 0 {
+        return Ok(Bytes::new());
+    }
+    let max_chunk = max_chunk.max(1);
+    let depth = pipeline_depth.max(1);
+    let mut out = Vec::with_capacity(usize::try_from(want).unwrap_or(0).min(8 << 20));
+    let mut pos = range.start;
+
+    // 尚未获知服务器真实单包上限且需要多块读取时，先发一包探测，避免盲目大步长流水线出现空洞。
+    if observed_chunk.load(Ordering::Relaxed) == 0 && want > u64::from(max_chunk) {
+        let req_len =
+            u32::try_from((range.end - pos).min(u64::from(max_chunk))).unwrap_or(max_chunk);
+        match read_fn(pos, req_len).await? {
+            None => return Ok(Bytes::from(out)),
+            Some(data) => {
+                let got = u32::try_from(data.len()).unwrap_or(u32::MAX);
+                if got > 0 {
+                    let learned = got.min(max_chunk);
+                    let _ = observed_chunk.compare_exchange(
+                        0,
+                        learned,
+                        Ordering::Relaxed,
+                        Ordering::Relaxed,
+                    );
+                }
+                pos = pos.saturating_add(data.len() as u64);
+                out.extend_from_slice(&data);
+            }
+        }
+    }
+
+    let mut pending_smaller_chunk: Option<u32> = None;
+    while pos < range.end {
+        let learned = observed_chunk.load(Ordering::Relaxed);
+        let chunk_size = if learned > 0 {
+            learned.min(max_chunk)
+        } else {
+            max_chunk
+        };
+
+        // 为本轮流水线生成 `(offset, len)` 请求序列。
+        let mut plan = Vec::new();
+        let mut plan_pos = pos;
+        while plan_pos < range.end {
+            let take = u32::try_from((range.end - plan_pos).min(u64::from(chunk_size)))
+                .unwrap_or(chunk_size);
+            plan.push((plan_pos, take));
+            plan_pos = plan_pos.saturating_add(u64::from(take));
+        }
+
+        let mut stream = futures_util::stream::iter(plan.into_iter().map(|(off, len)| {
+            let fut = read_fn(off, len);
+            async move { (len, fut.await) }
+        }))
+        .buffered(depth);
+
+        let mut hit_eof = false;
+        let mut short_read = false;
+        while let Some((expected_len, res)) = stream.next().await {
+            match res? {
+                None => {
+                    hit_eof = true;
+                    break;
+                }
+                Some(data) => {
+                    let n = data.len();
+                    if n == 0 {
+                        hit_eof = true;
+                        break;
+                    }
+                    // 上一轮短读后本次仍读到了新数据，说明上次并非文件尾而是服务器中段限包，此时才收缩步长。
+                    if let Some(smaller) = pending_smaller_chunk.take() {
+                        observed_chunk.store(smaller, Ordering::Relaxed);
+                    }
+                    out.extend_from_slice(&data);
+                    pos = pos.saturating_add(n as u64);
+                    if n < expected_len as usize {
+                        // 短读（可能是服务器动态限包或逼近文件尾）：丢弃当前后续预测偏移请求，
+                        // 从精确的新 `pos` 重新规划下一轮读取，确保零字节丢失或错位。
+                        if n >= 1024 && (n as u32) < chunk_size {
+                            pending_smaller_chunk = Some(n as u32);
+                        }
+                        short_read = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if hit_eof || !short_read {
+            break;
+        }
+    }
+
+    out.truncate(usize::try_from(want).unwrap_or(out.len()));
+    Ok(Bytes::from(out))
 }
 
 /// SFTP 属性 → [`FileMeta`]。
@@ -657,15 +1027,15 @@ fn sftp_err(err: SftpError) -> FiraError {
             _ => ErrorCode::Io,
         },
         SftpError::Timeout | SftpError::IO(_) => ErrorCode::Network,
+        SftpError::UnexpectedBehavior(msg)
+            if msg.contains("session closed") || msg.contains("sender dropped") =>
+        {
+            ErrorCode::Network
+        }
         SftpError::Limited(_) => ErrorCode::Io,
         SftpError::UnexpectedPacket | SftpError::UnexpectedBehavior(_) => ErrorCode::Decode,
     };
     FiraError::new(code, format!("sftp: {err}"))
-}
-
-/// 文件读取的 I/O 错误 → [`FiraError`]。
-fn sftp_io_err(err: std::io::Error) -> FiraError {
-    FiraError::new(ErrorCode::Network, format!("sftp: {err}"))
 }
 
 /// `russh` 错误 → [`FiraError`]。
@@ -943,5 +1313,56 @@ mod tests {
         let vfs = SftpVfs::connect("sftp://bob:hunter2@nas/media", Some("from_keychain".into()))
             .expect("应能构造");
         assert_eq!(vfs.password, "from_keychain");
+    }
+
+    #[tokio::test]
+    async fn pipelined_reads_run_concurrently_and_recover_from_short_reads_and_eof() {
+        use std::sync::atomic::AtomicUsize;
+
+        let payload: Arc<Vec<u8>> = Arc::new((0..260_000u32).map(|i| (i % 251) as u8).collect());
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let peak_in_flight = Arc::new(AtomicUsize::new(0));
+        let observed = AtomicU32::new(0);
+
+        // 模拟一台单次最多只返回 32 KiB 的 OpenSSH 服务器，验证首次探测 + 并发流水线 + 末尾 EOF 截断。
+        let payload_ref = Arc::clone(&payload);
+        let in_flight_ref = Arc::clone(&in_flight);
+        let peak_ref = Arc::clone(&peak_in_flight);
+
+        let result = read_pipelined_chunks(
+            1000..270_000, // 刻意越过文件尾，验证 EOF 正常返回实际剩余字节
+            128 * 1024,
+            &observed,
+            8,
+            move |offset, len| {
+                let data = Arc::clone(&payload_ref);
+                let in_flight = Arc::clone(&in_flight_ref);
+                let peak = Arc::clone(&peak_ref);
+                async move {
+                    let cur = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(cur, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    in_flight.fetch_sub(1, Ordering::SeqCst);
+
+                    let start = offset as usize;
+                    if start >= data.len() {
+                        return Ok(None);
+                    }
+                    // 服务器单包最大返回 32 KiB
+                    let take = (len as usize).min(32 * 1024).min(data.len() - start);
+                    Ok(Some(data[start..start + take].to_vec()))
+                }
+            },
+        )
+        .await
+        .expect("pipelined read must succeed");
+
+        assert_eq!(result.as_ref(), &payload[1000..]);
+        assert_eq!(observed.load(Ordering::Relaxed), 32 * 1024);
+        assert!(
+            peak_in_flight.load(Ordering::SeqCst) >= 4,
+            "expected concurrent pipelined reads, peak was {}",
+            peak_in_flight.load(Ordering::SeqCst)
+        );
     }
 }

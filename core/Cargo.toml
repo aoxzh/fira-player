@@ -35,9 +35,11 @@ fira-core = { path = "crates/fira-core" }
 async-trait = "0.1"
 base64 = "0.22"
 bytes = "1"
+chardetng = "1.0"
 futures-util = "0.3"
 hex = "0.4"
 httpdate = "1"
+moka = { version = "0.12", features = ["sync"] }
 percent-encoding = "2"
 regex = "1"
 serde = { version = "1", features = ["derive"] }

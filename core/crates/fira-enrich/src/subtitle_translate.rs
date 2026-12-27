@@ -37,8 +37,8 @@ pub const DEFAULT_TRANSLATE_TIMEOUT_SECS: u64 = 60;
 /// 1. UTF-8 BOM (`EF BB BF`)、UTF-16LE BOM (`FF FE`)、UTF-16BE BOM (`FE FF`)；
 /// 2. 无 BOM UTF-16LE / UTF-16BE 启发式（常见于老旧 Windows 字幕工具导出的 `.srt`/`.ass`）；
 /// 3. 严格合法 UTF-8；
-/// 4. 传统东亚多字节编码（GB18030 / GBK、Shift-JIS、Big5、EUC-KR），基于零解码错误与有效 CJK/假名/谚文打分择优，
-///    最后回落 Windows-1252 / lossy UTF-8。
+/// 4. 基于 Mozilla `chardetng::EncodingDetector` + `encoding_rs` 自动识别 Big5、GB18030/GBK、
+///    Shift-JIS、EUC-JP、EUC-KR、ISO-2022-JP、Windows-1251/1252 等全部主流传统编码。
 pub fn decode_subtitle_bytes(bytes: &[u8]) -> String {
     if bytes.is_empty() {
         return String::new();
@@ -90,78 +90,18 @@ pub fn decode_subtitle_bytes(bytes: &[u8]) -> String {
         return s.strip_prefix('\u{FEFF}').unwrap_or(s).to_string();
     }
 
-    // 4. 非 UTF-8 传统编码（GB18030/GBK、Shift-JIS、Big5、EUC-KR、Windows-1252）
-    let candidates: &[(&'static encoding_rs::Encoding, i32)] = &[
-        (encoding_rs::GB18030, 20),
-        (encoding_rs::SHIFT_JIS, 10),
-        (encoding_rs::BIG5, 2),
-        (encoding_rs::EUC_KR, 1),
-        (encoding_rs::WINDOWS_1252, 0),
-    ];
-
-    let mut best_text: Option<String> = None;
-    let mut best_score = i64::MIN;
-
-    for &(enc, tie_bonus) in candidates {
-        let (cow, had_errors) = enc.decode_without_bom_handling(bytes);
-        let text = cow.as_ref();
-        let score = score_decoded_subtitle(enc, text, had_errors, tie_bonus);
-        if score > best_score {
-            best_score = score;
-            best_text = Some(text.strip_prefix('\u{FEFF}').unwrap_or(text).to_string());
-        }
-    }
-
-    best_text.unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned())
-}
-
-fn score_decoded_subtitle(
-    enc: &'static encoding_rs::Encoding,
-    text: &str,
-    had_errors: bool,
-    tie_bonus: i32,
-) -> i64 {
-    let mut cjk = 0i64;
-    let mut kana = 0i64;
-    let mut halfwidth_kana = 0i64;
-    let mut hangul = 0i64;
-    let mut cjk_punct = 0i64;
-    let mut bad = 0i64;
-    let mut latin_ext = 0i64;
-
-    for ch in text.chars() {
-        match ch {
-            '\u{FFFD}' => bad += 10,
-            '\u{0000}'..='\u{0008}' | '\u{000B}' | '\u{000C}' | '\u{000E}'..='\u{001F}' => {
-                bad += 4;
-            }
-            '\u{E000}'..='\u{F8FF}' => bad += 5,
-            '\u{4E00}'..='\u{9FFF}' => cjk += 1,
-            '\u{3041}'..='\u{3096}' | '\u{30A1}'..='\u{30F6}' => kana += 1,
-            '\u{FF61}'..='\u{FF9F}' => halfwidth_kana += 1,
-            '\u{AC00}'..='\u{D7AF}' => hangul += 1,
-            '\u{3000}'..='\u{303F}' | '\u{FF01}'..='\u{FF5E}' => cjk_punct += 1,
-            '\u{00C0}'..='\u{00FF}' => latin_ext += 1,
-            _ => {}
-        }
-    }
-
-    let mut score = if had_errors { -500 } else { 500 };
-    score -= bad * 25;
-    if enc == encoding_rs::GB18030 {
-        // GB18030/GBK 为简体中文事实标准，同无错条件下优先于字节区间重叠的 EUC-KR/Big5
-        score += cjk * 6 + cjk_punct * 4 + kana * 2;
-    } else if enc == encoding_rs::SHIFT_JIS {
-        // 真实日文字幕含大量全角平/片假名，而 GBK 误解为 Shift-JIS 会产生大量半角片假名
-        score += kana * 12 + cjk * 4 + cjk_punct * 3 - halfwidth_kana * 8;
-    } else if enc == encoding_rs::EUC_KR {
-        score += hangul * 4 + cjk * 3;
-    } else if enc == encoding_rs::WINDOWS_1252 {
-        score += latin_ext * 2;
+    // 4. 非 UTF-8 传统编码：交由 Mozilla chardetng 统计识别（完整喂入全部字节，避免 ASS 长头部遮蔽正文）。
+    let mut detector = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Allow);
+    detector.feed(bytes, true);
+    let guessed = detector.guess(None, chardetng::Utf8Detection::Deny);
+    // WHATWG 标准中 GB18030 是 GBK 的严格超集：升级为 GB18030 以同时兼容 4 字节扩展汉字。
+    let encoding = if guessed == encoding_rs::GBK {
+        encoding_rs::GB18030
     } else {
-        score += cjk * 4 + cjk_punct * 3;
-    }
-    score + i64::from(tie_bonus)
+        guessed
+    };
+    let (cow, _) = encoding.decode_without_bom_handling(bytes);
+    cow.strip_prefix('\u{FEFF}').unwrap_or(&cow).to_string()
 }
 
 /// 字幕文本容器格式。
@@ -1783,5 +1723,38 @@ mod tests {
         let (sjis_bytes, _, sjis_err) = encoding_rs::SHIFT_JIS.encode(jp_srt);
         assert!(!sjis_err);
         assert_eq!(decode_subtitle_bytes(&sjis_bytes), jp_srt);
+
+        // 7. Big5 Traditional Chinese SRT (previously misdetected as GB18030!)
+        let big5_srt = "1\r\n00:00:01,000 --> 00:00:04,500\r\n歡迎來到焰獅影院，這是一段繁體中文電影字幕測試！\r\n\r\n2\r\n00:00:05,000 --> 00:00:08,000\r\n我們今天要欣賞高畫質的精采影片，請享受劇院級體驗。\r\n";
+        let (big5_bytes, _, big5_err) = encoding_rs::BIG5.encode(big5_srt);
+        assert!(!big5_err);
+        assert_eq!(decode_subtitle_bytes(&big5_bytes), big5_srt);
+
+        // 8. EUC-KR Korean SRT
+        let ko_srt = "1\n00:00:01,000 --> 00:00:04,000\n안녕하세요, 한국어 자막 인코딩 자동 감지 테스트입니다.\n";
+        let (euckr_bytes, _, ko_err) = encoding_rs::EUC_KR.encode(ko_srt);
+        assert!(!ko_err);
+        assert_eq!(decode_subtitle_bytes(&euckr_bytes), ko_srt);
+
+        // 9. EUC-JP Japanese SRT
+        let (eucjp_bytes, _, eucjp_err) = encoding_rs::EUC_JP.encode(jp_srt);
+        assert!(!eucjp_err);
+        assert_eq!(decode_subtitle_bytes(&eucjp_bytes), jp_srt);
+
+        // 10. BOM-less UTF-16BE
+        let mut utf16be_nobom = Vec::new();
+        for unit in zh_srt.encode_utf16() {
+            utf16be_nobom.extend_from_slice(&unit.to_be_bytes());
+        }
+        assert_eq!(decode_subtitle_bytes(&utf16be_nobom), zh_srt);
+
+        // 11. Plain UTF-8 without BOM
+        assert_eq!(decode_subtitle_bytes(zh_srt.as_bytes()), zh_srt);
+
+        // 12. Windows-1251 Cyrillic SRT
+        let ru_srt = "1\n00:00:01,000 --> 00:00:04,000\nПривет мир, это проверка субтитров на русском языке!\n";
+        let (win1251_bytes, _, ru_err) = encoding_rs::WINDOWS_1251.encode(ru_srt);
+        assert!(!ru_err);
+        assert_eq!(decode_subtitle_bytes(&win1251_bytes), ru_srt);
     }
 }

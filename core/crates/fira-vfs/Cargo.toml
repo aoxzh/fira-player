@@ -16,6 +16,7 @@ tracing.workspace = true
 # 通用工具
 futures-util.workspace = true
 httpdate.workspace = true
+moka.workspace = true
 percent-encoding.workspace = true
 url.workspace = true
 # SFTP 私钥凭据（`{"private_key": ..., "passphrase": ...}`）与 WebDAV 配置序列化

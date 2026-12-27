@@ -19,12 +19,14 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use fira_types::{ErrorCode, FiraError, Result, SourceKind};
 use futures_util::StreamExt;
+use moka::sync::Cache;
 use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 use reqwest::header::{AUTHORIZATION, WWW_AUTHENTICATE};
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::{Deserialize, Serialize};
+use std::net::IpAddr;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
@@ -44,6 +46,15 @@ const MAX_ENTRIES: usize = 200_000;
 
 /// 手动跟随 HTTP 跳转的最大次数。
 const MAX_REDIRECTS: usize = 8;
+
+/// 302 CDN 直链缓存上限（覆盖活跃播放文件与多集预读）。
+const REDIRECT_CACHE_MAX_ENTRIES: u64 = 256;
+
+/// 302 CDN 直链缓存绝对 TTL（2 分钟：覆盖顺序播放分片请求并低于主流网盘签名过期窗口）。
+const REDIRECT_CACHE_TTL: Duration = Duration::from_secs(120);
+
+/// 302 CDN 直链缓存空闲 TTL（60 秒无访问自动淘汰）。
+const REDIRECT_CACHE_IDLE_TTL: Duration = Duration::from_secs(60);
 
 /// 路径分段编码集合：`/` 分段后每段只放行 RFC 3986 unreserved 字符。
 const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
@@ -111,6 +122,11 @@ pub struct WebDavVfs {
     cnonce: String,
     /// 是否真的从服务器拿到过 `getlastmodified`。
     saw_mtime: AtomicBool,
+    /// 带 TTL 的 302/307 CDN 跳转最终 URL 缓存（`VfsPath -> final_url`）。
+    ///
+    /// 避免 OpenList/Alist/网盘 WebDAV 在 4K REMUX 播放时每个分块都重复追 302 跳转并触发 429 限流；
+    /// 遇到 401/403/404/410 或网络错误时立即驱逐并回退原始 WebDAV URL 重新解析。
+    redirect_cache: Cache<String, String>,
 }
 
 impl WebDavVfs {
@@ -148,6 +164,9 @@ impl WebDavVfs {
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(Duration::from_secs(30))
+            .pool_max_idle_per_host(16)
+            .pool_idle_timeout(Duration::from_secs(90))
+            .tcp_nodelay(true)
             .tcp_keepalive(Duration::from_secs(30));
         if allow_insecure_tls {
             builder = builder.danger_accept_invalid_certs(true);
@@ -158,6 +177,11 @@ impl WebDavVfs {
         // 钥匙串里取来的密码也算"有凭据"：地址里不带 userinfo 时同样要发 Basic 认证。
         let keychain = password.filter(|p| !p.is_empty());
         let has_credentials = parsed.has_credentials || keychain.is_some();
+        let redirect_cache = Cache::builder()
+            .max_capacity(REDIRECT_CACHE_MAX_ENTRIES)
+            .time_to_live(REDIRECT_CACHE_TTL)
+            .time_to_idle(REDIRECT_CACHE_IDLE_TTL)
+            .build();
         Ok(Self {
             base_url: parsed.base_url,
             base_path: parsed.base_path,
@@ -170,6 +194,7 @@ impl WebDavVfs {
             nc: AtomicU32::new(1),
             cnonce: cnonce(),
             saw_mtime: AtomicBool::new(false),
+            redirect_cache,
         })
     }
 
@@ -213,6 +238,7 @@ impl WebDavVfs {
                 .map_err(|e| {
                     FiraError::new(ErrorCode::Network, format!("webdav: 跳转地址不合法: {e}"))
                 })?;
+            validate_redirect_target(&self.base_url, &next)?;
             tracing::debug!(target: "vfs::webdav", status = status.as_u16(), method, "跟随 WebDAV 跳转");
             current = next.to_string();
         }
@@ -445,6 +471,55 @@ impl Vfs for WebDavVfs {
         let url = self.url_for(path);
         let method = Method::GET;
         let range_header = format!("bytes={}-{}", range.start, range.end - 1);
+        let cache_key = path.as_str().to_string();
+
+        // 1. 优先命中已解析的 302 CDN 直链缓存（跳过源站 302 往返，防止触发云盘 429）。
+        if let Some(cached_url) = self.redirect_cache.get(&cache_key) {
+            match self
+                .send("GET", &cached_url, |target| {
+                    self.client
+                        .request(method.clone(), target)
+                        .header("Range", range_header.clone())
+                        .header("Accept-Encoding", "identity")
+                })
+                .await
+            {
+                Ok(resp)
+                    if matches!(
+                        resp.status(),
+                        StatusCode::UNAUTHORIZED
+                            | StatusCode::FORBIDDEN
+                            | StatusCode::NOT_FOUND
+                            | StatusCode::GONE
+                    ) =>
+                {
+                    tracing::debug!(
+                        target: "vfs::webdav",
+                        status = resp.status().as_u16(),
+                        "缓存 WebDAV CDN 直链已失效，驱逐并回源重新解析"
+                    );
+                    self.redirect_cache.invalidate(&cache_key);
+                }
+                Ok(resp) => {
+                    return match resp.status() {
+                        StatusCode::PARTIAL_CONTENT => read_body_capped(resp, want, 0).await,
+                        StatusCode::OK => read_body_capped(resp, want, range.start).await,
+                        StatusCode::RANGE_NOT_SATISFIABLE => Ok(Bytes::new()),
+                        status => Err(status_err(status, "GET")),
+                    };
+                }
+                Err(err) => {
+                    tracing::debug!(
+                        target: "vfs::webdav",
+                        error = %err,
+                        "缓存 WebDAV CDN 直链请求失败，驱逐并回源重试"
+                    );
+                    self.redirect_cache.invalidate(&cache_key);
+                }
+            }
+        }
+
+        // 2. 回源请求并跟随 302；若发生重定向且响应成功，将安全校验通过的最终 URL 写入 TTL 缓存。
         let resp = self
             .send("GET", &url, |target| {
                 self.client
@@ -454,10 +529,21 @@ impl Vfs for WebDavVfs {
             })
             .await?;
 
+        let final_url = resp.url().to_string();
         match resp.status() {
-            StatusCode::PARTIAL_CONTENT => read_body_capped(resp, want, 0).await,
+            StatusCode::PARTIAL_CONTENT => {
+                if final_url != url {
+                    self.redirect_cache.insert(cache_key, final_url);
+                }
+                read_body_capped(resp, want, 0).await
+            }
             // 服务器忽略 Range 直接给了整个文件：自己跳过前 start 字节。
-            StatusCode::OK => read_body_capped(resp, want, range.start).await,
+            StatusCode::OK => {
+                if final_url != url {
+                    self.redirect_cache.insert(cache_key, final_url);
+                }
+                read_body_capped(resp, want, range.start).await
+            }
             // 范围完全在文件末尾之外。
             StatusCode::RANGE_NOT_SATISFIABLE => Ok(Bytes::new()),
             status => Err(status_err(status, "GET")),
@@ -465,6 +551,7 @@ impl Vfs for WebDavVfs {
     }
 
     async fn write_atomic(&self, path: &VfsPath, data: Bytes) -> Result<()> {
+        self.redirect_cache.invalidate(path.as_str());
         let target_dest = self.url_for(path);
         let tmp_path = VfsPath::parse(&format!("{}.fira-tmp", path.as_str()))
             .ok_or_else(|| FiraError::invalid("webdav: 临时文件路径非法"))?;
@@ -517,6 +604,7 @@ impl Vfs for WebDavVfs {
         if path.is_root() {
             return Err(FiraError::invalid("webdav: 不能删除根目录"));
         }
+        self.redirect_cache.invalidate(path.as_str());
         let target = self.url_for(path);
         let resp = self
             .send("DELETE", &target, |t| {
@@ -1064,6 +1152,114 @@ fn split_auth_params(input: &str) -> Vec<(String, String)> {
 // 杂项
 // ---------------------------------------------------------------------------
 
+/// 校验 WebDAV 302 跳转目标 URL 的 SSRF 安全性。
+///
+/// 规则：
+/// 1. 仅允许 `http` / `https` 协议；
+/// 2. 同源跳转（相同 scheme + host + port）放行；
+/// 3. 跨源跳转禁止指向未指定地址 (`0.0.0.0` / `::`)、链路本地 / 云元数据地址 (`169.254.0.0/16` / `fe80::/10`)；
+/// 4. 若源站为公网主机，禁止跨源跳转到回环 (`127.0.0.0/8` / `::1` / `localhost`) 或私网 (RFC 1918 / ULA / CGNAT)；
+/// 5. 若源站为私网主机（如局域网 NAS / OpenList），仍禁止跨源跳转到本机回环地址。
+fn validate_redirect_target(base_url: &str, target: &url::Url) -> Result<()> {
+    if !matches!(target.scheme(), "http" | "https") {
+        return Err(FiraError::new(
+            ErrorCode::InvalidArgument,
+            format!("webdav: 拒绝跳转到非 HTTP 协议 ({})", target.scheme()),
+        ));
+    }
+    let Ok(base) = url::Url::parse(base_url) else {
+        return Ok(());
+    };
+    let same_origin = base.scheme() == target.scheme()
+        && base.host_str() == target.host_str()
+        && base.port_or_known_default() == target.port_or_known_default();
+    if same_origin {
+        return Ok(());
+    }
+
+    let base_class = classify_host_scope(&base);
+    let target_class = classify_host_scope(target);
+    match target_class {
+        HostScope::Blocked => Err(FiraError::new(
+            ErrorCode::PermissionDenied,
+            "webdav: 拒绝跨源跳转到链路本地或未指定地址（SSRF 防护）",
+        )),
+        HostScope::Loopback if base_class != HostScope::Loopback => Err(FiraError::new(
+            ErrorCode::PermissionDenied,
+            "webdav: 拒绝跨源跳转到本机回环地址（SSRF 防护）",
+        )),
+        HostScope::Private if base_class == HostScope::Public => Err(FiraError::new(
+            ErrorCode::PermissionDenied,
+            "webdav: 拒绝从公网 WebDAV 跨源跳转到内网私网地址（SSRF 防护）",
+        )),
+        _ => Ok(()),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HostScope {
+    Loopback,
+    Private,
+    Blocked,
+    Public,
+}
+
+fn classify_host_scope(url: &url::Url) -> HostScope {
+    let Some(host) = url.host() else {
+        return HostScope::Blocked;
+    };
+    match host {
+        url::Host::Ipv4(v4) => classify_ip(IpAddr::V4(v4)),
+        url::Host::Ipv6(v6) => classify_ip(IpAddr::V6(v6)),
+        url::Host::Domain(domain) => {
+            let lower = domain.trim_end_matches('.').to_ascii_lowercase();
+            if lower == "localhost" || lower.ends_with(".localhost") {
+                return HostScope::Loopback;
+            }
+            if lower == "metadata.google.internal" {
+                return HostScope::Blocked;
+            }
+            if lower.ends_with(".local") || lower.ends_with(".lan") || lower.ends_with(".internal")
+            {
+                return HostScope::Private;
+            }
+            HostScope::Public
+        }
+    }
+}
+
+fn classify_ip(ip: IpAddr) -> HostScope {
+    match ip {
+        IpAddr::V4(v4) => {
+            let octets = v4.octets();
+            if v4.is_unspecified() || v4.is_link_local() || v4.is_broadcast() || v4.is_multicast() {
+                HostScope::Blocked
+            } else if v4.is_loopback() {
+                HostScope::Loopback
+            } else if v4.is_private() || (octets[0] == 100 && (64..=127).contains(&octets[1])) {
+                HostScope::Private
+            } else {
+                HostScope::Public
+            }
+        }
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return classify_ip(IpAddr::V4(mapped));
+            }
+            let seg0 = v6.segments()[0];
+            if v6.is_unspecified() || v6.is_multicast() || (seg0 & 0xffc0) == 0xfe80 {
+                HostScope::Blocked
+            } else if v6.is_loopback() {
+                HostScope::Loopback
+            } else if (seg0 & 0xfe00) == 0xfc00 {
+                HostScope::Private
+            } else {
+                HostScope::Public
+            }
+        }
+    }
+}
+
 /// 构造扩展 HTTP 方法（PROPFIND / MKCOL / MOVE 都不在 `http::Method` 的常量里）。
 fn extension_method(name: &str) -> Result<Method> {
     Method::from_bytes(name.as_bytes())
@@ -1532,5 +1728,150 @@ mod tests {
 
         server.await.expect("server join");
         assert_eq!(hits.load(Ordering::SeqCst), 4);
+    }
+
+    #[test]
+    fn redirect_ssrf_validation_blocks_unsafe_cross_origin_targets() {
+        let public_base = "https://dav.example.com/dav";
+        // Public -> public CDN is allowed
+        assert!(validate_redirect_target(
+            public_base,
+            &url::Url::parse("https://cdn.example.net/video.mkv?sign=abc").unwrap()
+        )
+        .is_ok());
+        // Non-HTTP schemes are rejected
+        assert!(validate_redirect_target(
+            public_base,
+            &url::Url::parse("file:///etc/passwd").unwrap()
+        )
+        .is_err());
+        // Public -> loopback / private / metadata are rejected
+        assert!(validate_redirect_target(
+            public_base,
+            &url::Url::parse("http://127.0.0.1:8080/secret").unwrap()
+        )
+        .is_err());
+        assert!(validate_redirect_target(
+            public_base,
+            &url::Url::parse("http://localhost:9000/secret").unwrap()
+        )
+        .is_err());
+        assert!(validate_redirect_target(
+            public_base,
+            &url::Url::parse("http://169.254.169.254/latest/meta-data/").unwrap()
+        )
+        .is_err());
+        assert!(validate_redirect_target(
+            public_base,
+            &url::Url::parse("http://192.168.1.1/admin").unwrap()
+        )
+        .is_err());
+        assert!(validate_redirect_target(
+            public_base,
+            &url::Url::parse("http://[::ffff:127.0.0.1]/secret").unwrap()
+        )
+        .is_err());
+        // Private LAN WebDAV -> public CDN is allowed, -> cloud metadata or loopback is blocked
+        let lan_base = "http://192.168.1.10:5244/dav";
+        assert!(validate_redirect_target(
+            lan_base,
+            &url::Url::parse("https://cdn.cloud.example/file.mkv").unwrap()
+        )
+        .is_ok());
+        assert!(validate_redirect_target(
+            lan_base,
+            &url::Url::parse("http://127.0.0.1:8080/internal").unwrap()
+        )
+        .is_err());
+        assert!(validate_redirect_target(
+            lan_base,
+            &url::Url::parse("http://169.254.169.254/latest/meta-data/").unwrap()
+        )
+        .is_err());
+    }
+
+    #[tokio::test]
+    async fn redirect_cache_skips_302_on_subsequent_chunks_and_evicts_on_403() {
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let origin_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind origin");
+        let origin_addr = origin_listener.local_addr().expect("origin addr");
+        let cdn_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind cdn");
+        let cdn_addr = cdn_listener.local_addr().expect("cdn addr");
+
+        let origin_hits = Arc::new(AtomicU32::new(0));
+        let cdn_hits = Arc::new(AtomicU32::new(0));
+        let origin_hits_srv = Arc::clone(&origin_hits);
+        let cdn_hits_srv = Arc::clone(&cdn_hits);
+
+        let origin_srv = tokio::spawn(async move {
+            // Expect exactly 2 origin hits: initial 302 -> /cdn/v1, and refresh 302 -> /cdn/v2 after 403.
+            for step in 1..=2 {
+                let (mut sock, _) = origin_listener.accept().await.expect("accept origin");
+                let mut buf = vec![0u8; 4096];
+                let _ = sock.read(&mut buf).await.expect("read origin");
+                origin_hits_srv.fetch_add(1, Ordering::SeqCst);
+                let loc = format!("http://{cdn_addr}/cdn/v{step}");
+                let resp = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {loc}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                sock.write_all(resp.as_bytes()).await.expect("write origin");
+            }
+        });
+
+        let cdn_srv = tokio::spawn(async move {
+            // 4 CDN requests:
+            // 1) /cdn/v1 -> 206 "AAAAA"
+            // 2) /cdn/v1 (from cache, 0 origin hits!) -> 206 "BBBBB"
+            // 3) /cdn/v1 (expired token) -> 403 Forbidden (triggers eviction + origin refresh)
+            // 4) /cdn/v2 -> 206 "CCCCC"
+            for step in 1..=4 {
+                let (mut sock, _) = cdn_listener.accept().await.expect("accept cdn");
+                let mut buf = vec![0u8; 4096];
+                let n = sock.read(&mut buf).await.expect("read cdn");
+                let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                cdn_hits_srv.fetch_add(1, Ordering::SeqCst);
+                let resp = match step {
+                    1 => {
+                        assert!(req.starts_with("GET /cdn/v1 "), "step 1: {req}");
+                        "HTTP/1.1 206 Partial Content\r\nContent-Length: 5\r\nConnection: close\r\n\r\nAAAAA"
+                    }
+                    2 => {
+                        assert!(req.starts_with("GET /cdn/v1 "), "step 2: {req}");
+                        "HTTP/1.1 206 Partial Content\r\nContent-Length: 5\r\nConnection: close\r\n\r\nBBBBB"
+                    }
+                    3 => {
+                        assert!(req.starts_with("GET /cdn/v1 "), "step 3: {req}");
+                        "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    }
+                    4 => {
+                        assert!(req.starts_with("GET /cdn/v2 "), "step 4: {req}");
+                        "HTTP/1.1 206 Partial Content\r\nContent-Length: 5\r\nConnection: close\r\n\r\nCCCCC"
+                    }
+                    _ => unreachable!(),
+                };
+                sock.write_all(resp.as_bytes()).await.expect("write cdn");
+            }
+        });
+
+        let vfs = WebDavVfs::new(&format!("http://{origin_addr}/dav"), None).expect("vfs");
+        let path = VfsPath::parse("4k_remux.mkv").expect("path");
+
+        assert_eq!(&vfs.read_range(&path, 0..5).await.unwrap()[..], b"AAAAA");
+        assert_eq!(origin_hits.load(Ordering::SeqCst), 1);
+
+        // Second chunk hits cached CDN URL directly without touching origin!
+        assert_eq!(&vfs.read_range(&path, 5..10).await.unwrap()[..], b"BBBBB");
+        assert_eq!(origin_hits.load(Ordering::SeqCst), 1);
+
+        // Third chunk sees 403 from cached v1, evicts cache, re-chases 302 to v2, and succeeds!
+        assert_eq!(&vfs.read_range(&path, 10..15).await.unwrap()[..], b"CCCCC");
+        assert_eq!(origin_hits.load(Ordering::SeqCst), 2);
+        assert_eq!(cdn_hits.load(Ordering::SeqCst), 4);
+
+        origin_srv.await.expect("origin join");
+        cdn_srv.await.expect("cdn join");
     }
 }

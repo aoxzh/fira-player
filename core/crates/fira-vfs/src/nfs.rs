@@ -30,6 +30,7 @@ use crate::{DirEntry, EntryKind, FileMeta, Vfs, VfsCapabilities, VfsPath};
 use async_trait::async_trait;
 use bytes::Bytes;
 use fira_types::{ErrorCode, FiraError, Result, SourceKind};
+use moka::sync::Cache;
 use nfs3_client::nfs3_types::nfs3;
 use nfs3_client::nfs3_types::nfs3::{
     fattr3, filename3, ftype3, nfs_fh3, nfsstat3, stable_how, Nfs3Option,
@@ -38,11 +39,18 @@ use nfs3_client::nfs3_types::xdr_codec::Opaque;
 use nfs3_client::tokio::{TokioConnector, TokioIo};
 use nfs3_client::{ConnectError, Nfs3Connection, Nfs3ConnectionBuilder, RpcError};
 use std::ops::Range;
+use std::time::Duration;
 use tokio::net::TcpStream;
 use tokio::sync::Mutex;
 
 /// portmapper 的默认端口（RFC 1057 里写死的 111）。
 const PMAP_PORT: u16 = 111;
+
+/// `VfsPath -> nfs_fh3` 句柄缓存上限（覆盖活跃媒体文件及中间目录层级，消除每块 N 级 `LOOKUP` RPC）。
+const FH_CACHE_MAX_ENTRIES: u64 = 512;
+
+/// `nfs_fh3` 缓存空闲 TTL（2 分钟无访问自动淘汰；遇到 `NFS3ERR_STALE` / `NFS3ERR_BADHANDLE` 时立即驱逐并重试）。
+const FH_CACHE_IDLE_TTL: Duration = Duration::from_secs(120);
 
 /// 单次 `READ` 的最大字节数。NFSv3 服务器一般只接受 32 KiB ~ 1 MiB，
 /// 超出会在协议层被截断成一次短读，所以这里取 1 MiB 并靠循环补满。
@@ -85,6 +93,8 @@ pub struct NfsVfs {
     target: NfsTarget,
     /// 懒惰建立的会话。
     session: Mutex<Option<NfsSession>>,
+    /// 带空闲 TTL 的 `VfsPath -> nfs_fh3` 缓存（消除顺序/随机分块读时的重复 N 级 `LOOKUP` RPC）。
+    fh_cache: Cache<String, nfs_fh3>,
 }
 
 /// 建立好的一对 RPC 连接。
@@ -113,10 +123,22 @@ impl NfsVfs {
             pmap_port = target.pmap_port,
             "配置 NFS 源"
         );
+        let fh_cache = Cache::builder()
+            .max_capacity(FH_CACHE_MAX_ENTRIES)
+            .time_to_idle(FH_CACHE_IDLE_TTL)
+            .build();
         Ok(Self {
             target,
             session: Mutex::new(None),
+            fh_cache,
         })
+    }
+
+    /// 失效单个路径的 `nfs_fh3` 缓存。
+    fn invalidate_fh(&self, path: &VfsPath) {
+        if !path.is_root() {
+            self.fh_cache.invalidate(path.as_str());
+        }
     }
 
     /// 取得会话；没有就建立一个。
@@ -139,7 +161,15 @@ impl NfsVfs {
                 return Err(FiraError::internal("NFS 会话在挂载后消失"));
             }
         };
-        f(&mut session.conn, &session.root).await
+        let res = f(&mut session.conn, &session.root).await;
+        if let Err(ref err) = res {
+            if err.code == ErrorCode::Network {
+                // 底层连接断开或句柄整体失效：清空会话与句柄缓存以便下次自动重挂恢复。
+                *guard = None;
+                self.fh_cache.invalidate_all();
+            }
+        }
+        res
     }
 
     /// 真正去 mountd 那里挂载导出目录，并记下根文件句柄。
@@ -195,15 +225,25 @@ impl Vfs for NfsVfs {
 
     async fn list_dir(&self, dir: &VfsPath) -> Result<Vec<DirEntry>> {
         let dir = dir.clone();
+        let fh_cache = self.fh_cache.clone();
         self.with_session(move |conn, root| {
             Box::pin(async move {
-                let fh = resolve_fh(conn, root, &dir).await?;
-                let attrs = getattr(conn, &fh).await?;
+                let (fh, from_cache) = resolve_fh_cached(conn, root, &dir, &fh_cache).await?;
+                let (fh, attrs) = match getattr(conn, &fh).await {
+                    Ok(a) => (fh, a),
+                    Err(err) if from_cache && is_stale_fh_error(&err) => {
+                        evict_path_and_ancestors(&fh_cache, &dir);
+                        let fresh = resolve_fh_fresh(conn, root, &dir, &fh_cache).await?;
+                        let a = getattr(conn, &fresh).await?;
+                        (fresh, a)
+                    }
+                    Err(err) => return Err(err),
+                };
                 if attrs.type_ != ftype3::NF3DIR {
                     return Err(FiraError::invalid(format!("NFS: {dir} 不是目录")));
                 }
                 // READDIRPLUS 一次带回属性；服务器不支持时降到 READDIR + GETATTR。
-                let mut entries = match readdir_plus(conn, &fh).await {
+                let mut entries = match readdir_plus(conn, &fh, &dir, &fh_cache).await {
                     Ok(entries) => entries
                         .into_iter()
                         .map(|(name, meta)| DirEntry {
@@ -220,10 +260,12 @@ impl Vfs for NfsVfs {
                         for name in names {
                             // 只对子目录名做 lookup，避免拼出多余前缀。
                             let child_name = name.as_str();
+                            let child_path = dir.join(child_name);
                             let child_fh = lookup(conn, &fh, child_name).await?;
+                            fh_cache.insert(child_path.as_str().to_string(), child_fh.clone());
                             let child_attrs = getattr(conn, &child_fh).await?;
                             out.push(DirEntry {
-                                path: dir.join(child_name),
+                                path: child_path,
                                 meta: fattr_meta(&child_attrs),
                             });
                         }
@@ -240,10 +282,19 @@ impl Vfs for NfsVfs {
 
     async fn stat(&self, path: &VfsPath) -> Result<FileMeta> {
         let path = path.clone();
+        let fh_cache = self.fh_cache.clone();
         self.with_session(move |conn, root| {
             Box::pin(async move {
-                let fh = resolve_fh(conn, root, &path).await?;
-                let attrs = getattr(conn, &fh).await?;
+                let (fh, from_cache) = resolve_fh_cached(conn, root, &path, &fh_cache).await?;
+                let attrs = match getattr(conn, &fh).await {
+                    Ok(a) => a,
+                    Err(err) if from_cache && is_stale_fh_error(&err) => {
+                        evict_path_and_ancestors(&fh_cache, &path);
+                        let fresh = resolve_fh_fresh(conn, root, &path, &fh_cache).await?;
+                        getattr(conn, &fresh).await?
+                    }
+                    Err(err) => return Err(err),
+                };
                 Ok(fattr_meta(&attrs))
             })
         })
@@ -262,127 +313,136 @@ impl Vfs for NfsVfs {
             return Ok(Bytes::new());
         }
         let path = path.clone();
+        let fh_cache = self.fh_cache.clone();
         self.with_session(move |conn, root| {
             Box::pin(async move {
-                let fh = resolve_fh(conn, root, &path).await?;
-                let mut out = Vec::with_capacity(usize::try_from(want).unwrap_or(0).min(8 << 20));
-                let mut pos = range.start;
-                let end = range.end;
-                while pos < end {
-                    let chunk =
-                        usize::try_from((end - pos).min(READ_CHUNK as u64)).unwrap_or(READ_CHUNK);
-                    let args = nfs3::READ3args {
-                        file: fh.clone(),
-                        offset: pos,
-                        count: u32::try_from(chunk).unwrap_or(u32::MAX),
-                    };
-                    let res = conn.read(&args).await.map_err(rpc_err)?;
-                    let ok = match res {
-                        nfs3::Nfs3Result::Ok(ok) => ok,
-                        nfs3::Nfs3Result::Err((code, _)) => {
-                            // 越界读 NFS 也回 NFS3_OK + eof，所以走到这里一定是真错误。
-                            return Err(nfsstat_err(code, "read"));
+                let (mut fh, mut from_cache) =
+                    resolve_fh_cached(conn, root, &path, &fh_cache).await?;
+                loop {
+                    match read_range_with_fh(conn, &fh, range.start, range.end, want).await {
+                        Ok(bytes) => return Ok(bytes),
+                        Err(ReadFhError::Stale) if from_cache => {
+                            // 缓存的 nfs_fh3 已过期（文件被替换或服务器重置句柄），驱逐并重新 LOOKUP 重试一次。
+                            tracing::debug!(
+                                target: "vfs::nfs",
+                                path = %path.as_str(),
+                                "NFS 缓存句柄失效，驱逐并重新 LOOKUP 重试"
+                            );
+                            evict_path_and_ancestors(&fh_cache, &path);
+                            fh = resolve_fh_fresh(conn, root, &path, &fh_cache).await?;
+                            from_cache = false;
                         }
-                    };
-                    let data = ok.data.to_vec();
-                    if data.is_empty() {
-                        break;
-                    }
-                    pos += data.len() as u64;
-                    out.extend_from_slice(&data);
-                    if ok.eof || out.len() as u64 >= want {
-                        break;
+                        Err(ReadFhError::Stale) => {
+                            evict_path_and_ancestors(&fh_cache, &path);
+                            return Err(nfsstat_err(nfsstat3::NFS3ERR_STALE, "read"));
+                        }
+                        Err(ReadFhError::Other(err)) => return Err(err),
                     }
                 }
-                out.truncate(usize::try_from(want).unwrap_or(out.len()));
-                Ok(Bytes::from(out))
             })
         })
         .await
     }
 
     async fn write_atomic(&self, path: &VfsPath, data: Bytes) -> Result<()> {
-        let path = path.clone();
-        self.with_session(move |conn, root| {
-            Box::pin(async move {
-                let parent = path.parent().unwrap_or_else(VfsPath::root);
-                let name = path
-                    .file_name()
-                    .ok_or_else(|| FiraError::invalid(format!("NFS: 目标不是文件：{path}")))?;
-                let parent_fh = resolve_fh(conn, root, &parent).await?;
+        let target = path.clone();
+        let fh_cache = self.fh_cache.clone();
+        self.invalidate_fh(path);
+        let res = self
+            .with_session(move |conn, root| {
+                Box::pin(async move {
+                    let parent = target.parent().unwrap_or_else(VfsPath::root);
+                    let name = target.file_name().ok_or_else(|| {
+                        FiraError::invalid(format!("NFS: 目标不是文件：{target}"))
+                    })?;
+                    let (parent_fh, _) = resolve_fh_cached(conn, root, &parent, &fh_cache).await?;
 
-                // 1) 在同一个目录里建临时文件（同目录才能保证 rename 是原子的）。
-                let tmp_name = format!("{name}.fira-tmp");
-                let create = nfs3::CREATE3args {
-                    where_: nfs3::diropargs3 {
-                        dir: parent_fh.clone(),
-                        name: nfs_name(&tmp_name),
-                    },
-                    // UNCHECKED：存在就截断，不存在就新建。
-                    how: nfs3::createhow3::UNCHECKED(nfs3::sattr3 {
-                        size: Nfs3Option::Some(0),
-                        ..Default::default()
-                    }),
-                };
-                let created = conn.create(&create).await.map_err(rpc_err)?;
-                let file_fh = match created {
-                    nfs3::Nfs3Result::Ok(ok) => match ok.obj {
-                        Nfs3Option::Some(fh) => fh,
-                        Nfs3Option::None => {
-                            // 服务器没给句柄（少见），退化成再 lookup 一次。
-                            lookup(conn, &parent_fh, &tmp_name).await?
+                    // 1) 在同一个目录里建临时文件（同目录才能保证 rename 是原子的）。
+                    let tmp_name = format!("{name}.fira-tmp");
+                    let create = nfs3::CREATE3args {
+                        where_: nfs3::diropargs3 {
+                            dir: parent_fh.clone(),
+                            name: nfs_name(&tmp_name),
+                        },
+                        // UNCHECKED：存在就截断，不存在就新建。
+                        how: nfs3::createhow3::UNCHECKED(nfs3::sattr3 {
+                            size: Nfs3Option::Some(0),
+                            ..Default::default()
+                        }),
+                    };
+                    let created = conn.create(&create).await.map_err(rpc_err)?;
+                    let file_fh = match created {
+                        nfs3::Nfs3Result::Ok(ok) => match ok.obj {
+                            Nfs3Option::Some(fh) => fh,
+                            Nfs3Option::None => {
+                                // 服务器没给句柄（少见），退化成再 lookup 一次。
+                                lookup(conn, &parent_fh, &tmp_name).await?
+                            }
+                        },
+                        nfs3::Nfs3Result::Err((code, _)) => {
+                            return Err(nfsstat_err(code, "create"))
                         }
-                    },
-                    nfs3::Nfs3Result::Err((code, _)) => return Err(nfsstat_err(code, "create")),
-                };
+                    };
 
-                // 2) 分块写。任何一步失败都要清掉临时文件，别把垃圾留在共享目录里。
-                let write_result = write_all(conn, &file_fh, &data).await;
-                if let Err(e) = write_result {
-                    let _ = remove_file(conn, &parent_fh, &tmp_name).await;
-                    return Err(e);
-                }
-                if let Err(e) = commit(conn, &file_fh, data.len() as u64).await {
-                    let _ = remove_file(conn, &parent_fh, &tmp_name).await;
-                    return Err(e);
-                }
+                    // 2) 分块写。任何一步失败都要清掉临时文件，别把垃圾留在共享目录里。
+                    let write_result = write_all(conn, &file_fh, &data).await;
+                    if let Err(e) = write_result {
+                        let _ = remove_file(conn, &parent_fh, &tmp_name).await;
+                        return Err(e);
+                    }
+                    if let Err(e) = commit(conn, &file_fh, data.len() as u64).await {
+                        let _ = remove_file(conn, &parent_fh, &tmp_name).await;
+                        return Err(e);
+                    }
 
-                // 3) RENAME 覆盖目标（NFSv3 的 RENAME 是 POSIX 语义，目标存在会被替换）。
-                let rename = nfs3::RENAME3args {
-                    from: nfs3::diropargs3 {
-                        dir: parent_fh.clone(),
-                        name: nfs_name(&tmp_name),
-                    },
-                    to: nfs3::diropargs3 {
-                        dir: parent_fh,
-                        name: nfs_name(name),
-                    },
-                };
-                match conn.rename(&rename).await.map_err(rpc_err)? {
-                    nfs3::Nfs3Result::Ok(_) => Ok(()),
-                    nfs3::Nfs3Result::Err((code, _)) => Err(nfsstat_err(code, "rename")),
-                }
+                    // 3) RENAME 覆盖目标（NFSv3 的 RENAME 是 POSIX 语义，目标存在会被替换）。
+                    let rename = nfs3::RENAME3args {
+                        from: nfs3::diropargs3 {
+                            dir: parent_fh.clone(),
+                            name: nfs_name(&tmp_name),
+                        },
+                        to: nfs3::diropargs3 {
+                            dir: parent_fh,
+                            name: nfs_name(name),
+                        },
+                    };
+                    match conn.rename(&rename).await.map_err(rpc_err)? {
+                        nfs3::Nfs3Result::Ok(_) => {
+                            fh_cache.invalidate(target.as_str());
+                            Ok(())
+                        }
+                        nfs3::Nfs3Result::Err((code, _)) => Err(nfsstat_err(code, "rename")),
+                    }
+                })
             })
-        })
-        .await
+            .await;
+        self.invalidate_fh(path);
+        res
     }
 
     async fn delete_file(&self, path: &VfsPath) -> Result<()> {
         if path.is_root() {
             return Err(FiraError::invalid("NFS: 不能删除根目录"));
         }
-        let path = path.clone();
-        self.with_session(move |conn, root| {
-            Box::pin(async move {
-                let parent = path.parent().unwrap_or_else(VfsPath::root);
-                let name = path
-                    .file_name()
-                    .ok_or_else(|| FiraError::invalid(format!("NFS: 目标不是文件：{path}")))?;
-                let parent_fh = resolve_fh(conn, root, &parent).await?;
-                remove_file(conn, &parent_fh, name).await
+        let target = path.clone();
+        let fh_cache = self.fh_cache.clone();
+        self.invalidate_fh(path);
+        let res = self
+            .with_session(move |conn, root| {
+                Box::pin(async move {
+                    let parent = target.parent().unwrap_or_else(VfsPath::root);
+                    let name = target.file_name().ok_or_else(|| {
+                        FiraError::invalid(format!("NFS: 目标不是文件：{target}"))
+                    })?;
+                    let (parent_fh, _) = resolve_fh_cached(conn, root, &parent, &fh_cache).await?;
+                    let r = remove_file(conn, &parent_fh, name).await;
+                    fh_cache.invalidate(target.as_str());
+                    r
+                })
             })
-        })
-        .await
+            .await;
+        self.invalidate_fh(path);
+        res
     }
 
     async fn create_dir_all(&self, dir: &VfsPath) -> Result<()> {
@@ -390,10 +450,17 @@ impl Vfs for NfsVfs {
             return Ok(());
         }
         let dir = dir.clone();
+        let fh_cache = self.fh_cache.clone();
         self.with_session(move |conn, root| {
             Box::pin(async move {
                 let mut current = root.clone();
+                let mut acc = VfsPath::root();
                 for seg in dir.as_str().split('/').filter(|s| !s.is_empty()) {
+                    acc = acc.join(seg);
+                    if let Some(cached) = fh_cache.get(acc.as_str()) {
+                        current = cached;
+                        continue;
+                    }
                     let args = nfs3::MKDIR3args {
                         where_: nfs3::diropargs3 {
                             dir: current.clone(),
@@ -416,6 +483,7 @@ impl Vfs for NfsVfs {
                             return Err(nfsstat_err(code, "mkdir"));
                         }
                     }
+                    fh_cache.insert(acc.as_str().to_string(), current.clone());
                 }
                 Ok(())
             })
@@ -482,6 +550,160 @@ where
     Ok(current)
 }
 
+/// 优先从 `moka` 缓存命中 `nfs_fh3`（返回 `(fh, from_cache)`）；未命中时从最深已缓存父目录起步
+/// 仅 `LOOKUP` 剩余层级，并将每一级句柄回填缓存。
+async fn resolve_fh_cached<IO>(
+    conn: &mut Nfs3ClientRef<IO>,
+    root: &nfs_fh3,
+    path: &VfsPath,
+    cache: &Cache<String, nfs_fh3>,
+) -> Result<(nfs_fh3, bool)>
+where
+    IO: nfs3_client::io::AsyncRead + nfs3_client::io::AsyncWrite + Send,
+{
+    if path.is_root() {
+        return Ok((root.clone(), false));
+    }
+    if let Some(hit) = cache.get(path.as_str()) {
+        return Ok((hit, true));
+    }
+    let segments: Vec<&str> = path.as_str().split('/').filter(|s| !s.is_empty()).collect();
+    // 从最深祖先向前查找已缓存的目录句柄，尽量少发 LOOKUP。
+    let mut start_idx = 0usize;
+    let mut current = root.clone();
+    let mut ancestor_from_cache = false;
+    for depth in (1..segments.len()).rev() {
+        let prefix = segments[..depth].join("/");
+        if let Some(hit) = cache.get(&prefix) {
+            current = hit;
+            start_idx = depth;
+            ancestor_from_cache = true;
+            break;
+        }
+    }
+    let mut acc = if start_idx == 0 {
+        String::new()
+    } else {
+        segments[..start_idx].join("/")
+    };
+    for seg in &segments[start_idx..] {
+        match lookup(conn, &current, seg).await {
+            Ok(fh) => {
+                if !acc.is_empty() {
+                    acc.push('/');
+                }
+                acc.push_str(seg);
+                cache.insert(acc.clone(), fh.clone());
+                current = fh;
+            }
+            Err(err) if ancestor_from_cache && is_stale_fh_error(&err) => {
+                // 某个缓存父目录句柄过期：清掉该路径所有祖先缓存并从根重新 LOOKUP。
+                evict_path_and_ancestors(cache, path);
+                let fresh = resolve_fh_fresh(conn, root, path, cache).await?;
+                return Ok((fresh, false));
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Ok((current, false))
+}
+
+/// 跳过缓存直接从根目录逐级 `LOOKUP`，并回填每一级到 `moka` 缓存。
+async fn resolve_fh_fresh<IO>(
+    conn: &mut Nfs3ClientRef<IO>,
+    root: &nfs_fh3,
+    path: &VfsPath,
+    cache: &Cache<String, nfs_fh3>,
+) -> Result<nfs_fh3>
+where
+    IO: nfs3_client::io::AsyncRead + nfs3_client::io::AsyncWrite + Send,
+{
+    if path.is_root() {
+        return Ok(root.clone());
+    }
+    let mut current = root.clone();
+    let mut acc = String::new();
+    for seg in path.as_str().split('/').filter(|s| !s.is_empty()) {
+        current = lookup(conn, &current, seg).await?;
+        if !acc.is_empty() {
+            acc.push('/');
+        }
+        acc.push_str(seg);
+        cache.insert(acc.clone(), current.clone());
+    }
+    Ok(current)
+}
+
+/// 驱逐 `path` 及其所有祖先路径的缓存句柄。
+fn evict_path_and_ancestors(cache: &Cache<String, nfs_fh3>, path: &VfsPath) {
+    let mut cur = Some(path.clone());
+    while let Some(p) = cur {
+        if p.is_root() {
+            break;
+        }
+        cache.invalidate(p.as_str());
+        cur = p.parent();
+    }
+}
+
+/// 判断错误是否来自 NFS 句柄失效（`NFS3ERR_STALE` / `NFS3ERR_BADHANDLE`）。
+fn is_stale_fh_error(err: &FiraError) -> bool {
+    err.code == ErrorCode::Network
+        && (err.message.contains("STALE") || err.message.contains("BADHANDLE"))
+}
+
+enum ReadFhError {
+    Stale,
+    Other(FiraError),
+}
+
+async fn read_range_with_fh<IO>(
+    conn: &mut Nfs3ClientRef<IO>,
+    fh: &nfs_fh3,
+    start: u64,
+    end: u64,
+    want: u64,
+) -> std::result::Result<Bytes, ReadFhError>
+where
+    IO: nfs3_client::io::AsyncRead + nfs3_client::io::AsyncWrite + Send,
+{
+    let mut out = Vec::with_capacity(usize::try_from(want).unwrap_or(0).min(8 << 20));
+    let mut pos = start;
+    while pos < end {
+        let chunk = usize::try_from((end - pos).min(READ_CHUNK as u64)).unwrap_or(READ_CHUNK);
+        let args = nfs3::READ3args {
+            file: fh.clone(),
+            offset: pos,
+            count: u32::try_from(chunk).unwrap_or(u32::MAX),
+        };
+        let res = conn
+            .read(&args)
+            .await
+            .map_err(|e| ReadFhError::Other(rpc_err(e)))?;
+        let ok = match res {
+            nfs3::Nfs3Result::Ok(ok) => ok,
+            nfs3::Nfs3Result::Err((nfsstat3::NFS3ERR_STALE | nfsstat3::NFS3ERR_BADHANDLE, _)) => {
+                return Err(ReadFhError::Stale);
+            }
+            nfs3::Nfs3Result::Err((code, _)) => {
+                // 越界读 NFS 也回 NFS3_OK + eof，所以走到这里一定是真错误。
+                return Err(ReadFhError::Other(nfsstat_err(code, "read")));
+            }
+        };
+        let data = ok.data.to_vec();
+        if data.is_empty() {
+            break;
+        }
+        pos += data.len() as u64;
+        out.extend_from_slice(&data);
+        if ok.eof || out.len() as u64 >= want {
+            break;
+        }
+    }
+    out.truncate(usize::try_from(want).unwrap_or(out.len()));
+    Ok(Bytes::from(out))
+}
+
 /// 单段 `LOOKUP`。
 async fn lookup<IO>(conn: &mut Nfs3ClientRef<IO>, dir: &nfs_fh3, name: &str) -> Result<nfs_fh3>
 where
@@ -511,12 +733,14 @@ where
     }
 }
 
-/// `READDIRPLUS`，一次拿全名字 + 属性。
+/// `READDIRPLUS`，一次拿全名字 + 属性（顺手将服务器返回的子项 `nfs_fh3` 预热进缓存）。
 ///
 /// 返回 `Unsupported` 表示服务器不支持这个 RPC，调用方可以退回 `READDIR`。
 async fn readdir_plus<IO>(
     conn: &mut Nfs3ClientRef<IO>,
     dir: &nfs_fh3,
+    dir_path: &VfsPath,
+    fh_cache: &Cache<String, nfs_fh3>,
 ) -> Result<Vec<(String, FileMeta)>>
 where
     IO: nfs3_client::io::AsyncRead + nfs3_client::io::AsyncWrite + Send,
@@ -562,6 +786,10 @@ where
             let Some(name) = name.filter(|n| usable_entry_name(n)) else {
                 continue;
             };
+            if let Nfs3Option::Some(ref child_fh) = entry.name_handle {
+                let child_path = dir_path.join(&name);
+                fh_cache.insert(child_path.as_str().to_string(), child_fh.clone());
+            }
             let meta = match entry.name_attributes {
                 Nfs3Option::Some(attrs) => fattr_meta(&attrs),
                 Nfs3Option::None => {
@@ -1132,5 +1360,38 @@ mod tests {
         assert_eq!(decode_name(&name.0).as_deref(), Some("中文.flac"));
         let bad = Opaque::borrowed(&[0xff, 0xfe]);
         assert!(decode_name(&bad).is_none());
+    }
+
+    #[test]
+    fn fh_cache_evicts_path_and_ancestors_and_detects_stale_errors() {
+        let cache: Cache<String, nfs_fh3> = Cache::builder().max_capacity(32).build();
+        let dummy_fh = || nfs_fh3 {
+            data: Opaque::owned(vec![1, 2, 3, 4]),
+        };
+        cache.insert("Movies".to_string(), dummy_fh());
+        cache.insert("Movies/4K".to_string(), dummy_fh());
+        cache.insert("Movies/4K/Dune.mkv".to_string(), dummy_fh());
+        cache.insert("TV/Show.mkv".to_string(), dummy_fh());
+
+        let target = VfsPath::parse("Movies/4K/Dune.mkv").expect("path");
+        evict_path_and_ancestors(&cache, &target);
+
+        assert!(cache.get("Movies/4K/Dune.mkv").is_none());
+        assert!(cache.get("Movies/4K").is_none());
+        assert!(cache.get("Movies").is_none());
+        assert!(cache.get("TV/Show.mkv").is_some());
+
+        assert!(is_stale_fh_error(&nfsstat_err(
+            nfsstat3::NFS3ERR_STALE,
+            "read"
+        )));
+        assert!(is_stale_fh_error(&nfsstat_err(
+            nfsstat3::NFS3ERR_BADHANDLE,
+            "getattr"
+        )));
+        assert!(!is_stale_fh_error(&nfsstat_err(
+            nfsstat3::NFS3ERR_NOENT,
+            "lookup"
+        )));
     }
 }

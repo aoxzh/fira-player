@@ -25,6 +25,7 @@ use bytes::Bytes;
 use fira_types::{FiraError, Result};
 use fira_vfs::{Vfs, VfsPath};
 use futures_util::StreamExt;
+use moka::sync::Cache;
 use ring::rand::{SecureRandom, SystemRandom};
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
@@ -35,65 +36,54 @@ use tokio::sync::mpsc;
 
 /// 每个流令牌的有效期（12 小时）。
 const TOKEN_TTL: Duration = Duration::from_secs(12 * 3600);
-/// 每次从 VFS 拉取的分块大小（桌面 1 MiB 提升 4K 原盘吞吐；移动端 512 KiB 降低内存峰值与首帧延迟）。
+/// 每次从 VFS 拉取的顺序大流分块大小（桌面 2 MiB 解锁 4K REMUX 100+ Mbps 高 BDP 吞吐；移动端 1 MiB 兼顾流畅度与内存峰值）。
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
+const READ_CHUNK_SIZE: u64 = 2 * 1024 * 1024;
+#[cfg(any(target_os = "android", target_os = "ios"))]
 const READ_CHUNK_SIZE: u64 = 1024 * 1024;
-#[cfg(any(target_os = "android", target_os = "ios"))]
-const READ_CHUNK_SIZE: u64 = 512 * 1024;
-/// 后台预读缓冲通道槽数（桌面 16×1 MiB = 16 MiB；移动端 12×512 KiB = 6 MiB 兼顾 4K 100Mbps+ 与内存占用）。
+/// VFS 并发流水线在途分块数（桌面 4 路并发 = 8 MiB 在途窗口；移动端 3 路并发 = 3 MiB 在途窗口）。
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-const PREFETCH_SLOTS: usize = 16;
+const VFS_PIPELINE_DEPTH: usize = 4;
 #[cfg(any(target_os = "android", target_os = "ios"))]
-const PREFETCH_SLOTS: usize = 12;
+const VFS_PIPELINE_DEPTH: usize = 3;
+/// 后台预读缓冲通道槽数（桌面 8×2 MiB = 16 MiB；移动端 6×1 MiB = 6 MiB 兼顾 4K 100Mbps+ 与内存占用）。
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+const PREFETCH_SLOTS: usize = 8;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+const PREFETCH_SLOTS: usize = 6;
 /// 上游 HTTP 流后台预读缓冲通道槽数（解耦上游网络抖动与 libmpv 解复用节奏，防止卡顿与声画不同步）。
 const HTTP_PREFETCH_SLOTS: usize = 32;
-/// 热块缓存对齐粒度（256 KiB，专为 mpv 头尾探测与 MKV Cues / MP4 moov 随机 Seek 设计）。
+/// 热块缓存对齐粒度（256 KiB，专为 mpv/Media3 头尾探测与 MKV Cues / MP4 moov 随机 Seek 设计）。
 const CACHE_BLOCK_SIZE: u64 = 256 * 1024;
-/// 全局热块缓存上限（桌面 64×256 KiB = 16 MiB；移动端 32×256 KiB = 8 MiB）。
+/// 无锁 `moka` 热块缓存字节权重上限（桌面 32 MiB；移动端 12 MiB）。
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-const CACHE_MAX_BLOCKS: usize = 64;
+const CACHE_MAX_BYTES: u64 = 32 * 1024 * 1024;
 #[cfg(any(target_os = "android", target_os = "ios"))]
-const CACHE_MAX_BLOCKS: usize = 32;
-/// 仅对长度 <= 2 MiB 的小范围随机读取走热块缓存，顺序大流直通预读通道避免污染缓存。
+const CACHE_MAX_BYTES: u64 = 12 * 1024 * 1024;
+/// 热块缓存空闲 TTL（5 分钟无访问自动淘汰释放内存）。
+const CACHE_IDLE_TTL: Duration = Duration::from_secs(300);
+/// 长度 ≤ 2 MiB 的随机小范围读取全部走热块缓存。
 const CACHEABLE_RANGE_MAX_BYTES: u64 = 2 * 1024 * 1024;
+/// 即使在开放区间 `Range: bytes=0-` / `bytes=N-` 下也始终缓存文件首尾各 2 MiB（MP4 moov / MKV Cues）。
+const HOT_EDGE_BYTES: u64 = 2 * 1024 * 1024;
+/// 开放区间 Seek 请求起始位置的前 1 MiB 同样写入热块缓存，消除反复微调进度条回源延迟。
+const SEEK_HEAD_CACHE_BYTES: u64 = 1024 * 1024;
 /// 远端流大小探测单次超时（2.5 秒，避免防盗链 CDN 丢弃 HEAD 时阻塞起播）。
 const UPSTREAM_PROBE_TIMEOUT: Duration = Duration::from_millis(2500);
+/// 远端字幕预读转码超时（10 秒，超时后自动回退到透明流式代理）。
+const UPSTREAM_SUBTITLE_FETCH_TIMEOUT: Duration = Duration::from_secs(10);
+/// 远端字幕预读最大手动跳转次数。
+const UPSTREAM_SUBTITLE_MAX_REDIRECTS: usize = 5;
 
-#[derive(Default)]
-struct BlockLruCache {
-    blocks: HashMap<(String, u64), Bytes>,
-    order: VecDeque<(String, u64)>,
-}
+/// 无锁字节加权热块缓存类型（`(stream_token, block_idx) -> Bytes`）。
+type BlockCache = Cache<(String, u64), Bytes>;
 
-impl BlockLruCache {
-    fn get(&mut self, token: &str, block_idx: u64) -> Option<Bytes> {
-        let key = (token.to_string(), block_idx);
-        let hit = self.blocks.get(&key).cloned()?;
-        if let Some(pos) = self.order.iter().position(|k| k == &key) {
-            self.order.remove(pos);
-        }
-        self.order.push_back(key);
-        Some(hit)
-    }
-
-    fn insert(&mut self, token: &str, block_idx: u64, data: Bytes) {
-        let key = (token.to_string(), block_idx);
-        if self.blocks.contains_key(&key) {
-            if let Some(pos) = self.order.iter().position(|k| k == &key) {
-                self.order.remove(pos);
-            }
-        } else {
-            while self.blocks.len() >= CACHE_MAX_BLOCKS {
-                if let Some(oldest) = self.order.pop_front() {
-                    self.blocks.remove(&oldest);
-                } else {
-                    break;
-                }
-            }
-        }
-        self.blocks.insert(key.clone(), data);
-        self.order.push_back(key);
-    }
+fn build_block_cache() -> BlockCache {
+    Cache::builder()
+        .max_capacity(CACHE_MAX_BYTES)
+        .weigher(|_key, value: &Bytes| u32::try_from(value.len()).unwrap_or(u32::MAX))
+        .time_to_idle(CACHE_IDLE_TTL)
+        .build()
 }
 
 /// 文本字幕自动转码 UTF-8 允许的最大字节数（16 MiB；超过或二进制字幕如 `.sup`/`.sub`/`.idx` 原样透传）。
@@ -201,7 +191,7 @@ struct RegisteredStream {
 #[derive(Clone)]
 struct ProxyState {
     tokens: Arc<Mutex<HashMap<String, RegisteredStream>>>,
-    block_cache: Arc<Mutex<BlockLruCache>>,
+    block_cache: BlockCache,
     rng: Arc<SystemRandom>,
     http_no_redirect: reqwest::Client,
     http_follow_redirect: reqwest::Client,
@@ -298,7 +288,7 @@ impl LoopbackStreamProxy {
         let addr = listener.0.local_addr()?;
         let state = ProxyState {
             tokens: Arc::new(Mutex::new(HashMap::new())),
-            block_cache: Arc::new(Mutex::new(BlockLruCache::default())),
+            block_cache: build_block_cache(),
             rng: Arc::new(SystemRandom::new()),
             http_no_redirect: build_pooled_http_client(reqwest::redirect::Policy::none(), false)?,
             http_follow_redirect: build_pooled_http_client(
@@ -532,6 +522,9 @@ impl LoopbackStreamProxy {
     }
 
     /// 为上游 HTTP 字幕流签发回环访问地址，并显式控制是否允许自签名/无效 HTTPS TLS 证书。
+    ///
+    /// 对于文本字幕（`.srt`/`.ass`/`.ssa`/`.vtt`/`.lrc`），会尝试预先拉取（≤ 16 MiB）并自动探测转码
+    /// 为干净 UTF-8，避免媒体服务器或远端字幕在 Media3 / libmpv 上出现乱码；失败或超大时回退流式代理。
     pub async fn register_upstream_subtitle_with_tls(
         &self,
         url: String,
@@ -544,16 +537,38 @@ impl LoopbackStreamProxy {
             .filter(|n| !n.trim().is_empty())
             .unwrap_or_else(|| "subtitle.srt".to_string());
         let content_type = mime_for_filename(&name);
-        let backing = StreamBacking::Http {
-            client,
-            url,
-            headers,
+
+        let (backing, effective_size) = if is_text_subtitle_filename(&name) {
+            match fetch_upstream_text_subtitle_utf8(&client, &url, &headers).await {
+                Some(bytes) => {
+                    let len = bytes.len() as u64;
+                    (StreamBacking::Memory { bytes }, len)
+                }
+                None => (
+                    StreamBacking::Http {
+                        client,
+                        url,
+                        headers,
+                    },
+                    0,
+                ),
+            }
+        } else {
+            (
+                StreamBacking::Http {
+                    client,
+                    url,
+                    headers,
+                },
+                0,
+            )
         };
+
         self.insert_stream(
             "sub",
             &TokenSpec {
                 backing,
-                size: 0,
+                size: effective_size,
                 content_type,
                 file_name: &name,
             },
@@ -690,6 +705,90 @@ struct TokenSpec<'a> {
     size: u64,
     content_type: &'static str,
     file_name: &'a str,
+}
+
+/// 预读上游文本字幕并自动探测转码为 UTF-8（支持跨源不带凭据的有限跳转与 16 MiB 上限）。
+async fn fetch_upstream_text_subtitle_utf8(
+    client: &reqwest::Client,
+    url: &str,
+    headers: &[(String, String)],
+) -> Option<Bytes> {
+    let origin = reqwest::Url::parse(url).ok()?;
+    let mut current = origin.clone();
+    let mut resp_opt = None;
+
+    for _ in 0..=UPSTREAM_SUBTITLE_MAX_REDIRECTS {
+        let same_origin = origin.scheme() == current.scheme()
+            && origin.host_str() == current.host_str()
+            && origin.port_or_known_default() == current.port_or_known_default();
+        let mut req = client.get(current.as_str());
+        if same_origin {
+            for (k, v) in headers {
+                req = req.header(k, v);
+            }
+        }
+        let resp = match req.timeout(UPSTREAM_SUBTITLE_FETCH_TIMEOUT).send().await {
+            Ok(r) => r,
+            Err(err) => {
+                tracing::debug!(
+                    target: "fira_core::stream_proxy",
+                    error = %err,
+                    "upstream subtitle pre-fetch failed, falling back to HTTP proxy"
+                );
+                return None;
+            }
+        };
+        if matches!(resp.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+            let location = resp
+                .headers()
+                .get(header::LOCATION)
+                .and_then(|v| v.to_str().ok())?;
+            let next = current.join(location).ok()?;
+            if !matches!(next.scheme(), "http" | "https") {
+                return None;
+            }
+            current = next;
+            continue;
+        }
+        resp_opt = Some(resp);
+        break;
+    }
+
+    let resp = resp_opt?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    if resp
+        .content_length()
+        .is_some_and(|len| len > MAX_TRANSCODE_SUBTITLE_BYTES)
+    {
+        return None;
+    }
+
+    let mut raw = Vec::new();
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk_res) = stream.next().await {
+        let chunk = match chunk_res {
+            Ok(c) => c,
+            Err(err) => {
+                tracing::debug!(
+                    target: "fira_core::stream_proxy",
+                    error = %err,
+                    "upstream subtitle stream read failed, falling back to HTTP proxy"
+                );
+                return None;
+            }
+        };
+        if (raw.len() as u64).saturating_add(chunk.len() as u64) > MAX_TRANSCODE_SUBTITLE_BYTES {
+            return None;
+        }
+        raw.extend_from_slice(&chunk);
+    }
+    if raw.is_empty() {
+        return None;
+    }
+    let utf8 = fira_enrich::decode_subtitle_bytes(&raw);
+    Some(Bytes::from(utf8.into_bytes()))
 }
 
 async fn probe_upstream_size(
@@ -873,6 +972,85 @@ async fn handle_stream(
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
+/// 判断给定偏移是否属于热块缓存区：
+/// 1. 长度 ≤ 2 MiB 的小范围随机读取；
+/// 2. 文件前 2 MiB（MP4 ftyp/moov、MKV EBML/SeekHead）；
+/// 3. 文件尾 2 MiB（MP4 尾部 moov、MKV 尾部 Cues）；
+/// 4. 任意开放区间 Seek 请求起始处的前 1 MiB（消除快速拖动/重开流时的重复回源）。
+#[inline]
+fn is_hot_cache_offset(offset: u64, req_start: u64, total_size: u64, range_len: u64) -> bool {
+    if range_len <= CACHEABLE_RANGE_MAX_BYTES {
+        return true;
+    }
+    if offset < HOT_EDGE_BYTES {
+        return true;
+    }
+    if total_size > 0 && offset >= total_size.saturating_sub(HOT_EDGE_BYTES) {
+        return true;
+    }
+    offset < req_start.saturating_add(SEEK_HEAD_CACHE_BYTES)
+}
+
+#[derive(Debug, Clone, Copy)]
+enum VfsPlanItem {
+    CachedBlock {
+        block_idx: u64,
+        block_start: u64,
+        block_end: u64,
+        slice_start: usize,
+        slice_len: usize,
+    },
+    Direct {
+        req_start: u64,
+        req_end: u64,
+    },
+}
+
+fn plan_vfs_chunks(start: u64, end: u64, total_size: u64) -> Vec<VfsPlanItem> {
+    let stop_exclusive = end.saturating_add(1);
+    let range_len = stop_exclusive.saturating_sub(start);
+    let tail_hot_start = total_size.saturating_sub(HOT_EDGE_BYTES);
+    let mut plan = Vec::new();
+    let mut cursor = start;
+
+    while cursor < stop_exclusive {
+        if is_hot_cache_offset(cursor, start, total_size, range_len) {
+            let block_idx = cursor / CACHE_BLOCK_SIZE;
+            let block_start = block_idx.saturating_mul(CACHE_BLOCK_SIZE);
+            let block_end = block_start.saturating_add(CACHE_BLOCK_SIZE).min(total_size);
+            let slice_start = usize::try_from(cursor.saturating_sub(block_start)).unwrap_or(0);
+            let take_end = block_end.min(stop_exclusive);
+            let slice_len = usize::try_from(take_end.saturating_sub(cursor)).unwrap_or(0);
+            if slice_len == 0 {
+                break;
+            }
+            plan.push(VfsPlanItem::CachedBlock {
+                block_idx,
+                block_start,
+                block_end,
+                slice_start,
+                slice_len,
+            });
+            cursor = take_end;
+        } else {
+            let mut next_end = cursor.saturating_add(READ_CHUNK_SIZE).min(stop_exclusive);
+            if cursor < tail_hot_start && next_end > tail_hot_start {
+                next_end = tail_hot_start;
+            }
+            if next_end <= cursor {
+                break;
+            }
+            plan.push(VfsPlanItem::Direct {
+                req_start: cursor,
+                req_end: next_end,
+            });
+            cursor = next_end;
+        }
+    }
+
+    plan
+}
+
 fn vfs_body(
     vfs: Arc<dyn Vfs>,
     path: VfsPath,
@@ -880,80 +1058,112 @@ fn vfs_body(
     end: u64,
     total_size: u64,
     token: String,
-    block_cache: Arc<Mutex<BlockLruCache>>,
+    block_cache: BlockCache,
 ) -> Body {
-    let range_len = end.saturating_sub(start) + 1;
-    let use_cache = range_len <= CACHEABLE_RANGE_MAX_BYTES;
-    // 启动独立预读任务：小范围头尾/Seek 索引走 256 KiB 热块 LRU 缓存，大范围顺序流按 1 MiB 预读 16 MiB。
+    let plan = plan_vfs_chunks(start, end, total_size);
+    // 启动并发流水线预读任务：
+    // - 文件首尾各 2 MiB 与 Seek 起始 1 MiB 始终命中/填充无锁 `moka` 热块缓存；
+    // - 顺序大流按 2 MiB（桌面）/ 1 MiB（移动）分块，通过 `buffered(VFS_PIPELINE_DEPTH)` 保持 3–4 路在途并发。
     let (tx, rx) = mpsc::channel::<std::result::Result<Bytes, std::io::Error>>(PREFETCH_SLOTS);
     tokio::spawn(async move {
-        let mut cursor = start;
-        let stop_exclusive = end + 1;
-        while cursor < stop_exclusive {
-            if tx.is_closed() {
-                break;
-            }
-            if use_cache {
-                let block_idx = cursor / CACHE_BLOCK_SIZE;
-                let block_start = block_idx * CACHE_BLOCK_SIZE;
-                let block_end = block_start.saturating_add(CACHE_BLOCK_SIZE).min(total_size);
-                let cached = block_cache
-                    .lock()
-                    .ok()
-                    .and_then(|mut c| c.get(&token, block_idx));
-                let block = match cached {
-                    Some(b) => b,
-                    None => {
-                        let read_res = tokio::select! {
-                            biased;
-                            _ = tx.closed() => break,
-                            res = vfs.read_range(&path, block_start..block_end) => res,
-                        };
-                        match read_res {
-                            Ok(b) if b.is_empty() => break,
-                            Ok(b) => {
-                                if let Ok(mut c) = block_cache.lock() {
-                                    c.insert(&token, block_idx, b.clone());
+        let mut pipelined = futures_util::stream::iter(plan.into_iter().map(|item| {
+            let vfs = Arc::clone(&vfs);
+            let path = path.clone();
+            let token = token.clone();
+            let block_cache = block_cache.clone();
+            async move {
+                match item {
+                    VfsPlanItem::CachedBlock {
+                        block_idx,
+                        block_start,
+                        block_end,
+                        slice_start,
+                        slice_len,
+                    } => {
+                        let key = (token, block_idx);
+                        let block = if let Some(hit) = block_cache.get(&key) {
+                            hit
+                        } else {
+                            match vfs.read_range(&path, block_start..block_end).await {
+                                Ok(b) => {
+                                    if !b.is_empty() {
+                                        block_cache.insert(key, b.clone());
+                                    }
+                                    b
                                 }
-                                b
+                                Err(err) => return (item, Err(err)),
                             }
-                            Err(err) => {
-                                tracing::debug!(target: "fira_core::stream_proxy", error = %err, "vfs cached block read failed");
-                                let _ = tx.send(Err(std::io::Error::other(err.to_string()))).await;
+                        };
+                        if slice_start >= block.len() {
+                            return (item, Ok(Bytes::new()));
+                        }
+                        let take = slice_len.min(block.len() - slice_start);
+                        (item, Ok(block.slice(slice_start..slice_start + take)))
+                    }
+                    VfsPlanItem::Direct { req_start, req_end } => {
+                        let res = vfs.read_range(&path, req_start..req_end).await;
+                        (item, res)
+                    }
+                }
+            }
+        }))
+        .buffered(VFS_PIPELINE_DEPTH);
+
+        loop {
+            let next_item = tokio::select! {
+                biased;
+                _ = tx.closed() => break,
+                item = pipelined.next() => item,
+            };
+            let Some((item, res)) = next_item else {
+                break;
+            };
+            match res {
+                Ok(chunk) if chunk.is_empty() => break,
+                Ok(chunk) => {
+                    let got = chunk.len() as u64;
+                    if tx.send(Ok(chunk)).await.is_err() {
+                        // 下游（如 mpv Seek 中断旧连接）已关闭，立即优雅退出并取消在途预读。
+                        break;
+                    }
+                    // 若顺序直读分块出现合法短读，补齐该块剩余字节避免跳过数据。
+                    if let VfsPlanItem::Direct { req_start, req_end } = item {
+                        let expected = req_end.saturating_sub(req_start);
+                        if got < expected {
+                            let mut rem_start = req_start.saturating_add(got);
+                            let mut hit_eof = false;
+                            while rem_start < req_end {
+                                let fill = tokio::select! {
+                                    biased;
+                                    _ = tx.closed() => return,
+                                    r = vfs.read_range(&path, rem_start..req_end) => r,
+                                };
+                                match fill {
+                                    Ok(extra) if extra.is_empty() => {
+                                        hit_eof = true;
+                                        break;
+                                    }
+                                    Ok(extra) => {
+                                        let n = extra.len() as u64;
+                                        if tx.send(Ok(extra)).await.is_err() {
+                                            return;
+                                        }
+                                        rem_start = rem_start.saturating_add(n);
+                                    }
+                                    Err(err) => {
+                                        tracing::debug!(target: "fira_core::stream_proxy", error = %err, "vfs short-read fill failed");
+                                        let _ = tx
+                                            .send(Err(std::io::Error::other(err.to_string())))
+                                            .await;
+                                        return;
+                                    }
+                                }
+                            }
+                            if hit_eof {
                                 break;
                             }
                         }
                     }
-                };
-                let slice_start = (cursor - block_start) as usize;
-                if slice_start >= block.len() {
-                    break;
-                }
-                let want = (stop_exclusive - cursor) as usize;
-                let take = want.min(block.len() - slice_start);
-                let chunk = block.slice(slice_start..slice_start + take);
-                if tx.send(Ok(chunk)).await.is_err() {
-                    break;
-                }
-                cursor = cursor.saturating_add(take as u64);
-                continue;
-            }
-
-            let next_end = cursor.saturating_add(READ_CHUNK_SIZE).min(stop_exclusive);
-            let read_res = tokio::select! {
-                biased;
-                _ = tx.closed() => break,
-                res = vfs.read_range(&path, cursor..next_end) => res,
-            };
-            match read_res {
-                Ok(chunk) if chunk.is_empty() => break,
-                Ok(chunk) => {
-                    let n = chunk.len() as u64;
-                    if tx.send(Ok(chunk)).await.is_err() {
-                        // 下游（如 mpv Seek 中断旧连接）已关闭，立即优雅退出。
-                        break;
-                    }
-                    cursor = cursor.saturating_add(n);
                 }
                 Err(err) => {
                     tracing::debug!(target: "fira_core::stream_proxy", error = %err, "vfs chunk read failed");
@@ -970,57 +1180,93 @@ fn vfs_body(
     Body::from_stream(stream)
 }
 
+#[derive(Clone)]
+struct ConcatPlanItem {
+    path: VfsPath,
+    local_start: u64,
+    local_end: u64,
+}
+
+fn plan_concat_chunks(segments: &[ConcatSegment], start: u64, end: u64) -> Vec<ConcatPlanItem> {
+    let mut plan = Vec::new();
+    let mut cursor = start;
+    let stop_exclusive = end.saturating_add(1);
+    let mut seg_idx = segments.partition_point(|s| s.offset.saturating_add(s.size) <= cursor);
+
+    while cursor < stop_exclusive && seg_idx < segments.len() {
+        let seg = &segments[seg_idx];
+        let seg_end = seg.offset.saturating_add(seg.size);
+        if cursor >= seg_end {
+            seg_idx += 1;
+            continue;
+        }
+        let local_start = cursor - seg.offset;
+        let global_next_end = cursor
+            .saturating_add(READ_CHUNK_SIZE)
+            .min(seg_end)
+            .min(stop_exclusive);
+        let local_end = global_next_end - seg.offset;
+        plan.push(ConcatPlanItem {
+            path: seg.path.clone(),
+            local_start,
+            local_end,
+        });
+        cursor = global_next_end;
+        if cursor >= seg_end {
+            seg_idx += 1;
+        }
+    }
+    plan
+}
+
 fn concat_vfs_body(
     vfs: Arc<dyn Vfs>,
     segments: Arc<[ConcatSegment]>,
     start: u64,
     end: u64,
 ) -> Body {
+    let plan = plan_concat_chunks(&segments, start, end);
     let (tx, rx) = mpsc::channel::<std::result::Result<Bytes, std::io::Error>>(PREFETCH_SLOTS);
     tokio::spawn(async move {
-        let mut cursor = start;
-        let stop_exclusive = end.saturating_add(1);
-        // 二分定位包含 `start` 的首个片段
-        let mut seg_idx = segments.partition_point(|s| s.offset.saturating_add(s.size) <= cursor);
-
-        while cursor < stop_exclusive && seg_idx < segments.len() {
-            if tx.is_closed() {
-                break;
+        let mut pipelined = futures_util::stream::iter(plan.into_iter().map(|item| {
+            let vfs = Arc::clone(&vfs);
+            async move {
+                let res = vfs
+                    .read_range(&item.path, item.local_start..item.local_end)
+                    .await;
+                (item, res)
             }
-            let seg = &segments[seg_idx];
-            let seg_end = seg.offset.saturating_add(seg.size);
-            if cursor >= seg_end {
-                seg_idx += 1;
-                continue;
-            }
-            let local_start = cursor - seg.offset;
-            let global_next_end = cursor
-                .saturating_add(READ_CHUNK_SIZE)
-                .min(seg_end)
-                .min(stop_exclusive);
-            let local_end = global_next_end - seg.offset;
+        }))
+        .buffered(VFS_PIPELINE_DEPTH);
 
-            let read_res = tokio::select! {
+        loop {
+            let next_item = tokio::select! {
                 biased;
                 _ = tx.closed() => break,
-                res = vfs.read_range(&seg.path, local_start..local_end) => res,
+                item = pipelined.next() => item,
             };
-            match read_res {
+            let Some((item, res)) = next_item else {
+                break;
+            };
+            let expected = item.local_end.saturating_sub(item.local_start);
+            match res {
                 Ok(chunk) if chunk.is_empty() => {
                     // 片段提前 EOF 时绝不跳过字节（否则实际发送字节数少于 Content-Length，导致错位/挂起）。
                     tracing::warn!(
                         target: "fira_core::stream_proxy",
-                        segment = %seg.path.as_str(),
-                        local_start,
-                        expected_end = local_end,
+                        segment = %item.path.as_str(),
+                        local_start = item.local_start,
+                        expected_end = item.local_end,
                         "concat vfs segment returned unexpected early EOF"
                     );
                     let _ = tx
                         .send(Err(std::io::Error::new(
                             std::io::ErrorKind::UnexpectedEof,
                             format!(
-                                "concat segment '{}' ended early at offset {local_start} (expected up to {local_end})",
-                                seg.path.as_str()
+                                "concat segment '{}' ended early at offset {} (expected up to {})",
+                                item.path.as_str(),
+                                item.local_start,
+                                item.local_end
                             ),
                         )))
                         .await;
@@ -1031,15 +1277,63 @@ fn concat_vfs_body(
                     if tx.send(Ok(chunk)).await.is_err() {
                         break;
                     }
-                    cursor = cursor.saturating_add(n);
-                    if cursor >= seg_end {
-                        seg_idx += 1;
+                    // 若片段返回短读，继续按精确偏移补齐；遇到提前 EOF 立即报错中止。
+                    if n < expected {
+                        let mut rem_start = item.local_start.saturating_add(n);
+                        while rem_start < item.local_end {
+                            let fill = tokio::select! {
+                                biased;
+                                _ = tx.closed() => return,
+                                r = vfs.read_range(&item.path, rem_start..item.local_end) => r,
+                            };
+                            match fill {
+                                Ok(extra) if extra.is_empty() => {
+                                    tracing::warn!(
+                                        target: "fira_core::stream_proxy",
+                                        segment = %item.path.as_str(),
+                                        local_start = rem_start,
+                                        expected_end = item.local_end,
+                                        "concat vfs segment returned unexpected early EOF"
+                                    );
+                                    let _ = tx
+                                        .send(Err(std::io::Error::new(
+                                            std::io::ErrorKind::UnexpectedEof,
+                                            format!(
+                                                "concat segment '{}' ended early at offset {} (expected up to {})",
+                                                item.path.as_str(),
+                                                rem_start,
+                                                item.local_end
+                                            ),
+                                        )))
+                                        .await;
+                                    return;
+                                }
+                                Ok(extra) => {
+                                    let extra_n = extra.len() as u64;
+                                    if tx.send(Ok(extra)).await.is_err() {
+                                        return;
+                                    }
+                                    rem_start = rem_start.saturating_add(extra_n);
+                                }
+                                Err(err) => {
+                                    tracing::debug!(
+                                        target: "fira_core::stream_proxy",
+                                        segment = %item.path.as_str(),
+                                        error = %err,
+                                        "concat vfs segment short-read fill failed"
+                                    );
+                                    let _ =
+                                        tx.send(Err(std::io::Error::other(err.to_string()))).await;
+                                    return;
+                                }
+                            }
+                        }
                     }
                 }
                 Err(err) => {
                     tracing::debug!(
                         target: "fira_core::stream_proxy",
-                        segment = %seg.path.as_str(),
+                        segment = %item.path.as_str(),
                         error = %err,
                         "concat vfs segment read failed"
                     );
@@ -2225,5 +2519,244 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn open_ended_range_populates_moka_edge_cache_and_pipelines_concurrent_reads() {
+        use fira_types::SourceKind;
+        use fira_vfs::{DirEntry, EntryKind, FileMeta, VfsCapabilities};
+        use std::future::Future;
+        use std::ops::Range;
+        use std::pin::Pin;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct InstrumentedVfs {
+            data: Arc<Vec<u8>>,
+            reads: Arc<AtomicUsize>,
+            in_flight: Arc<AtomicUsize>,
+            peak_in_flight: Arc<AtomicUsize>,
+        }
+
+        impl Vfs for InstrumentedVfs {
+            fn kind(&self) -> SourceKind {
+                SourceKind::Smb
+            }
+            fn capabilities(&self) -> VfsCapabilities {
+                VfsCapabilities {
+                    writable: false,
+                    watch: false,
+                    reliable_dir_mtime: false,
+                    suggested_concurrency: 8,
+                }
+            }
+            fn list_dir<'life0, 'life1, 'async_trait>(
+                &'life0 self,
+                _dir: &'life1 VfsPath,
+            ) -> Pin<Box<dyn Future<Output = Result<Vec<DirEntry>>> + Send + 'async_trait>>
+            where
+                'life0: 'async_trait,
+                'life1: 'async_trait,
+                Self: 'async_trait,
+            {
+                Box::pin(async { Ok(Vec::new()) })
+            }
+            fn stat<'life0, 'life1, 'async_trait>(
+                &'life0 self,
+                _path: &'life1 VfsPath,
+            ) -> Pin<Box<dyn Future<Output = Result<FileMeta>> + Send + 'async_trait>>
+            where
+                'life0: 'async_trait,
+                'life1: 'async_trait,
+                Self: 'async_trait,
+            {
+                let size = self.data.len() as u64;
+                Box::pin(async move {
+                    Ok(FileMeta {
+                        kind: EntryKind::File,
+                        size,
+                        mtime_ms: 0,
+                    })
+                })
+            }
+            fn read_range<'life0, 'life1, 'async_trait>(
+                &'life0 self,
+                _path: &'life1 VfsPath,
+                range: Range<u64>,
+            ) -> Pin<Box<dyn Future<Output = Result<Bytes>> + Send + 'async_trait>>
+            where
+                'life0: 'async_trait,
+                'life1: 'async_trait,
+                Self: 'async_trait,
+            {
+                let data = Arc::clone(&self.data);
+                let reads = Arc::clone(&self.reads);
+                let in_flight = Arc::clone(&self.in_flight);
+                let peak = Arc::clone(&self.peak_in_flight);
+                Box::pin(async move {
+                    reads.fetch_add(1, Ordering::SeqCst);
+                    let cur = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(cur, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(8)).await;
+                    in_flight.fetch_sub(1, Ordering::SeqCst);
+                    let s = (range.start as usize).min(data.len());
+                    let e = (range.end as usize).min(data.len());
+                    Ok(Bytes::copy_from_slice(&data[s..e]))
+                })
+            }
+            fn write_atomic<'life0, 'life1, 'async_trait>(
+                &'life0 self,
+                _path: &'life1 VfsPath,
+                _data: Bytes,
+            ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'async_trait>>
+            where
+                'life0: 'async_trait,
+                'life1: 'async_trait,
+                Self: 'async_trait,
+            {
+                Box::pin(async { Ok(()) })
+            }
+            fn create_dir_all<'life0, 'life1, 'async_trait>(
+                &'life0 self,
+                _path: &'life1 VfsPath,
+            ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'async_trait>>
+            where
+                'life0: 'async_trait,
+                'life1: 'async_trait,
+                Self: 'async_trait,
+            {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        // 6 MiB synthetic file: first 2 MiB + middle 2 MiB + last 2 MiB
+        let total = 6 * 1024 * 1024usize;
+        let payload: Arc<Vec<u8>> = Arc::new((0..total).map(|i| (i % 251) as u8).collect());
+        let reads = Arc::new(AtomicUsize::new(0));
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+
+        let vfs: Arc<dyn Vfs> = Arc::new(InstrumentedVfs {
+            data: Arc::clone(&payload),
+            reads: Arc::clone(&reads),
+            in_flight: Arc::clone(&in_flight),
+            peak_in_flight: Arc::clone(&peak),
+        });
+        let proxy = LoopbackStreamProxy::start().await.expect("proxy");
+        let url = proxy
+            .register_video(
+                vfs,
+                VfsPath::parse("4k_remux.mkv").expect("path"),
+                Some(total as u64),
+            )
+            .await
+            .expect("register");
+
+        let client = reqwest::Client::new();
+        // Open-ended Range: bytes=0- (length > 2 MiB!)
+        let resp = client
+            .get(&url)
+            .header(header::RANGE, "bytes=0-")
+            .send()
+            .await
+            .expect("open range");
+        assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
+        let got = resp.bytes().await.expect("bytes");
+        assert_eq!(got.as_ref(), payload.as_slice());
+
+        // Verify pipelining actually ran >= 2 concurrent in-flight VFS reads!
+        assert!(
+            peak.load(Ordering::SeqCst) >= 2,
+            "expected pipelined concurrency >= 2, got {}",
+            peak.load(Ordering::SeqCst)
+        );
+
+        let reads_after_first = reads.load(Ordering::SeqCst);
+
+        // Re-reading head (MP4 moov / MKV SeekHead) and tail (MKV Cues) must hit moka cache with ZERO VFS reads!
+        let head_resp = client
+            .get(&url)
+            .header(header::RANGE, "bytes=0-524287")
+            .send()
+            .await
+            .expect("head revisit");
+        assert_eq!(
+            head_resp.bytes().await.expect("head bytes").as_ref(),
+            &payload[..524_288]
+        );
+
+        let tail_start = total - 524_288;
+        let tail_resp = client
+            .get(&url)
+            .header(header::RANGE, format!("bytes={tail_start}-{}", total - 1))
+            .send()
+            .await
+            .expect("tail revisit");
+        assert_eq!(
+            tail_resp.bytes().await.expect("tail bytes").as_ref(),
+            &payload[tail_start..]
+        );
+
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            reads_after_first,
+            "head/tail reads after open-ended Range: bytes=0- must be 100% cache hits"
+        );
+    }
+
+    #[tokio::test]
+    async fn upstream_subtitle_proxy_transcodes_big5_and_gbk_to_utf8() {
+        let big5_expected =
+            "1\r\n00:00:01,000 --> 00:00:04,500\r\n歡迎來到影院，這是一段繁體中文電影字幕測試！\r\n";
+        let mut big5_raw = b"1\r\n00:00:01,000 --> 00:00:04,500\r\n".to_vec();
+        big5_raw.extend_from_slice(&[
+            0xC5, 0x77, 0xAA, 0xEF, 0xA8, 0xD3, 0xA8, 0xEC, 0xBC, 0x76, 0xB0, 0x7C, 0xA1, 0x41,
+            0xB3, 0x6F, 0xAC, 0x4F, 0xA4, 0x40, 0xAC, 0x71, 0xC1, 0x63, 0xC5, 0xE9, 0xA4, 0xA4,
+            0xA4, 0xE5, 0xB9, 0x71, 0xBC, 0x76, 0xA6, 0x72, 0xB9, 0xF5, 0xB4, 0xFA, 0xB8, 0xD5,
+            0xA1, 0x49,
+        ]);
+        big5_raw.extend_from_slice(b"\r\n");
+        let big5_bytes: Arc<Vec<u8>> = Arc::new(big5_raw);
+        let big5_srv = Arc::clone(&big5_bytes);
+
+        let app = Router::new().route(
+            "/subs/movie.cht.srt",
+            get(move |headers: HeaderMap| {
+                let payload = Arc::clone(&big5_srv);
+                async move {
+                    if headers.get("x-emby-token").and_then(|v| v.to_str().ok()) != Some("tok123") {
+                        return (StatusCode::UNAUTHORIZED, Body::empty()).into_response();
+                    }
+                    (StatusCode::OK, Body::from(payload.as_ref().clone())).into_response()
+                }
+            }),
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let proxy = LoopbackStreamProxy::start().await.expect("proxy");
+        let sub_url = proxy
+            .register_upstream_subtitle_with_tls(
+                format!("http://{addr}/subs/movie.cht.srt"),
+                vec![("X-Emby-Token".to_string(), "tok123".to_string())],
+                Some("movie.cht.srt".to_string()),
+                false,
+            )
+            .await
+            .expect("register upstream sub");
+
+        let resp = reqwest::get(&sub_url).await.expect("get sub");
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("application/x-subrip; charset=utf-8")
+        );
+        let text = resp.text().await.expect("utf8 text");
+        assert_eq!(text, big5_expected);
     }
 }

@@ -19,12 +19,20 @@ use crate::{DirEntry, EntryKind, FileMeta, Vfs, VfsCapabilities, VfsPath};
 use async_trait::async_trait;
 use bytes::Bytes;
 use fira_types::{ErrorCode, FiraError, Result, SourceKind};
+use moka::sync::Cache;
 use std::ops::Range;
-use std::time::UNIX_EPOCH;
+use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
 use tokio::sync::Mutex;
 
 /// 默认 SMB 端口。
 const DEFAULT_PORT: u16 = 445;
+
+/// 读文件句柄缓存上限（足够覆盖并发播放、双语外挂字幕与后台预检）。
+const READER_CACHE_MAX_ENTRIES: u64 = 32;
+
+/// 读文件句柄空闲过期时间（4K REMUX 顺序播放期间零重复 CREATE/CLOSE，暂停 60s 后自动关闭释放 NAS 句柄）。
+const READER_CACHE_IDLE_TTL: Duration = Duration::from_secs(60);
 
 /// `smb://[user[:pass@]host[:port]/share/path` 解析结果。
 ///
@@ -58,6 +66,12 @@ pub struct SmbVfs {
     password: String,
     /// 懒惰建立的会话。
     session: Mutex<Option<SmbSession>>,
+    /// 带空闲 TTL 的只读文件句柄缓存（`remote_path -> Arc<smb2::FileReader>`）。
+    ///
+    /// `smb2::FileReader::read_at(&self, ...)` 为无游标 `pread` 语义且底层按 `MessageId` 多路复用，
+    /// 多个并发分块读取可无锁共享同一句柄，彻底消除每块 `CREATE + READ + CLOSE` 3 RTT 开销；
+    /// 句柄被驱逐或丢弃时 `FileReader::drop` 会自动发送 SMB2 `CLOSE`。
+    reader_cache: Cache<String, Arc<smb2::FileReader>>,
 }
 
 impl SmbVfs {
@@ -78,11 +92,28 @@ impl SmbVfs {
             has_user = !target.user.is_empty(),
             "SMB 源已配置（凭据不记录）"
         );
+        let reader_cache = Cache::builder()
+            .max_capacity(READER_CACHE_MAX_ENTRIES)
+            .time_to_idle(READER_CACHE_IDLE_TTL)
+            .build();
         Ok(Self {
             target,
             password,
             session: Mutex::new(None),
+            reader_cache,
         })
+    }
+
+    /// 失效并立即回收某个路径缓存的读句柄（写入覆盖 / 删除前调用，防止触发服务器 `SharingViolation`）。
+    fn evict_reader(&self, remote: &str) {
+        self.reader_cache.invalidate(remote);
+        self.reader_cache.run_pending_tasks();
+    }
+
+    /// 失效全部缓存的读句柄（会话断开重连时调用）。
+    fn evict_all_readers(&self) {
+        self.reader_cache.invalidate_all();
+        self.reader_cache.run_pending_tasks();
     }
 
     /// 远端绝对路径（share 内、`/` 分隔）。根目录是 `""`。
@@ -140,6 +171,7 @@ impl SmbVfs {
                         "SMB 会话已失效，丢弃并重连"
                     );
                     *guard = None;
+                    self.evict_all_readers();
                     if !(reused && attempt == 1) {
                         return Err(smb_err(err));
                     }
@@ -224,22 +256,55 @@ impl Vfs for SmbVfs {
             return Ok(Bytes::new());
         }
         let remote = self.remote_path(path)?;
-        // 只借 `&mut client` 一会儿拿到句柄；`FileReader` 是 'static 的，
-        // 之后的分块读在锁外进行，多个并发读共享同一个 SMB 会话。
-        let reader = self
-            .with_session(|client, tree| {
+
+        // 1. 快速路径：命中当前活跃会话的缓存 `Arc<smb2::FileReader>`，零锁且零 CREATE/CLOSE RTT。
+        if let Some(cached) = self.reader_cache.get(&remote) {
+            if cached.is_current() {
+                match cached.read_at(range.start, want).await {
+                    Ok(data) => return Ok(Bytes::from(data)),
+                    Err(err) => {
+                        tracing::debug!(
+                            target: "vfs::smb",
+                            addr = %self.target.addr,
+                            error = %err,
+                            "缓存 SMB 读句柄读取失败，失效句柄并重新打开重试"
+                        );
+                        self.evict_reader(&remote);
+                        if is_session_fatal(err.kind()) {
+                            let mut guard = self.session.lock().await;
+                            *guard = None;
+                            self.evict_all_readers();
+                        }
+                    }
+                }
+            } else {
+                self.evict_reader(&remote);
+            }
+        }
+
+        // 2. 缓存未命中或旧句柄失效：在会话锁内打开一次新句柄并放进 TTL 缓存，
+        //    实际分块 READ 在锁外并行执行。
+        let reader = Arc::new(
+            self.with_session(|client, tree| {
                 let remote = remote.clone();
                 Box::pin(async move { client.open_file_reader(&*tree, &remote).await })
             })
-            .await?;
-        let result = reader.read_at(range.start, want).await;
-        // 尽力关闭句柄，但不让关闭失败盖掉真正的读取错误。
-        let closed = reader.close().await;
-        let data = result.map_err(smb_err)?;
-        if let Err(e) = closed {
-            tracing::debug!(target: "vfs::smb", error = %e, "关闭读句柄失败");
+            .await?,
+        );
+        self.reader_cache
+            .insert(remote.clone(), Arc::clone(&reader));
+        match reader.read_at(range.start, want).await {
+            Ok(data) => Ok(Bytes::from(data)),
+            Err(err) => {
+                self.evict_reader(&remote);
+                if is_session_fatal(err.kind()) {
+                    let mut guard = self.session.lock().await;
+                    *guard = None;
+                    self.evict_all_readers();
+                }
+                Err(smb_err(err))
+            }
         }
-        Ok(Bytes::from(data))
     }
 
     async fn write_atomic(&self, path: &VfsPath, data: Bytes) -> Result<()> {
@@ -252,25 +317,32 @@ impl Vfs for SmbVfs {
         let tmp_remote = self.remote_path(&tmp_path)?;
         let payload = data.to_vec();
 
-        self.with_session(|client, tree| {
-            let tmp_remote = tmp_remote.clone();
-            let remote = remote.clone();
-            let payload = payload.clone();
-            Box::pin(async move {
-                // 先整块写临时文件（crate 内部按 MaxWriteSize 自动分包），再原子改名覆盖。
-                client.write_file(&*tree, &tmp_remote, &payload).await?;
-                client
-                    .rename_with(
-                        &*tree,
-                        &tmp_remote,
-                        &remote,
-                        smb2::RenameOptions::new().replace_if_exists(true),
-                    )
-                    .await?;
-                Ok(())
+        // 写入/原子重命名覆盖前先关闭并移除目标路径的缓存读句柄，避免触发 Windows/Samba SharingViolation。
+        self.evict_reader(&remote);
+        self.evict_reader(&tmp_remote);
+
+        let res = self
+            .with_session(|client, tree| {
+                let tmp_remote = tmp_remote.clone();
+                let remote = remote.clone();
+                let payload = payload.clone();
+                Box::pin(async move {
+                    // 先整块写临时文件（crate 内部按 MaxWriteSize 自动分包），再原子改名覆盖。
+                    client.write_file(&*tree, &tmp_remote, &payload).await?;
+                    client
+                        .rename_with(
+                            &*tree,
+                            &tmp_remote,
+                            &remote,
+                            smb2::RenameOptions::new().replace_if_exists(true),
+                        )
+                        .await?;
+                    Ok(())
+                })
             })
-        })
-        .await
+            .await;
+        self.evict_reader(&remote);
+        res
     }
 
     async fn delete_file(&self, path: &VfsPath) -> Result<()> {
@@ -278,17 +350,21 @@ impl Vfs for SmbVfs {
             return Err(FiraError::invalid("smb: 不能删除共享根目录"));
         }
         let remote = self.remote_path(path)?;
-        self.with_session(|client, tree| {
-            let remote = remote.clone();
-            Box::pin(async move {
-                match client.delete_file(&*tree, &remote).await {
-                    Ok(()) => Ok(()),
-                    Err(e) if e.kind() == smb2::ErrorKind::NotFound => Ok(()),
-                    Err(e) => Err(e),
-                }
+        self.evict_reader(&remote);
+        let res = self
+            .with_session(|client, tree| {
+                let remote = remote.clone();
+                Box::pin(async move {
+                    match client.delete_file(&*tree, &remote).await {
+                        Ok(()) => Ok(()),
+                        Err(e) if e.kind() == smb2::ErrorKind::NotFound => Ok(()),
+                        Err(e) => Err(e),
+                    }
+                })
             })
-        })
-        .await
+            .await;
+        self.evict_reader(&remote);
+        res
     }
 
     async fn create_dir_all(&self, dir: &VfsPath) -> Result<()> {
@@ -665,5 +741,14 @@ mod tests {
             command: smb2::types::Command::QueryInfo,
         });
         assert_eq!(not_found.code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn reader_cache_initializes_empty_and_eviction_is_safe() {
+        let vfs = vfs_for("smb://nas/movies");
+        assert_eq!(vfs.reader_cache.entry_count(), 0);
+        vfs.evict_reader("Action/Dune.mkv");
+        vfs.evict_all_readers();
+        assert_eq!(vfs.reader_cache.entry_count(), 0);
     }
 }
