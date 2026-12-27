@@ -87,6 +87,15 @@ extension _VideoPlayerErgonomics on _VideoPlayerPageState {
     }
   }
 
+  void _markExternalSubtitleRegistered(String rawUri) {
+    final trimmed = rawUri.trim();
+    if (trimmed.isEmpty) return;
+    final key = isRemoteSubtitleUri(trimmed)
+        ? trimmed.toLowerCase()
+        : normalizeSubtitleLocalPath(trimmed).toLowerCase();
+    _registeredExternalSubKeys.add(key);
+  }
+
   /// Pre-registers all discovered external & downloaded subtitles with libmpv
   /// (`sub-add <path> auto`) so embedded+external and external+external pairs
   /// appear as selectable `secondary-sid` tracks without duplicate entries.
@@ -128,17 +137,14 @@ extension _VideoPlayerErgonomics on _VideoPlayerPageState {
           registeredKeys: _registeredExternalSubKeys,
           existingTracks: _tracks.subtitle,
         );
-        final matched = _tracks.subtitle
-            .where(
-              (t) =>
-                  t.id != 'auto' &&
-                  t.id != 'no' &&
-                  (t.id == trimmed ||
-                      (t.title != null &&
-                          t.title!.trim().toLowerCase() ==
-                              ext.title.trim().toLowerCase())),
-            )
-            .firstOrNull;
+        final matched = findRegisteredSubtitleTrackMatch(
+          SubtitleTrack.uri(
+            ext.uri,
+            title: ext.title,
+            language: ext.language,
+          ),
+          _tracks.subtitle,
+        );
         if (matched != null) {
           effectiveSid = matched.id;
         }

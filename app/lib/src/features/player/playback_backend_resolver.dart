@@ -294,15 +294,39 @@ class FiraPlaybackBackendResolver {
     return false;
   }
 
-  /// Returns `true` when the target is an optical disc stream (`bd://` / `dvd://`)
-  /// that requires `libmpv` + `libbluray` / `libdvdnav`.
+  /// Returns `true` when the target is an optical disc stream (`bd://` / `dvd://`,
+  /// BDMV/DVD proxy `.m2ts`/`.vob` concat streams, or `.iso` images) that should
+  /// stay on `libmpv` + `libbluray` / `libdvdnav` instead of Android Media3.
   static bool isOpticalDiscTarget({
     required String uri,
+    String? container,
     OpticalDiscLaunchConfig? opticalDisc,
   }) {
     if (opticalDisc != null) return true;
+    final lowerContainer = (container ?? '').trim().toLowerCase();
+    if (lowerContainer == 'm2ts' ||
+        lowerContainer == 'mts' ||
+        lowerContainer == 'bdmv' ||
+        lowerContainer == 'iso' ||
+        lowerContainer == 'vob' ||
+        lowerContainer == 'dvd' ||
+        lowerContainer == 'bluray') {
+      return true;
+    }
     final lower = uri.trim().toLowerCase();
-    return lower.startsWith('bd://') || lower.startsWith('dvd://');
+    if (lower.startsWith('bd://') || lower.startsWith('dvd://')) return true;
+    final pathOnly = lower.split('?').first.split('#').first;
+    return pathOnly.endsWith('.m2ts') ||
+        pathOnly.endsWith('.mts') ||
+        pathOnly.endsWith('.vob') ||
+        pathOnly.endsWith('.iso') ||
+        pathOnly.endsWith('.bdmv') ||
+        pathOnly.endsWith('.mpls') ||
+        pathOnly.contains('/bdmv/') ||
+        pathOnly.contains(r'\bdmv\') ||
+        pathOnly.contains('/video_ts/') ||
+        pathOnly.contains(r'\video_ts\') ||
+        lower.contains('/bluray/');
   }
 
   /// Returns `true` when any external subtitle looks like styled ASS/SSA.
@@ -339,7 +363,11 @@ class FiraPlaybackBackendResolver {
     FiraAndroidDisplayCapabilities? androidCapabilities,
     bool? isWindows,
   }) {
-    final optical = isOpticalDiscTarget(uri: uri, opticalDisc: opticalDisc);
+    final optical = isOpticalDiscTarget(
+      uri: uri,
+      container: container,
+      opticalDisc: opticalDisc,
+    );
     if (isAndroid) {
       if (optical) return FiraActivePlaybackKernel.libmpvTexture;
       switch (mode) {

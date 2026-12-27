@@ -785,16 +785,20 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
         primaryPlayItem,
         orderedEpisodes: episodes,
         selectedVersion: activeVersion,
-        initialAudioIndex: hasAudioStreams ? _selectedAudioIndex : null,
-        initialSubtitleIndex: hasSubStreams ? _selectedSubtitleIndex : null,
+        initialAudioIndex:
+            _audioChipTouched && hasAudioStreams ? _selectedAudioIndex : null,
+        initialSubtitleIndex:
+            _subChipTouched && hasSubStreams ? _selectedSubtitleIndex : null,
       ),
       onStartOver: () => _playItem(
         primaryPlayItem,
         orderedEpisodes: episodes,
         selectedVersion: activeVersion,
         startFromBeginning: true,
-        initialAudioIndex: hasAudioStreams ? _selectedAudioIndex : null,
-        initialSubtitleIndex: hasSubStreams ? _selectedSubtitleIndex : null,
+        initialAudioIndex:
+            _audioChipTouched && hasAudioStreams ? _selectedAudioIndex : null,
+        initialSubtitleIndex:
+            _subChipTouched && hasSubStreams ? _selectedSubtitleIndex : null,
       ),
       onAddToCollection: () =>
           showCollectionPickerSheet(context, itemId: summary.id),

@@ -27,6 +27,32 @@ const Set<String> kSubtitleFileExtensions = {
   'lrc',
 };
 
+/// Computes a deterministic 64-bit FNV-1a lowercase hex digest (16 hex chars)
+/// over the UTF-8 encoding of [input]. Stable across restarts and platforms.
+String stableFnv1a64Hex(String input) {
+  final mask64 = BigInt.parse('ffffffffffffffff', radix: 16);
+  final prime = BigInt.parse('100000001b3', radix: 16);
+  var hash = BigInt.parse('cbf29ce484222325', radix: 16);
+  for (final byte in utf8.encode(input)) {
+    hash = ((hash ^ BigInt.from(byte)) * prime) & mask64;
+  }
+  return hash.toRadixString(16).padLeft(16, '0');
+}
+
+/// Returns `true` only on the initial video stream probe (when at least one
+/// real video track is present and the probe has not already run), ensuring
+/// subsequent `sub-add` or subtitle-switch `track-list` events never
+/// re-trigger Dolby Vision / HDR backend probes.
+bool shouldRunInitialVideoStreamProbe({
+  required bool alreadyProbed,
+  required Tracks tracks,
+}) {
+  if (alreadyProbed) return false;
+  return tracks.video.any(
+    (t) => t.id.isNotEmpty && t.id != 'auto' && t.id != 'no',
+  );
+}
+
 /// Returns `true` when [tracks] contains at least one real media stream
 /// (excluding media_kit's synthetic `auto` / `no` sentinel entries).
 bool hasRealMediaTracks(Tracks tracks) {
@@ -181,8 +207,24 @@ Future<String> ensureLocalSubtitleUtf8Path(
     final raw = await lookup('$kSubtitleEnsureUtf8QueryPrefix$normalized');
     if (raw == null) return normalized;
     final trimmed = raw.trim();
-    if (trimmed.isEmpty || isRemoteSubtitleUri(trimmed)) return normalized;
-    final candidate = normalizeSubtitleLocalPath(trimmed);
+    if (trimmed.isEmpty) return normalized;
+    var resolvedRaw = trimmed;
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      try {
+        final decoded = jsonDecode(trimmed);
+        if (decoded is Map && decoded['path'] != null) {
+          resolvedRaw = decoded['path'].toString().trim();
+        } else {
+          return normalized;
+        }
+      } catch (_) {
+        return normalized;
+      }
+    }
+    if (resolvedRaw.isEmpty || isRemoteSubtitleUri(resolvedRaw)) {
+      return normalized;
+    }
+    final candidate = normalizeSubtitleLocalPath(resolvedRaw);
     final file = File(candidate);
     if (file.existsSync() && file.lengthSync() > 0) {
       return candidate;
@@ -191,14 +233,64 @@ Future<String> ensureLocalSubtitleUtf8Path(
   return normalized;
 }
 
+/// Finds an already-registered non-URI subtitle track (e.g. a numeric libmpv
+/// `sid` added earlier via `sub-add`) matching [requested], so switching to it
+/// selects the existing `sid` instead of issuing a duplicate `sub-add`.
+SubtitleTrack? findRegisteredSubtitleTrackMatch(
+  SubtitleTrack requested,
+  Iterable<SubtitleTrack> existingTracks,
+) {
+  if (!requested.uri) return null;
+  final rawUri = requested.id.trim();
+  if (rawUri.isEmpty) return null;
+  final requestedPath = isRemoteSubtitleUri(rawUri)
+      ? rawUri
+      : normalizeSubtitleLocalPath(rawUri);
+  final requestedLower = requestedPath.toLowerCase();
+  final requestedBasename = requestedPath
+      .split(RegExp(r'[/\\]'))
+      .last
+      .split('?')
+      .first
+      .trim()
+      .toLowerCase();
+  final requestedTitle = (requested.title ?? '').trim().toLowerCase();
+  final titleHasSubExt = kSubtitleFileExtensions.contains(_extOf(requestedTitle));
+
+  for (final t in existingTracks) {
+    final tId = t.id.trim();
+    if (tId.isEmpty || tId == 'auto' || tId == 'no' || t.uri || t.data) {
+      continue;
+    }
+    final tIdLower = tId.toLowerCase();
+    final tTitleLower = (t.title ?? '').trim().toLowerCase();
+    if (tIdLower == requestedLower || tTitleLower == requestedLower) {
+      return t;
+    }
+    if (requestedBasename.isNotEmpty && tTitleLower == requestedBasename) {
+      return t;
+    }
+    if (requestedTitle.isNotEmpty &&
+        tTitleLower == requestedTitle &&
+        (titleHasSubExt ||
+            requestedTitle == requestedBasename ||
+            int.tryParse(tId) != null && t.codec == null)) {
+      return t;
+    }
+  }
+  return null;
+}
+
 /// Authoritative subtitle track mount & visibility helper for `media_kit` + `libmpv`.
 ///
 /// Guarantees:
 /// - Selecting Off (`SubtitleTrack.no()`) explicitly sets `sid=no` & `sub-visibility=no`.
 /// - Selecting an external URI validates local file existence & non-empty size, normalizes
 ///   Windows paths with spaces/CJK safely, transcodes non-UTF-8 local text subtitles via
-///   Rust before ASS PlayResY sanitization, enables `sub-visibility=yes`, mounts via
-///   `player.setSubtitleTrack(...)`, and re-applies [subtitleStyle].
+///   Rust before ASS PlayResY sanitization, deduplicates against already-registered
+///   `tracks.subtitle` (selecting the existing numeric `sid` instead of issuing a duplicate
+///   `sub-add`), enables `sub-visibility=yes`, mounts via `player.setSubtitleTrack(...)`,
+///   and re-applies [subtitleStyle].
 /// - Selecting an embedded track enables `sub-visibility=yes`, selects the track, and
 ///   re-applies [subtitleStyle].
 Future<SubtitleTrack> mountSubtitleTrackOnPlayer({
@@ -208,6 +300,7 @@ Future<SubtitleTrack> mountSubtitleTrackOnPlayer({
   Future<void> Function(String key, String value)? propertySetterOverride,
   FiraCoreService? core,
   Future<String?> Function(String key)? utf8SettingLookup,
+  Iterable<SubtitleTrack>? existingTracks,
 }) async {
   Future<void> setProp(String key, String value) async {
     if (propertySetterOverride != null) {
@@ -269,6 +362,22 @@ Future<SubtitleTrack> mountSubtitleTrackOnPlayer({
             : normalized.split(RegExp(r'[/\\]')).last,
         language: track.language,
       );
+    }
+
+    Iterable<SubtitleTrack> knownTracks = existingTracks ?? const [];
+    if (existingTracks == null) {
+      try {
+        knownTracks = player.state.tracks.subtitle;
+      } catch (_) {
+        knownTracks = const [];
+      }
+    }
+    final alreadyRegistered = findRegisteredSubtitleTrackMatch(
+      effectiveTrack,
+      knownTracks,
+    );
+    if (alreadyRegistered != null) {
+      effectiveTrack = alreadyRegistered;
     }
   } else if (track.data && track.id.trim().isEmpty) {
     throw StateError('Subtitle data payload is empty');
@@ -332,33 +441,68 @@ class FiraDownloadedSubtitleRecord {
 /// Persistent SQLite-backed store + local cache/sidecar scanner for auto-mounting
 /// downloaded online subtitles across playback sessions.
 abstract final class DownloadedSubtitleStore {
+  /// Generous timeout for `getApplicationSupportDirectory()` so slow mobile/desktop
+  /// startup never prematurely dumps downloaded subtitles into OS-purged temp dirs.
+  static const Duration persistentDirTimeout = Duration(seconds: 5);
+
+  /// Deterministic target prefix (`item_<id>` or `uid_<fnv1a>`) shared by SQLite
+  /// setting keys and persistent cache filenames.
+  static String stableCacheKeyForTarget({
+    required int itemId,
+    String itemUid = '',
+    String mediaUri = '',
+  }) {
+    if (itemId > 0) return 'item_$itemId';
+    final cleanUid = itemUid.trim();
+    if (cleanUid.isNotEmpty) {
+      return 'uid_${stableFnv1a64Hex(cleanUid)}';
+    }
+    final cleanUri = mediaUri.trim().replaceAll(r'\', '/');
+    if (cleanUri.isNotEmpty) {
+      return 'uid_${stableFnv1a64Hex(cleanUri)}';
+    }
+    return '';
+  }
+
   static String settingKeyForTarget({
     required int itemId,
     required String itemUid,
+    String mediaUri = '',
   }) {
-    if (itemId > 0) return 'player.downloaded_subs.item_$itemId';
+    final stable = stableCacheKeyForTarget(
+      itemId: itemId,
+      itemUid: itemUid,
+      mediaUri: mediaUri,
+    );
+    if (stable.isEmpty) return '';
+    return 'player.downloaded_subs.$stable';
+  }
+
+  static String? _legacyUidSettingKey(int itemId, String itemUid) {
+    if (itemId > 0) return null;
     final cleanUid = itemUid.trim();
-    if (cleanUid.isNotEmpty) return 'player.downloaded_subs.uid_$cleanUid';
-    return '';
+    if (cleanUid.isEmpty) return null;
+    return 'player.downloaded_subs.uid_$cleanUid';
   }
 
   /// Resolves the persistent directory where downloaded online subtitles are cached.
   static Future<Directory> resolvePersistentSubtitlesDir({
     Directory? baseDirOverride,
+    Duration timeout = persistentDirTimeout,
+    @visibleForTesting Future<Directory> Function()? supportDirResolver,
+    @visibleForTesting Future<Directory> Function()? tempDirResolver,
   }) async {
     Directory base;
     if (baseDirOverride != null) {
       base = baseDirOverride;
     } else {
       try {
-        base = await getApplicationSupportDirectory().timeout(
-          const Duration(milliseconds: 500),
-        );
+        base = await (supportDirResolver ?? getApplicationSupportDirectory)()
+            .timeout(timeout);
       } catch (_) {
         try {
-          base = await getTemporaryDirectory().timeout(
-            const Duration(milliseconds: 500),
-          );
+          base = await (tempDirResolver ?? getTemporaryDirectory)()
+              .timeout(timeout);
         } catch (_) {
           base = Directory.systemTemp;
         }
@@ -379,11 +523,22 @@ abstract final class DownloadedSubtitleStore {
     FiraCoreService core, {
     required int itemId,
     required String itemUid,
+    String mediaUri = '',
   }) async {
-    final key = settingKeyForTarget(itemId: itemId, itemUid: itemUid);
+    final key = settingKeyForTarget(
+      itemId: itemId,
+      itemUid: itemUid,
+      mediaUri: mediaUri,
+    );
     if (key.isEmpty) return const [];
     try {
-      final raw = await core.getSetting(key);
+      var raw = await core.getSetting(key);
+      if (raw == null || raw.trim().isEmpty) {
+        final legacyKey = _legacyUidSettingKey(itemId, itemUid);
+        if (legacyKey != null && legacyKey != key) {
+          raw = await core.getSetting(legacyKey);
+        }
+      }
       if (raw == null || raw.trim().isEmpty) return const [];
       final decoded = jsonDecode(raw);
       if (decoded is! List) return const [];
@@ -520,15 +675,21 @@ abstract final class DownloadedSubtitleStore {
     return removedRecord || deletedDiskFile;
   }
 
-  /// Scans [directories] for cached subtitles matching `item_<itemId>.*` (created by
-  /// either Rust `data_dir/subtitles/` or Dart `fira_downloaded_subs/`), ordered
-  /// newest-modified first.
+  /// Scans [directories] for cached subtitles matching `item_<itemId>.*` or
+  /// `uid_<fnv1a>.*` (created by either Rust `data_dir/subtitles/` or Dart
+  /// `fira_downloaded_subs/`), ordered newest-modified first.
   static List<FiraDownloadedSubtitleRecord> scanCachedFilesForItem({
     required int itemId,
     required Iterable<Directory> directories,
+    String itemUid = '',
+    String mediaUri = '',
   }) {
-    if (itemId <= 0) return const [];
-    final prefix = 'item_$itemId';
+    final prefix = stableCacheKeyForTarget(
+      itemId: itemId,
+      itemUid: itemUid,
+      mediaUri: mediaUri,
+    );
+    if (prefix.isEmpty) return const [];
     final hits = <(DateTime mtime, FiraDownloadedSubtitleRecord rec)>[];
     final seen = <String>{};
     for (final dir in directories) {
@@ -643,6 +804,7 @@ abstract final class DownloadedSubtitleStore {
       core,
       itemId: target.itemId,
       itemUid: target.itemUid,
+      mediaUri: target.uri,
     );
 
     final cacheDirs = <Directory>[
@@ -654,7 +816,7 @@ abstract final class DownloadedSubtitleStore {
       } catch (_) {}
       try {
         final support = await getApplicationSupportDirectory().timeout(
-          const Duration(milliseconds: 500),
+          persistentDirTimeout,
         );
         cacheDirs.add(
           Directory('${support.path}${Platform.pathSeparator}subtitles'),
@@ -664,6 +826,8 @@ abstract final class DownloadedSubtitleStore {
 
     final scannedCache = scanCachedFilesForItem(
       itemId: target.itemId,
+      itemUid: target.itemUid,
+      mediaUri: target.uri,
       directories: cacheDirs,
     );
 

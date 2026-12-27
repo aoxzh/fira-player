@@ -31,6 +31,11 @@ class ParsedExternalMatchId {
   int get hashCode => Object.hash(provider, providerId);
 }
 
+/// Frozen FFI command key signaling Rust core that the very next manual
+/// match/enrich action has explicit user opt-in to overwrite local NFO/artwork.
+const String kManualOverwriteNextSettingKey =
+    '__fira_cmd__:enrich:set_manual_overwrite_next';
+
 /// Result returned when a user binds a match inside `FixMatchDialog`.
 @immutable
 class FixMatchResult {
@@ -42,6 +47,7 @@ class FixMatchResult {
     this.candidateId,
     this.mediaKind,
     this.nfoWritten = false,
+    this.overwriteLocal = false,
   });
 
   final String provider;
@@ -51,6 +57,7 @@ class FixMatchResult {
   final int? candidateId;
   final String? mediaKind;
   final bool nfoWritten;
+  final bool overwriteLocal;
 }
 
 /// Parses a user-entered TMDB ID, Bangumi ID, IMDb ID (`tt...`), or URL.
@@ -107,11 +114,13 @@ class FixMatchOptionsBar extends StatelessWidget {
     required this.isSeriesTarget,
     required this.applyToSeries,
     required this.writeNfo,
+    this.overwriteLocal = false,
     required this.kindLabel,
     required this.onSelectKind,
     required this.onSelectProvider,
     required this.onToggleApplyToSeries,
     required this.onToggleWriteNfo,
+    this.onToggleOverwriteLocal,
   });
 
   final String targetKind;
@@ -120,11 +129,27 @@ class FixMatchOptionsBar extends StatelessWidget {
   final bool isSeriesTarget;
   final bool applyToSeries;
   final bool writeNfo;
+  final bool overwriteLocal;
   final String Function(String kind) kindLabel;
   final ValueChanged<String> onSelectKind;
   final ValueChanged<String?> onSelectProvider;
   final ValueChanged<bool> onToggleApplyToSeries;
   final ValueChanged<bool> onToggleWriteNfo;
+  final ValueChanged<bool>? onToggleOverwriteLocal;
+
+  String _overwriteLocalLabel(BuildContext context) {
+    final locale = Localizations.localeOf(context);
+    final isHant =
+        locale.scriptCode == 'Hant' ||
+        locale.countryCode == 'TW' ||
+        locale.countryCode == 'HK';
+    return switch (locale.languageCode.toLowerCase()) {
+      'zh' when isHant => '覆寫本地 NFO 與本地圖片',
+      'zh' => '覆写本地 NFO 与本地图片',
+      'ja' => 'ローカル NFO と画像を上書き',
+      _ => 'Overwrite local NFO & artwork',
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -191,6 +216,13 @@ class FixMatchOptionsBar extends StatelessWidget {
               label: l10n.fixMatchWriteNfoArtwork,
               onChanged: onToggleWriteNfo,
             ),
+            if (onToggleOverwriteLocal != null)
+              _FixMatchCheckboxOption(
+                key: const Key('fix_match_overwrite_local_toggle'),
+                value: overwriteLocal,
+                label: _overwriteLocalLabel(context),
+                onChanged: onToggleOverwriteLocal!,
+              ),
           ],
         ),
       ],

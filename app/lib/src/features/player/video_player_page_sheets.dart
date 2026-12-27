@@ -444,6 +444,8 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     core: _core,
     itemId: widget.target.itemId,
     initialTitle: widget.target.title,
+    target: widget.target,
+    localMediaUri: widget.opticalDisc?.discPath,
     onSubtitleReady: (track) => unawaited(_selectSubtitleTrack(track)),
     onSubtitleMount: _mountDownloadedOnlineSubtitle,
   ));

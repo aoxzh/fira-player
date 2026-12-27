@@ -19,7 +19,11 @@ import 'fix_match_dialog_parts.dart';
 import 'library_state.dart';
 
 export 'fix_match_dialog_parts.dart'
-    show FixMatchResult, ParsedExternalMatchId, parseDirectMatchId;
+    show
+        FixMatchResult,
+        ParsedExternalMatchId,
+        kManualOverwriteNextSettingKey,
+        parseDirectMatchId;
 
 /// Opens the live-search "Fix Match / 手动修正匹配" adaptive dialog for [item].
 Future<FixMatchResult?> showFixMatchDialog(
@@ -31,6 +35,7 @@ Future<FixMatchResult?> showFixMatchDialog(
   String? initialKind,
   String? rawFilePath,
   bool initialWriteNfo = false,
+  bool initialOverwriteLocal = false,
   bool autoSearchOnOpen = false,
 }) => showFiraAdaptiveDialog<FixMatchResult>(
   context: context,
@@ -42,6 +47,7 @@ Future<FixMatchResult?> showFixMatchDialog(
     initialKind: initialKind,
     rawFilePath: rawFilePath,
     initialWriteNfo: initialWriteNfo,
+    initialOverwriteLocal: initialOverwriteLocal,
     autoSearchOnOpen: autoSearchOnOpen,
   ),
 );
@@ -65,6 +71,7 @@ class FixMatchDialog extends ConsumerStatefulWidget {
     this.initialKind,
     this.rawFilePath,
     this.initialWriteNfo = false,
+    this.initialOverwriteLocal = false,
     this.autoSearchOnOpen = false,
   });
 
@@ -75,6 +82,7 @@ class FixMatchDialog extends ConsumerStatefulWidget {
   final String? initialKind;
   final String? rawFilePath;
   final bool initialWriteNfo;
+  final bool initialOverwriteLocal;
   final bool autoSearchOnOpen;
 
   @override
@@ -92,6 +100,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
   String _idProvider = 'tmdb';
   bool _applyToSeries = true;
   late bool _writeNfo;
+  late bool _overwriteLocal;
 
   List<FiraEnrichCandidate> _pendingCandidates = const [];
   List<FiraEnrichCandidate> _visiblePendingCandidates = const [];
@@ -116,6 +125,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
     _yearCtrl = TextEditingController(text: seedYear != null ? '$seedYear' : '');
     _targetKind = _normalizeMatchKind(widget.initialKind ?? widget.item.kind);
     _writeNfo = widget.initialWriteNfo;
+    _overwriteLocal = widget.initialOverwriteLocal;
     if (_targetKind == 'anime') _idProvider = 'bangumi';
 
     if (widget.initialCandidates != null) {
@@ -315,6 +325,13 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
     }
   }
 
+  Future<void> _signalManualOverwriteIfOptedIn(FiraCoreService core) async {
+    if (!_overwriteLocal) return;
+    try {
+      await core.setSetting(kManualOverwriteNextSettingKey, '1');
+    } catch (_) {}
+  }
+
   Future<void> _bindCandidate({
     required String key,
     required String provider,
@@ -330,6 +347,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
     });
     final core = ref.read(firaCoreProvider);
     try {
+      await _signalManualOverwriteIfOptedIn(core);
       final applied = await _tryLiveApply(
         core, widget.item.id,
         provider: provider, externalId: providerId, targetKind: _targetKind,
@@ -348,6 +366,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
           candidateId: pendingCandidateId,
           mediaKind: applied?.mediaKind ?? _targetKind,
           nfoWritten: applied?.nfoWritten ?? false,
+          overwriteLocal: _overwriteLocal,
         ),
       );
     } catch (e) {
@@ -371,6 +390,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
     });
     final core = ref.read(firaCoreProvider);
     try {
+      await _signalManualOverwriteIfOptedIn(core);
       if (widget.item.id > 0) {
         final applied = await _tryLiveApply(
           core, widget.item.id,
@@ -387,6 +407,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
               year: applied.year,
               mediaKind: applied.mediaKind,
               nfoWritten: applied.nfoWritten,
+              overwriteLocal: _overwriteLocal,
             ),
           );
           return;
@@ -431,6 +452,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
           year: exact?.year ?? widget.item.year,
           candidateId: exact?.id,
           mediaKind: _targetKind,
+          overwriteLocal: _overwriteLocal,
         ),
       );
     } catch (e) {
@@ -620,6 +642,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
       isSeriesTarget: _isSeriesTarget,
       applyToSeries: _applyToSeries,
       writeNfo: _writeNfo,
+      overwriteLocal: _overwriteLocal,
       kindLabel: (kind) => _kindLabel(kind, l10n),
       onSelectKind: (kind) {
         if (_targetKind == kind) return;
@@ -645,6 +668,7 @@ class _FixMatchDialogState extends ConsumerState<FixMatchDialog> {
       },
       onToggleApplyToSeries: (v) => setState(() => _applyToSeries = v),
       onToggleWriteNfo: (v) => setState(() => _writeNfo = v),
+      onToggleOverwriteLocal: (v) => setState(() => _overwriteLocal = v),
     );
   }
 
