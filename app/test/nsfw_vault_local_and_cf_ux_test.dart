@@ -21,6 +21,7 @@ import 'package:fira_player/src/theme/theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:webview_flutter/webview_flutter.dart' show WebViewCookie;
 
 class _VaultLinkFakeCore extends FiraCoreService
     with FiraLibraryBridgeHooks, FiraNsfwBridgeHooks {
@@ -634,6 +635,29 @@ void main() {
       expect(decodeWebViewJsString('cf_clearance=plain'), 'cf_clearance=plain');
       expect(decodeWebViewJsString('""'), isNull);
       expect(decodeWebViewJsString('null'), isNull);
+    });
+
+    test('mergeWebViewCookieHeaders and formatMobileWebViewCookies preserve HttpOnly cf_clearance', () {
+      final mobileNative = formatMobileWebViewCookies(const [
+        WebViewCookie(
+          name: 'cf_clearance',
+          value: 'httponly_token_999',
+          domain: '.example.invalid',
+        ),
+        WebViewCookie(
+          name: 'sid',
+          value: 'fresh_sid',
+          domain: 'example.invalid',
+        ),
+      ]);
+      expect(mobileNative, 'cf_clearance=httponly_token_999; sid=fresh_sid');
+
+      final merged = mergeWebViewCookieHeaders([
+        'theme=dark; sid=old_sid',
+        mobileNative,
+      ]);
+      expect(merged, 'theme=dark; sid=fresh_sid; cf_clearance=httponly_token_999');
+      expect(mergeWebViewCookieHeaders([null, '   ']), isNull);
     });
   });
 

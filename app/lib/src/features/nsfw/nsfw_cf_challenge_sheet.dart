@@ -84,6 +84,41 @@ String? decodeWebViewJsString(Object? raw) {
   return text.isEmpty ? null : text;
 }
 
+/// Formats native `webview_flutter` [WebViewCookie] entries (including
+/// `HttpOnly` cookies such as `cf_clearance`) into an HTTP `Cookie` header.
+String? formatMobileWebViewCookies(Iterable<WebViewCookie> cookies) {
+  final pairs = <String, String>{};
+  for (final c in cookies) {
+    final name = c.name.trim();
+    if (name.isEmpty) continue;
+    pairs[name] = c.value.trim();
+  }
+  if (pairs.isEmpty) return null;
+  return pairs.entries.map((e) => '${e.key}=${e.value}').join('; ');
+}
+
+/// Merges multiple `Cookie` header strings (e.g. JS `document.cookie` followed
+/// by native WebView cookie-manager results containing `HttpOnly`
+/// `cf_clearance`), letting later authoritative sources override duplicate keys.
+String? mergeWebViewCookieHeaders(Iterable<String?> headers) {
+  final merged = <String, String>{};
+  for (final raw in headers) {
+    final trimmed = raw?.trim() ?? '';
+    if (trimmed.isEmpty) continue;
+    for (final segment in trimmed.split(';')) {
+      final pair = segment.trim();
+      if (pair.isEmpty) continue;
+      final eq = pair.indexOf('=');
+      if (eq <= 0) continue;
+      final key = pair.substring(0, eq).trim();
+      final val = pair.substring(eq + 1).trim();
+      if (key.isNotEmpty) merged[key] = val;
+    }
+  }
+  if (merged.isEmpty) return null;
+  return merged.entries.map((e) => '${e.key}=${e.value}').join('; ');
+}
+
 /// Opens a visible, user-interactive built-in browser modal so the user can
 /// manually complete Cloudflare / anti-bot human verification and hand off
 /// origin-scoped session cookies back to Fira Player.
@@ -342,27 +377,63 @@ class _NsfwCfChallengeBrowserBodyState
     setState(() => _completing = true);
     String? cookie;
     String? ua = _effectiveUserAgent;
+    final effectiveUrl = _currentUrl.trim().isNotEmpty
+        ? _currentUrl.trim()
+        : widget.initialUrl.trim();
+    final targetUrls = <String>[
+      if (effectiveUrl.isNotEmpty) effectiveUrl,
+      if (widget.initialUrl.trim().isNotEmpty &&
+          widget.initialUrl.trim() != effectiveUrl)
+        widget.initialUrl.trim(),
+    ];
     try {
       if (widget.cookieReaderOverride != null) {
-        final read = await widget.cookieReaderOverride!(_currentUrl);
+        final read = await widget.cookieReaderOverride!(effectiveUrl);
         cookie = read.cookie;
         if (read.userAgent != null && read.userAgent!.trim().isNotEmpty) {
           ua = read.userAgent!.trim();
         }
       } else if (_winReady && _winController != null) {
-        final rawCookie = await _winController!
+        final jsRawCookie = await _winController!
             .executeScript('document.cookie')
             .catchError((_) => null);
-        cookie = decodeWebViewJsString(rawCookie);
+        // Capture HttpOnly cookies (e.g. Cloudflare `cf_clearance`) via native
+        // WebView2 CookieManager, merging on top of `document.cookie`.
+        final nativeHeaders = <String?>[];
+        for (final target in targetUrls) {
+          final raw = await _winController!
+              .getCookies(target)
+              .catchError((_) => null);
+          nativeHeaders.add(raw);
+        }
+        cookie = mergeWebViewCookieHeaders([
+          decodeWebViewJsString(jsRawCookie),
+          ...nativeHeaders,
+        ]);
         final rawUa = await _winController!
             .executeScript('navigator.userAgent')
             .catchError((_) => null);
         ua = decodeWebViewJsString(rawUa) ?? ua;
       } else if (_mobileReady && _mobileController != null) {
-        final rawCookie = await _mobileController!
+        final jsRawCookie = await _mobileController!
             .runJavaScriptReturningResult('document.cookie')
             .catchError((_) => '');
-        cookie = decodeWebViewJsString(rawCookie);
+        // Capture HttpOnly cookies (e.g. Cloudflare `cf_clearance`) via native
+        // Android/iOS WebViewCookieManager, merging on top of `document.cookie`.
+        final cookieManager = WebViewCookieManager();
+        final nativeHeaders = <String?>[];
+        for (final target in targetUrls) {
+          final uri = Uri.tryParse(target);
+          if (uri == null || !uri.hasScheme) continue;
+          final list = await cookieManager
+              .getCookies(domain: uri)
+              .catchError((_) => const <WebViewCookie>[]);
+          nativeHeaders.add(formatMobileWebViewCookies(list));
+        }
+        cookie = mergeWebViewCookieHeaders([
+          decodeWebViewJsString(jsRawCookie),
+          ...nativeHeaders,
+        ]);
         final rawUa = await _mobileController!
             .runJavaScriptReturningResult('navigator.userAgent')
             .catchError((_) => '');
@@ -377,9 +448,7 @@ class _NsfwCfChallengeBrowserBodyState
     Navigator.of(context).pop(
       NsfwCfVerificationResult(
         completed: true,
-        originUrl: _currentUrl.trim().isNotEmpty
-            ? _currentUrl.trim()
-            : widget.initialUrl,
+        originUrl: effectiveUrl,
         cookie: cookie,
         userAgent: ua,
       ),
