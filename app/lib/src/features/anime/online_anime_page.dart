@@ -12,6 +12,7 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
+import 'anime_cf_verify_dialog.dart';
 import 'bangumi_anime_enricher.dart';
 import 'community_sources_consent.dart';
 import 'kazumi_rule_service.dart';
@@ -232,6 +233,30 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
           latencyMs: sw.elapsedMilliseconds,
         );
       });
+    }
+  }
+
+  Future<void> _openBuiltInBrowserForRule(
+    KazumiRuleModel rule,
+    String url, {
+    required AnimeBrowserDialogMode mode,
+  }) async {
+    final launcher = ref.read(animeCfVerifyLauncherProvider);
+    final result = await launcher(
+      context,
+      url: url,
+      sourceName: rule.name,
+      mode: mode,
+    );
+    if (!mounted || result == null || !result.verified) return;
+    await KazumiDioClient.instance.saveVerifiedSession(
+      url: result.finalUrl,
+      secondaryUrl: rule.baseURL,
+      cookieHeader: result.cookieHeader,
+      userAgent: result.userAgent,
+    );
+    if (mounted) {
+      await _retrySingleRule(rule);
     }
   }
 
@@ -564,6 +589,22 @@ class _OnlineAnimePageState extends ConsumerState<OnlineAnimePage> {
                 ),
                 onRetryRule: (rule) => unawaited(_retrySingleRule(rule)),
                 onEditRuleKeyword: (rule) => unawaited(_editRuleKeyword(rule)),
+                onVerifyRuleCloudflare: (rule, url) => unawaited(
+                  _openBuiltInBrowserForRule(
+                    rule,
+                    url,
+                    mode: AnimeBrowserDialogMode.cloudflareVerify,
+                  ),
+                ),
+                onCheckRuleInBrowser: (rule, url) => unawaited(
+                  _openBuiltInBrowserForRule(
+                    rule,
+                    url,
+                    mode: AnimeBrowserDialogMode.inspectSite,
+                  ),
+                ),
+                onSwitchOrManageSources: () =>
+                    unawaited(showKazumiRulesSheet(context)),
               ),
             ),
           ),

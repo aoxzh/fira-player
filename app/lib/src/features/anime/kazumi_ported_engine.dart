@@ -15,14 +15,15 @@ import 'dart:math';
 
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show immutable;
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 import 'package:json_path/json_path.dart';
 import 'package:xpath_selector/xpath_selector.dart';
 import 'package:xpath_selector_html_parser/xpath_selector_html_parser.dart';
 
+import 'anime_source_diagnostics.dart';
 import 'kazumi_models.dart';
-import 'kazumi_stream_extractor.dart';
 
 /// Realistic Chrome desktop User-Agents (ported from Kazumi `constants.dart`).
 const List<String> kKazumiUserAgents = [
@@ -99,7 +100,40 @@ String normalizeKazumiEpisodeUrl(String baseUrl, String raw) {
 
 bool _isHttpScheme(String scheme) => scheme == 'http' || scheme == 'https';
 
-/// Ported Kazumi `PluginSiteClient` powered by `Dio` + `CookieJar`.
+/// Normalizes an HTTP(S) URL to its origin key (`scheme://host[:port]`).
+String normalizeAnimeOrigin(String rawUrl) {
+  final uri = Uri.tryParse(rawUrl.trim());
+  if (uri == null || !_isHttpScheme(uri.scheme.toLowerCase()) || uri.host.isEmpty) {
+    return '';
+  }
+  final scheme = uri.scheme.toLowerCase();
+  final host = uri.host.toLowerCase();
+  final includePort =
+      uri.hasPort &&
+      !((scheme == 'http' && uri.port == 80) ||
+          (scheme == 'https' && uri.port == 443));
+  return includePort ? '$scheme://$host:${uri.port}' : '$scheme://$host';
+}
+
+/// Origin-scoped session cookies + matching User-Agent captured after a user
+/// manually completes Cloudflare verification in the built-in browser.
+@immutable
+class AnimeVerifiedOriginSession {
+  const AnimeVerifiedOriginSession({
+    required this.origin,
+    required this.cookieHeader,
+    this.userAgent,
+    required this.capturedAt,
+  });
+
+  final String origin;
+  final String cookieHeader;
+  final String? userAgent;
+  final DateTime capturedAt;
+}
+
+/// Ported Kazumi `PluginSiteClient` powered by `Dio` + `CookieJar`, enhanced
+/// with origin-scoped verified browser session cookies & matching User-Agent.
 class KazumiDioClient {
   KazumiDioClient._()
     : _cookieJar = CookieJar(),
@@ -119,9 +153,151 @@ class KazumiDioClient {
 
   final CookieJar _cookieJar;
   final Dio _dio;
+  final Map<String, AnimeVerifiedOriginSession> _verifiedSessions = {};
+
+  /// Stores origin-scoped cookies (`cf_clearance`, etc.) and matching
+  /// `User-Agent` returned after the user manually completes verification in
+  /// the built-in browser. Never leaks cookies to unrelated origins.
+  Future<void> saveVerifiedSession({
+    required String url,
+    String? secondaryUrl,
+    required String cookieHeader,
+    String? userAgent,
+  }) async {
+    final cleanCookies = cookieHeader.trim();
+    final cleanUa = userAgent?.trim();
+    final urls = <String>{
+      if (url.trim().isNotEmpty) url.trim(),
+      if (secondaryUrl != null && secondaryUrl.trim().isNotEmpty)
+        secondaryUrl.trim(),
+    };
+    final now = DateTime.now();
+    for (final raw in urls) {
+      final origin = normalizeAnimeOrigin(raw);
+      if (origin.isEmpty) continue;
+      final existing = _verifiedSessions[origin];
+      final mergedCookies = _mergeCookiePairs(
+        existing?.cookieHeader ?? '',
+        cleanCookies,
+      );
+      final effectiveUa = (cleanUa != null && cleanUa.isNotEmpty)
+          ? cleanUa
+          : existing?.userAgent;
+      if (mergedCookies.isEmpty && (effectiveUa == null || effectiveUa.isEmpty)) {
+        continue;
+      }
+      _verifiedSessions[origin] = AnimeVerifiedOriginSession(
+        origin: origin,
+        cookieHeader: mergedCookies,
+        userAgent: effectiveUa,
+        capturedAt: now,
+      );
+
+      final uri = Uri.tryParse(raw);
+      if (uri != null && mergedCookies.isNotEmpty) {
+        final cookies = _parseCookieHeaderToCookies(mergedCookies);
+        if (cookies.isNotEmpty) {
+          try {
+            await _cookieJar.saveFromResponse(uri, cookies);
+          } catch (_) {}
+        }
+      }
+    }
+  }
+
+  /// Looks up a previously verified session strictly scoped to [url]'s origin
+  /// (with safe `www.` alias matching on the exact same scheme/port/host).
+  AnimeVerifiedOriginSession? getVerifiedSession(String url) {
+    final origin = normalizeAnimeOrigin(url);
+    if (origin.isEmpty) return null;
+    final direct = _verifiedSessions[origin];
+    if (direct != null) return direct;
+    final uri = Uri.tryParse(origin);
+    if (uri == null || uri.host.isEmpty) return null;
+    final altHost = uri.host.startsWith('www.')
+        ? uri.host.substring(4)
+        : 'www.${uri.host}';
+    final altOrigin = normalizeAnimeOrigin(
+      uri.replace(host: altHost).toString(),
+    );
+    return _verifiedSessions[altOrigin];
+  }
+
+  /// Returns HTTP headers merged with any verified origin-scoped `Cookie` and
+  /// matching `User-Agent` for [url]. Does NOT attach cookies for other hosts.
+  Map<String, String> headersForOrigin(
+    String url, {
+    Map<String, String> baseHeaders = const {},
+  }) {
+    final out = Map<String, String>.from(baseHeaders);
+    final session = getVerifiedSession(url);
+    if (session == null) return out;
+
+    if (session.userAgent != null && session.userAgent!.isNotEmpty) {
+      out.removeWhere((k, _) => k.toLowerCase() == 'user-agent');
+      out['User-Agent'] = session.userAgent!;
+    }
+    if (session.cookieHeader.isNotEmpty) {
+      String existingCookie = '';
+      out.removeWhere((k, v) {
+        if (k.toLowerCase() == 'cookie') {
+          existingCookie = v;
+          return true;
+        }
+        return false;
+      });
+      out['Cookie'] = _mergeCookiePairs(existingCookie, session.cookieHeader);
+    }
+    return out;
+  }
+
+  /// Clears all in-memory verified origin sessions (and Dio CookieJar).
+  Future<void> clearVerifiedSessions() async {
+    _verifiedSessions.clear();
+    try {
+      await _cookieJar.deleteAll();
+    } catch (_) {}
+  }
+
+  static String _mergeCookiePairs(String base, String incoming) {
+    final pairs = <String, String>{};
+    void ingest(String raw) {
+      if (raw.trim().isEmpty) return;
+      for (final part in raw.split(';')) {
+        final token = part.trim();
+        final eq = token.indexOf('=');
+        if (eq <= 0) continue;
+        final name = token.substring(0, eq).trim();
+        final val = token.substring(eq + 1).trim();
+        if (name.isEmpty) continue;
+        pairs[name] = val;
+      }
+    }
+
+    ingest(base);
+    ingest(incoming);
+    return pairs.entries.map((e) => '${e.key}=${e.value}').join('; ');
+  }
+
+  static List<Cookie> _parseCookieHeaderToCookies(String header) {
+    final out = <Cookie>[];
+    for (final part in header.split(';')) {
+      final token = part.trim();
+      final eq = token.indexOf('=');
+      if (eq <= 0) continue;
+      final name = token.substring(0, eq).trim();
+      final val = token.substring(eq + 1).trim();
+      if (name.isEmpty) continue;
+      try {
+        out.add(Cookie(name, val));
+      } catch (_) {}
+    }
+    return out;
+  }
 
   /// Fetches text via Dio with Kazumi's browser headers, CookieJar persistence,
-  /// POST->302->GET redirect following, UTF-8/Latin-1 decoding, and Cloudflare detection.
+  /// origin-scoped verified session forwarding, POST->302->GET redirect
+  /// following, UTF-8/Latin-1 decoding, and Cloudflare challenge detection.
   Future<String> fetch(
     String url, {
     bool usePost = false,
@@ -155,27 +331,51 @@ class KazumiDioClient {
         explicitContentType = Headers.formUrlEncodedContentType;
       }
 
+      final verifiedSession = getVerifiedSession(currentUri.toString());
       final reqHeaders = <String, dynamic>{
-        'user-agent': getKazumiRandomUA(),
+        'user-agent':
+            (verifiedSession?.userAgent != null &&
+                verifiedSession!.userAgent!.isNotEmpty)
+            ? verifiedSession.userAgent!
+            : getKazumiRandomUA(),
         'accept-language': getKazumiRandomAcceptLanguage(),
         'accept':
             'text/html,application/xhtml+xml,application/xml;q=0.9,application/json,*/*;q=0.8',
         'connection': 'keep-alive',
       };
       headers.forEach((k, v) {
-        reqHeaders[k.toLowerCase()] = v;
+        final lowerK = k.toLowerCase();
+        // Never leak caller-provided cookies across a cross-origin redirect hop.
+        if (lowerK == 'cookie' && hop > 0) return;
+        reqHeaders[lowerK] = v;
       });
+      if (verifiedSession != null) {
+        if (verifiedSession.userAgent != null &&
+            verifiedSession.userAgent!.isNotEmpty) {
+          reqHeaders['user-agent'] = verifiedSession.userAgent!;
+        }
+        if (verifiedSession.cookieHeader.isNotEmpty) {
+          reqHeaders['cookie'] = _mergeCookiePairs(
+            reqHeaders['cookie']?.toString() ?? '',
+            verifiedSession.cookieHeader,
+          );
+        }
+      }
       if (explicitContentType != null) {
         reqHeaders.putIfAbsent('content-type', () => explicitContentType);
       }
 
-      // Attach stored cookies for this host.
+      // Attach stored CookieJar cookies for this host.
       try {
         final cookies = await _cookieJar.loadForRequest(currentUri);
-        if (cookies.isNotEmpty && !reqHeaders.containsKey('cookie')) {
-          reqHeaders['cookie'] = cookies
+        if (cookies.isNotEmpty) {
+          final jarHeader = cookies
               .map((c) => '${c.name}=${c.value}')
               .join('; ');
+          reqHeaders['cookie'] = _mergeCookiePairs(
+            jarHeader,
+            reqHeaders['cookie']?.toString() ?? '',
+          );
         }
       } catch (_) {}
 
@@ -225,15 +425,21 @@ class KazumiDioClient {
           continue;
         }
 
-        final cfMitigated = resp.headers.value('cf-mitigated')?.toLowerCase();
+        final flatHeaders = <String, String>{};
+        resp.headers.forEach((name, values) {
+          if (values.isNotEmpty) flatHeaders[name] = values.join(', ');
+        });
         final bytes = resp.data ?? const <int>[];
         final text = _decodeBytes(bytes);
 
-        if (cfMitigated == 'challenge' ||
-            (status == 403 && isLikelyCloudflareOrBotWall(text))) {
-          throw HttpException(
-            'HTTP $status Cloudflare anti-bot challenge',
-            uri: currentUri,
+        if (isCloudflareChallengeResponse(
+          statusCode: status,
+          headers: flatHeaders,
+          body: text,
+        )) {
+          throw AnimeCloudflareChallengeException(
+            url: currentUri.toString(),
+            statusCode: status > 0 ? status : 403,
           );
         }
         if (status >= 400) {
@@ -248,11 +454,23 @@ class KazumiDioClient {
         }
         final status = e.response?.statusCode;
         if (status != null) {
-          final cf = e.response?.headers.value('cf-mitigated')?.toLowerCase();
-          if (cf == 'challenge' || status == 403) {
-            throw HttpException(
-              'HTTP $status Cloudflare anti-bot challenge',
-              uri: currentUri,
+          final flatHeaders = <String, String>{};
+          e.response?.headers.forEach((name, values) {
+            if (values.isNotEmpty) flatHeaders[name] = values.join(', ');
+          });
+          final respData = e.response?.data;
+          final bodyText = respData is List<int>
+              ? _decodeBytes(respData)
+              : (respData?.toString() ?? '');
+          if (isCloudflareChallengeResponse(
+                statusCode: status,
+                headers: flatHeaders,
+                body: bodyText,
+              ) ||
+              status == 403) {
+            throw AnimeCloudflareChallengeException(
+              url: currentUri.toString(),
+              statusCode: status,
             );
           }
           throw HttpException('HTTP $status', uri: currentUri);

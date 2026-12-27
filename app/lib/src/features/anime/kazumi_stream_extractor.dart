@@ -30,20 +30,30 @@ KazumiResolveFailureKind classifyKazumiFailure(Object? error, {bool needsWebView
         ? KazumiResolveFailureKind.needsWebViewSniff
         : KazumiResolveFailureKind.parseError;
   }
+  final status = parseHttpStatusFromError(error);
   final msg = error.toString().toLowerCase();
+  // HTTP 520-529 are Cloudflare origin outages (upstream site down, not a human check).
+  if (status != null && status >= 520 && status <= 529) {
+    return KazumiResolveFailureKind.networkError;
+  }
   if (msg.contains('timeout') || msg.contains('timed out')) {
     return KazumiResolveFailureKind.timeout;
   }
-  if (msg.contains('403') ||
-      msg.contains('429') ||
-      msg.contains('503') ||
+  if (msg.contains('cf-mitigated') ||
       msg.contains('cloudflare') ||
       msg.contains('cf-ray') ||
-      msg.contains('captcha')) {
+      msg.contains('cdn-cgi/challenge') ||
+      msg.contains('just a moment') ||
+      msg.contains('attention required') ||
+      msg.contains('turnstile') ||
+      msg.contains('captcha') ||
+      msg.contains('403') ||
+      msg.contains('429')) {
     return KazumiResolveFailureKind.cloudflareOrBlocked;
   }
   if (msg.contains('socket') ||
       msg.contains('handshake') ||
+      msg.contains('certificate') ||
       msg.contains('failed host lookup') ||
       msg.contains('connection') ||
       msg.contains('http 5') ||
@@ -61,21 +71,25 @@ String formatKazumiFailureLabel(
   KazumiResolveFailureKind kind, {
   required bool isZh,
 }) => switch (kind) {
-  KazumiResolveFailureKind.timeout =>
-    isZh ? '源站连接超时 (HTTP timeout)' : 'Source timed out (HTTP timeout)',
-  KazumiResolveFailureKind.cloudflareOrBlocked =>
-    isZh ? '源站 403 / 需 Cloudflare 反爬验证' : 'Source 403 / anti-bot challenge',
+  KazumiResolveFailureKind.timeout => isZh
+      ? '对方源站连接超时（非 Fira Player 问题）'
+      : 'Upstream source timed out (not a Fira Player issue)',
+  KazumiResolveFailureKind.cloudflareOrBlocked => isZh
+      ? '源站 403 / 需 Cloudflare 人机验证'
+      : 'Source 403 / Cloudflare verification required',
   KazumiResolveFailureKind.needsWebViewSniff => isZh
       ? (Platform.isAndroid
-            ? '未找到直链 (WebView 嗅探超时)'
-            : '需 Android WebView 嗅探（桌面暂不支持该 JS 加密播放器，可点击换源或浏览器打开）')
+            ? '当前线路未解析到直链（对方片源或线路故障，非 Fira Player 问题）'
+            : '当前线路未找到直链（对方片源加密或已失效，请切换其他源或线路，或在内置浏览器打开检查）')
       : (Platform.isAndroid
-            ? 'No direct stream (WebView sniff timed out)'
-            : 'Requires Android WebView sniffing (try another source or open in browser)'),
-  KazumiResolveFailureKind.networkError =>
-    isZh ? '源站无法连接或已失效' : 'Source unreachable or offline',
-  KazumiResolveFailureKind.parseError =>
-    isZh ? '规则解析失败' : 'Rule parse failed',
+            ? 'No playable stream returned by upstream route (not a Fira Player issue)'
+            : 'No direct stream found from upstream route (switch source or check in built-in browser)'),
+  KazumiResolveFailureKind.networkError => isZh
+      ? '对方源站或线路故障/无法连接（非 Fira Player 问题）'
+      : 'Upstream source unreachable or offline (not a Fira Player issue)',
+  KazumiResolveFailureKind.parseError => isZh
+      ? '对方源站返回异常或规则解析失败（非 Fira Player 问题）'
+      : 'Upstream source returned unexpected data (not a Fira Player issue)',
 };
 
 /// Returns true when [uri] points directly to a playable media stream rather
@@ -334,13 +348,41 @@ String? _decodePlayerConfigUrl(String rawUrl, int encrypt) {
   return candidate.isEmpty ? null : candidate;
 }
 
-/// Checks whether an HTML response looks like a Cloudflare / anti-bot wall.
+/// Checks whether an HTML response looks like a Cloudflare / Turnstile /
+/// anti-bot human verification wall.
 bool isLikelyCloudflareOrBotWall(String html) {
   final lower = html.toLowerCase();
-  return lower.contains('cf-browser-verification') ||
+  if (lower.contains('cf-browser-verification') ||
       lower.contains('just a moment...') ||
+      lower.contains('<title>just a moment') ||
+      lower.contains('cdn-cgi/challenge-platform') ||
+      lower.contains('cdn-cgi/challenge') ||
+      lower.contains('cdn-cgi/l/chk_jschl') ||
       lower.contains('challenge-platform') ||
-      lower.contains('checking your browser before accessing');
+      lower.contains('_cf_chl_opt') ||
+      lower.contains('__cf_chl_tk') ||
+      lower.contains('cf_chl_prog') ||
+      lower.contains('challenges.cloudflare.com') ||
+      lower.contains('cf-turnstile') ||
+      lower.contains('checking your browser before accessing') ||
+      lower.contains('enable javascript and cookies to continue')) {
+    return true;
+  }
+  if (lower.contains('attention required') &&
+      (lower.contains('cloudflare') || lower.contains('cf-ray'))) {
+    return true;
+  }
+  if (lower.contains('turnstile') &&
+      (lower.contains('cloudflare') ||
+          lower.contains('challenge') ||
+          lower.contains('verify'))) {
+    return true;
+  }
+  if (lower.contains('verify you are human') &&
+      (lower.contains('cloudflare') || lower.contains('ray id'))) {
+    return true;
+  }
+  return false;
 }
 
 /// Normalizes a [KazumiRuleModel.baseURL] safely (handles missing trailing slash).
