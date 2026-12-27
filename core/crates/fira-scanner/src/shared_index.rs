@@ -43,6 +43,9 @@ pub struct ShardHeader {
     pub written_by: String,
     /// 写入时间戳（Unix 毫秒）。
     pub written_at_ms: i64,
+    /// 当前目录及相关祖先 `.nfo` 文件的 `(name, size, mtime_ms)` 指纹；变化时立即失效旧 NFO 缓存。
+    #[serde(default)]
+    pub nfo_fingerprint: Option<u64>,
 }
 
 /// 单个视频文件的共享索引条目。
@@ -60,6 +63,9 @@ pub struct ShardEntry {
     pub nfo: Option<ParsedNfo>,
     /// 剧集目录 `tvshow.nfo` 解析结果。
     pub series_nfo: Option<ParsedNfo>,
+    /// 分季目录 `season.nfo` 解析结果。
+    #[serde(default)]
+    pub season_nfo: Option<ParsedNfo>,
     /// 轻量容器探测结果。
     pub probe: Option<VideoProbeInfo>,
 }
@@ -141,6 +147,18 @@ pub async fn write_shard(
     written_by: &str,
     entries: &[ShardEntry],
 ) -> Result<()> {
+    write_shard_with_nfo_fingerprint(vfs, dir, dir_mtime_ms, None, written_by, entries).await
+}
+
+/// 原子写入一个带目录 `.nfo` 指纹的分片；只读共享返回 [`ErrorCode::PermissionDenied`]。
+pub async fn write_shard_with_nfo_fingerprint(
+    vfs: &dyn Vfs,
+    dir: &VfsPath,
+    dir_mtime_ms: i64,
+    nfo_fingerprint: Option<u64>,
+    written_by: &str,
+    entries: &[ShardEntry],
+) -> Result<()> {
     if !vfs.capabilities().writable {
         return Err(FiraError::new(
             ErrorCode::PermissionDenied,
@@ -153,6 +171,7 @@ pub async fn write_shard(
         dir_mtime_ms,
         written_by: written_by.to_string(),
         written_at_ms: now_ms(),
+        nfo_fingerprint,
     };
     let path = shard_path(dir);
     if let Some(parent) = path.parent() {
@@ -219,6 +238,7 @@ mod tests {
             dir_mtime_ms: 1_700_000_000_000,
             written_by: "dev-1".into(),
             written_at_ms: 1_700_000_001_000,
+            nfo_fingerprint: Some(42),
         };
         let entry = ShardEntry {
             name: "Dune (2021) 2160p HDR10.mkv".into(),
@@ -227,6 +247,7 @@ mod tests {
             parsed: parse_video_filename("Dune (2021) 2160p HDR10.mkv", Some("SciFi")),
             nfo: None,
             series_nfo: None,
+            season_nfo: None,
             probe: Some(VideoProbeInfo {
                 container: "mkv".into(),
                 duration_ms: 9_300_000,
@@ -249,6 +270,7 @@ mod tests {
             dir_mtime_ms: 0,
             written_by: "future".into(),
             written_at_ms: 0,
+            nfo_fingerprint: None,
         };
         let blob = encode_shard(&header, &[]).unwrap();
         assert!(decode_shard(&blob).unwrap().is_none());

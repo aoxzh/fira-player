@@ -51,16 +51,25 @@ pub struct ParsedNfo {
     pub kind: Option<NfoKind>,
     /// 主标题。
     pub title: Option<String>,
+    /// 排序标题（`<sorttitle>`）。
+    #[serde(default)]
+    pub sort_title: Option<String>,
     /// 原名。
     pub original_title: Option<String>,
+    /// 宣传标语（`<tagline>`）。
+    #[serde(default)]
+    pub tagline: Option<String>,
     /// 发行番号 / 编号（`<num>`，Peach / Jellyfin / Kodi 扩展字段）。
     #[serde(default)]
     pub num: Option<String>,
     /// 年份。
     pub year: Option<i32>,
-    /// 首映 / 播出日期（`YYYY-MM-DD`，来自 `<premiered>` 或 `<aired>`）。
+    /// 首映 / 播出日期（`YYYY-MM-DD`，来自 `<premiered>` / `<aired>` / `<releasedate>`）。
     #[serde(default)]
     pub premiered: Option<String>,
+    /// 片长（分钟，来自 `<runtime>`）。
+    #[serde(default)]
+    pub runtime_minutes: Option<u32>,
     /// 简介。
     pub overview: Option<String>,
     /// 评分（0–10）。
@@ -90,7 +99,7 @@ pub struct ParsedNfo {
     /// 发行厂牌（`<label>`）。
     #[serde(default)]
     pub label: Option<String>,
-    /// 所属系列 / 合集名称（`<series>` 或 `<set><name>`）。
+    /// 所属系列 / 合集名称（`<series>`、`<set><name>` 或裸 `<set>`）。
     #[serde(default)]
     pub series: Option<String>,
     /// 类型标签列表（`<genre>`）。
@@ -100,15 +109,21 @@ pub struct ParsedNfo {
     pub tags: Vec<String>,
     /// 导演列表。
     pub directors: Vec<String>,
+    /// 编剧列表（`<credits>`）。
+    #[serde(default)]
+    pub writers: Vec<String>,
     /// 演员名称列表。
     pub actors: Vec<String>,
     /// 完整演员条目列表（包含 `<actor><thumb>` 头像地址与角色）。
     #[serde(default)]
     pub actor_details: Vec<ParsedNfoActor>,
-    /// 海报 / 缩略图 URL 列表（顶层 `<thumb>`）。
+    /// 海报 / 缩略图 URL 或相对路径列表（顶层 `<thumb>`，按 `aspect="poster"`/`""` 优先排序）。
     #[serde(default)]
     pub thumbs: Vec<String>,
-    /// 横幅 / 背景图 URL 列表（`<fanart><thumb>`）。
+    /// 透明 Logo URL 或相对路径列表（`<thumb aspect="clearlogo|logo">`）。
+    #[serde(default)]
+    pub clearlogos: Vec<String>,
+    /// 横幅 / 背景图 URL 或相对路径列表（`<fanart><thumb>`）。
     #[serde(default)]
     pub fanarts: Vec<String>,
 }
@@ -122,11 +137,15 @@ pub fn parse_nfo(xml: &str) -> Option<ParsedNfo> {
     let mut out = ParsedNfo::default();
     let mut stack: Vec<String> = Vec::new();
     let mut current_uniqueid_type: Option<String> = None;
+    let mut current_thumb_aspect: Option<String> = None;
     let mut current_rating_is_default = false;
     let mut has_default_rating = false;
     let mut fallback_outline: Option<String> = None;
     let mut current_actor: Option<ParsedNfoActor> = None;
     let mut current_text = String::new();
+    let mut preferred_thumbs: Vec<String> = Vec::new();
+    let mut secondary_thumbs: Vec<String> = Vec::new();
+    let mut banner_thumbs: Vec<String> = Vec::new();
 
     loop {
         match reader.read_event() {
@@ -150,6 +169,11 @@ pub fn parse_nfo(xml: &str) -> Option<ParsedNfo> {
                     current_rating_is_default = e.attributes().flatten().any(|attr| {
                         attr.key.as_ref().eq_ignore_ascii_case("default")
                             && attr.value.as_ref().eq_ignore_ascii_case("true")
+                    });
+                } else if name == "thumb" && stack.len() == 1 {
+                    current_thumb_aspect = e.attributes().flatten().find_map(|attr| {
+                        let k = attr.key.as_ref().to_ascii_lowercase();
+                        (k == "aspect").then(|| attr.value.as_ref().trim().to_ascii_lowercase())
                     });
                 } else if name == "actor" {
                     current_actor = Some(ParsedNfoActor::default());
@@ -220,10 +244,22 @@ pub fn parse_nfo(xml: &str) -> Option<ParsedNfo> {
                             }
                         }
                         (Some("fanart"), "thumb") => out.fanarts.push(text),
-                        (_, "thumb") if stack.len() == 2 => out.thumbs.push(text),
+                        (_, "thumb") if stack.len() == 2 => match current_thumb_aspect.as_deref() {
+                            None | Some("" | "poster") => preferred_thumbs.push(text),
+                            Some("clearlogo" | "logo") => out.clearlogos.push(text),
+                            Some("banner") => banner_thumbs.push(text),
+                            Some(_) => secondary_thumbs.push(text),
+                        },
                         (_, "title") if stack.len() == 2 => out.title = Some(text),
+                        (_, "sorttitle") if stack.len() == 2 => out.sort_title = Some(text),
                         (_, "originaltitle") if stack.len() == 2 => {
                             out.original_title = Some(text);
+                        }
+                        (_, "tagline") if stack.len() == 2 => out.tagline = Some(text),
+                        (_, "runtime") if stack.len() == 2 => {
+                            if let Some(mins) = parse_runtime_minutes(&text) {
+                                out.runtime_minutes = Some(mins);
+                            }
                         }
                         (_, "year") if stack.len() == 2 => {
                             if let Ok(y) = text.parse::<i32>() {
@@ -238,11 +274,18 @@ pub fn parse_nfo(xml: &str) -> Option<ParsedNfo> {
                             }
                             out.premiered = Some(text);
                         }
-                        (_, "aired") if stack.len() == 2 && out.premiered.is_none() => {
+                        (_, "aired" | "releasedate")
+                            if stack.len() == 2 && out.premiered.is_none() =>
+                        {
                             if out.year.is_none() {
                                 out.year = parse_year_prefix(&text);
                             }
                             out.premiered = Some(text);
+                        }
+                        (_, "releasedate") if stack.len() == 2 => {
+                            if out.year.is_none() {
+                                out.year = parse_year_prefix(&text);
+                            }
                         }
                         (_, "plot") if stack.len() == 2 => out.overview = Some(text),
                         (_, "outline") if stack.len() == 2 && fallback_outline.is_none() => {
@@ -278,11 +321,15 @@ pub fn parse_nfo(xml: &str) -> Option<ParsedNfo> {
                         (_, "maker") if stack.len() == 2 => out.maker = Some(text),
                         (_, "label") if stack.len() == 2 => out.label = Some(text),
                         (_, "series") if stack.len() == 2 => out.series = Some(text),
+                        (_, "set") if stack.len() == 2 && out.series.is_none() => {
+                            out.series = Some(text);
+                        }
                         (_, "num") if stack.len() == 2 => out.num = Some(text),
                         (_, "mpaa" | "certification") if stack.len() == 2 && out.mpaa.is_none() => {
                             out.mpaa = Some(text);
                         }
                         (_, "director") => out.directors.push(text),
+                        (_, "credits") => out.writers.push(text),
                         _ => {}
                     }
                 }
@@ -292,6 +339,8 @@ pub fn parse_nfo(xml: &str) -> Option<ParsedNfo> {
                     current_uniqueid_type = None;
                 } else if closing == Some("rating") {
                     current_rating_is_default = false;
+                } else if closing == Some("thumb") && stack.len() == 2 {
+                    current_thumb_aspect = None;
                 } else if closing == Some("actor") {
                     if let Some(actor) = current_actor.take() {
                         if !actor.name.is_empty() {
@@ -303,6 +352,7 @@ pub fn parse_nfo(xml: &str) -> Option<ParsedNfo> {
             }
             Ok(Event::Eof) => break,
             Err(_) => {
+                finalize_nfo_thumbs(&mut out, preferred_thumbs, secondary_thumbs, banner_thumbs);
                 if out.overview.is_none() {
                     out.overview = fallback_outline;
                 }
@@ -312,10 +362,32 @@ pub fn parse_nfo(xml: &str) -> Option<ParsedNfo> {
         }
     }
 
+    finalize_nfo_thumbs(&mut out, preferred_thumbs, secondary_thumbs, banner_thumbs);
     if out.overview.is_none() {
         out.overview = fallback_outline;
     }
     out.kind.map(|_| out)
+}
+
+fn finalize_nfo_thumbs(
+    out: &mut ParsedNfo,
+    preferred: Vec<String>,
+    secondary: Vec<String>,
+    banners: Vec<String>,
+) {
+    out.thumbs.extend(preferred);
+    out.thumbs.extend(secondary);
+    out.thumbs.extend(banners);
+}
+
+fn parse_runtime_minutes(raw: &str) -> Option<u32> {
+    let digits: String = raw
+        .trim()
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    let mins = digits.parse::<u32>().ok()?;
+    (mins > 0 && mins <= 10_000).then_some(mins)
 }
 
 fn parse_year_prefix(date_str: &str) -> Option<i32> {
@@ -421,5 +493,39 @@ mod tests {
         assert_eq!(parsed.imdb_id.as_deref(), Some("tt1160419"));
         assert_eq!(parsed.tmdb_id, Some(438_631));
         assert_eq!(parsed.rating, Some(8.1));
+    }
+
+    #[test]
+    fn parses_extended_emby_kodi_tags_and_prefers_poster_aspect_thumb() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+        <movie>
+          <title>The Dark Knight</title>
+          <sorttitle>Batman 02</sorttitle>
+          <tagline>Why So Serious?</tagline>
+          <runtime>152 min</runtime>
+          <releasedate>2008-07-18</releasedate>
+          <set>The Dark Knight Collection</set>
+          <credits>Jonathan Nolan</credits>
+          <credits>Christopher Nolan</credits>
+          <thumb aspect="banner">banner.jpg</thumb>
+          <thumb aspect="clearlogo">logo.png</thumb>
+          <thumb aspect="poster">poster.jpg</thumb>
+          <thumb>fallback.jpg</thumb>
+          <fanart><thumb>fanart.jpg</thumb></fanart>
+        </movie>"#;
+        let parsed = parse_nfo(xml).expect("valid extended nfo");
+        assert_eq!(parsed.sort_title.as_deref(), Some("Batman 02"));
+        assert_eq!(parsed.tagline.as_deref(), Some("Why So Serious?"));
+        assert_eq!(parsed.runtime_minutes, Some(152));
+        assert_eq!(parsed.premiered.as_deref(), Some("2008-07-18"));
+        assert_eq!(parsed.year, Some(2008));
+        assert_eq!(parsed.series.as_deref(), Some("The Dark Knight Collection"));
+        assert_eq!(parsed.writers, vec!["Jonathan Nolan", "Christopher Nolan"]);
+        assert_eq!(
+            parsed.thumbs.first().map(String::as_str),
+            Some("poster.jpg")
+        );
+        assert_eq!(parsed.clearlogos, vec!["logo.png"]);
+        assert_eq!(parsed.fanarts, vec!["fanart.jpg"]);
     }
 }

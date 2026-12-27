@@ -61,6 +61,63 @@ const MAX_SIDECAR_DANMAKU_BYTES: u64 = 16 * 1024 * 1024;
 /// 计算弹弹play 16 MiB 前缀 MD5 时的 VFS 单次分片大小（1 MiB）。
 const VFS_HASH_CHUNK_BYTES: u64 = 1024 * 1024;
 
+/// 内部 RPC 命令键：将下载或本地生成的字幕保存至影片同目录（兼容 `item_id == 0` 的远端直链、未入库本地文件与 BDMV 原盘）并生成确定性本地缓存。
+pub const CMD_SUBTITLE_SAVE_SIDECAR: &str = "__fira_cmd__:subtitle:save_sidecar";
+
+/// 内部 RPC 结果读取前缀：字幕侧车保存结果（读取即弹出）。
+pub const CMD_RESULT_SUBTITLE_PREFIX: &str = "__fira_cmd_result__:subtitle:";
+
+/// 显式字幕侧车持久化请求（同时支持 `item_id > 0` 与未入库 `item_id == 0` 远端/本地/BDMV 目标）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SaveSubtitleSidecarRequest {
+    /// 可选 RPC 请求 ID（用于通过 `__fira_cmd_result__:subtitle:<req_id>` 读回 JSON 响应）。
+    #[serde(default)]
+    pub req_id: Option<String>,
+    /// 已入库媒体条目 ID（`> 0` 时自动解析关联媒体源与路径，并立即写入 SQLite `media_stream`）。
+    #[serde(default)]
+    pub item_id: Option<i64>,
+    /// 可选条目 UID（支持 `"remote:<source_id>:<rel_path>"` 免查库解析）。
+    #[serde(default)]
+    pub item_uid: Option<String>,
+    /// 目标媒体源 ID（用于 `item_id == 0` 的远端文件浏览器直播 / 未入库文件）。
+    #[serde(default, alias = "source_id")]
+    pub save_next_to_source_id: Option<i64>,
+    /// 目标视频源内相对路径（用于 `item_id == 0` 的远端文件浏览器直播 / BDMV）。
+    #[serde(default, alias = "rel_path")]
+    pub save_next_to_rel_path: Option<String>,
+    /// 未入库本机视频文件或 BDMV 原盘绝对路径（`item_id == 0` 时直接写入视频同目录或 BDMV 光盘根目录）。
+    #[serde(default)]
+    pub local_video_path: Option<String>,
+    /// 字幕语言标签（如 `zh-cn` / `zh-Hans` / `en`）。
+    #[serde(default)]
+    pub language: String,
+    /// 字幕格式扩展名（如 `srt` / `ass` / `ssa` / `vtt`）。
+    #[serde(default)]
+    pub format: String,
+    /// 字幕 UTF-8 文本内容（与 `content_base64` / `source_file_path` 三选一）。
+    #[serde(default)]
+    pub content_utf8: Option<String>,
+    /// 字幕原始字节的 Base64 编码（用于保留 GBK/UTF-16 等原始字节交由核心统一转码）。
+    #[serde(default)]
+    pub content_base64: Option<String>,
+    /// 已落盘的临时字幕文件路径（若未内联正文，则由核心安全读取并转码持久化）。
+    #[serde(default)]
+    pub source_file_path: Option<String>,
+}
+
+/// 字幕侧车保存结果。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveSubtitleSidecarOutcome {
+    /// 可立即交给播放器挂载的本机绝对路径（本地源写侧车成功时为侧车路径，否则为确定性本机缓存路径）。
+    pub saved_path: String,
+    /// 写入影片目录成功时的侧车路径（本地绝对路径或 VFS 相对路径）；只读源或写失败时为 `None`。
+    pub sidecar_path: Option<String>,
+    /// 确定性本机字幕缓存路径（`data_dir/subtitles/<deterministic_key>.<lang>.<ext>`）。
+    pub cache_path: String,
+    /// 是否已立即注册/更新至 SQLite `media_stream`（`is_external = 1`）。
+    pub registered_in_db: bool,
+}
+
 /// 在线字幕下载结果（含可选侧车保存路径）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OnlineSubtitleDownloadResult {
@@ -532,68 +589,360 @@ impl FiraCore {
         lang: &str,
         subtitle: &DownloadedSubtitle,
     ) -> Result<String> {
-        let lang_suffix = sanitize_lang_suffix(lang);
         let ext = if subtitle.format.trim().is_empty() {
             "srt"
         } else {
             subtitle.format.trim()
         };
-        // 将 GB18030/GBK/UTF-16LE/BE 等非 UTF-8 字幕统一转码为干净 UTF-8 落盘，防止播放器乱码；
-        // 对缺失 PlayResY 的畸形 ASS/SSA 补充合理分辨率，避免 libass 按 288p 默认画布放大占满整屏。
-        let decoded_utf8 = decode_subtitle_bytes(&subtitle.content);
-        let normalized_utf8 = if ext.eq_ignore_ascii_case("ass") || ext.eq_ignore_ascii_case("ssa")
-        {
-            sanitize_ass_missing_play_res(&decoded_utf8)
-        } else {
-            decoded_utf8
-        };
-        let normalized_bytes = normalized_utf8.as_bytes();
+        let outcome = self
+            .persist_subtitle_bytes(
+                (item_id.0 > 0).then_some(item_id),
+                None,
+                None,
+                None,
+                None,
+                lang,
+                ext,
+                &subtitle.content,
+            )
+            .await?;
+        Ok(outcome.saved_path)
+    }
 
-        if let Ok(detail) = self.library.get_media_detail(item_id).await {
-            if let (Some(source_id), Some(rel_path)) =
-                (detail.source_id, detail.file_path.as_deref())
-            {
-                if let Ok(source) = self.library.get_source(source_id).await {
-                    let sidecar_rel = build_sidecar_rel_path(rel_path, &lang_suffix, ext);
-                    if source.config.kind == SourceKind::Local {
-                        if let Some(base) = source.config.addresses.first() {
-                            let target = PathBuf::from(crate::join_local_path(base, &sidecar_rel));
-                            if let Some(parent) = target.parent() {
-                                let _ = std::fs::create_dir_all(parent);
-                            }
-                            if std::fs::write(&target, normalized_bytes).is_ok() {
-                                return Ok(target.to_string_lossy().to_string());
-                            }
-                        }
-                    } else if source.config.kind.is_filesystem() {
-                        // 可写远端 VFS（SMB/WebDAV 等）：尽力写回侧车的同时，仍继续落盘到本地缓存，
-                        // 确保返回给播放器的 `saved_path` 始终是 libmpv 可直接挂载的本机绝对路径。
-                        if let (Ok(vfs), Some(vpath)) = (
-                            self.vfs_for_source(&source.config),
-                            VfsPath::parse(&sidecar_rel),
-                        ) {
-                            if vfs.capabilities().writable {
-                                let _ = vfs
-                                    .write_atomic(&vpath, Bytes::copy_from_slice(normalized_bytes))
-                                    .await;
-                            }
-                        }
+    /// 将字幕持久化到影片同目录（或 BDMV 光盘根目录）与确定性本地缓存，支持 `item_id > 0` 与未入库 `item_id == 0` 目标。
+    pub async fn save_subtitle_sidecar_for_target(
+        &self,
+        req: SaveSubtitleSidecarRequest,
+    ) -> Result<SaveSubtitleSidecarOutcome> {
+        let raw_bytes = if let Some(ref text) = req.content_utf8 {
+            text.as_bytes().to_vec()
+        } else if let Some(ref b64) = req.content_base64 {
+            decode_base64_standard(b64)
+                .ok_or_else(|| FiraError::invalid("invalid base64 subtitle payload"))?
+        } else if let Some(ref src_path) = req.source_file_path {
+            let path = Path::new(src_path.trim());
+            let ext_ok = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase)
+                .is_some_and(|e| {
+                    fira_scanner::SUBTITLE_EXTENSIONS.contains(&e.as_str())
+                        || matches!(e.as_str(), "lrc" | "smi" | "sami" | "txt")
+                });
+            if !ext_ok {
+                return Err(FiraError::invalid(
+                    "source_file_path must point to a supported subtitle file",
+                ));
+            }
+            let meta = std::fs::metadata(path)?;
+            if !meta.is_file() || meta.len() > MAX_SIDECAR_DANMAKU_BYTES {
+                return Err(FiraError::invalid(
+                    "source subtitle file is missing or exceeds 16 MiB limit",
+                ));
+            }
+            std::fs::read(path)?
+        } else {
+            return Err(FiraError::invalid(
+                "subtitle save request requires content_utf8, content_base64, or source_file_path",
+            ));
+        };
+
+        let ext = sanitize_subtitle_ext(req.format.trim(), req.source_file_path.as_deref());
+        let item_id = req.item_id.filter(|&id| id > 0).map(MediaItemId);
+        let source_id = req
+            .save_next_to_source_id
+            .filter(|&id| id > 0)
+            .map(fira_types::SourceId);
+        let rel_path = req
+            .save_next_to_rel_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let local_video_path = req
+            .local_video_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        self.persist_subtitle_bytes(
+            item_id,
+            req.item_uid.as_deref(),
+            source_id,
+            rel_path,
+            local_video_path,
+            &req.language,
+            &ext,
+            &raw_bytes,
+        )
+        .await
+    }
+
+    pub(crate) async fn handle_subtitle_cmd(&self, key: &str, value: &str) -> Result<()> {
+        match key {
+            CMD_SUBTITLE_SAVE_SIDECAR => {
+                let req: SaveSubtitleSidecarRequest = serde_json::from_str(value).map_err(|e| {
+                    FiraError::invalid(format!("invalid subtitle:save_sidecar json: {e}"))
+                })?;
+                let req_id = req.req_id.clone();
+                let outcome = self.save_subtitle_sidecar_for_target(req).await?;
+                let payload = serde_json::to_string(&outcome).map_err(|e| {
+                    FiraError::internal(format!("encode subtitle save outcome: {e}"))
+                })?;
+                self.store_rpc_result(req_id.as_deref(), payload);
+                Ok(())
+            }
+            _ => Err(FiraError::invalid(format!("unknown subtitle cmd: {key}"))),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn persist_subtitle_bytes(
+        &self,
+        item_id: Option<MediaItemId>,
+        item_uid: Option<&str>,
+        explicit_source_id: Option<fira_types::SourceId>,
+        explicit_rel_path: Option<&str>,
+        local_video_path: Option<&str>,
+        lang: &str,
+        ext: &str,
+        raw_content: &[u8],
+    ) -> Result<SaveSubtitleSidecarOutcome> {
+        let lang_suffix = sanitize_lang_suffix(lang);
+        let clean_ext = sanitize_subtitle_ext(ext, None);
+        let normalized_bytes = normalize_subtitle_bytes_for_disk(raw_content, &clean_ext);
+
+        let mut target_source_id = explicit_source_id;
+        let mut target_rel_path = explicit_rel_path.map(str::to_string);
+
+        // 若调用方传入 `item_uid = "remote:<source_id>:<rel_path>"`，自动解出源与相对路径。
+        if target_source_id.is_none() || target_rel_path.is_none() {
+            if let Some(uid) = item_uid {
+                if let Some((parsed_sid, parsed_rel)) = parse_remote_item_uid(uid) {
+                    if target_source_id.is_none() {
+                        target_source_id = Some(parsed_sid);
+                    }
+                    if target_rel_path.is_none() {
+                        target_rel_path = Some(parsed_rel);
                     }
                 }
             }
         }
 
-        // 本机应用字幕缓存目录（同时服务只读源、媒体服务器与可写远端 VFS 的即时挂载）
+        // 若有 `item_id > 0` 且尚未显式指定源/路径，从资料库解析其主文件位置。
+        if let Some(id) = item_id {
+            if target_source_id.is_none() || target_rel_path.is_none() {
+                if let Ok(detail) = self.library.get_media_detail(id).await {
+                    if target_source_id.is_none() {
+                        target_source_id = detail.source_id;
+                    }
+                    if target_rel_path.is_none() {
+                        target_rel_path = detail.file_path;
+                    }
+                }
+            }
+        }
+
+        let cache_key = build_deterministic_subtitle_cache_key(
+            item_id,
+            item_uid,
+            target_source_id,
+            target_rel_path.as_deref(),
+            local_video_path,
+        );
         let sub_dir = self.data_dir.join("subtitles");
         std::fs::create_dir_all(&sub_dir)?;
-        let file_name = if lang_suffix.is_empty() {
-            format!("item_{}.{ext}", item_id.0)
+        let cache_file_name = if lang_suffix.is_empty() {
+            format!("{cache_key}.{clean_ext}")
         } else {
-            format!("item_{}.{lang_suffix}.{ext}", item_id.0)
+            format!("{cache_key}.{lang_suffix}.{clean_ext}")
         };
-        let target = sub_dir.join(file_name);
-        std::fs::write(&target, normalized_bytes)?;
-        Ok(target.to_string_lossy().to_string())
+        let cache_target = sub_dir.join(&cache_file_name);
+        let cache_path_str = cache_target.to_string_lossy().to_string();
+
+        let mut sidecar_path: Option<String> = None;
+        let mut local_sidecar_written: Option<String> = None;
+        let mut registered_in_db = false;
+
+        // 1. 尝试写入媒体源所属目录（本地源或可写远端 VFS）
+        if let (Some(source_id), Some(rel_path)) = (target_source_id, target_rel_path.as_deref()) {
+            if let Ok(source) = self.library.get_source(source_id).await {
+                let sidecar_rel = build_sidecar_rel_path(rel_path, &lang_suffix, &clean_ext);
+                let sidecar_file_name = sidecar_rel
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&sidecar_rel)
+                    .to_string();
+                let stream_lang = (!lang_suffix.is_empty()).then(|| lang_suffix.clone());
+
+                if source.config.kind == SourceKind::Local {
+                    if let Some(base) = source.config.addresses.first() {
+                        let target = PathBuf::from(crate::join_local_path(base, &sidecar_rel));
+                        if let Some(parent) = target.parent() {
+                            if let Err(err) = std::fs::create_dir_all(parent) {
+                                tracing::warn!(
+                                    target: "fira_core::subtitles",
+                                    path = %target.display(),
+                                    error = %err,
+                                    "failed to create parent directory for local subtitle sidecar"
+                                );
+                            }
+                        }
+                        match std::fs::write(&target, &normalized_bytes) {
+                            Ok(()) => {
+                                let abs = target.to_string_lossy().to_string();
+                                sidecar_path = Some(abs.clone());
+                                local_sidecar_written = Some(abs);
+                                if let Some(id) = item_id {
+                                    match self
+                                        .library
+                                        .upsert_external_subtitle_stream(
+                                            id,
+                                            source_id,
+                                            rel_path,
+                                            &sidecar_rel,
+                                            &clean_ext,
+                                            stream_lang.clone(),
+                                            Some(sidecar_file_name.clone()),
+                                        )
+                                        .await
+                                    {
+                                        Ok(_) => registered_in_db = true,
+                                        Err(err) => {
+                                            tracing::warn!(
+                                                target: "fira_core::subtitles",
+                                                item_id = id.0,
+                                                path = %sidecar_rel,
+                                                error = %err,
+                                                "failed to register saved local sidecar subtitle in media_stream"
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                            Err(err) => {
+                                tracing::warn!(
+                                    target: "fira_core::subtitles",
+                                    path = %target.display(),
+                                    error = %err,
+                                    "failed to write local subtitle sidecar; falling back to local cache"
+                                );
+                            }
+                        }
+                    }
+                } else if source.config.kind.is_filesystem() {
+                    match (
+                        self.vfs_for_source(&source.config),
+                        VfsPath::parse(&sidecar_rel),
+                    ) {
+                        (Ok(vfs), Some(vpath)) => {
+                            if vfs.capabilities().writable {
+                                match vfs
+                                    .write_atomic(&vpath, Bytes::copy_from_slice(&normalized_bytes))
+                                    .await
+                                {
+                                    Ok(()) => {
+                                        sidecar_path = Some(sidecar_rel.clone());
+                                        if let Some(id) = item_id {
+                                            match self
+                                                .library
+                                                .upsert_external_subtitle_stream(
+                                                    id,
+                                                    source_id,
+                                                    rel_path,
+                                                    &sidecar_rel,
+                                                    &clean_ext,
+                                                    stream_lang,
+                                                    Some(sidecar_file_name),
+                                                )
+                                                .await
+                                            {
+                                                Ok(_) => registered_in_db = true,
+                                                Err(err) => {
+                                                    tracing::warn!(
+                                                        target: "fira_core::subtitles",
+                                                        item_id = id.0,
+                                                        path = %sidecar_rel,
+                                                        error = %err,
+                                                        "failed to register remote VFS sidecar subtitle in media_stream"
+                                                    );
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Err(err) => {
+                                        tracing::warn!(
+                                            target: "fira_core::subtitles",
+                                            source_id = source_id.0,
+                                            path = %sidecar_rel,
+                                            error = %fira_vfs::redact_url_credentials(&err.to_string()),
+                                            "failed to persist subtitle sidecar to remote VFS; using deterministic local cache"
+                                        );
+                                    }
+                                }
+                            } else {
+                                tracing::debug!(
+                                    target: "fira_core::subtitles",
+                                    source_id = source_id.0,
+                                    kind = ?source.config.kind,
+                                    path = %sidecar_rel,
+                                    "source VFS is read-only; persisting subtitle to deterministic local cache"
+                                );
+                            }
+                        }
+                        (Err(err), _) => {
+                            tracing::warn!(
+                                target: "fira_core::subtitles",
+                                source_id = source_id.0,
+                                error = %fira_vfs::redact_url_credentials(&err.to_string()),
+                                "failed to open VFS for subtitle sidecar save; using local cache"
+                            );
+                        }
+                        (_, None) => {
+                            tracing::warn!(
+                                target: "fira_core::subtitles",
+                                path = %sidecar_rel,
+                                "invalid VFS relative path for subtitle sidecar; using local cache"
+                            );
+                        }
+                    }
+                }
+            }
+        } else if let Some(local_vid) = local_video_path {
+            // 未入库本机文件或 BDMV 光盘目录：直接将侧车字幕写入影片同目录或 BDMV 根目录
+            if let Some(target) =
+                build_local_sidecar_path(Path::new(local_vid), &lang_suffix, &clean_ext)
+            {
+                if let Some(parent) = target.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                match std::fs::write(&target, &normalized_bytes) {
+                    Ok(()) => {
+                        let abs = target.to_string_lossy().to_string();
+                        sidecar_path = Some(abs.clone());
+                        local_sidecar_written = Some(abs);
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            target: "fira_core::subtitles",
+                            path = %target.display(),
+                            error = %err,
+                            "failed to write sidecar next to unindexed local video; falling back to local cache"
+                        );
+                    }
+                }
+            }
+        }
+
+        // 2. 始终同步维护确定性本机应用字幕缓存（服务只读源、远端 VFS 即时挂载及跨重开兜底）
+        std::fs::write(&cache_target, &normalized_bytes)?;
+
+        let saved_path = local_sidecar_written.unwrap_or_else(|| cache_path_str.clone());
+        Ok(SaveSubtitleSidecarOutcome {
+            saved_path,
+            sidecar_path,
+            cache_path: cache_path_str,
+            registered_in_db,
+        })
     }
 
     /// 从任意文件系统源读取外挂字幕文件并自动解码非 UTF-8 编码（UTF-16LE/BE BOM、GB18030/GBK、Shift-JIS 等）。
@@ -1434,13 +1783,200 @@ fn parent_dir_join_rel(rel_path: &str, file_name: &str) -> String {
     }
 }
 
-fn build_sidecar_rel_path(video_rel_path: &str, lang_suffix: &str, ext: &str) -> String {
-    let stem = strip_extension_rel(video_rel_path);
+pub(crate) fn build_sidecar_rel_path(video_rel_path: &str, lang_suffix: &str, ext: &str) -> String {
+    let normalized = video_rel_path.trim().replace('\\', "/");
+    let parts: Vec<&str> = normalized.split('/').filter(|s| !s.is_empty()).collect();
+
+    // BDMV / VIDEO_TS 原盘目录：写入光盘根目录 `<disc_root>/<disc_name>.<lang>.<ext>`，
+    // 绝不写入 `BDMV/` 或 `BDMV/PLAYLIST/` 内部，确保重开播放时侧车扫描立即可见。
+    if let Some(disc_idx) = parts
+        .iter()
+        .position(|p| p.eq_ignore_ascii_case("BDMV") || p.eq_ignore_ascii_case("VIDEO_TS"))
+    {
+        let disc_root = &parts[..disc_idx];
+        let disc_name = disc_root.last().copied().unwrap_or("disc");
+        let file_name = if lang_suffix.is_empty() {
+            format!("{disc_name}.{ext}")
+        } else {
+            format!("{disc_name}.{lang_suffix}.{ext}")
+        };
+        return if disc_root.is_empty() {
+            file_name
+        } else {
+            format!("{}/{file_name}", disc_root.join("/"))
+        };
+    }
+
+    let stem = strip_extension_rel(&normalized);
     if lang_suffix.is_empty() {
         format!("{stem}.{ext}")
     } else {
         format!("{stem}.{lang_suffix}.{ext}")
     }
+}
+
+fn build_local_sidecar_path(
+    local_video_path: &Path,
+    lang_suffix: &str,
+    ext: &str,
+) -> Option<PathBuf> {
+    let raw = local_video_path.to_string_lossy();
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    // 检查是否位于 BDMV / VIDEO_TS 目录内
+    let mut cursor: Option<&Path> = Some(local_video_path);
+    let mut disc_root: Option<&Path> = None;
+    while let Some(p) = cursor {
+        if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+            if name.eq_ignore_ascii_case("BDMV") || name.eq_ignore_ascii_case("VIDEO_TS") {
+                disc_root = p.parent();
+                break;
+            }
+        }
+        cursor = p.parent();
+    }
+    if let Some(root) = disc_root {
+        let disc_name = root
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("disc");
+        let file_name = if lang_suffix.is_empty() {
+            format!("{disc_name}.{ext}")
+        } else {
+            format!("{disc_name}.{lang_suffix}.{ext}")
+        };
+        return Some(root.join(file_name));
+    }
+
+    let parent = local_video_path.parent()?;
+    let stem = local_video_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.trim().is_empty())?;
+    let file_name = if lang_suffix.is_empty() {
+        format!("{stem}.{ext}")
+    } else {
+        format!("{stem}.{lang_suffix}.{ext}")
+    };
+    Some(parent.join(file_name))
+}
+
+fn normalize_subtitle_bytes_for_disk(raw_content: &[u8], ext: &str) -> Vec<u8> {
+    // 图像字幕（.sup/.sub）按原样落盘，不做文本解码
+    if ext.eq_ignore_ascii_case("sup")
+        || (ext.eq_ignore_ascii_case("sub") && raw_content.starts_with(&[0x00, 0x00, 0x01, 0xBA]))
+    {
+        return raw_content.to_vec();
+    }
+    let decoded_utf8 = decode_subtitle_bytes(raw_content);
+    let normalized_utf8 = if ext.eq_ignore_ascii_case("ass") || ext.eq_ignore_ascii_case("ssa") {
+        sanitize_ass_missing_play_res(&decoded_utf8)
+    } else {
+        decoded_utf8
+    };
+    normalized_utf8.into_bytes()
+}
+
+fn sanitize_subtitle_ext(ext: &str, fallback_path: Option<&str>) -> String {
+    let raw = if !ext.trim().is_empty() {
+        ext.trim()
+    } else {
+        fallback_path
+            .and_then(|p| Path::new(p).extension().and_then(|e| e.to_str()))
+            .unwrap_or("srt")
+    };
+    let cleaned: String = raw
+        .trim()
+        .trim_start_matches('.')
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    if cleaned.is_empty() || cleaned.len() > 6 {
+        "srt".to_string()
+    } else {
+        cleaned
+    }
+}
+
+fn parse_remote_item_uid(uid: &str) -> Option<(fira_types::SourceId, String)> {
+    let rest = uid.trim().strip_prefix("remote:")?;
+    let (sid_str, rel) = rest.split_once(':')?;
+    let sid = sid_str.trim().parse::<i64>().ok().filter(|&id| id > 0)?;
+    let rel_clean = rel.trim();
+    if rel_clean.is_empty() {
+        return None;
+    }
+    Some((fira_types::SourceId(sid), rel_clean.to_string()))
+}
+
+fn fnv1a_64_sub(s: &str) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in s.as_bytes() {
+        hash ^= u64::from(*b);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+fn build_deterministic_subtitle_cache_key(
+    item_id: Option<MediaItemId>,
+    item_uid: Option<&str>,
+    source_id: Option<fira_types::SourceId>,
+    rel_path: Option<&str>,
+    local_video_path: Option<&str>,
+) -> String {
+    if let Some(id) = item_id {
+        if id.0 > 0 {
+            return format!("item_{}", id.0);
+        }
+    }
+    let key_src = if let (Some(sid), Some(rel)) = (source_id, rel_path) {
+        format!("remote:{}:{}", sid.0, rel.trim().replace('\\', "/"))
+    } else if let Some(local) = local_video_path {
+        format!("local:{}", local.trim().replace('\\', "/"))
+    } else if let Some(uid) = item_uid.map(str::trim).filter(|s| !s.is_empty()) {
+        format!("uid:{uid}")
+    } else {
+        "unknown".to_string()
+    };
+    format!("sub_{:016x}", fnv1a_64_sub(&key_src))
+}
+
+fn decode_base64_standard(input: &str) -> Option<Vec<u8>> {
+    let cleaned: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if cleaned.len() % 4 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity((cleaned.len() / 4) * 3);
+    let val = |b: u8| -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' | b'-' => Some(62),
+            b'/' | b'_' => Some(63),
+            _ => None,
+        }
+    };
+    for chunk in cleaned.chunks_exact(4) {
+        let a = val(chunk[0])?;
+        let b = val(chunk[1])?;
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] != b'=' {
+            let c = val(chunk[2])?;
+            out.push((b << 4) | (c >> 2));
+            if chunk[3] != b'=' {
+                let d = val(chunk[3])?;
+                out.push((c << 6) | d);
+            }
+        }
+    }
+    Some(out)
 }
 
 fn sanitize_lang_suffix(lang: &str) -> String {
@@ -2756,5 +3292,150 @@ mod tests {
         let already_valid =
             "[Script Info]\nPlayResX: 1280\nPlayResY: 720\n[V4+ Styles]\nStyle: Default,Arial,48,&H00FFFFFF\n";
         assert_eq!(sanitize_ass_missing_play_res(already_valid), already_valid);
+    }
+
+    #[test]
+    fn build_sidecar_rel_path_targets_disc_root_for_bdmv_and_video_ts() {
+        assert_eq!(
+            build_sidecar_rel_path("Movies/Dune/BDMV/index.bdmv", "zh-cn", "srt"),
+            "Movies/Dune/Dune.zh-cn.srt"
+        );
+        assert_eq!(
+            build_sidecar_rel_path("Movies/Dune/BDMV/PLAYLIST/00800.mpls", "en", "ass"),
+            "Movies/Dune/Dune.en.ass"
+        );
+        assert_eq!(
+            build_sidecar_rel_path("BDMV/index.bdmv", "zh-hans", "srt"),
+            "disc.zh-hans.srt"
+        );
+        assert_eq!(
+            build_sidecar_rel_path("Movies/Arrival.2016.mkv", "zh-cn", "srt"),
+            "Movies/Arrival.2016.zh-cn.srt"
+        );
+    }
+
+    #[tokio::test]
+    async fn subtitle_sidecar_save_registers_media_stream_and_live_discovers_for_movie_bdmv_and_unindexed(
+    ) {
+        let dir = temp_test_dir("sidecar_live_discovery");
+        let media_dir = dir.join("media");
+        let movie_dir = media_dir.join("Interstellar");
+        let bdmv_dir = media_dir.join("DuneDisc").join("BDMV");
+        std::fs::create_dir_all(&movie_dir).unwrap();
+        std::fs::create_dir_all(bdmv_dir.join("PLAYLIST")).unwrap();
+        std::fs::create_dir_all(bdmv_dir.join("STREAM")).unwrap();
+
+        let movie_path = movie_dir.join("Interstellar (2014).mkv");
+        std::fs::write(&movie_path, b"fake-mkv-data").unwrap();
+        std::fs::write(bdmv_dir.join("index.bdmv"), b"INDX0200").unwrap();
+        std::fs::write(bdmv_dir.join("STREAM").join("00001.m2ts"), vec![0u8; 2048]).unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Local".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+
+        let items = core.library().list_media(None, 20, 0).await.unwrap();
+        let movie = items
+            .iter()
+            .find(|i| i.title.contains("Interstellar"))
+            .expect("indexed movie");
+
+        // 1. Save downloaded subtitle for indexed movie via __fira_cmd__:subtitle:save_sidecar
+        let cmd_json = serde_json::json!({
+            "req_id": "sub_1",
+            "item_id": movie.id.0,
+            "language": "zh-cn",
+            "format": "srt",
+            "content_utf8": "1\n00:00:01,000 --> 00:00:03,000\n你好星际穿越\n"
+        })
+        .to_string();
+        core.set_setting(CMD_SUBTITLE_SAVE_SIDECAR.to_string(), cmd_json)
+            .await
+            .unwrap();
+        let raw_resp = core
+            .get_setting(format!("{CMD_RESULT_SUBTITLE_PREFIX}sub_1"))
+            .await
+            .unwrap()
+            .expect("rpc result");
+        let outcome: SaveSubtitleSidecarOutcome = serde_json::from_str(&raw_resp).unwrap();
+        assert!(outcome.registered_in_db);
+        assert!(Path::new(&outcome.cache_path).is_file());
+        let expected_sidecar = movie_dir.join("Interstellar (2014).zh-cn.srt");
+        assert!(expected_sidecar.is_file());
+        assert_eq!(
+            outcome.sidecar_path.as_deref(),
+            Some(expected_sidecar.to_string_lossy().as_ref())
+        );
+
+        // Media Detail immediately sees the new external subtitle in SQLite media_stream without rescan!
+        let detail = core.library().get_media_detail(movie.id).await.unwrap();
+        assert!(detail.streams.iter().any(|s| {
+            s.is_external
+                && s.external_path
+                    .as_deref()
+                    .is_some_and(|p| p.ends_with("Interstellar (2014).zh-cn.srt"))
+        }));
+
+        // Drop a second manual sidecar into the folder WITHOUT rescanning -> live discovery picks up BOTH deduplicated!
+        let manual_ass = movie_dir.join("Interstellar (2014).en.ass");
+        std::fs::write(&manual_ass, "[Script Info]\nTitle: EN\n").unwrap();
+        let playback = core.resolve_playback(movie.id).await.unwrap();
+        assert_eq!(playback.external_subtitles.len(), 2);
+        assert!(playback
+            .external_subtitles
+            .iter()
+            .any(|s| s.uri.ends_with("Interstellar (2014).zh-cn.srt")));
+        assert!(playback
+            .external_subtitles
+            .iter()
+            .any(|s| s.uri.ends_with("Interstellar (2014).en.ass")));
+
+        // 2. Unindexed remote/local playback (item_id == 0): BDMV saves into disc root folder (NOT inside BDMV/)
+        let bdmv_cmd = serde_json::json!({
+            "req_id": "sub_bdmv",
+            "item_id": 0,
+            "save_next_to_source_id": sid.0,
+            "save_next_to_rel_path": "DuneDisc/BDMV/index.bdmv",
+            "language": "zh-hans",
+            "format": "srt",
+            "content_utf8": "1\n00:00:01,000 --> 00:00:02,000\n沙丘蓝光字幕\n"
+        })
+        .to_string();
+        core.set_setting(CMD_SUBTITLE_SAVE_SIDECAR.to_string(), bdmv_cmd)
+            .await
+            .unwrap();
+        let bdmv_resp = core
+            .get_setting(format!("{CMD_RESULT_SUBTITLE_PREFIX}sub_bdmv"))
+            .await
+            .unwrap()
+            .expect("bdmv rpc result");
+        let bdmv_outcome: SaveSubtitleSidecarOutcome = serde_json::from_str(&bdmv_resp).unwrap();
+        let expected_bdmv_sub = media_dir.join("DuneDisc").join("DuneDisc.zh-hans.srt");
+        assert!(expected_bdmv_sub.is_file());
+        assert!(!bdmv_dir.join("index.zh-hans.srt").exists());
+        assert!(Path::new(&bdmv_outcome.cache_path).is_file());
+
+        // Reopen unindexed file via resolve_remote_file_playback -> live sidecar discovery finds saved sidecars!
+        let direct_movie = core
+            .resolve_remote_file_playback(sid, "Interstellar/Interstellar (2014).mkv")
+            .await
+            .unwrap();
+        assert_eq!(direct_movie.item_id, MediaItemId(0));
+        assert_eq!(direct_movie.external_subtitles.len(), 2);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

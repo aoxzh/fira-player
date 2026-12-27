@@ -83,6 +83,8 @@ pub struct ScannedVideo {
     pub nfo: Option<ParsedNfo>,
     /// 所属剧集根目录的 `tvshow.nfo`（如有）。
     pub series_nfo: Option<ParsedNfo>,
+    /// 所属分季目录的 `season.nfo`（如有）。
+    pub season_nfo: Option<ParsedNfo>,
     /// 轻量容器探测结果（极速扫描模式可为 `None`）。
     pub probe: Option<VideoProbeInfo>,
     /// 匹配到的外挂字幕列表。
@@ -91,6 +93,10 @@ pub struct ScannedVideo {
     pub sidecar_poster: Option<VfsPath>,
     /// 同目录横幅剧照路径（如有）。
     pub sidecar_backdrop: Option<VfsPath>,
+    /// 同目录透明 Logo 路径（如有，如 `clearlogo.png` / `logo.png` / `<stem>-clearlogo.png`）。
+    pub sidecar_clearlogo: Option<VfsPath>,
+    /// 分季海报路径（如有，如 `Season 01/poster.jpg` / `season01-poster.jpg` / `season-specials-poster.jpg` / `season-all-poster.jpg`）。
+    pub sidecar_season_poster: Option<VfsPath>,
     /// 单集专属侧车缩略图 / 剧照路径（如 `<ep_stem>-thumb.{jpg,jpeg,png,webp}` 或 `<ep_stem>.{jpg,jpeg,png,webp}`）。
     pub sidecar_episode_thumb: Option<VfsPath>,
 }
@@ -343,9 +349,11 @@ where
     let mut total_videos = 0u64;
     let mut had_dir_errors = false;
     let mut skipped_paths = Vec::new();
-    // 缓存剧集根目录的 `tvshow.nfo` 与侧车海报/剧照，以便 `Show/Season 01/ep.mkv` 的子目录继承
-    let mut dir_tvshow_cache: HashMap<String, ParsedNfo> = HashMap::new();
-    let mut dir_artwork_cache: HashMap<String, (Option<VfsPath>, Option<VfsPath>)> = HashMap::new();
+    // 缓存剧集根目录的 `tvshow.nfo`、`season.nfo` 与侧车海报/剧照/clearlogo/分季海报，
+    // 以便 `Show/Season 01/ep.mkv` 与 `Show/Season 01/Extras/ep.mkv` 子目录准确继承
+    let mut dir_tvshow_cache: HashMap<String, (ParsedNfo, u64)> = HashMap::new();
+    let mut dir_season_nfo_cache: HashMap<String, (ParsedNfo, u64)> = HashMap::new();
+    let mut dir_artwork_cache: HashMap<String, DirArtwork> = HashMap::new();
     let mut shared_index_writable = options.write_shared_index && vfs.capabilities().writable;
     let concurrency = vfs.capabilities().suggested_concurrency.clamp(1, 8);
     let probe_concurrency = concurrency;
@@ -386,11 +394,9 @@ where
 
             let mut videos = Vec::new();
             let mut subtitles = Vec::new();
-            let mut nfo_files = Vec::new();
+            let mut nfo_files: Vec<(VfsPath, u64, i64)> = Vec::new();
             let mut image_files = Vec::new();
             let mut sub_dirs = Vec::new();
-            let mut poster: Option<VfsPath> = None;
-            let mut backdrop: Option<VfsPath> = None;
             let mut has_bdmv_subdir = false;
             let mut has_video_ts_subdir = false;
 
@@ -429,28 +435,7 @@ where
                         } else if is_subtitle_file(&lower) {
                             subtitles.push(entry.path);
                         } else if lower.ends_with(".nfo") {
-                            nfo_files.push(entry.path);
-                        } else if matches!(
-                            lower.as_str(),
-                            "poster.jpg"
-                                | "poster.jpeg"
-                                | "poster.png"
-                                | "poster.webp"
-                                | "folder.jpg"
-                                | "folder.jpeg"
-                                | "cover.jpg"
-                        ) {
-                            poster = Some(entry.path);
-                        } else if matches!(
-                            lower.as_str(),
-                            "fanart.jpg"
-                                | "fanart.jpeg"
-                                | "fanart.png"
-                                | "backdrop.jpg"
-                                | "backdrop.jpeg"
-                                | "backdrop.webp"
-                        ) {
-                            backdrop = Some(entry.path);
+                            nfo_files.push((entry.path, entry.meta.size, entry.meta.mtime_ms));
                         } else if is_image_file(&lower) {
                             image_files.push(entry.path);
                         }
@@ -458,6 +443,13 @@ where
                     EntryKind::Other => {}
                 }
             }
+
+            let dir_art = select_dir_artwork(&image_files);
+            let mut poster = dir_art.poster.clone();
+            let mut backdrop = dir_art.backdrop.clone();
+            let mut clearlogo = dir_art.clearlogo.clone();
+            let mut season_posters = dir_art.season_posters.clone();
+            let mut season_all_poster = dir_art.season_all_poster.clone();
 
             // 若当前目录为蓝光原盘根目录（存在 `BDMV/index.bdmv` 或 `BDMV/MovieObject.bdmv`），
             // 将整个 BDMV 目录折叠为单条蓝光原盘条目，不再递归扫描 `BDMV/STREAM/*.m2ts` 碎片。
@@ -504,7 +496,7 @@ where
                     }
                     let mut item_nfo = None;
                     if options.read_nfo {
-                        for nfo_path in &nfo_files {
+                        for (nfo_path, _, _) in &nfo_files {
                             let lower = nfo_path
                                 .file_name()
                                 .unwrap_or_default()
@@ -597,10 +589,13 @@ where
                         parsed,
                         nfo: item_nfo,
                         series_nfo: None,
+                        season_nfo: None,
                         probe: Some(probe),
                         external_subtitles,
                         sidecar_poster: disc_poster,
                         sidecar_backdrop: backdrop.clone(),
+                        sidecar_clearlogo: clearlogo.clone(),
+                        sidecar_season_poster: None,
                         sidecar_episode_thumb: None,
                     }])
                     .await?;
@@ -648,7 +643,7 @@ where
                         };
                         let mut item_nfo = None;
                         if options.read_nfo {
-                            for nfo_path in &nfo_files {
+                            for (nfo_path, _, _) in &nfo_files {
                                 let lower = nfo_path
                                     .file_name()
                                     .unwrap_or_default()
@@ -673,10 +668,13 @@ where
                             parsed,
                             nfo: item_nfo,
                             series_nfo: None,
+                            season_nfo: None,
                             probe: Some(probe),
                             external_subtitles: Vec::new(),
                             sidecar_poster: poster.clone(),
                             sidecar_backdrop: backdrop.clone(),
+                            sidecar_clearlogo: clearlogo.clone(),
+                            sidecar_season_poster: None,
                             sidecar_episode_thumb: None,
                         }])
                         .await?;
@@ -704,51 +702,88 @@ where
             }
 
             // 即使当前目录不含直属视频（典型结构：`Show/tvshow.nfo` + `Show/poster.jpg` + `Show/Season 01/ep.mkv`），
-            // 也先记录该目录的 `tvshow.nfo` 与侧车海报供子目录继承。
+            // 也先记录该目录的 `tvshow.nfo`、`season.nfo` 与侧车艺术图供子目录继承。
             let mut dir_tvshow_nfo: Option<ParsedNfo> = None;
+            let mut inherited_nfo_fp: u64 = 0;
+            let mut dir_season_nfo: Option<ParsedNfo> = None;
             if options.read_nfo {
-                if let Some(tv_path) = nfo_files.iter().find(|p| {
+                if let Some((tv_path, tv_size, tv_mtime)) = nfo_files.iter().find(|(p, _, _)| {
                     p.file_name()
                         .unwrap_or_default()
                         .eq_ignore_ascii_case("tvshow.nfo")
                 }) {
                     dir_tvshow_nfo = read_nfo_file(vfs, tv_path).await;
                     if let Some(ref parsed_tv) = dir_tvshow_nfo {
-                        dir_tvshow_cache.insert(dir.as_str().to_string(), parsed_tv.clone());
+                        let fp = hash_nfo_entry("tvshow.nfo", *tv_size, *tv_mtime);
+                        dir_tvshow_cache.insert(dir.as_str().to_string(), (parsed_tv.clone(), fp));
+                    }
+                }
+                if let Some((season_path, s_size, s_mtime)) = nfo_files.iter().find(|(p, _, _)| {
+                    p.file_name()
+                        .unwrap_or_default()
+                        .eq_ignore_ascii_case("season.nfo")
+                }) {
+                    dir_season_nfo = read_nfo_file(vfs, season_path).await;
+                    if let Some(ref parsed_season) = dir_season_nfo {
+                        let fp = hash_nfo_entry("season.nfo", *s_size, *s_mtime);
+                        dir_season_nfo_cache
+                            .insert(dir.as_str().to_string(), (parsed_season.clone(), fp));
                     }
                 }
             }
-            if poster.is_some() || backdrop.is_some() {
-                dir_artwork_cache
-                    .insert(dir.as_str().to_string(), (poster.clone(), backdrop.clone()));
+            if !dir_art.is_empty() {
+                dir_artwork_cache.insert(dir.as_str().to_string(), dir_art.clone());
             }
 
             if videos.is_empty() {
                 continue;
             }
 
-            // 若本目录无 `tvshow.nfo` 或海报（如位于 `Show/Season 01/` 或 `Show/Season 01/Extras/` 下），
-            // 自动向最多 3 级祖先目录回退继承。
+            let cur_dir_is_season = dir.file_name().is_some_and(is_season_dir_name);
+            let cur_dir_season_poster = if cur_dir_is_season {
+                dir_art.poster.clone()
+            } else {
+                None
+            };
+
+            // 若本目录无 `tvshow.nfo` / `season.nfo` 或海报（如位于 `Show/Season 01/` 或 `Show/Season 01/Extras/` 下），
+            // 自动向最多 3 级祖先目录回退继承；位于分季目录内时，剧集主海报优先继承剧集根目录 `poster.*`。
             let mut ancestor_cursor = dir.parent();
             for _ in 0..3 {
                 let Some(anc) = ancestor_cursor else {
                     break;
                 };
                 if dir_tvshow_nfo.is_none() {
-                    if let Some(inherited) = dir_tvshow_cache.get(anc.as_str()) {
+                    if let Some((inherited, fp)) = dir_tvshow_cache.get(anc.as_str()) {
                         dir_tvshow_nfo = Some(inherited.clone());
+                        inherited_nfo_fp ^= *fp;
                     }
                 }
-                if poster.is_none() || backdrop.is_none() {
-                    if let Some((parent_poster, parent_backdrop)) =
-                        dir_artwork_cache.get(anc.as_str())
-                    {
-                        if poster.is_none() {
-                            poster = parent_poster.clone();
+                if dir_season_nfo.is_none() {
+                    if let Some((inherited, fp)) = dir_season_nfo_cache.get(anc.as_str()) {
+                        dir_season_nfo = Some(inherited.clone());
+                        inherited_nfo_fp ^= fp.rotate_left(7);
+                    }
+                }
+                if let Some(parent_art) = dir_artwork_cache.get(anc.as_str()) {
+                    if cur_dir_is_season {
+                        if let Some(ref show_poster) = parent_art.poster {
+                            poster = Some(show_poster.clone());
                         }
-                        if backdrop.is_none() {
-                            backdrop = parent_backdrop.clone();
-                        }
+                    } else if poster.is_none() {
+                        poster = parent_art.poster.clone();
+                    }
+                    if backdrop.is_none() {
+                        backdrop = parent_art.backdrop.clone();
+                    }
+                    if clearlogo.is_none() {
+                        clearlogo = parent_art.clearlogo.clone();
+                    }
+                    for (sno, spath) in &parent_art.season_posters {
+                        season_posters.entry(*sno).or_insert_with(|| spath.clone());
+                    }
+                    if season_all_poster.is_none() {
+                        season_all_poster = parent_art.season_all_poster.clone();
                     }
                 }
                 ancestor_cursor = anc.parent();
@@ -810,13 +845,22 @@ where
                 continue;
             }
 
-            // 尝试加载该目录的 .fira/index 共享分片（命中 size + mtime 时跳过 NFO 与探针网络读；
+            // 计算目录及继承祖先 `.nfo` 文件的 mtime+size 指纹：新增或修改任意 `.nfo` 立即失效 `.fira/index` 旧缓存。
+            let dir_nfo_fingerprint = compute_dir_nfo_fingerprint(&nfo_files, inherited_nfo_fp);
+
+            // 尝试加载该目录的 .fira/index 共享分片（命中 size + mtime 且 nfo_fingerprint 未变更时跳过 NFO 与探针网络读；
             // 但始终用当前版本文件名解析器重算 `parsed`，自动修复旧版分片遗留的脏标题）。
             let cached_map: HashMap<String, ShardEntry> = if options.use_shared_index {
                 shared_index::read_shard(vfs, &dir)
                     .await
                     .ok()
                     .flatten()
+                    .filter(|(hdr, _)| {
+                        !options.read_nfo
+                            || hdr
+                                .nfo_fingerprint
+                                .is_none_or(|fp| fp == dir_nfo_fingerprint)
+                    })
                     .map(|(_, list)| list.into_iter().map(|e| (e.name.clone(), e)).collect())
                     .unwrap_or_default()
             } else {
@@ -837,7 +881,7 @@ where
 
             let mut dir_movie_nfo: Option<ParsedNfo> = None;
             if has_cache_miss && options.read_nfo {
-                for nfo_path in &nfo_files {
+                for (nfo_path, _, _) in &nfo_files {
                     let lower = nfo_path
                         .file_name()
                         .unwrap_or_default()
@@ -851,11 +895,16 @@ where
 
             let dir_movie_nfo_ref = &dir_movie_nfo;
             let dir_tvshow_nfo_ref = &dir_tvshow_nfo;
+            let dir_season_nfo_ref = &dir_season_nfo;
             let nfo_files_ref = &nfo_files;
             let subtitles_ref = &subtitles;
             let image_files_ref = &image_files;
             let poster_ref = &poster;
             let backdrop_ref = &backdrop;
+            let clearlogo_ref = &clearlogo;
+            let cur_dir_season_poster_ref = &cur_dir_season_poster;
+            let season_posters_ref = &season_posters;
+            let season_all_poster_ref = &season_all_poster;
             let cached_map_ref = &cached_map;
 
             let processed_dir: Vec<(ShardEntry, ScannedVideo, bool)> =
@@ -895,77 +944,80 @@ where
                             && (!options.probe_headers || e.probe.is_some())
                     });
 
-                    let (parsed, item_nfo, series_nfo, probe, entry_dirty) = if let Some(hit) =
-                        cache_hit
-                    {
-                        let upgraded = hit.parsed != fresh_parsed;
-                        (
-                            fresh_parsed,
-                            hit.nfo.clone(),
-                            hit.series_nfo.clone(),
-                            hit.probe.clone(),
-                            upgraded,
-                        )
-                    } else {
-                        let mut item_nfo = None;
-                        if options.read_nfo {
-                            if let Some(matched_nfo) = nfo_files_ref.iter().find(|p| {
-                                stem_of(p.file_name().unwrap_or_default())
-                                    .eq_ignore_ascii_case(v_stem)
-                            }) {
-                                item_nfo = read_nfo_file(vfs, matched_nfo).await;
-                            } else if !fresh_parsed.is_extra() && dir_movie_nfo_ref.is_some() {
-                                item_nfo = dir_movie_nfo_ref.clone();
-                            }
-                        }
-
-                        let probe = if options.probe_headers {
-                            if ext_lower(&file_name).as_deref() == Some("iso") {
-                                let mut info = VideoProbeInfo {
-                                    container: "iso".to_string(),
-                                    ..Default::default()
-                                };
-                                if let Ok(head) = vfs
-                                    .read_range(&video.path, 0..video.meta.size.min(64 * 1024))
-                                    .await
-                                {
-                                    if bdmv::detect_bluray_iso_signature(&head) {
-                                        info.container = "bdmv_iso".to_string();
-                                    }
-                                }
-                                Some(info)
-                            } else {
-                                match fira_media_probe::probe_vfs(
-                                    vfs,
-                                    &video.path,
-                                    Some(video.meta.size),
-                                )
-                                .await
-                                {
-                                    Ok(p) => Some(p),
-                                    Err(err) => {
-                                        tracing::debug!(
-                                            target: "fira_scanner",
-                                            path = %video.path.as_str(),
-                                            error = %fira_vfs::redact_url_credentials(&err.to_string()),
-                                            "media probe failed, continuing with filename metadata"
-                                        );
-                                        None
-                                    }
-                                }
-                            }
+                    let (parsed, item_nfo, series_nfo, season_nfo, probe, entry_dirty) =
+                        if let Some(hit) = cache_hit {
+                            let upgraded = hit.parsed != fresh_parsed;
+                            (
+                                fresh_parsed,
+                                hit.nfo.clone(),
+                                hit.series_nfo.clone(),
+                                hit.season_nfo.clone().or_else(|| dir_season_nfo_ref.clone()),
+                                hit.probe.clone(),
+                                upgraded,
+                            )
                         } else {
-                            None
-                        };
+                            let mut item_nfo = None;
+                            if options.read_nfo {
+                                if let Some((matched_nfo, _, _)) =
+                                    nfo_files_ref.iter().find(|(p, _, _)| {
+                                        stem_of(p.file_name().unwrap_or_default())
+                                            .eq_ignore_ascii_case(v_stem)
+                                    })
+                                {
+                                    item_nfo = read_nfo_file(vfs, matched_nfo).await;
+                                } else if !fresh_parsed.is_extra() && dir_movie_nfo_ref.is_some() {
+                                    item_nfo = dir_movie_nfo_ref.clone();
+                                }
+                            }
 
-                        (
-                            fresh_parsed,
-                            item_nfo,
-                            dir_tvshow_nfo_ref.clone(),
-                            probe,
-                            true,
-                        )
-                    };
+                            let probe = if options.probe_headers {
+                                if ext_lower(&file_name).as_deref() == Some("iso") {
+                                    let mut info = VideoProbeInfo {
+                                        container: "iso".to_string(),
+                                        ..Default::default()
+                                    };
+                                    if let Ok(head) = vfs
+                                        .read_range(&video.path, 0..video.meta.size.min(64 * 1024))
+                                        .await
+                                    {
+                                        if bdmv::detect_bluray_iso_signature(&head) {
+                                            info.container = "bdmv_iso".to_string();
+                                        }
+                                    }
+                                    Some(info)
+                                } else {
+                                    match fira_media_probe::probe_vfs(
+                                        vfs,
+                                        &video.path,
+                                        Some(video.meta.size),
+                                    )
+                                    .await
+                                    {
+                                        Ok(p) => Some(p),
+                                        Err(err) => {
+                                            tracing::debug!(
+                                                target: "fira_scanner",
+                                                path = %video.path.as_str(),
+                                                error = %fira_vfs::redact_url_credentials(&err.to_string()),
+                                                "media probe failed, continuing with filename metadata"
+                                            );
+                                            None
+                                        }
+                                    }
+                                }
+                            } else {
+                                None
+                            };
+
+                            (
+                                fresh_parsed,
+                                item_nfo,
+                                dir_tvshow_nfo_ref.clone(),
+                                dir_season_nfo_ref.clone(),
+                                probe,
+                                true,
+                            )
+                        };
 
                     let shard_entry = ShardEntry {
                         name: file_name,
@@ -974,11 +1026,48 @@ where
                         parsed: parsed.clone(),
                         nfo: item_nfo.clone(),
                         series_nfo: series_nfo.clone(),
+                        season_nfo: season_nfo.clone(),
                         probe: probe.clone(),
                     };
 
-                    let sidecar_episode_thumb =
-                        find_episode_sidecar_thumb(image_files_ref, &v_stem_lower);
+                    let is_episode = parsed.kind == fira_types::MediaKind::Episode;
+                    let stem_art = select_video_stem_artwork(
+                        image_files_ref,
+                        &v_stem_lower,
+                        is_episode,
+                    );
+                    let effective_poster = if is_episode {
+                        poster_ref.clone()
+                    } else {
+                        stem_art.poster.or_else(|| poster_ref.clone())
+                    };
+                    let effective_backdrop = if is_episode {
+                        backdrop_ref.clone()
+                    } else {
+                        stem_art.backdrop.or_else(|| backdrop_ref.clone())
+                    };
+                    let effective_clearlogo = stem_art
+                        .clearlogo
+                        .or_else(|| clearlogo_ref.clone());
+                    let sidecar_episode_thumb = if is_episode || parsed.is_extra() {
+                        find_episode_sidecar_thumb(image_files_ref, &v_stem_lower)
+                    } else {
+                        None
+                    };
+                    let effective_season_poster = if is_episode {
+                        let season_no = item_nfo
+                            .as_ref()
+                            .and_then(|n| n.season)
+                            .or_else(|| season_nfo.as_ref().and_then(|n| n.season))
+                            .or(parsed.season)
+                            .unwrap_or(1);
+                        cur_dir_season_poster_ref
+                            .clone()
+                            .or_else(|| season_posters_ref.get(&season_no).cloned())
+                            .or_else(|| season_all_poster_ref.clone())
+                    } else {
+                        None
+                    };
 
                     let scanned = ScannedVideo {
                         path: video.path,
@@ -987,10 +1076,13 @@ where
                         parsed,
                         nfo: item_nfo,
                         series_nfo,
+                        season_nfo,
                         probe,
                         external_subtitles: ext_subs,
-                        sidecar_poster: poster_ref.clone(),
-                        sidecar_backdrop: backdrop_ref.clone(),
+                        sidecar_poster: effective_poster,
+                        sidecar_backdrop: effective_backdrop,
+                        sidecar_clearlogo: effective_clearlogo,
+                        sidecar_season_poster: effective_season_poster,
                         sidecar_episode_thumb,
                     };
 
@@ -1013,10 +1105,11 @@ where
 
             if shared_index_writable && shard_dirty && skipped_in_dir == 0 {
                 let dir_mtime = vfs.stat(&dir).await.map(|m| m.mtime_ms).unwrap_or(0);
-                if let Err(err) = shared_index::write_shard(
+                if let Err(err) = shared_index::write_shard_with_nfo_fingerprint(
                     vfs,
                     &dir,
                     dir_mtime,
+                    Some(dir_nfo_fingerprint),
                     &options.device_id,
                     &shard_entries,
                 )
@@ -1229,26 +1322,612 @@ pub fn is_season_dir_name(name: &str) -> bool {
 fn find_episode_sidecar_thumb(image_files: &[VfsPath], video_stem_lower: &str) -> Option<VfsPath> {
     let thumb_stem = format!("{video_stem_lower}-thumb");
     // 优先 `<ep_stem>-thumb.{jpg,jpeg,png,webp}`（Kodi/Jellyfin/TMM 标准分集剧照）
-    if let Some(found) = image_files.iter().find(|p| {
-        let name = p.file_name().unwrap_or_default().to_ascii_lowercase();
-        stem_of(&name) == thumb_stem
-    }) {
-        return Some(found.clone());
+    if let Some(found) = pick_best_image_by_stem(image_files, &thumb_stem, false) {
+        return Some(found);
     }
     // 其次 `<ep_stem>.{jpg,jpeg,png,webp}`
-    image_files
+    if let Some(found) = pick_best_image_by_stem(image_files, video_stem_lower, false) {
+        return Some(found);
+    }
+    // 最后回退通用 `thumb.*`
+    pick_best_image_by_stem(image_files, "thumb", false)
+}
+
+#[derive(Debug, Clone, Default)]
+struct DirArtwork {
+    poster: Option<VfsPath>,
+    backdrop: Option<VfsPath>,
+    clearlogo: Option<VfsPath>,
+    season_posters: HashMap<u32, VfsPath>,
+    season_all_poster: Option<VfsPath>,
+}
+
+impl DirArtwork {
+    fn is_empty(&self) -> bool {
+        self.poster.is_none()
+            && self.backdrop.is_none()
+            && self.clearlogo.is_none()
+            && self.season_posters.is_empty()
+            && self.season_all_poster.is_none()
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct StemArtwork {
+    poster: Option<VfsPath>,
+    backdrop: Option<VfsPath>,
+    clearlogo: Option<VfsPath>,
+}
+
+fn image_ext_rank(ext: &str, prefer_png: bool) -> u8 {
+    if prefer_png {
+        match ext {
+            "png" => 0,
+            "webp" => 1,
+            "jpg" => 2,
+            "jpeg" => 3,
+            _ => 9,
+        }
+    } else {
+        match ext {
+            "jpg" => 0,
+            "jpeg" => 1,
+            "png" => 2,
+            "webp" => 3,
+            _ => 9,
+        }
+    }
+}
+
+fn pick_best_image_by_stem(
+    image_files: &[VfsPath],
+    target_stem_lower: &str,
+    prefer_png: bool,
+) -> Option<VfsPath> {
+    let mut best: Option<(u8, String, VfsPath)> = None;
+    for path in image_files {
+        let name = path.file_name().unwrap_or_default().to_ascii_lowercase();
+        let Some((stem, ext)) = name.rsplit_once('.') else {
+            continue;
+        };
+        if stem != target_stem_lower {
+            continue;
+        }
+        let rank = image_ext_rank(ext, prefer_png);
+        let key = (rank, name);
+        let replace = match &best {
+            None => true,
+            Some((br, bn, _)) => key < (*br, bn.clone()),
+        };
+        if replace {
+            best = Some((key.0, key.1, path.clone()));
+        }
+    }
+    best.map(|(_, _, p)| p)
+}
+
+fn parse_season_poster_stem(stem_lower: &str) -> Option<Option<u32>> {
+    if stem_lower == "season-specials-poster" {
+        return Some(Some(0));
+    }
+    if stem_lower == "season-all-poster" {
+        return Some(None);
+    }
+    let rest = stem_lower.strip_prefix("season")?.strip_suffix("-poster")?;
+    if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
+        return rest.parse::<u32>().ok().map(Some);
+    }
+    None
+}
+
+fn select_dir_artwork(image_files: &[VfsPath]) -> DirArtwork {
+    let mut best_poster: Option<(u8, u8, String, VfsPath)> = None;
+    let mut best_backdrop: Option<(u8, u8, String, VfsPath)> = None;
+    let mut best_clearlogo: Option<(u8, u8, String, VfsPath)> = None;
+    let mut best_season_all: Option<(u8, String, VfsPath)> = None;
+    let mut best_seasons: HashMap<u32, (u8, String, VfsPath)> = HashMap::new();
+
+    for path in image_files {
+        let name = path.file_name().unwrap_or_default().to_ascii_lowercase();
+        let Some((stem, ext)) = name.rsplit_once('.') else {
+            continue;
+        };
+        let ext_r = image_ext_rank(ext, false);
+        let logo_ext_r = image_ext_rank(ext, true);
+
+        let poster_tier = match stem {
+            "poster" => Some(0u8),
+            "folder" => Some(1),
+            "cover" => Some(2),
+            "default" => Some(3),
+            _ => None,
+        };
+        if let Some(tier) = poster_tier {
+            let replace = match &best_poster {
+                None => true,
+                Some((bt, be, bn, _)) => (tier, ext_r, &name) < (*bt, *be, bn),
+            };
+            if replace {
+                best_poster = Some((tier, ext_r, name.clone(), path.clone()));
+            }
+            continue;
+        }
+
+        let backdrop_tier = match stem {
+            "fanart" => Some(0u8),
+            "backdrop" => Some(1),
+            "backdrop1" => Some(2),
+            "landscape" => Some(4),
+            s if s.starts_with("backdrop")
+                && s["backdrop".len()..].chars().all(|c| c.is_ascii_digit())
+                && !s["backdrop".len()..].is_empty() =>
+            {
+                Some(3)
+            }
+            _ => None,
+        };
+        if let Some(tier) = backdrop_tier {
+            let replace = match &best_backdrop {
+                None => true,
+                Some((bt, be, bn, _)) => (tier, ext_r, &name) < (*bt, *be, bn),
+            };
+            if replace {
+                best_backdrop = Some((tier, ext_r, name.clone(), path.clone()));
+            }
+            continue;
+        }
+
+        let clearlogo_tier = match stem {
+            "clearlogo" => Some(0u8),
+            "logo" => Some(1),
+            _ => None,
+        };
+        if let Some(tier) = clearlogo_tier {
+            let replace = match &best_clearlogo {
+                None => true,
+                Some((bt, be, bn, _)) => (tier, logo_ext_r, &name) < (*bt, *be, bn),
+            };
+            if replace {
+                best_clearlogo = Some((tier, logo_ext_r, name.clone(), path.clone()));
+            }
+            continue;
+        }
+
+        if let Some(season_opt) = parse_season_poster_stem(stem) {
+            match season_opt {
+                Some(sno) => {
+                    let replace = match best_seasons.get(&sno) {
+                        None => true,
+                        Some((be, bn, _)) => (ext_r, &name) < (*be, bn),
+                    };
+                    if replace {
+                        best_seasons.insert(sno, (ext_r, name.clone(), path.clone()));
+                    }
+                }
+                None => {
+                    let replace = match &best_season_all {
+                        None => true,
+                        Some((be, bn, _)) => (ext_r, &name) < (*be, bn),
+                    };
+                    if replace {
+                        best_season_all = Some((ext_r, name.clone(), path.clone()));
+                    }
+                }
+            }
+        }
+    }
+
+    DirArtwork {
+        poster: best_poster.map(|(_, _, _, p)| p),
+        backdrop: best_backdrop.map(|(_, _, _, p)| p),
+        clearlogo: best_clearlogo.map(|(_, _, _, p)| p),
+        season_posters: best_seasons
+            .into_iter()
+            .map(|(k, (_, _, p))| (k, p))
+            .collect(),
+        season_all_poster: best_season_all.map(|(_, _, p)| p),
+    }
+}
+
+fn select_video_stem_artwork(
+    image_files: &[VfsPath],
+    video_stem_lower: &str,
+    is_episode: bool,
+) -> StemArtwork {
+    let mut best_poster: Option<(u8, u8, String, VfsPath)> = None;
+    let mut best_backdrop: Option<(u8, u8, String, VfsPath)> = None;
+    let mut best_clearlogo: Option<(u8, u8, String, VfsPath)> = None;
+
+    let poster_stem = format!("{video_stem_lower}-poster");
+    let folder_stem = format!("{video_stem_lower}-folder");
+    let cover_stem = format!("{video_stem_lower}-cover");
+    let fanart_stem = format!("{video_stem_lower}-fanart");
+    let backdrop_stem = format!("{video_stem_lower}-backdrop");
+    let landscape_stem = format!("{video_stem_lower}-landscape");
+    let clearlogo_stem = format!("{video_stem_lower}-clearlogo");
+    let logo_stem = format!("{video_stem_lower}-logo");
+
+    for path in image_files {
+        let name = path.file_name().unwrap_or_default().to_ascii_lowercase();
+        let Some((stem, ext)) = name.rsplit_once('.') else {
+            continue;
+        };
+        let ext_r = image_ext_rank(ext, false);
+        let logo_ext_r = image_ext_rank(ext, true);
+
+        if !is_episode {
+            let p_tier = if stem == poster_stem {
+                Some(0u8)
+            } else if stem == folder_stem {
+                Some(1)
+            } else if stem == cover_stem {
+                Some(2)
+            } else if stem == video_stem_lower {
+                Some(3)
+            } else {
+                None
+            };
+            if let Some(tier) = p_tier {
+                let replace = match &best_poster {
+                    None => true,
+                    Some((bt, be, bn, _)) => (tier, ext_r, &name) < (*bt, *be, bn),
+                };
+                if replace {
+                    best_poster = Some((tier, ext_r, name.clone(), path.clone()));
+                }
+                continue;
+            }
+
+            let b_tier = if stem == fanart_stem {
+                Some(0u8)
+            } else if stem == backdrop_stem {
+                Some(1)
+            } else if stem == landscape_stem {
+                Some(2)
+            } else {
+                None
+            };
+            if let Some(tier) = b_tier {
+                let replace = match &best_backdrop {
+                    None => true,
+                    Some((bt, be, bn, _)) => (tier, ext_r, &name) < (*bt, *be, bn),
+                };
+                if replace {
+                    best_backdrop = Some((tier, ext_r, name.clone(), path.clone()));
+                }
+                continue;
+            }
+        }
+
+        let l_tier = if stem == clearlogo_stem {
+            Some(0u8)
+        } else if stem == logo_stem {
+            Some(1)
+        } else {
+            None
+        };
+        if let Some(tier) = l_tier {
+            let replace = match &best_clearlogo {
+                None => true,
+                Some((bt, be, bn, _)) => (tier, logo_ext_r, &name) < (*bt, *be, bn),
+            };
+            if replace {
+                best_clearlogo = Some((tier, logo_ext_r, name.clone(), path.clone()));
+            }
+        }
+    }
+
+    StemArtwork {
+        poster: best_poster.map(|(_, _, _, p)| p),
+        backdrop: best_backdrop.map(|(_, _, _, p)| p),
+        clearlogo: best_clearlogo.map(|(_, _, _, p)| p),
+    }
+}
+
+fn hash_nfo_entry(lower_name: &str, size: u64, mtime_ms: i64) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in lower_name.as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    for b in size.to_le_bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    for b in mtime_ms.to_le_bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+fn compute_dir_nfo_fingerprint(nfo_files: &[(VfsPath, u64, i64)], inherited_fp: u64) -> u64 {
+    if nfo_files.is_empty() && inherited_fp == 0 {
+        return 0;
+    }
+    let mut items: Vec<(String, u64, i64)> = nfo_files
         .iter()
-        .find(|p| {
-            let name = p.file_name().unwrap_or_default().to_ascii_lowercase();
-            stem_of(&name) == video_stem_lower
+        .map(|(p, sz, mt)| {
+            (
+                p.file_name().unwrap_or_default().to_ascii_lowercase(),
+                *sz,
+                *mt,
+            )
         })
-        .cloned()
+        .collect();
+    items.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ inherited_fp;
+    for (name, sz, mt) in items {
+        let entry_h = hash_nfo_entry(&name, sz, mt);
+        for b in entry_h.to_le_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    if h == 0 {
+        1
+    } else {
+        h
+    }
+}
+
+/// 单文件扫描时探测出的同目录及祖先目录侧车 NFO、外挂字幕与 Emby/Kodi 本地艺术图。
+#[derive(Debug, Clone, Default)]
+pub struct SingleFileSidecars {
+    /// 同名 `<stem>.nfo` 或 `movie.nfo`。
+    pub nfo: Option<ParsedNfo>,
+    /// 所属剧集根目录 `tvshow.nfo`。
+    pub series_nfo: Option<ParsedNfo>,
+    /// 所属分季目录 `season.nfo`。
+    pub season_nfo: Option<ParsedNfo>,
+    /// 匹配到的外挂字幕。
+    pub external_subtitles: Vec<MediaStreamInfo>,
+    /// 本地海报。
+    pub sidecar_poster: Option<VfsPath>,
+    /// 本地背景图 / 横幅。
+    pub sidecar_backdrop: Option<VfsPath>,
+    /// 本地透明 Logo。
+    pub sidecar_clearlogo: Option<VfsPath>,
+    /// 本地分季海报。
+    pub sidecar_season_poster: Option<VfsPath>,
+    /// 本地单集剧照。
+    pub sidecar_episode_thumb: Option<VfsPath>,
+}
+
+/// 为单个选定视频文件探测同目录及最多 2 级祖先目录的 `.nfo`、外挂字幕与 Emby/Kodi 本地艺术图。
+pub async fn probe_single_file_sidecars(
+    vfs: &dyn Vfs,
+    file_path: &VfsPath,
+    parsed: &ParsedFilename,
+    read_nfo: bool,
+) -> SingleFileSidecars {
+    let mut out = SingleFileSidecars::default();
+    let Some(file_name) = file_path.file_name() else {
+        return out;
+    };
+    let parent_dir = file_path.parent().unwrap_or_else(VfsPath::root);
+    let entries = match vfs.list_dir(&parent_dir).await {
+        Ok(e) => e,
+        Err(_) => return out,
+    };
+
+    let v_stem = stem_of(file_name);
+    let v_stem_lower = v_stem.to_ascii_lowercase();
+    let is_episode = parsed.kind == fira_types::MediaKind::Episode;
+
+    let mut subtitles = Vec::new();
+    let mut nfo_paths = Vec::new();
+    let mut image_files = Vec::new();
+
+    for entry in entries {
+        if entry.meta.kind != EntryKind::File {
+            continue;
+        }
+        let name = entry.path.file_name().unwrap_or_default();
+        if name.starts_with('.') {
+            continue;
+        }
+        let lower = name.to_ascii_lowercase();
+        if is_subtitle_file(&lower) {
+            subtitles.push(entry.path);
+        } else if lower.ends_with(".nfo") {
+            nfo_paths.push(entry.path);
+        } else if is_image_file(&lower) {
+            image_files.push(entry.path);
+        }
+    }
+
+    for (idx, sub_path) in subtitles.iter().enumerate() {
+        let sub_name = sub_path.file_name().unwrap_or_default();
+        let sub_lower = sub_name.to_ascii_lowercase();
+        if sub_lower.starts_with(&v_stem_lower) {
+            let format = ext_lower(sub_name).unwrap_or_else(|| "srt".to_string());
+            let lang = detect_subtitle_language(sub_name, v_stem);
+            out.external_subtitles.push(MediaStreamInfo {
+                index: -((idx as i32) + 1),
+                kind: StreamKind::Subtitle,
+                codec: format,
+                language: lang,
+                title: Some(sub_name.to_string()),
+                width: None,
+                height: None,
+                channels: None,
+                is_default: false,
+                is_forced: false,
+                is_external: true,
+                external_path: Some(sub_path.as_str().to_string()),
+            });
+        }
+    }
+
+    let dir_art = select_dir_artwork(&image_files);
+    let stem_art = select_video_stem_artwork(&image_files, &v_stem_lower, is_episode);
+    let parent_is_season = parent_dir.file_name().is_some_and(is_season_dir_name);
+
+    if read_nfo {
+        if let Some(matched) = nfo_paths
+            .iter()
+            .find(|p| stem_of(p.file_name().unwrap_or_default()).eq_ignore_ascii_case(v_stem))
+        {
+            out.nfo = read_nfo_file(vfs, matched).await;
+        } else if !parsed.is_extra() {
+            if let Some(movie_nfo) = nfo_paths.iter().find(|p| {
+                p.file_name()
+                    .unwrap_or_default()
+                    .eq_ignore_ascii_case("movie.nfo")
+            }) {
+                out.nfo = read_nfo_file(vfs, movie_nfo).await;
+            }
+        }
+        if let Some(tv_nfo) = nfo_paths.iter().find(|p| {
+            p.file_name()
+                .unwrap_or_default()
+                .eq_ignore_ascii_case("tvshow.nfo")
+        }) {
+            out.series_nfo = read_nfo_file(vfs, tv_nfo).await;
+        }
+        if let Some(season_nfo) = nfo_paths.iter().find(|p| {
+            p.file_name()
+                .unwrap_or_default()
+                .eq_ignore_ascii_case("season.nfo")
+        }) {
+            out.season_nfo = read_nfo_file(vfs, season_nfo).await;
+        }
+    }
+
+    let mut poster = if is_episode {
+        dir_art.poster.clone()
+    } else {
+        stem_art.poster.or_else(|| dir_art.poster.clone())
+    };
+    let mut backdrop = if is_episode {
+        dir_art.backdrop.clone()
+    } else {
+        stem_art.backdrop.or_else(|| dir_art.backdrop.clone())
+    };
+    let mut clearlogo = stem_art.clearlogo.or_else(|| dir_art.clearlogo.clone());
+    let mut season_poster = if is_episode && parent_is_season {
+        dir_art.poster.clone()
+    } else {
+        None
+    };
+
+    // 剧集位于 `Show/Season 01/ep.mkv` 时向上探测父目录 `tvshow.nfo` 与剧集级艺术图
+    if is_episode
+        && (out.series_nfo.is_none()
+            || parent_is_season
+            || poster.is_none()
+            || backdrop.is_none()
+            || clearlogo.is_none()
+            || season_poster.is_none())
+    {
+        if let Some(show_dir) = parent_dir.parent() {
+            if let Ok(anc_entries) = vfs.list_dir(&show_dir).await {
+                let mut anc_images = Vec::new();
+                let mut anc_tvshow = None;
+                for e in anc_entries {
+                    if e.meta.kind != EntryKind::File {
+                        continue;
+                    }
+                    let name = e.path.file_name().unwrap_or_default();
+                    if name.starts_with('.') {
+                        continue;
+                    }
+                    let lower = name.to_ascii_lowercase();
+                    if lower == "tvshow.nfo" {
+                        anc_tvshow = Some(e.path);
+                    } else if is_image_file(&lower) {
+                        anc_images.push(e.path);
+                    }
+                }
+                if read_nfo && out.series_nfo.is_none() {
+                    if let Some(ref tvp) = anc_tvshow {
+                        out.series_nfo = read_nfo_file(vfs, tvp).await;
+                    }
+                }
+                let anc_art = select_dir_artwork(&anc_images);
+                if parent_is_season {
+                    if let Some(sp) = anc_art.poster {
+                        poster = Some(sp);
+                    }
+                } else if poster.is_none() {
+                    poster = anc_art.poster;
+                }
+                if backdrop.is_none() {
+                    backdrop = anc_art.backdrop;
+                }
+                if clearlogo.is_none() {
+                    clearlogo = anc_art.clearlogo;
+                }
+                if season_poster.is_none() {
+                    let sno = out
+                        .nfo
+                        .as_ref()
+                        .and_then(|n| n.season)
+                        .or_else(|| out.season_nfo.as_ref().and_then(|n| n.season))
+                        .or(parsed.season)
+                        .unwrap_or(1);
+                    season_poster = anc_art
+                        .season_posters
+                        .get(&sno)
+                        .cloned()
+                        .or(anc_art.season_all_poster);
+                }
+            }
+        }
+    }
+
+    if is_episode && season_poster.is_none() {
+        let sno = out
+            .nfo
+            .as_ref()
+            .and_then(|n| n.season)
+            .or_else(|| out.season_nfo.as_ref().and_then(|n| n.season))
+            .or(parsed.season)
+            .unwrap_or(1);
+        season_poster = dir_art
+            .season_posters
+            .get(&sno)
+            .cloned()
+            .or(dir_art.season_all_poster);
+    }
+
+    out.sidecar_poster = poster;
+    out.sidecar_backdrop = backdrop;
+    out.sidecar_clearlogo = clearlogo;
+    out.sidecar_season_poster = season_poster;
+    out.sidecar_episode_thumb = if is_episode || parsed.is_extra() {
+        find_episode_sidecar_thumb(&image_files, &v_stem_lower)
+    } else {
+        None
+    };
+    out
+}
+
+/// 解码 `.nfo` 文件原始字节（支持 UTF-16LE/BE BOM、UTF-8 BOM 与容错 UTF-8）。
+pub fn decode_nfo_bytes(bytes: &[u8]) -> String {
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        let units: Vec<u16> = rest
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        let units: Vec<u16> = rest
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
+    let clean = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    String::from_utf8_lossy(clean).into_owned()
 }
 
 async fn read_nfo_file(vfs: &dyn Vfs, path: &VfsPath) -> Option<ParsedNfo> {
     let bytes = vfs.read_range(path, 0..256 * 1024).await.ok()?;
-    let text = std::str::from_utf8(&bytes).ok()?;
-    parse_nfo(text)
+    let text = decode_nfo_bytes(&bytes);
+    parse_nfo(&text)
 }
 
 #[cfg(test)]
@@ -1880,6 +2559,7 @@ mod tests {
                 ..Default::default()
             }),
             series_nfo: None,
+            season_nfo: None,
             probe: None,
         };
         shared_index::write_shard(&vfs, &vfs_dir, 0, "legacy-device", &[stale_entry])
@@ -2407,6 +3087,142 @@ mod tests {
             vfs.peak.load(Ordering::SeqCst) >= 2,
             "expected concurrent list_dir calls, observed peak={}",
             vfs.peak.load(Ordering::SeqCst)
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn reads_season_nfo_utf16_nfo_ranks_emby_artwork_and_invalidates_shard_on_nfo_edit() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_emby_nfo_art_{}_{}",
+            std::process::id(),
+            fira_types::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // 1. Movie folder with deterministic artwork ranking + UTF-16LE BOM NFO
+        let movie_dir = dir.join("Dune (2021)");
+        std::fs::create_dir_all(&movie_dir).unwrap();
+        std::fs::write(movie_dir.join("Dune.2021.mkv"), b"movie-bytes").unwrap();
+        std::fs::write(movie_dir.join("default.jpg"), b"d").unwrap();
+        std::fs::write(movie_dir.join("cover.jpg"), b"c").unwrap();
+        std::fs::write(movie_dir.join("folder.jpg"), b"f").unwrap();
+        std::fs::write(movie_dir.join("poster.jpg"), b"p").unwrap();
+        std::fs::write(movie_dir.join("Dune.2021-poster.png"), b"sp").unwrap();
+        std::fs::write(movie_dir.join("landscape.jpg"), b"l").unwrap();
+        std::fs::write(movie_dir.join("backdrop1.jpg"), b"b1").unwrap();
+        std::fs::write(movie_dir.join("backdrop.jpg"), b"b").unwrap();
+        std::fs::write(movie_dir.join("fanart.jpg"), b"fa").unwrap();
+        std::fs::write(movie_dir.join("Dune.2021-fanart.jpg"), b"sfa").unwrap();
+        std::fs::write(movie_dir.join("logo.png"), b"lo").unwrap();
+        std::fs::write(movie_dir.join("clearlogo.png"), b"cl").unwrap();
+
+        let utf16_xml =
+            "<movie><title>沙丘·本地UTF16</title><sorttitle>Dune 01</sorttitle></movie>";
+        let mut utf16_bytes = vec![0xFFu8, 0xFEu8];
+        for unit in utf16_xml.encode_utf16() {
+            utf16_bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        std::fs::write(movie_dir.join("Dune.2021.nfo"), &utf16_bytes).unwrap();
+
+        // 2. TV Show folder with tvshow.nfo, season01-poster.jpg, Season 01/season.nfo, clearlogo
+        let show_dir = dir.join("Andor");
+        let s01_dir = show_dir.join("Season 01");
+        std::fs::create_dir_all(&s01_dir).unwrap();
+        std::fs::write(
+            show_dir.join("tvshow.nfo"),
+            "<tvshow><title>安多</title></tvshow>",
+        )
+        .unwrap();
+        std::fs::write(show_dir.join("poster.jpg"), b"show-poster").unwrap();
+        std::fs::write(show_dir.join("folder.jpg"), b"show-folder").unwrap();
+        std::fs::write(show_dir.join("season01-poster.jpg"), b"s01-poster").unwrap();
+        std::fs::write(show_dir.join("clearlogo.png"), b"show-logo").unwrap();
+        std::fs::write(
+            s01_dir.join("season.nfo"),
+            "<season><seasonnumber>1</seasonnumber><title>第一季：起义</title><plot>卡西安·安多的觉醒。</plot></season>",
+        )
+        .unwrap();
+        std::fs::write(s01_dir.join("Andor.S01E01.mkv"), b"ep1-bytes").unwrap();
+
+        let vfs = LocalVfs::new(&dir).unwrap();
+        let opts = ScanOptions {
+            probe_headers: false,
+            read_nfo: true,
+            use_shared_index: true,
+            write_shared_index: true,
+            device_id: "test-dev".into(),
+            ..Default::default()
+        };
+        let scanned = scan_directory(&vfs, &VfsPath::root(), &opts).await.unwrap();
+        assert_eq!(scanned.len(), 2);
+
+        let dune = scanned
+            .iter()
+            .find(|v| v.path.as_str().contains("Dune.2021.mkv"))
+            .unwrap();
+        assert_eq!(
+            dune.nfo.as_ref().and_then(|n| n.title.as_deref()),
+            Some("沙丘·本地UTF16")
+        );
+        assert_eq!(
+            dune.nfo.as_ref().and_then(|n| n.sort_title.as_deref()),
+            Some("Dune 01")
+        );
+        // Ranked artwork: <stem>-poster beats poster > folder > cover > default
+        assert_eq!(
+            dune.sidecar_poster.as_ref().map(|p| p.as_str()),
+            Some("Dune (2021)/Dune.2021-poster.png")
+        );
+        assert_eq!(
+            dune.sidecar_backdrop.as_ref().map(|p| p.as_str()),
+            Some("Dune (2021)/Dune.2021-fanart.jpg")
+        );
+        assert_eq!(
+            dune.sidecar_clearlogo.as_ref().map(|p| p.as_str()),
+            Some("Dune (2021)/clearlogo.png")
+        );
+
+        let ep = scanned
+            .iter()
+            .find(|v| v.path.as_str().contains("Andor.S01E01.mkv"))
+            .unwrap();
+        assert_eq!(
+            ep.series_nfo.as_ref().and_then(|n| n.title.as_deref()),
+            Some("安多")
+        );
+        assert_eq!(
+            ep.season_nfo.as_ref().and_then(|n| n.title.as_deref()),
+            Some("第一季：起义")
+        );
+        assert_eq!(
+            ep.sidecar_poster.as_ref().map(|p| p.as_str()),
+            Some("Andor/poster.jpg")
+        );
+        assert_eq!(
+            ep.sidecar_season_poster.as_ref().map(|p| p.as_str()),
+            Some("Andor/season01-poster.jpg")
+        );
+        assert_eq!(
+            ep.sidecar_clearlogo.as_ref().map(|p| p.as_str()),
+            Some("Andor/clearlogo.png")
+        );
+
+        // Editing the NFO without touching the video MUST invalidate `.fira/index` shard!
+        std::fs::write(
+            movie_dir.join("Dune.2021.nfo"),
+            "<movie><title>沙丘·已更新NFO</title><plot>新的本地简介</plot></movie>",
+        )
+        .unwrap();
+        let rescanned = scan_directory(&vfs, &VfsPath::root(), &opts).await.unwrap();
+        let dune2 = rescanned
+            .iter()
+            .find(|v| v.path.as_str().contains("Dune.2021.mkv"))
+            .unwrap();
+        assert_eq!(
+            dune2.nfo.as_ref().and_then(|n| n.title.as_deref()),
+            Some("沙丘·已更新NFO")
         );
 
         let _ = std::fs::remove_dir_all(&dir);

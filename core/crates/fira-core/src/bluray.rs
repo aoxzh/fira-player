@@ -533,10 +533,13 @@ impl FiraCore {
             .await?;
 
         let mut external_subtitles = Vec::new();
+        let mut seen_sub_paths = std::collections::HashSet::new();
+        let mut remote_vfs = None;
         if source.config.kind == SourceKind::Local {
             if let Some(base) = source.config.addresses.first() {
                 for s in detail.streams.iter().filter(|s| s.is_external) {
                     if let Some(ref sp) = s.external_path {
+                        seen_sub_paths.insert(sp.replace('\\', "/").to_ascii_lowercase());
                         external_subtitles.push(ExternalSubtitleTarget {
                             title: s.title.clone().unwrap_or_else(|| sp.clone()),
                             language: s.language.clone(),
@@ -549,6 +552,7 @@ impl FiraCore {
         } else if let Ok(vfs) = self.vfs_for_source(&source.config) {
             for s in detail.streams.iter().filter(|s| s.is_external) {
                 if let Some(ref sp) = s.external_path {
+                    seen_sub_paths.insert(sp.replace('\\', "/").to_ascii_lowercase());
                     if let Some(sub_vpath) = VfsPath::parse(sp) {
                         if let Ok(sub_url) =
                             self.proxy.register_subtitle(vfs.clone(), sub_vpath).await
@@ -563,7 +567,15 @@ impl FiraCore {
                     }
                 }
             }
+            remote_vfs = Some(vfs);
         }
+
+        // 实时扫描蓝光光盘根目录（及 Subs/Subtitles）下的外挂字幕并与 media_stream 去重，
+        // 确保新下载或手工放入的侧车字幕免全量重扫立即可见。
+        let live_subs = self
+            .discover_live_sidecar_subtitles(&source.config, remote_vfs, &rel_path, &seen_sub_paths)
+            .await;
+        external_subtitles.extend(live_subs);
 
         let title = plan
             .disc_title

@@ -937,6 +937,9 @@ mod tests {
             sidecar_poster: None,
             sidecar_backdrop: None,
             sidecar_episode_thumb: None,
+            season_nfo: None,
+            sidecar_clearlogo: None,
+            sidecar_season_poster: None,
         };
         let v_4k = ScannedVideo {
             path: VfsPath::parse("Dune.2021.2160p.HDR10.mkv").unwrap(),
@@ -958,6 +961,9 @@ mod tests {
             sidecar_poster: None,
             sidecar_backdrop: None,
             sidecar_episode_thumb: None,
+            season_nfo: None,
+            sidecar_clearlogo: None,
+            sidecar_season_poster: None,
         };
 
         lib.ingest_scanned_videos(src_id, vec![v_1080, v_4k])
@@ -1061,6 +1067,9 @@ mod tests {
             sidecar_poster: None,
             sidecar_backdrop: None,
             sidecar_episode_thumb: None,
+            season_nfo: None,
+            sidecar_clearlogo: None,
+            sidecar_season_poster: None,
         };
         let iso_video = ScannedVideo {
             path: VfsPath::parse("BladeRunner.iso").unwrap(),
@@ -1077,6 +1086,9 @@ mod tests {
             sidecar_poster: None,
             sidecar_backdrop: None,
             sidecar_episode_thumb: None,
+            season_nfo: None,
+            sidecar_clearlogo: None,
+            sidecar_season_poster: None,
         };
         let missing_video = ScannedVideo {
             path: VfsPath::parse("Gone.2020.mkv").unwrap(),
@@ -1090,6 +1102,9 @@ mod tests {
             sidecar_poster: None,
             sidecar_backdrop: None,
             sidecar_episode_thumb: None,
+            season_nfo: None,
+            sidecar_clearlogo: None,
+            sidecar_season_poster: None,
         };
         lib.ingest_scanned_videos(local_sid, vec![bdmv_video, iso_video, missing_video])
             .await
@@ -1107,6 +1122,9 @@ mod tests {
             sidecar_poster: None,
             sidecar_backdrop: None,
             sidecar_episode_thumb: None,
+            season_nfo: None,
+            sidecar_clearlogo: None,
+            sidecar_season_poster: None,
         };
         lib.ingest_scanned_videos(unreachable_sid, vec![unplugged_video])
             .await
@@ -1125,6 +1143,9 @@ mod tests {
             sidecar_poster: None,
             sidecar_backdrop: None,
             sidecar_episode_thumb: None,
+            season_nfo: None,
+            sidecar_clearlogo: None,
+            sidecar_season_poster: None,
         };
         lib.ingest_scanned_videos(jf_sid, vec![jf_dune])
             .await

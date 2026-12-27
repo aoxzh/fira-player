@@ -198,9 +198,16 @@ impl FiraCore {
             .and_then(|mut guard| guard.remove(lookup))
     }
 
-    /// 透明分发只读 `__fira_query__:*` 与 `__fira_cmd_result__:custom_libraries:*` 请求。
+    /// 透明分发只读 `__fira_query__:*` 与 `__fira_cmd_result__:*` 请求。
     pub(crate) async fn try_handle_setting_query(&self, key: &str) -> Result<Option<String>> {
         if let Some(req_id) = key.strip_prefix(CMD_RESULT_CUSTOM_LIBS_PREFIX) {
+            return Ok(self.take_rpc_result(req_id));
+        }
+        if let Some(req_id) = key.strip_prefix(crate::subtitles_danmaku::CMD_RESULT_SUBTITLE_PREFIX)
+        {
+            return Ok(self.take_rpc_result(req_id));
+        }
+        if let Some(req_id) = key.strip_prefix(crate::enrich::CMD_RESULT_ENRICH_PREFIX) {
             return Ok(self.take_rpc_result(req_id));
         }
 
@@ -977,6 +984,9 @@ mod tests {
                     sidecar_poster: None,
                     sidecar_backdrop: None,
                     sidecar_episode_thumb: None,
+                    season_nfo: None,
+                    sidecar_clearlogo: None,
+                    sidecar_season_poster: None,
                 }],
             )
             .await

@@ -616,6 +616,9 @@ mod tests {
             sidecar_poster: None,
             sidecar_backdrop: None,
             sidecar_episode_thumb: None,
+            season_nfo: None,
+            sidecar_clearlogo: None,
+            sidecar_season_poster: None,
         };
         lib.ingest_scanned_videos(src_id, vec![video])
             .await

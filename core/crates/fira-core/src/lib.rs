@@ -40,7 +40,8 @@ pub use discovery::{DiscoveredKind, DiscoveredService, DiscoveryProtocol};
 pub use enrich::{
     parse_bangumi_subject_genres_and_credits, parse_tmdb_detail_genres_and_credits,
     ApplyEnrichResult, BatchScrapeResult, EnrichConfigStatus, EnrichRunStats, MatchWorkbenchItem,
-    SearchEnrichCandidate, CRED_BANGUMI_TOKEN, CRED_TMDB_API_KEY,
+    SearchEnrichCandidate, CMD_ENRICH_APPLY_CANDIDATE, CMD_ENRICH_SET_MANUAL_OVERWRITE_NEXT,
+    CMD_RESULT_ENRICH_PREFIX, CRED_BANGUMI_TOKEN, CRED_TMDB_API_KEY,
 };
 pub use fira_enrich::{
     decode_subtitle_bytes, BangumiWatchingAnime, ScrobbleAction, ScrobbleMediaIds, ScrobbleOutcome,
@@ -114,8 +115,10 @@ pub use speed_test::{
 pub use stream_proxy::LoopbackStreamProxy;
 pub use subtitles_danmaku::{
     BilingualTranslationOutcome, BilingualTranslationRequest, DanmakuFetchResult, LoadedTrickplay,
-    NfoWriteReport, OnlineSubtitleDownloadResult, TrickplayFrame, CRED_AI_TRANSLATOR_API_KEY,
-    CRED_DANDANPLAY_APP_ID, CRED_DANDANPLAY_APP_SECRET, CRED_OPENSUBTITLES_API_KEY,
+    NfoWriteReport, OnlineSubtitleDownloadResult, SaveSubtitleSidecarOutcome,
+    SaveSubtitleSidecarRequest, TrickplayFrame, CMD_RESULT_SUBTITLE_PREFIX,
+    CMD_SUBTITLE_SAVE_SIDECAR, CRED_AI_TRANSLATOR_API_KEY, CRED_DANDANPLAY_APP_ID,
+    CRED_DANDANPLAY_APP_SECRET, CRED_OPENSUBTITLES_API_KEY,
 };
 pub use sync_engine::{SyncConfig, SyncConfigureInput, SyncReport};
 pub use tmm_nfo::{BatchNfoExportReport, NfoBundleReport};
@@ -304,6 +307,8 @@ pub struct FiraCore {
     pub(crate) search_candidate_cache:
         Arc<RwLock<HashMap<(String, String), fira_enrich::EnrichMatch>>>,
     pub(crate) rpc_results: Arc<std::sync::Mutex<HashMap<String, String>>>,
+    pub(crate) manual_overwrite_next: Arc<std::sync::Mutex<std::collections::HashSet<i64>>>,
+    pub(crate) manual_overwrite_next_any: Arc<AtomicBool>,
     active_scans: Arc<RwLock<HashMap<SourceId, Arc<AtomicBool>>>>,
 }
 
@@ -432,6 +437,10 @@ impl FiraCore {
             trickplay_sprite_urls: Arc::new(RwLock::new(HashMap::new())),
             search_candidate_cache: Arc::new(RwLock::new(HashMap::new())),
             rpc_results: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            manual_overwrite_next: Arc::new(
+                std::sync::Mutex::new(std::collections::HashSet::new()),
+            ),
+            manual_overwrite_next_any: Arc::new(AtomicBool::new(false)),
             active_scans: Arc::new(RwLock::new(HashMap::new())),
         };
         // 启动自愈移至后台 post-boot 任务执行，避免冷启动被全库 FTS5 孤立扫描阻塞（P0-7）。
@@ -544,20 +553,28 @@ impl FiraCore {
         }
     }
 
-    /// 读取应用设置，并透明分发 `__fira_query__:*` / `__fira_cmd_result__:custom_libraries:*` 内部通道。
+    /// 读取应用设置，并透明分发 `__fira_query__:*` / `__fira_cmd_result__:*` 内部通道。
     pub async fn get_setting(&self, key: String) -> Result<Option<String>> {
         if key.starts_with("__fira_query__:")
             || key.starts_with(custom_libraries::CMD_RESULT_CUSTOM_LIBS_PREFIX)
+            || key.starts_with(subtitles_danmaku::CMD_RESULT_SUBTITLE_PREFIX)
+            || key.starts_with(enrich::CMD_RESULT_ENRICH_PREFIX)
         {
             return self.try_handle_setting_query(&key).await;
         }
         self.library.get_setting(key).await
     }
 
-    /// 写入应用设置，并透明路由 `__fira_cmd__:` 保留维护命令（孤立清理 / 全量重扫 / 清除应用数据 / 自定义媒体库）。
+    /// 写入应用设置，并透明路由 `__fira_cmd__:` 保留维护命令（孤立清理 / 全量重扫 / 清除应用数据 / 自定义媒体库 / 字幕侧车 / 刮削覆写）。
     pub async fn set_setting(&self, key: String, value: String) -> Result<()> {
         if key.starts_with("__fira_cmd__:custom_libraries:") {
             return self.handle_custom_library_cmd(&key, &value).await;
+        }
+        if key.starts_with("__fira_cmd__:subtitle:") {
+            return self.handle_subtitle_cmd(&key, &value).await;
+        }
+        if key.starts_with("__fira_cmd__:enrich:") {
+            return self.handle_enrich_cmd(&key, &value).await;
         }
         match key.as_str() {
             CMD_PURGE_ORPHANS => {
@@ -1604,6 +1621,8 @@ impl FiraCore {
             .filter(|p| !p.is_root())
             .ok_or_else(|| FiraError::invalid("invalid remote file path"))?;
 
+        let empty_seen = std::collections::HashSet::new();
+
         if bluray::is_disc_iso_path(vpath.as_str()) {
             if source.config.kind == SourceKind::Local {
                 let base = source
@@ -1620,6 +1639,14 @@ impl FiraCore {
                     .map(|(stem, _)| stem)
                     .unwrap_or("Blu-ray ISO")
                     .to_string();
+                let external_subtitles = self
+                    .discover_live_sidecar_subtitles(
+                        &source.config,
+                        None,
+                        vpath.as_str(),
+                        &empty_seen,
+                    )
+                    .await;
                 return Ok(PlaybackTarget {
                     item_id: MediaItemId(0),
                     item_uid: format!("remote:{}:{}", source_id.0, vpath.as_str()),
@@ -1631,7 +1658,7 @@ impl FiraCore {
                     size_bytes,
                     resume_position_ms: 0,
                     duration_ms: 0,
-                    external_subtitles: Vec::new(),
+                    external_subtitles,
                 });
             }
             let fallback_title = vpath
@@ -1642,6 +1669,15 @@ impl FiraCore {
                 .filter(|s| !s.is_empty())
                 .unwrap_or("Blu-ray ISO")
                 .to_string();
+            let remote_vfs = self.vfs_for_source(&source.config).ok();
+            let external_subtitles = self
+                .discover_live_sidecar_subtitles(
+                    &source.config,
+                    remote_vfs,
+                    vpath.as_str(),
+                    &empty_seen,
+                )
+                .await;
             return self
                 .resolve_remote_iso_playback_target(
                     source_id,
@@ -1651,7 +1687,7 @@ impl FiraCore {
                     fallback_title,
                     0,
                     0,
-                    Vec::new(),
+                    external_subtitles,
                 )
                 .await;
         }
@@ -1660,6 +1696,19 @@ impl FiraCore {
             let plan = self
                 .resolve_bluray_playlist_source(source_id, vpath.as_str(), playlist_id)
                 .await?;
+            let remote_vfs = if source.config.kind == SourceKind::Local {
+                None
+            } else {
+                self.vfs_for_source(&source.config).ok()
+            };
+            let external_subtitles = self
+                .discover_live_sidecar_subtitles(
+                    &source.config,
+                    remote_vfs,
+                    vpath.as_str(),
+                    &empty_seen,
+                )
+                .await;
             return Ok(PlaybackTarget {
                 item_id: MediaItemId(0),
                 item_uid: format!("remote:{}:{}", source_id.0, vpath.as_str()),
@@ -1673,11 +1722,11 @@ impl FiraCore {
                 size_bytes: 0,
                 resume_position_ms: 0,
                 duration_ms: plan.duration_ms,
-                external_subtitles: Vec::new(),
+                external_subtitles,
             });
         }
 
-        let (uri, via_proxy, size_bytes) = if source.config.kind == SourceKind::Local {
+        let (uri, via_proxy, size_bytes, remote_vfs) = if source.config.kind == SourceKind::Local {
             let base = source
                 .config
                 .addresses
@@ -1685,7 +1734,7 @@ impl FiraCore {
                 .ok_or_else(|| FiraError::invalid("local source missing root folder"))?;
             let full = join_local_path(base, vpath.as_str());
             let size = std::fs::metadata(&full).map(|m| m.len()).unwrap_or(0);
-            (full, false, size)
+            (full, false, size, None)
         } else {
             let vfs = self.vfs_for_source(&source.config)?;
             let meta = tokio::time::timeout(REMOTE_OP_TIMEOUT, vfs.stat(&vpath))
@@ -1693,10 +1742,19 @@ impl FiraCore {
                 .map_err(|_| FiraError::new(ErrorCode::Network, "remote file stat timed out"))??;
             let url = self
                 .proxy
-                .register_video(vfs, vpath.clone(), Some(meta.size))
+                .register_video(vfs.clone(), vpath.clone(), Some(meta.size))
                 .await?;
-            (url, true, meta.size)
+            (url, true, meta.size, Some(vfs))
         };
+
+        let external_subtitles = self
+            .discover_live_sidecar_subtitles(
+                &source.config,
+                remote_vfs,
+                vpath.as_str(),
+                &empty_seen,
+            )
+            .await;
 
         let file_name = vpath.file_name().unwrap_or(vpath.as_str());
         let title = file_name
@@ -1721,7 +1779,7 @@ impl FiraCore {
             size_bytes,
             resume_position_ms: 0,
             duration_ms: 0,
-            external_subtitles: Vec::new(),
+            external_subtitles,
         })
     }
 
@@ -2990,6 +3048,23 @@ impl FiraCore {
                     let size_bytes = std::fs::metadata(&local_path)
                         .map(|m| m.len())
                         .unwrap_or(file_size);
+                    let mut external_subtitles = Vec::new();
+                    let mut seen = std::collections::HashSet::new();
+                    for s in streams.iter().filter(|s| s.is_external) {
+                        if let Some(ref sp) = s.external_path {
+                            seen.insert(sp.replace('\\', "/").to_ascii_lowercase());
+                            external_subtitles.push(ExternalSubtitleTarget {
+                                title: s.title.clone().unwrap_or_else(|| sp.clone()),
+                                language: s.language.clone(),
+                                format: s.codec.clone(),
+                                uri: join_local_path(base, sp),
+                            });
+                        }
+                    }
+                    let live_subs = self
+                        .discover_live_sidecar_subtitles(&source.config, None, &rel_path, &seen)
+                        .await;
+                    external_subtitles.extend(live_subs);
                     return Ok(PlaybackTarget {
                         item_id: detail.summary.id,
                         item_uid: detail.summary.uid.0,
@@ -3001,13 +3076,16 @@ impl FiraCore {
                         size_bytes,
                         resume_position_ms: detail.summary.position_ms,
                         duration_ms: detail.summary.duration_ms,
-                        external_subtitles: Vec::new(),
+                        external_subtitles,
                     });
                 }
                 let mut external_subtitles = Vec::new();
-                if let Ok(vfs) = self.vfs_for_source(&source.config) {
+                let mut seen = std::collections::HashSet::new();
+                let remote_vfs = self.vfs_for_source(&source.config).ok();
+                if let Some(ref vfs) = remote_vfs {
                     for s in streams.iter().filter(|s| s.is_external) {
                         if let Some(ref sp) = s.external_path {
+                            seen.insert(sp.replace('\\', "/").to_ascii_lowercase());
                             if let Some(sub_vpath) = VfsPath::parse(sp) {
                                 if let Ok(sub_url) =
                                     self.proxy.register_subtitle(vfs.clone(), sub_vpath).await
@@ -3023,6 +3101,10 @@ impl FiraCore {
                         }
                     }
                 }
+                let live_subs = self
+                    .discover_live_sidecar_subtitles(&source.config, remote_vfs, &rel_path, &seen)
+                    .await;
+                external_subtitles.extend(live_subs);
                 return self
                     .resolve_remote_iso_playback_target(
                         source_id,
@@ -3227,8 +3309,10 @@ impl FiraCore {
                 .ok_or_else(|| FiraError::invalid("local source missing root folder"))?;
             let full = join_local_path(base, &rel_path);
             let mut subs = Vec::new();
+            let mut seen = std::collections::HashSet::new();
             for s in streams.iter().filter(|s| s.is_external) {
                 if let Some(ref sp) = s.external_path {
+                    seen.insert(sp.replace('\\', "/").to_ascii_lowercase());
                     subs.push(ExternalSubtitleTarget {
                         title: s.title.clone().unwrap_or_else(|| sp.clone()),
                         language: s.language.clone(),
@@ -3237,6 +3321,10 @@ impl FiraCore {
                     });
                 }
             }
+            let live_subs = self
+                .discover_live_sidecar_subtitles(&source.config, None, &rel_path, &seen)
+                .await;
+            subs.extend(live_subs);
             if is_strm_path(&rel_path) {
                 if let Ok(raw) = std::fs::read_to_string(&full) {
                     if let Some(target_url) = parse_strm_target(&raw) {
@@ -3294,8 +3382,10 @@ impl FiraCore {
                     .await?
             };
             let mut subs = Vec::new();
+            let mut seen = std::collections::HashSet::new();
             for s in streams.iter().filter(|s| s.is_external) {
                 if let Some(ref sp) = s.external_path {
+                    seen.insert(sp.replace('\\', "/").to_ascii_lowercase());
                     if let Some(sub_vpath) = VfsPath::parse(sp) {
                         if let Ok(sub_url) =
                             self.proxy.register_subtitle(vfs.clone(), sub_vpath).await
@@ -3310,6 +3400,10 @@ impl FiraCore {
                     }
                 }
             }
+            let live_subs = self
+                .discover_live_sidecar_subtitles(&source.config, Some(vfs), &rel_path, &seen)
+                .await;
+            subs.extend(live_subs);
             (stream_url, true, subs)
         };
 
@@ -3435,6 +3529,226 @@ impl FiraCore {
         Ok(())
     }
 
+    /// 轻量级实时同目录外挂字幕发现（Local `read_dir` / 远端 VFS 短超时 `list_dir`），
+    /// 自动匹配 `<video_stem>.*.{srt,ass,ssa,vtt,sup,sub}` 与 BDMV/VIDEO_TS 光盘根目录字幕，
+    /// 与 `media_stream` 已有记录去重，并将远端侧车即时注册到 `LoopbackStreamProxy`。
+    pub(crate) async fn discover_live_sidecar_subtitles(
+        &self,
+        source_config: &SourceConfig,
+        remote_vfs: Option<Arc<dyn Vfs>>,
+        video_rel_path: &str,
+        existing_external_paths: &std::collections::HashSet<String>,
+    ) -> Vec<ExternalSubtitleTarget> {
+        const LIVE_SUB_TIMEOUT: Duration = Duration::from_secs(3);
+        const PLAYABLE_SUB_EXTS: &[&str] = &["srt", "ass", "ssa", "vtt", "sup", "sub"];
+
+        let normalized = video_rel_path.trim().replace('\\', "/");
+        let parts: Vec<&str> = normalized.split('/').filter(|s| !s.is_empty()).collect();
+        if parts.is_empty() {
+            return Vec::new();
+        }
+
+        let disc_idx = parts
+            .iter()
+            .position(|p| p.eq_ignore_ascii_case("BDMV") || p.eq_ignore_ascii_case("VIDEO_TS"));
+        let is_disc = disc_idx.is_some();
+
+        let (search_dir_rel, match_stem) = if let Some(idx) = disc_idx {
+            let disc_root = &parts[..idx];
+            let dir_rel = disc_root.join("/");
+            let stem = disc_root.last().copied().unwrap_or("disc").to_string();
+            (dir_rel, stem)
+        } else {
+            let file_name = *parts.last().unwrap_or(&"");
+            let dir_rel = parts[..parts.len() - 1].join("/");
+            let stem = file_name
+                .rsplit_once('.')
+                .map(|(s, _)| s)
+                .unwrap_or(file_name)
+                .to_string();
+            (dir_rel, stem)
+        };
+        let match_stem_lower = match_stem.to_ascii_lowercase();
+
+        let matches_video_sub = |sub_name: &str| -> Option<String> {
+            if sub_name.starts_with('.') {
+                return None;
+            }
+            let lower = sub_name.to_ascii_lowercase();
+            let (sub_stem, ext) = lower.rsplit_once('.')?;
+            if !PLAYABLE_SUB_EXTS.contains(&ext) {
+                return None;
+            }
+            if is_disc {
+                return Some(ext.to_string());
+            }
+            if sub_stem == match_stem_lower
+                || sub_stem.starts_with(&format!("{match_stem_lower}."))
+                || sub_stem.starts_with(&format!("{match_stem_lower}_"))
+                || sub_stem.starts_with(&format!("{match_stem_lower}-"))
+                || sub_stem.starts_with(&format!("{match_stem_lower} "))
+            {
+                return Some(ext.to_string());
+            }
+            None
+        };
+
+        let mut seen: std::collections::HashSet<String> = existing_external_paths
+            .iter()
+            .map(|p| {
+                p.trim_start_matches('/')
+                    .replace('\\', "/")
+                    .to_ascii_lowercase()
+            })
+            .collect();
+        let mut discovered: Vec<(String, String, String)> = Vec::new();
+
+        if source_config.kind == SourceKind::Local {
+            let Some(base) = source_config.addresses.first() else {
+                return Vec::new();
+            };
+            let dir_fs = if search_dir_rel.is_empty() {
+                PathBuf::from(base)
+            } else {
+                PathBuf::from(join_local_path(base, &search_dir_rel))
+            };
+            let mut dirs_to_scan = vec![(search_dir_rel.clone(), dir_fs)];
+            if let Ok(rd) = std::fs::read_dir(&dirs_to_scan[0].1) {
+                for entry in rd.flatten() {
+                    if let Ok(ft) = entry.file_type() {
+                        if ft.is_dir() {
+                            if let Some(dname) = entry.file_name().to_str() {
+                                let dl = dname.to_ascii_lowercase();
+                                if dl == "subs" || dl == "subtitles" {
+                                    let sub_rel = if search_dir_rel.is_empty() {
+                                        dname.to_string()
+                                    } else {
+                                        format!("{search_dir_rel}/{dname}")
+                                    };
+                                    dirs_to_scan.push((sub_rel, entry.path()));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            for (rel_prefix, fs_dir) in dirs_to_scan {
+                let Ok(rd) = std::fs::read_dir(&fs_dir) else {
+                    continue;
+                };
+                for entry in rd.flatten() {
+                    if !entry.file_type().is_ok_and(|ft| ft.is_file()) {
+                        continue;
+                    }
+                    let Some(fname) = entry.file_name().to_str().map(str::to_string) else {
+                        continue;
+                    };
+                    let Some(ext) = matches_video_sub(&fname) else {
+                        continue;
+                    };
+                    let rel = if rel_prefix.is_empty() {
+                        fname.clone()
+                    } else {
+                        format!("{rel_prefix}/{fname}")
+                    };
+                    let norm_key = rel.trim_start_matches('/').to_ascii_lowercase();
+                    if seen.insert(norm_key) {
+                        discovered.push((rel, fname, ext));
+                    }
+                }
+            }
+            discovered.sort_by(|a, b| a.0.cmp(&b.0));
+            return discovered
+                .into_iter()
+                .map(|(rel, fname, ext)| ExternalSubtitleTarget {
+                    title: fname.clone(),
+                    language: fira_scanner::detect_subtitle_language(&fname, &match_stem),
+                    format: ext,
+                    uri: join_local_path(base, &rel),
+                })
+                .collect();
+        }
+
+        let Some(vfs) = remote_vfs else {
+            return Vec::new();
+        };
+        let search_vpath = if search_dir_rel.is_empty() {
+            VfsPath::root()
+        } else {
+            match VfsPath::parse(&search_dir_rel) {
+                Some(p) => p,
+                None => return Vec::new(),
+            }
+        };
+        let entries =
+            match tokio::time::timeout(LIVE_SUB_TIMEOUT, vfs.list_dir(&search_vpath)).await {
+                Ok(Ok(e)) => e,
+                _ => return Vec::new(),
+            };
+
+        let mut sub_dirs = Vec::new();
+        for entry in entries {
+            let Some(fname) = entry.path.file_name().map(str::to_string) else {
+                continue;
+            };
+            match entry.meta.kind {
+                fira_vfs::EntryKind::Dir => {
+                    let dl = fname.to_ascii_lowercase();
+                    if dl == "subs" || dl == "subtitles" {
+                        sub_dirs.push(entry.path);
+                    }
+                }
+                fira_vfs::EntryKind::File => {
+                    if let Some(ext) = matches_video_sub(&fname) {
+                        let rel = entry.path.as_str().to_string();
+                        let norm_key = rel.trim_start_matches('/').to_ascii_lowercase();
+                        if seen.insert(norm_key) {
+                            discovered.push((rel, fname, ext));
+                        }
+                    }
+                }
+                fira_vfs::EntryKind::Other => {}
+            }
+        }
+        for sd in sub_dirs {
+            if let Ok(Ok(sub_entries)) =
+                tokio::time::timeout(LIVE_SUB_TIMEOUT, vfs.list_dir(&sd)).await
+            {
+                for entry in sub_entries {
+                    if entry.meta.kind != fira_vfs::EntryKind::File {
+                        continue;
+                    }
+                    let Some(fname) = entry.path.file_name().map(str::to_string) else {
+                        continue;
+                    };
+                    if let Some(ext) = matches_video_sub(&fname) {
+                        let rel = entry.path.as_str().to_string();
+                        let norm_key = rel.trim_start_matches('/').to_ascii_lowercase();
+                        if seen.insert(norm_key) {
+                            discovered.push((rel, fname, ext));
+                        }
+                    }
+                }
+            }
+        }
+
+        discovered.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut out = Vec::with_capacity(discovered.len());
+        for (rel, fname, ext) in discovered {
+            if let Some(sub_vpath) = VfsPath::parse(&rel) {
+                if let Ok(sub_url) = self.proxy.register_subtitle(vfs.clone(), sub_vpath).await {
+                    out.push(ExternalSubtitleTarget {
+                        title: fname.clone(),
+                        language: fira_scanner::detect_subtitle_language(&fname, &match_stem),
+                        format: ext,
+                        uri: sub_url,
+                    });
+                }
+            }
+        }
+        out
+    }
+
     async fn prepare_sidecar_artwork(
         &self,
         config: &SourceConfig,
@@ -3443,54 +3757,152 @@ impl FiraCore {
     ) -> HashMap<String, String> {
         let mut resolved = HashMap::new();
 
+        fn resolve_relative_nfo_art(
+            video_path: &str,
+            raw_art: &str,
+            go_up_if_season: bool,
+        ) -> Option<String> {
+            let t = raw_art.trim().replace('\\', "/");
+            if t.is_empty()
+                || t.starts_with("http://")
+                || t.starts_with("https://")
+                || Path::new(&t).is_absolute()
+                || t.contains("..")
+            {
+                return None;
+            }
+            let mut dir = video_path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+            if go_up_if_season {
+                if let Some((parent, last)) = dir.rsplit_once('/') {
+                    if fira_scanner::is_season_dir_name(last) {
+                        dir = parent;
+                    }
+                } else if fira_scanner::is_season_dir_name(dir) {
+                    dir = "";
+                }
+            }
+            let rel = if dir.is_empty() {
+                t
+            } else {
+                format!("{dir}/{t}")
+            };
+            Some(rel)
+        }
+
         if config.kind == SourceKind::Local {
             let Some(base) = config.addresses.first() else {
                 return resolved;
             };
-            for video in videos.iter() {
-                if let Some(ref p) = video.sidecar_poster {
+            for video in videos.iter_mut() {
+                for p in [
+                    &video.sidecar_poster,
+                    &video.sidecar_backdrop,
+                    &video.sidecar_clearlogo,
+                    &video.sidecar_season_poster,
+                    &video.sidecar_episode_thumb,
+                ]
+                .into_iter()
+                .flatten()
+                {
                     let raw = p.as_str();
                     if !Path::new(raw).is_absolute() {
                         resolved.insert(raw.to_string(), join_local_path(base, raw));
                     }
                 }
-                if let Some(ref p) = video.sidecar_backdrop {
-                    let raw = p.as_str();
-                    if !Path::new(raw).is_absolute() {
-                        resolved.insert(raw.to_string(), join_local_path(base, raw));
-                    }
-                }
-                if let Some(ref p) = video.sidecar_episode_thumb {
-                    let raw = p.as_str();
-                    if !Path::new(raw).is_absolute() {
-                        resolved.insert(raw.to_string(), join_local_path(base, raw));
-                    }
-                }
-            }
-            // 若本地剧集单集 .nfo 中携带相对路径 <thumb>，也解析为本机路径
-            for video in videos.iter() {
+
+                // 解析 `.nfo` / `tvshow.nfo` 内的本地相对路径 `<thumb>` / `<fanart>` / `<thumb aspect="clearlogo">`
+                let is_episode = video.parsed.kind == MediaKind::Episode;
                 if let Some(ref nfo) = video.nfo {
                     if let Some(thumb) = nfo.thumbs.first() {
-                        let t = thumb.trim();
-                        if !t.is_empty()
-                            && !t.starts_with("http://")
-                            && !t.starts_with("https://")
-                            && !Path::new(t).is_absolute()
+                        if let Some(rel) =
+                            resolve_relative_nfo_art(video.path.as_str(), thumb, false)
                         {
-                            let video_dir = video
-                                .path
-                                .as_str()
-                                .rsplit_once('/')
-                                .map(|(d, _)| d)
-                                .unwrap_or("");
-                            let rel = if video_dir.is_empty() {
-                                t.to_string()
-                            } else {
-                                format!("{video_dir}/{t}")
-                            };
                             let candidate = join_local_path(base, &rel);
                             if Path::new(&candidate).is_file() {
-                                resolved.insert(t.to_string(), candidate);
+                                resolved.insert(thumb.trim().to_string(), candidate.clone());
+                                if !is_episode && video.sidecar_poster.is_none() {
+                                    if let Some(vp) = VfsPath::parse(&rel) {
+                                        resolved.insert(vp.as_str().to_string(), candidate);
+                                        video.sidecar_poster = Some(vp);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !is_episode && video.sidecar_backdrop.is_none() {
+                        if let Some(fanart) = nfo.fanarts.first() {
+                            if let Some(rel) =
+                                resolve_relative_nfo_art(video.path.as_str(), fanart, false)
+                            {
+                                let candidate = join_local_path(base, &rel);
+                                if Path::new(&candidate).is_file() {
+                                    if let Some(vp) = VfsPath::parse(&rel) {
+                                        resolved.insert(vp.as_str().to_string(), candidate);
+                                        video.sidecar_backdrop = Some(vp);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if video.sidecar_clearlogo.is_none() {
+                        if let Some(logo) = nfo.clearlogos.first() {
+                            if let Some(rel) =
+                                resolve_relative_nfo_art(video.path.as_str(), logo, false)
+                            {
+                                let candidate = join_local_path(base, &rel);
+                                if Path::new(&candidate).is_file() {
+                                    if let Some(vp) = VfsPath::parse(&rel) {
+                                        resolved.insert(vp.as_str().to_string(), candidate);
+                                        video.sidecar_clearlogo = Some(vp);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(ref snfo) = video.series_nfo {
+                    if video.sidecar_poster.is_none() {
+                        if let Some(thumb) = snfo.thumbs.first() {
+                            if let Some(rel) =
+                                resolve_relative_nfo_art(video.path.as_str(), thumb, true)
+                            {
+                                let candidate = join_local_path(base, &rel);
+                                if Path::new(&candidate).is_file() {
+                                    if let Some(vp) = VfsPath::parse(&rel) {
+                                        resolved.insert(vp.as_str().to_string(), candidate);
+                                        video.sidecar_poster = Some(vp);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if video.sidecar_backdrop.is_none() {
+                        if let Some(fanart) = snfo.fanarts.first() {
+                            if let Some(rel) =
+                                resolve_relative_nfo_art(video.path.as_str(), fanart, true)
+                            {
+                                let candidate = join_local_path(base, &rel);
+                                if Path::new(&candidate).is_file() {
+                                    if let Some(vp) = VfsPath::parse(&rel) {
+                                        resolved.insert(vp.as_str().to_string(), candidate);
+                                        video.sidecar_backdrop = Some(vp);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if video.sidecar_clearlogo.is_none() {
+                        if let Some(logo) = snfo.clearlogos.first() {
+                            if let Some(rel) =
+                                resolve_relative_nfo_art(video.path.as_str(), logo, true)
+                            {
+                                let candidate = join_local_path(base, &rel);
+                                if Path::new(&candidate).is_file() {
+                                    if let Some(vp) = VfsPath::parse(&rel) {
+                                        resolved.insert(vp.as_str().to_string(), candidate);
+                                        video.sidecar_clearlogo = Some(vp);
+                                    }
+                                }
                             }
                         }
                     }
@@ -3510,6 +3922,8 @@ impl FiraCore {
                 for video in videos.iter_mut() {
                     video.sidecar_poster = None;
                     video.sidecar_backdrop = None;
+                    video.sidecar_clearlogo = None;
+                    video.sidecar_season_poster = None;
                     video.sidecar_episode_thumb = None;
                 }
                 return resolved;
@@ -3518,6 +3932,74 @@ impl FiraCore {
 
         let mut dedup: HashMap<(ArtworkKind, String), Option<String>> = HashMap::new();
         for video in videos.iter_mut() {
+            // 若未直接匹配到侧车图片，补解析远端 `.nfo`/`tvshow.nfo` 相对路径 `<thumb>`/`<fanart>`/`<thumb aspect="clearlogo">`
+            let is_episode = video.parsed.kind == MediaKind::Episode;
+            if let Some(ref nfo) = video.nfo {
+                if !is_episode && video.sidecar_poster.is_none() {
+                    if let Some(thumb) = nfo.thumbs.first() {
+                        if let Some(rel) =
+                            resolve_relative_nfo_art(video.path.as_str(), thumb, false)
+                        {
+                            video.sidecar_poster = VfsPath::parse(&rel);
+                        }
+                    }
+                } else if is_episode && video.sidecar_episode_thumb.is_none() {
+                    if let Some(thumb) = nfo.thumbs.first() {
+                        if let Some(rel) =
+                            resolve_relative_nfo_art(video.path.as_str(), thumb, false)
+                        {
+                            video.sidecar_episode_thumb = VfsPath::parse(&rel);
+                        }
+                    }
+                }
+                if !is_episode && video.sidecar_backdrop.is_none() {
+                    if let Some(fanart) = nfo.fanarts.first() {
+                        if let Some(rel) =
+                            resolve_relative_nfo_art(video.path.as_str(), fanart, false)
+                        {
+                            video.sidecar_backdrop = VfsPath::parse(&rel);
+                        }
+                    }
+                }
+                if video.sidecar_clearlogo.is_none() {
+                    if let Some(logo) = nfo.clearlogos.first() {
+                        if let Some(rel) =
+                            resolve_relative_nfo_art(video.path.as_str(), logo, false)
+                        {
+                            video.sidecar_clearlogo = VfsPath::parse(&rel);
+                        }
+                    }
+                }
+            }
+            if let Some(ref snfo) = video.series_nfo {
+                if video.sidecar_poster.is_none() {
+                    if let Some(thumb) = snfo.thumbs.first() {
+                        if let Some(rel) =
+                            resolve_relative_nfo_art(video.path.as_str(), thumb, true)
+                        {
+                            video.sidecar_poster = VfsPath::parse(&rel);
+                        }
+                    }
+                }
+                if video.sidecar_backdrop.is_none() {
+                    if let Some(fanart) = snfo.fanarts.first() {
+                        if let Some(rel) =
+                            resolve_relative_nfo_art(video.path.as_str(), fanart, true)
+                        {
+                            video.sidecar_backdrop = VfsPath::parse(&rel);
+                        }
+                    }
+                }
+                if video.sidecar_clearlogo.is_none() {
+                    if let Some(logo) = snfo.clearlogos.first() {
+                        if let Some(rel) = resolve_relative_nfo_art(video.path.as_str(), logo, true)
+                        {
+                            video.sidecar_clearlogo = VfsPath::parse(&rel);
+                        }
+                    }
+                }
+            }
+
             if let Some(ref vpath) = video.sidecar_poster {
                 let key = (ArtworkKind::Poster, vpath.as_str().to_string());
                 let cached = if let Some(existing) = dedup.get(&key) {
@@ -3549,6 +4031,40 @@ impl FiraCore {
                     resolved.insert(vpath.as_str().to_string(), local_path);
                 } else {
                     video.sidecar_backdrop = None;
+                }
+            }
+
+            if let Some(ref vpath) = video.sidecar_clearlogo {
+                let key = (ArtworkKind::Backdrop, vpath.as_str().to_string());
+                let cached = if let Some(existing) = dedup.get(&key) {
+                    existing.clone()
+                } else {
+                    let stored =
+                        cache_remote_sidecar(vfs, &artwork, ArtworkKind::Backdrop, vpath).await;
+                    dedup.insert(key, stored.clone());
+                    stored
+                };
+                if let Some(local_path) = cached {
+                    resolved.insert(vpath.as_str().to_string(), local_path);
+                } else {
+                    video.sidecar_clearlogo = None;
+                }
+            }
+
+            if let Some(ref vpath) = video.sidecar_season_poster {
+                let key = (ArtworkKind::Poster, vpath.as_str().to_string());
+                let cached = if let Some(existing) = dedup.get(&key) {
+                    existing.clone()
+                } else {
+                    let stored =
+                        cache_remote_sidecar(vfs, &artwork, ArtworkKind::Poster, vpath).await;
+                    dedup.insert(key, stored.clone());
+                    stored
+                };
+                if let Some(local_path) = cached {
+                    resolved.insert(vpath.as_str().to_string(), local_path);
+                } else {
+                    video.sidecar_season_poster = None;
                 }
             }
 
@@ -3821,18 +4337,28 @@ pub(crate) async fn scan_selected_paths_with_report(
                 } else {
                     None
                 };
+                let sidecars = fira_scanner::probe_single_file_sidecars(
+                    vfs,
+                    &target,
+                    &parsed_name,
+                    options.read_nfo,
+                )
+                .await;
                 collected.push(ScannedVideo {
                     path: target,
                     size: meta.size,
                     mtime_ms: meta.mtime_ms,
                     parsed: parsed_name,
-                    nfo: None,
-                    series_nfo: None,
+                    nfo: sidecars.nfo,
+                    series_nfo: sidecars.series_nfo,
+                    season_nfo: sidecars.season_nfo,
                     probe,
-                    external_subtitles: Vec::new(),
-                    sidecar_poster: None,
-                    sidecar_backdrop: None,
-                    sidecar_episode_thumb: None,
+                    external_subtitles: sidecars.external_subtitles,
+                    sidecar_poster: sidecars.sidecar_poster,
+                    sidecar_backdrop: sidecars.sidecar_backdrop,
+                    sidecar_clearlogo: sidecars.sidecar_clearlogo,
+                    sidecar_season_poster: sidecars.sidecar_season_poster,
+                    sidecar_episode_thumb: sidecars.sidecar_episode_thumb,
                 });
             }
             fira_vfs::EntryKind::Other => {
