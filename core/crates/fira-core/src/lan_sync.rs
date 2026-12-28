@@ -22,7 +22,7 @@
 use crate::FiraCore;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, State};
 use axum::http::StatusCode;
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use fira_library::Library;
 use fira_sync::{EntityKind, Hlc, HlcClock, SyncOp};
@@ -30,13 +30,14 @@ use fira_types::{now_ms, CoreEvent, ErrorCode, FiraError, LibraryScope, Result};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, RwLock};
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock, Weak};
+use std::time::{Duration, Instant};
 use tokio::net::{TcpListener, UdpSocket};
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 
 /// UDP discovery beacon port for zero-config LAN watch-progress sync.
@@ -45,8 +46,20 @@ pub const LAN_SYNC_UDP_PORT: u16 = 47657;
 /// HTTP endpoint path for incremental watch-progress delta exchange.
 pub const LAN_SYNC_DELTA_PATH: &str = "/lan-sync/v1/delta";
 
+/// HTTP endpoint path for lightweight peer health/status checks.
+pub const LAN_SYNC_STATUS_PATH: &str = "/lan-sync/v1/status";
+
 /// Hard upper bound (1 MiB) for both HTTP request and response payloads.
 pub const LAN_SYNC_MAX_BODY_BYTES: usize = 1024 * 1024;
+
+/// Maximum tolerated forward clock drift (5 minutes = 300_000 ms) for remote HLC timestamps.
+///
+/// Remote records with `updated_hlc.wall_ms > now + LAN_SYNC_MAX_DRIFT_MS` are
+/// rejected to prevent HLC clock poisoning and irreversible watch-history wipes.
+pub const LAN_SYNC_MAX_DRIFT_MS: i64 = 5 * 60 * 1000;
+
+/// Maximum number of watch-progress records accepted in a single delta POST batch.
+pub const LAN_SYNC_MAX_BATCH_RECORDS: usize = 2000;
 
 /// Persisted setting key controlling whether LAN sync is enabled (default `false`).
 pub const SETTING_LAN_SYNC_ENABLED: &str = "lan_sync.enabled";
@@ -69,9 +82,18 @@ const BEACON_INTERVAL: Duration = Duration::from_secs(5);
 const PEER_TTL_MS: i64 = 60_000;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_UID_LEN: usize = 512;
+const MAX_HLC_STR_LEN: usize = 256;
+const MAX_DEVICE_ID_LEN: usize = 128;
 const MAX_BEACON_BYTES: usize = 1024;
 const MAX_PEERS: usize = 64;
+const MAX_LEDGER_RECORDS: usize = 50_000;
+const MAX_PLAYBACK_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
+const RATE_LIMIT_MAX_REQUESTS: usize = 30;
+const RATE_LIMIT_MAX_TRACKED_IPS: usize = 256;
 const LEDGER_FILE_NAME: &str = "lan_sync_ledger.json";
+
+static LEDGER_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Strictly whitelisted watch-progress wire record.
 ///
@@ -130,6 +152,9 @@ pub struct LanSyncStatus {
     pub last_sync_ms: Option<i64>,
     /// Number of watch-progress/tombstone records merged in the last sync.
     pub last_merged: u64,
+    /// Optional non-fatal warning (e.g. UDP discovery port fallback when `:47657` is busy).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 /// Result summary returned by [`CMD_LAN_SYNC_SYNC_NOW`].
@@ -153,10 +178,14 @@ pub struct LanDeltaRequest {
     pub device_name: String,
     /// Sender platform identifier.
     pub platform: String,
-    /// Optional incremental cursor: responder only returns records with
-    /// `updated_hlc > since_hlc`.
+    /// Optional legacy incremental cursor: responder only returns records with
+    /// `updated_hlc > since_hlc` when `since_rev` is omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since_hlc: Option<String>,
+    /// Optional monotonic responder ledger revision cursor. Preferred over
+    /// `since_hlc` so records with older remote HLCs are never skipped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since_rev: Option<u64>,
     /// Strictly whitelisted watch-progress delta records pushed by sender.
     #[serde(default)]
     pub records: Vec<LanWatchProgressRecord>,
@@ -176,9 +205,27 @@ pub struct LanDeltaResponse {
     pub platform: String,
     /// Number of incoming records merged by the responder.
     pub merged: u64,
+    /// Monotonic responder ledger revision covering all returned records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_rev: Option<u64>,
     /// Strictly whitelisted watch-progress delta records returned by responder.
     #[serde(default)]
     pub records: Vec<LanWatchProgressRecord>,
+}
+
+/// Lightweight peer status response payload for `GET /lan-sync/v1/status`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LanHttpStatusResponse {
+    /// Protocol version (`1`).
+    pub protocol_version: u32,
+    /// Local device identifier.
+    pub device_id: String,
+    /// Local device display name.
+    pub device_name: String,
+    /// Local platform identifier.
+    pub platform: String,
+    /// Always `true` while the HTTP endpoint is active.
+    pub running: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -210,12 +257,18 @@ struct TrackedPeer {
     last_sync_ms: Option<i64>,
     last_sent_hlc: Option<String>,
     last_received_hlc: Option<String>,
+    last_sent_rev: Option<u64>,
+    last_received_rev: Option<u64>,
     pinned: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct PersistedLedger {
     records: BTreeMap<String, LanWatchProgressRecord>,
+    #[serde(default)]
+    record_revs: BTreeMap<String, u64>,
+    #[serde(default)]
+    next_rev: u64,
     #[serde(default)]
     last_sync_ms: Option<i64>,
     #[serde(default)]
@@ -224,9 +277,31 @@ struct PersistedLedger {
 
 struct LedgerState {
     records: BTreeMap<String, LanWatchProgressRecord>,
+    record_revs: BTreeMap<String, u64>,
+    next_rev: u64,
     clock: HlcClock,
     last_sync_ms: Option<i64>,
     last_merged: u64,
+}
+
+impl LedgerState {
+    fn upsert_record(&mut self, uid: String, record: LanWatchProgressRecord) -> u64 {
+        self.next_rev = self.next_rev.saturating_add(1);
+        let rev = self.next_rev;
+        self.records.insert(uid.clone(), record);
+        self.record_revs.insert(uid, rev);
+        rev
+    }
+
+    fn snapshot(&self) -> PersistedLedger {
+        PersistedLedger {
+            records: self.records.clone(),
+            record_revs: self.record_revs.clone(),
+            next_rev: self.next_rev,
+            last_sync_ms: self.last_sync_ms,
+            last_merged: self.last_merged,
+        }
+    }
 }
 
 struct RunningServer {
@@ -234,6 +309,90 @@ struct RunningServer {
     tasks: Vec<JoinHandle<()>>,
     http_port: u16,
     allow_loopback: bool,
+}
+
+impl Drop for RunningServer {
+    fn drop(&mut self) {
+        let _ = self.shutdown_tx.send(true);
+        for task in self.tasks.drain(..) {
+            task.abort();
+        }
+    }
+}
+
+/// Non-cyclic handle carrying only what LAN sync HTTP handlers need from [`FiraCore`].
+///
+/// Holding this instead of [`FiraCore`] avoids the `FiraCore` -> `Arc<LanSyncManager>`
+/// -> `RunningServer` -> `HttpRouteState` -> `FiraCore` reference cycle.
+#[derive(Clone)]
+struct LanSyncRuntimeHandle {
+    library: Library,
+    events: broadcast::Sender<CoreEvent>,
+}
+
+impl LanSyncRuntimeHandle {
+    fn from_core(core: &FiraCore) -> Self {
+        Self {
+            library: core.library().clone(),
+            events: core.events.clone(),
+        }
+    }
+}
+
+/// Sliding-window per-IP rate limiter for LAN sync HTTP endpoints.
+struct IpRateLimiter {
+    window: Duration,
+    max_requests: usize,
+    hits: Mutex<HashMap<IpAddr, VecDeque<Instant>>>,
+}
+
+impl IpRateLimiter {
+    fn new(window: Duration, max_requests: usize) -> Self {
+        Self {
+            window,
+            max_requests,
+            hits: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn check_and_record(&self, ip: IpAddr, now: Instant) -> bool {
+        let Ok(mut map) = self.hits.lock() else {
+            return false;
+        };
+        let window = self.window;
+        if !map.contains_key(&ip) && map.len() >= RATE_LIMIT_MAX_TRACKED_IPS {
+            map.retain(|_, q| {
+                while q
+                    .front()
+                    .is_some_and(|&t| now.saturating_duration_since(t) >= window)
+                {
+                    q.pop_front();
+                }
+                !q.is_empty()
+            });
+            if map.len() >= RATE_LIMIT_MAX_TRACKED_IPS {
+                if let Some(oldest_ip) = map
+                    .iter()
+                    .min_by_key(|(_, q)| q.back().copied().unwrap_or(now))
+                    .map(|(k, _)| *k)
+                {
+                    map.remove(&oldest_ip);
+                }
+            }
+        }
+        let q = map.entry(ip).or_default();
+        while q
+            .front()
+            .is_some_and(|&t| now.saturating_duration_since(t) >= window)
+        {
+            q.pop_front();
+        }
+        if q.len() >= self.max_requests {
+            return false;
+        }
+        q.push_back(now);
+        true
+    }
 }
 
 /// Options for starting [`LanSyncManager`] (primarily for deterministic testing).
@@ -336,8 +495,10 @@ pub struct LanSyncManager {
     platform: String,
     device_name: RwLock<String>,
     ledger_path: PathBuf,
+    ledger_save_lock: Mutex<()>,
     ledger: Mutex<LedgerState>,
     peers: Mutex<HashMap<String, TrackedPeer>>,
+    udp_warning: RwLock<Option<String>>,
     server: tokio::sync::Mutex<Option<RunningServer>>,
     http_client: reqwest::Client,
 }
@@ -368,11 +529,20 @@ impl LanSyncManager {
         let persisted = load_ledger(&ledger_path);
         let mut clock = HlcClock::new(&device_id);
         let now = now_ms();
-        for rec in persisted.records.values() {
+        let mut record_revs = persisted.record_revs;
+        let mut next_rev = persisted
+            .next_rev
+            .max(record_revs.values().copied().max().unwrap_or(0));
+        for (uid, rec) in &persisted.records {
             if let Some(hlc) = Hlc::parse(&rec.updated_hlc) {
-                clock.observe(&hlc, now);
+                clock.observe_bounded(&hlc, now, LAN_SYNC_MAX_DRIFT_MS);
+            }
+            if !record_revs.contains_key(uid) {
+                next_rev = next_rev.saturating_add(1);
+                record_revs.insert(uid.clone(), next_rev);
             }
         }
+        record_revs.retain(|uid, _| persisted.records.contains_key(uid));
         let http_client = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -385,13 +555,17 @@ impl LanSyncManager {
             platform: sanitize_label(&platform, "unknown"),
             device_name: RwLock::new(crate::connect::DEFAULT_DEVICE_NAME.to_string()),
             ledger_path,
+            ledger_save_lock: Mutex::new(()),
             ledger: Mutex::new(LedgerState {
                 records: persisted.records,
+                record_revs,
+                next_rev,
                 clock,
                 last_sync_ms: persisted.last_sync_ms,
                 last_merged: persisted.last_merged,
             }),
             peers: Mutex::new(HashMap::new()),
+            udp_warning: RwLock::new(None),
             server: tokio::sync::Mutex::new(None),
             http_client,
         }
@@ -426,8 +600,34 @@ impl LanSyncManager {
         }
     }
 
-    /// Starts the ephemeral HTTP `/lan-sync/v1/delta` server and optional UDP
-    /// discovery beacon. Idempotent if already running.
+    fn current_udp_warning(&self) -> Option<String> {
+        self.udp_warning.read().ok().and_then(|g| g.clone())
+    }
+
+    fn set_udp_warning(&self, warning: Option<String>) {
+        if let Ok(mut guard) = self.udp_warning.write() {
+            *guard = warning;
+        }
+    }
+
+    /// Serializes ledger persistence under `ledger_save_lock`, always snapshotting
+    /// the latest state after acquiring the save lock so concurrent writes can
+    /// never race or overwrite newer state on Windows or POSIX.
+    fn persist_ledger(&self) {
+        let Ok(_save_guard) = self.ledger_save_lock.lock() else {
+            return;
+        };
+        let snapshot = {
+            let Ok(ledger_guard) = self.ledger.lock() else {
+                return;
+            };
+            ledger_guard.snapshot()
+        };
+        save_ledger(&self.ledger_path, &snapshot);
+    }
+
+    /// Starts the ephemeral HTTP `/lan-sync/v1/delta` and `/lan-sync/v1/status`
+    /// server and optional UDP discovery beacon. Idempotent if already running.
     pub async fn start(self: &Arc<Self>, core: FiraCore, opts: LanSyncStartOptions) -> Result<u16> {
         let mut guard = self.server.lock().await;
         if let Some(running) = guard.as_ref() {
@@ -442,6 +642,9 @@ impl LanSyncManager {
             self.set_device_name(&saved_name);
         }
 
+        let runtime = LanSyncRuntimeHandle::from_core(&core);
+        drop(core);
+
         let bind_addr = SocketAddr::new(opts.http_bind_ip, opts.http_port);
         let listener = TcpListener::bind(bind_addr).await.map_err(|e| {
             FiraError::new(
@@ -452,13 +655,19 @@ impl LanSyncManager {
         let http_port = listener.local_addr()?.port();
 
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let rate_limiter = Arc::new(IpRateLimiter::new(
+            RATE_LIMIT_WINDOW,
+            RATE_LIMIT_MAX_REQUESTS,
+        ));
         let state = HttpRouteState {
-            core: core.clone(),
-            manager: Arc::clone(self),
+            runtime,
+            manager: Arc::downgrade(self),
+            rate_limiter,
             allow_loopback: opts.allow_loopback,
         };
         let app = Router::new()
             .route(LAN_SYNC_DELTA_PATH, post(handle_delta_post))
+            .route(LAN_SYNC_STATUS_PATH, get(handle_status_get))
             .layer(DefaultBodyLimit::max(LAN_SYNC_MAX_BODY_BYTES))
             .with_state(state);
 
@@ -481,20 +690,58 @@ impl LanSyncManager {
         });
 
         let mut tasks = vec![http_task];
+        self.set_udp_warning(None);
         if opts.enable_udp_beacon {
-            let mgr = Arc::clone(self);
-            let udp_shutdown = shutdown_rx.clone();
-            let udp_task = tokio::spawn(async move {
-                run_udp_beacon_loop(
-                    mgr,
-                    http_port,
-                    opts.udp_port,
-                    opts.allow_loopback,
-                    udp_shutdown,
-                )
-                .await;
-            });
-            tasks.push(udp_task);
+            let udp_bind = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), opts.udp_port);
+            let bound_udp = match bind_udp_reuse(udp_bind) {
+                Ok(s) => Some(s),
+                Err(err) => {
+                    tracing::debug!(
+                        target: "fira_lan_sync",
+                        port = opts.udp_port,
+                        error = %err,
+                        "lan_sync udp port busy, falling back to ephemeral udp socket"
+                    );
+                    match UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await {
+                        Ok(s) => {
+                            let _ = s.set_broadcast(true);
+                            self.set_udp_warning(Some(format!(
+                                "UDP discovery port {} busy ({err}); bound fallback ephemeral port so incoming discovery beacons may not be received",
+                                opts.udp_port
+                            )));
+                            Some(s)
+                        }
+                        Err(fallback_err) => {
+                            tracing::warn!(
+                                target: "fira_lan_sync",
+                                error = %fallback_err,
+                                "lan_sync udp unavailable"
+                            );
+                            self.set_udp_warning(Some(format!(
+                                "UDP discovery unavailable on port {}: {fallback_err}",
+                                opts.udp_port
+                            )));
+                            None
+                        }
+                    }
+                }
+            };
+            if let Some(socket) = bound_udp {
+                let mgr = Arc::downgrade(self);
+                let udp_shutdown = shutdown_rx.clone();
+                let udp_task = tokio::spawn(async move {
+                    run_udp_beacon_loop(
+                        mgr,
+                        socket,
+                        http_port,
+                        opts.udp_port,
+                        opts.allow_loopback,
+                        udp_shutdown,
+                    )
+                    .await;
+                });
+                tasks.push(udp_task);
+            }
         }
 
         *guard = Some(RunningServer {
@@ -518,10 +765,10 @@ impl LanSyncManager {
             let mut guard = self.server.lock().await;
             guard.take()
         };
-        if let Some(srv) = running {
+        if let Some(mut srv) = running {
             let _ = srv.shutdown_tx.send(true);
-            for handle in srv.tasks {
-                let mut handle = handle;
+            let tasks = std::mem::take(&mut srv.tasks);
+            for mut handle in tasks {
                 if tokio::time::timeout(Duration::from_secs(2), &mut handle)
                     .await
                     .is_err()
@@ -529,6 +776,7 @@ impl LanSyncManager {
                     handle.abort();
                 }
             }
+            self.set_udp_warning(None);
             tracing::info!(target: "fira_lan_sync", "lan watch-progress sync stopped");
         }
     }
@@ -587,6 +835,8 @@ impl LanSyncManager {
                 last_sync_ms: None,
                 last_sent_hlc: None,
                 last_received_hlc: None,
+                last_sent_rev: None,
+                last_received_rev: None,
                 pinned: peer.pinned,
             });
         true
@@ -631,14 +881,14 @@ impl LanSyncManager {
         }
         let _ = library.remove_watch_history_entry(None, uid).await?;
         let now = now_ms();
-        let snapshot = {
+        {
             let mut guard = self
                 .ledger
                 .lock()
                 .map_err(|_| FiraError::internal("lan_sync ledger mutex poisoned"))?;
             let hlc = guard.clock.tick(now).to_string();
             let existing_duration = guard.records.get(uid).map(|r| r.duration_ms).unwrap_or(0);
-            guard.records.insert(
+            guard.upsert_record(
                 uid.to_string(),
                 LanWatchProgressRecord {
                     item_uid: uid.to_string(),
@@ -649,13 +899,8 @@ impl LanSyncManager {
                     deleted_at_ms: Some(now),
                 },
             );
-            PersistedLedger {
-                records: guard.records.clone(),
-                last_sync_ms: guard.last_sync_ms,
-                last_merged: guard.last_merged,
-            }
-        };
-        save_ledger(&self.ledger_path, &snapshot);
+        }
+        self.persist_ledger();
         Ok(())
     }
 
@@ -722,7 +967,7 @@ impl LanSyncManager {
         // 4. Reconcile into HLC ledger.
         let now = now_ms();
         let mut dirty = false;
-        let snapshot = {
+        {
             let mut guard = self
                 .ledger
                 .lock()
@@ -762,29 +1007,36 @@ impl LanSyncManager {
                                     compare_hlc_str(&oh.to_string(), &cur.updated_hlc)
                                         == std::cmp::Ordering::Greater
                                 });
-                                if is_strictly_newer {
-                                    guard.clock.observe(oh, now);
+                                if is_strictly_newer
+                                    && oh.wall_ms <= now.saturating_add(LAN_SYNC_MAX_DRIFT_MS)
+                                {
+                                    guard.clock.observe_bounded(oh, now, LAN_SYNC_MAX_DRIFT_MS);
                                     oh.to_string()
                                 } else {
                                     guard.clock.tick(now).to_string()
                                 }
-                            } else if existing.is_none() && wp.last_played_at > 0 {
+                            } else if existing.is_none()
+                                && wp.last_played_at > 0
+                                && wp.last_played_at <= now.saturating_add(LAN_SYNC_MAX_DRIFT_MS)
+                            {
                                 let synth = Hlc {
                                     wall_ms: wp.last_played_at,
                                     counter: 0,
                                     device: self.device_id.clone(),
                                 };
-                                guard.clock.observe(&synth, now);
+                                guard
+                                    .clock
+                                    .observe_bounded(&synth, now, LAN_SYNC_MAX_DRIFT_MS);
                                 synth.to_string()
                             } else {
                                 guard.clock.tick(now).to_string()
                             };
-                            guard.records.insert(
+                            guard.upsert_record(
                                 uid.clone(),
                                 LanWatchProgressRecord {
                                     item_uid: uid,
-                                    position_ms: wp.position_ms,
-                                    duration_ms: wp.duration_ms,
+                                    position_ms: wp.position_ms.min(MAX_PLAYBACK_MS),
+                                    duration_ms: wp.duration_ms.min(MAX_PLAYBACK_MS),
                                     watched: wp.is_watched,
                                     updated_hlc: chosen_hlc,
                                     deleted_at_ms: None,
@@ -798,7 +1050,7 @@ impl LanSyncManager {
                         if let Some(cur) = guard.records.get(&uid).cloned() {
                             if cur.deleted_at_ms.is_none() {
                                 let hlc = guard.clock.tick(now).to_string();
-                                guard.records.insert(
+                                guard.upsert_record(
                                     uid,
                                     LanWatchProgressRecord {
                                         item_uid: cur.item_uid,
@@ -815,16 +1067,10 @@ impl LanSyncManager {
                     }
                 }
             }
+        }
 
-            dirty.then(|| PersistedLedger {
-                records: guard.records.clone(),
-                last_sync_ms: guard.last_sync_ms,
-                last_merged: guard.last_merged,
-            })
-        };
-
-        if let Some(snap) = snapshot {
-            save_ledger(&self.ledger_path, &snap);
+        if dirty {
+            self.persist_ledger();
         }
         Ok(())
     }
@@ -832,36 +1078,99 @@ impl LanSyncManager {
     /// Exports strictly whitelisted delta records newer than `since_hlc`,
     /// bounded so the encoded delta payload stays well within [`LAN_SYNC_MAX_BODY_BYTES`].
     pub fn export_delta(&self, since_hlc: Option<&str>) -> Vec<LanWatchProgressRecord> {
+        self.export_delta_with_cursor(None, since_hlc, &HashSet::new())
+            .0
+    }
+
+    fn export_delta_with_cursor(
+        &self,
+        since_rev: Option<u64>,
+        since_hlc: Option<&str>,
+        exclude_uids: &HashSet<String>,
+    ) -> (Vec<LanWatchProgressRecord>, u64) {
         let Ok(guard) = self.ledger.lock() else {
-            return Vec::new();
+            return (Vec::new(), 0);
         };
-        let mut records: Vec<LanWatchProgressRecord> = guard
-            .records
-            .values()
-            .filter(|rec| match since_hlc {
-                Some(cursor) if !cursor.is_empty() => {
-                    compare_hlc_str(&rec.updated_hlc, cursor) == std::cmp::Ordering::Greater
-                }
-                _ => true,
-            })
-            .cloned()
-            .collect();
-        records.sort_by(|a, b| compare_hlc_str(&a.updated_hlc, &b.updated_hlc));
+        let current_rev = guard.next_rev;
+        let mut entries: Vec<(u64, LanWatchProgressRecord)> = if let Some(cursor_rev) = since_rev {
+            // If responder ledger was recreated with a smaller next_rev, fall back to 0 for full resync.
+            let eff_cursor = if cursor_rev > current_rev {
+                0
+            } else {
+                cursor_rev
+            };
+            let mut list: Vec<(u64, LanWatchProgressRecord)> = guard
+                .records
+                .iter()
+                .filter_map(|(uid, rec)| {
+                    if exclude_uids.contains(uid) {
+                        return None;
+                    }
+                    let rev = guard.record_revs.get(uid).copied().unwrap_or(0);
+                    (rev > eff_cursor).then(|| (rev, rec.clone()))
+                })
+                .collect();
+            list.sort_by_key(|(rev, _)| *rev);
+            list
+        } else if let Some(cursor) = since_hlc.filter(|s| !s.is_empty()) {
+            let mut list: Vec<(u64, LanWatchProgressRecord)> = guard
+                .records
+                .iter()
+                .filter_map(|(uid, rec)| {
+                    if exclude_uids.contains(uid) {
+                        return None;
+                    }
+                    (compare_hlc_str(&rec.updated_hlc, cursor) == std::cmp::Ordering::Greater).then(
+                        || {
+                            (
+                                guard.record_revs.get(uid).copied().unwrap_or(0),
+                                rec.clone(),
+                            )
+                        },
+                    )
+                })
+                .collect();
+            list.sort_by(|a, b| compare_hlc_str(&a.1.updated_hlc, &b.1.updated_hlc));
+            list
+        } else {
+            let mut list: Vec<(u64, LanWatchProgressRecord)> = guard
+                .records
+                .iter()
+                .filter_map(|(uid, rec)| {
+                    if exclude_uids.contains(uid) {
+                        return None;
+                    }
+                    let rev = guard.record_revs.get(uid).copied().unwrap_or(0);
+                    Some((rev, rec.clone()))
+                })
+                .collect();
+            list.sort_by_key(|(rev, _)| *rev);
+            list
+        };
 
         // Enforce strict payload size budget (leave headroom for envelope JSON).
         const ENVELOPE_HEADROOM: usize = 4096;
         let max_records_bytes = LAN_SYNC_MAX_BODY_BYTES.saturating_sub(ENVELOPE_HEADROOM);
         let mut total_bytes = 2usize; // "[]"
-        let mut bounded = Vec::with_capacity(records.len());
-        for rec in records {
+        let mut bounded = Vec::with_capacity(entries.len());
+        let mut last_included_rev = since_rev.filter(|&r| r <= current_rev).unwrap_or(0);
+        let mut truncated = false;
+        for (rev, rec) in entries.drain(..) {
             let rec_size = serde_json::to_vec(&rec).map(|v| v.len()).unwrap_or(256) + 1;
             if total_bytes.saturating_add(rec_size) > max_records_bytes {
+                truncated = true;
                 break;
             }
             total_bytes += rec_size;
+            last_included_rev = last_included_rev.max(rev);
             bounded.push(rec);
         }
-        bounded
+        let latest_rev = if truncated {
+            last_included_rev
+        } else {
+            current_rev
+        };
+        (bounded, latest_rev)
     }
 
     /// Merges incoming remote watch-progress & tombstone records into both the
@@ -871,11 +1180,25 @@ impl LanSyncManager {
         core: &FiraCore,
         incoming: &[LanWatchProgressRecord],
     ) -> Result<u64> {
+        let runtime = LanSyncRuntimeHandle::from_core(core);
+        let (merged, _) = self
+            .merge_remote_records_internal(&runtime, incoming)
+            .await?;
+        Ok(merged)
+    }
+
+    async fn merge_remote_records_internal(
+        &self,
+        runtime: &LanSyncRuntimeHandle,
+        incoming: &[LanWatchProgressRecord],
+    ) -> Result<(u64, HashSet<String>)> {
         if incoming.is_empty() {
-            return Ok(0);
+            return Ok((0, HashSet::new()));
         }
         let now = now_ms();
+        let max_allowed_wall = now.saturating_add(LAN_SYNC_MAX_DRIFT_MS);
         let mut winners: Vec<(LanWatchProgressRecord, Hlc)> = Vec::new();
+        let mut sender_known_uids: HashSet<String> = HashSet::new();
 
         {
             let mut guard = self
@@ -883,21 +1206,51 @@ impl LanSyncManager {
                 .lock()
                 .map_err(|_| FiraError::internal("lan_sync ledger mutex poisoned"))?;
 
-            for raw in incoming {
+            for raw in incoming.iter().take(LAN_SYNC_MAX_BATCH_RECORDS) {
                 let uid = raw.item_uid.trim();
-                if !is_valid_item_uid(uid) {
+                if !is_valid_item_uid(uid) || raw.updated_hlc.len() > MAX_HLC_STR_LEN {
+                    continue;
+                }
+                if raw.position_ms > MAX_PLAYBACK_MS || raw.duration_ms > MAX_PLAYBACK_MS {
+                    continue;
+                }
+                if raw
+                    .deleted_at_ms
+                    .is_some_and(|d| d < 0 || d > max_allowed_wall)
+                {
                     continue;
                 }
                 let Some(remote_hlc) = Hlc::parse(&raw.updated_hlc) else {
                     continue;
                 };
-                guard.clock.observe(&remote_hlc, now);
+                if remote_hlc.wall_ms < 0
+                    || remote_hlc.wall_ms > max_allowed_wall
+                    || remote_hlc.device.len() > MAX_DEVICE_ID_LEN
+                    || remote_hlc.device.chars().any(char::is_control)
+                {
+                    tracing::debug!(
+                        target: "fira_lan_sync",
+                        item_uid = uid,
+                        remote_wall_ms = remote_hlc.wall_ms,
+                        max_allowed_wall,
+                        "rejected remote lan_sync record with out-of-bounds HLC"
+                    );
+                    continue;
+                }
+                guard
+                    .clock
+                    .observe_bounded(&remote_hlc, now, LAN_SYNC_MAX_DRIFT_MS);
 
-                let local_wins = guard.records.get(uid).is_some_and(|local| {
-                    compare_hlc_str(&local.updated_hlc, &raw.updated_hlc)
-                        != std::cmp::Ordering::Less
-                });
-                if local_wins {
+                if let Some(local) = guard.records.get(uid) {
+                    match compare_hlc_str(&local.updated_hlc, &raw.updated_hlc) {
+                        std::cmp::Ordering::Greater => continue,
+                        std::cmp::Ordering::Equal => {
+                            sender_known_uids.insert(uid.to_string());
+                            continue;
+                        }
+                        std::cmp::Ordering::Less => {}
+                    }
+                } else if guard.records.len() >= MAX_LEDGER_RECORDS {
                     continue;
                 }
 
@@ -917,20 +1270,21 @@ impl LanSyncManager {
                     updated_hlc: remote_hlc.to_string(),
                     deleted_at_ms: raw.deleted_at_ms,
                 };
-                guard.records.insert(uid.to_string(), sanitized.clone());
+                guard.upsert_record(uid.to_string(), sanitized.clone());
+                sender_known_uids.insert(uid.to_string());
                 winners.push((sanitized, remote_hlc));
             }
         }
 
         if winners.is_empty() {
-            return Ok(0);
+            return Ok((0, sender_known_uids));
         }
 
         let mut ops: Vec<SyncOp> = Vec::new();
         for (rec, hlc) in &winners {
             if rec.deleted_at_ms.is_some() {
-                let _ = core
-                    .library()
+                let _ = runtime
+                    .library
                     .remove_watch_history_entry(None, &rec.item_uid)
                     .await?;
             } else {
@@ -953,32 +1307,27 @@ impl LanSyncManager {
         }
 
         if !ops.is_empty() {
-            let _ = core
-                .library()
+            let _ = runtime
+                .library
                 .apply_remote_sync_ops("lan_sync".to_string(), ops)
                 .await?;
         }
 
         let merged = winners.len() as u64;
-        let snapshot = {
+        {
             let mut guard = self
                 .ledger
                 .lock()
                 .map_err(|_| FiraError::internal("lan_sync ledger mutex poisoned"))?;
             guard.last_sync_ms = Some(now);
             guard.last_merged = merged;
-            PersistedLedger {
-                records: guard.records.clone(),
-                last_sync_ms: guard.last_sync_ms,
-                last_merged: guard.last_merged,
-            }
-        };
-        save_ledger(&self.ledger_path, &snapshot);
+        }
+        self.persist_ledger();
 
-        let _ = core.events.send(CoreEvent::LibraryChanged {
+        let _ = runtime.events.send(CoreEvent::LibraryChanged {
             scope: LibraryScope::Catalog,
         });
-        Ok(merged)
+        Ok((merged, sender_known_uids))
     }
 
     /// Executes an incremental bidirectional sync round against all discovered
@@ -1025,20 +1374,15 @@ impl LanSyncManager {
 
         if report.peers_contacted > 0 {
             let sync_ts = now_ms();
-            let snapshot = {
+            {
                 let mut guard = self
                     .ledger
                     .lock()
                     .map_err(|_| FiraError::internal("lan_sync ledger mutex poisoned"))?;
                 guard.last_sync_ms = Some(sync_ts);
                 guard.last_merged = report.merged;
-                PersistedLedger {
-                    records: guard.records.clone(),
-                    last_sync_ms: guard.last_sync_ms,
-                    last_merged: guard.last_merged,
-                }
-            };
-            save_ledger(&self.ledger_path, &snapshot);
+            }
+            self.persist_ledger();
         }
 
         Ok(report)
@@ -1057,7 +1401,8 @@ impl LanSyncManager {
             )));
         }
 
-        let outgoing = self.export_delta(peer.last_sent_hlc.as_deref());
+        let (outgoing, next_sent_rev) =
+            self.export_delta_with_cursor(peer.last_sent_rev, None, &HashSet::new());
         let max_sent_hlc = outgoing
             .iter()
             .map(|r| r.updated_hlc.as_str())
@@ -1070,6 +1415,7 @@ impl LanSyncManager {
             device_name: self.current_device_name(),
             platform: self.platform.clone(),
             since_hlc: peer.last_received_hlc.clone(),
+            since_rev: peer.last_received_rev,
             records: outgoing,
         };
         let encoded_req = serde_json::to_vec(&request_payload)
@@ -1131,8 +1477,12 @@ impl LanSyncManager {
             if let Some(entry) = map.get_mut(&peer.device_id) {
                 entry.last_seen_ms = sync_ts;
                 entry.last_sync_ms = Some(sync_ts);
+                entry.last_sent_rev = Some(next_sent_rev);
                 if let Some(hlc) = max_sent_hlc {
                     entry.last_sent_hlc = Some(hlc);
+                }
+                if let Some(rev) = delta_resp.latest_rev {
+                    entry.last_received_rev = Some(rev);
                 }
                 if let Some(hlc) = max_recv_hlc {
                     entry.last_received_hlc = Some(hlc);
@@ -1153,9 +1503,35 @@ impl LanSyncManager {
 
 #[derive(Clone)]
 struct HttpRouteState {
-    core: FiraCore,
-    manager: Arc<LanSyncManager>,
+    runtime: LanSyncRuntimeHandle,
+    manager: Weak<LanSyncManager>,
+    rate_limiter: Arc<IpRateLimiter>,
     allow_loopback: bool,
+}
+
+async fn handle_status_get(
+    ConnectInfo(remote_addr): ConnectInfo<SocketAddr>,
+    State(state): State<HttpRouteState>,
+) -> std::result::Result<Json<LanHttpStatusResponse>, StatusCode> {
+    if !is_allowed_lan_ip(remote_addr.ip(), state.allow_loopback) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if !state
+        .rate_limiter
+        .check_and_record(remote_addr.ip(), Instant::now())
+    {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    let Some(manager) = state.manager.upgrade() else {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    Ok(Json(LanHttpStatusResponse {
+        protocol_version: PROTOCOL_VERSION,
+        device_id: manager.device_id().to_string(),
+        device_name: manager.current_device_name(),
+        platform: manager.platform.clone(),
+        running: true,
+    }))
 }
 
 async fn handle_delta_post(
@@ -1166,27 +1542,48 @@ async fn handle_delta_post(
     if !is_allowed_lan_ip(remote_addr.ip(), state.allow_loopback) {
         return Err(StatusCode::FORBIDDEN);
     }
+    if !state
+        .rate_limiter
+        .check_and_record(remote_addr.ip(), Instant::now())
+    {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    let Some(manager) = state.manager.upgrade() else {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    };
+    let clean_device_id = req.device_id.trim();
     if req.protocol_version != PROTOCOL_VERSION
-        || req.device_id.trim().is_empty()
-        || req.device_id == state.manager.device_id()
+        || clean_device_id.is_empty()
+        || clean_device_id.len() > MAX_DEVICE_ID_LEN
+        || clean_device_id.chars().any(char::is_control)
+        || clean_device_id == manager.device_id()
+        || req.device_name.len() > 256
+        || req.platform.len() > 64
+        || req
+            .since_hlc
+            .as_ref()
+            .is_some_and(|s| s.len() > MAX_HLC_STR_LEN || s.chars().any(char::is_control))
     {
         return Err(StatusCode::BAD_REQUEST);
     }
+    if req.records.len() > LAN_SYNC_MAX_BATCH_RECORDS {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
 
-    let _ = state
-        .manager
-        .refresh_local_snapshot(state.core.library())
-        .await;
-    let merged = state
-        .manager
-        .merge_remote_records(&state.core, &req.records)
+    let _ = manager.refresh_local_snapshot(&state.runtime.library).await;
+    let (merged, sender_known_uids) = manager
+        .merge_remote_records_internal(&state.runtime, &req.records)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    let outgoing = state.manager.export_delta(req.since_hlc.as_deref());
+    let (outgoing, latest_rev) = manager.export_delta_with_cursor(
+        req.since_rev,
+        req.since_hlc.as_deref(),
+        &sender_known_uids,
+    );
     let now = now_ms();
-    if let Ok(mut peers) = state.manager.peers.lock() {
-        if let Some(existing) = peers.get_mut(&req.device_id) {
+    if let Ok(mut peers) = manager.peers.lock() {
+        if let Some(existing) = peers.get_mut(clean_device_id) {
             existing.last_seen_ms = now;
             existing.last_sync_ms = Some(now);
             if !req.device_name.trim().is_empty() {
@@ -1197,10 +1594,11 @@ async fn handle_delta_post(
 
     Ok(Json(LanDeltaResponse {
         protocol_version: PROTOCOL_VERSION,
-        device_id: state.manager.device_id().to_string(),
-        device_name: state.manager.current_device_name(),
-        platform: state.manager.platform.clone(),
+        device_id: manager.device_id().to_string(),
+        device_name: manager.current_device_name(),
+        platform: manager.platform.clone(),
         merged,
+        latest_rev: Some(latest_rev),
         records: outgoing,
     }))
 }
@@ -1247,41 +1645,37 @@ async fn send_udp_beacon(
     }
 }
 
+fn bind_udp_reuse(bind_addr: SocketAddr) -> std::io::Result<UdpSocket> {
+    let domain = match bind_addr {
+        SocketAddr::V4(_) => socket2::Domain::IPV4,
+        SocketAddr::V6(_) => socket2::Domain::IPV6,
+    };
+    let sock = socket2::Socket::new(domain, socket2::Type::DGRAM, Some(socket2::Protocol::UDP))?;
+    sock.set_reuse_address(true)?;
+    sock.set_broadcast(true)?;
+    sock.set_nonblocking(true)?;
+    sock.bind(&socket2::SockAddr::from(bind_addr))?;
+    let std_sock: std::net::UdpSocket = sock.into();
+    UdpSocket::from_std(std_sock)
+}
+
 async fn run_udp_beacon_loop(
-    manager: Arc<LanSyncManager>,
+    manager: Weak<LanSyncManager>,
+    socket: UdpSocket,
     http_port: u16,
     udp_port: u16,
     allow_loopback: bool,
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
-    let bind_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), udp_port);
-    let socket = match UdpSocket::bind(bind_addr).await {
-        Ok(s) => s,
-        Err(err) => {
-            tracing::debug!(
-                target: "fira_lan_sync",
-                port = udp_port,
-                error = %err,
-                "lan_sync udp port busy, falling back to ephemeral udp socket"
-            );
-            match UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await {
-                Ok(s) => s,
-                Err(fallback_err) => {
-                    tracing::warn!(
-                        target: "fira_lan_sync",
-                        error = %fallback_err,
-                        "lan_sync udp unavailable"
-                    );
-                    return;
-                }
-            }
-        }
-    };
     let _ = socket.set_broadcast(true);
     let broadcast_target = SocketAddr::new(IpAddr::V4(Ipv4Addr::BROADCAST), udp_port);
 
     // Announce immediately upon startup.
-    send_udp_beacon(&socket, &manager, http_port, broadcast_target).await;
+    if let Some(mgr) = manager.upgrade() {
+        send_udp_beacon(&socket, &mgr, http_port, broadcast_target).await;
+    } else {
+        return;
+    }
 
     let mut ticker = tokio::time::interval(BEACON_INTERVAL);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -1295,18 +1689,24 @@ async fn run_udp_beacon_loop(
                 }
             }
             _ = ticker.tick() => {
-                send_udp_beacon(&socket, &manager, http_port, broadcast_target).await;
+                let Some(mgr) = manager.upgrade() else {
+                    break;
+                };
+                send_udp_beacon(&socket, &mgr, http_port, broadcast_target).await;
                 let now = now_ms();
-                if let Ok(mut map) = manager.peers.lock() {
+                if let Ok(mut map) = mgr.peers.lock() {
                     prune_stale_peers_locked(&mut map, now);
-                }
+                };
             }
             recv = socket.recv_from(&mut recv_buf) => {
+                let Some(mgr) = manager.upgrade() else {
+                    break;
+                };
                 if let Ok((len, src_addr)) = recv {
                     if len > 0 && len <= MAX_BEACON_BYTES {
                         if let Ok(packet) = serde_json::from_slice::<LanBeaconPacket>(&recv_buf[..len]) {
                             if packet.magic == BEACON_MAGIC && packet.v == PROTOCOL_VERSION {
-                                manager.upsert_peer(LanSyncPeerEndpoint {
+                                mgr.upsert_peer(LanSyncPeerEndpoint {
                                     device_id: &packet.device_id,
                                     name: &packet.name,
                                     platform: &packet.platform,
@@ -1339,9 +1739,19 @@ fn save_ledger(path: &Path, ledger: &PersistedLedger) {
     let Ok(bytes) = serde_json::to_vec(ledger) else {
         return;
     };
-    let tmp = path.with_extension("json.tmp");
+    let seq = LEDGER_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let base_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(LEDGER_FILE_NAME);
+    let tmp = path.with_file_name(format!("{base_name}.{pid}.{seq}.tmp"));
     if std::fs::write(&tmp, &bytes).is_ok() {
-        let _ = std::fs::rename(&tmp, path);
+        if std::fs::rename(&tmp, path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    } else {
+        let _ = std::fs::remove_file(&tmp);
     }
 }
 
@@ -1357,6 +1767,7 @@ impl FiraCore {
         let peers = self.lan_sync.list_peers();
         let peer_count = peers.len() as u32;
         let (last_sync_ms, last_merged) = self.lan_sync.ledger_stats();
+        let warning = self.lan_sync.current_udp_warning();
         Ok(LanSyncStatus {
             enabled,
             running,
@@ -1364,6 +1775,7 @@ impl FiraCore {
             peers,
             last_sync_ms,
             last_merged,
+            warning,
         })
     }
 
@@ -1894,6 +2306,7 @@ mod tests {
             device_name: "Peer".to_string(),
             platform: "linux".to_string(),
             since_hlc: None,
+            since_rev: None,
             records: Vec::new(),
         };
         let resp = client
@@ -2027,6 +2440,631 @@ mod tests {
         let status_off: LanSyncStatus = serde_json::from_str(&raw_off).unwrap();
         assert!(!status_off.enabled);
         assert!(!status_off.running);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn rejects_future_hlc_poisoning_and_enforces_field_and_batch_bounds() {
+        let (core, dir) = temp_core("hlc_poison").await;
+        let now = now_ms();
+
+        // Seed legitimate local progress.
+        core.save_watch_progress(WatchProgress {
+            item_uid: "tmdb:movie:603".to_string(),
+            position_ms: 120_000,
+            duration_ms: 7_200_000,
+            is_watched: false,
+            play_count: 1,
+            last_played_at: now,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        core.lan_sync
+            .refresh_local_snapshot(core.library())
+            .await
+            .unwrap();
+
+        // Attempt HLC clock poisoning + irreversible tombstone wipe with i64::MAX wall_ms.
+        let poisoned = LanWatchProgressRecord {
+            item_uid: "tmdb:movie:603".to_string(),
+            position_ms: 0,
+            duration_ms: 7_200_000,
+            watched: false,
+            updated_hlc: Hlc {
+                wall_ms: i64::MAX,
+                counter: u32::MAX,
+                device: "attacker".to_string(),
+            }
+            .to_string(),
+            deleted_at_ms: Some(1),
+        };
+        let slightly_too_far = LanWatchProgressRecord {
+            item_uid: "tmdb:movie:604".to_string(),
+            position_ms: 1_000,
+            duration_ms: 2_000,
+            watched: false,
+            updated_hlc: Hlc {
+                wall_ms: now + LAN_SYNC_MAX_DRIFT_MS + 60_000,
+                counter: 0,
+                device: "skewed-peer".to_string(),
+            }
+            .to_string(),
+            deleted_at_ms: None,
+        };
+        let absurd_duration = LanWatchProgressRecord {
+            item_uid: "tmdb:movie:605".to_string(),
+            position_ms: u64::MAX,
+            duration_ms: u64::MAX,
+            watched: false,
+            updated_hlc: Hlc {
+                wall_ms: now,
+                counter: 1,
+                device: "peer".to_string(),
+            }
+            .to_string(),
+            deleted_at_ms: None,
+        };
+
+        let merged = core
+            .lan_sync
+            .merge_remote_records(&core, &[poisoned, slightly_too_far, absurd_duration])
+            .await
+            .unwrap();
+        assert_eq!(merged, 0, "all poisoned/invalid records must be rejected");
+
+        // Legitimate progress must remain untouched and local clock must NOT be poisoned.
+        let wp = core
+            .library()
+            .watch_progress("tmdb:movie:603".to_string())
+            .await
+            .unwrap()
+            .expect("legitimate watch progress must survive poisoning attempt");
+        assert_eq!(wp.position_ms, 120_000);
+
+        let next_local_tick = {
+            let mut g = core.lan_sync.ledger.lock().unwrap();
+            g.clock.tick(now_ms())
+        };
+        assert!(
+            next_local_tick.wall_ms <= now_ms() + LAN_SYNC_MAX_DRIFT_MS,
+            "local HLC wall_ms must never be poisoned past now + MAX_DRIFT_MS"
+        );
+
+        // Over-batch POST (> LAN_SYNC_MAX_BATCH_RECORDS) must return 413 Payload Too Large.
+        let port = core
+            .lan_sync
+            .start(core.clone(), loopback_opts())
+            .await
+            .unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let huge_batch = vec![
+            LanWatchProgressRecord {
+                item_uid: "tmdb:movie:1".to_string(),
+                position_ms: 1000,
+                duration_ms: 2000,
+                watched: false,
+                updated_hlc: Hlc {
+                    wall_ms: now,
+                    counter: 0,
+                    device: "peer".to_string(),
+                }
+                .to_string(),
+                deleted_at_ms: None,
+            };
+            LAN_SYNC_MAX_BATCH_RECORDS + 1
+        ];
+        let resp = client
+            .post(format!("http://127.0.0.1:{port}{LAN_SYNC_DELTA_PATH}"))
+            .json(&LanDeltaRequest {
+                protocol_version: PROTOCOL_VERSION,
+                device_id: "batch-peer".to_string(),
+                device_name: "Peer".to_string(),
+                platform: "linux".to_string(),
+                since_hlc: None,
+                since_rev: None,
+                records: huge_batch,
+            })
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::PAYLOAD_TOO_LARGE);
+
+        core.lan_sync.stop().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn per_ip_rate_limit_applies_to_status_and_delta_endpoints() {
+        let (core, dir) = temp_core("rate_limit").await;
+        let port = core
+            .lan_sync
+            .start(core.clone(), loopback_opts())
+            .await
+            .unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let status_url = format!("http://127.0.0.1:{port}{LAN_SYNC_STATUS_PATH}");
+        let delta_url = format!("http://127.0.0.1:{port}{LAN_SYNC_DELTA_PATH}");
+
+        for i in 0..RATE_LIMIT_MAX_REQUESTS {
+            let r = client.get(&status_url).send().await.unwrap();
+            assert_eq!(
+                r.status(),
+                reqwest::StatusCode::OK,
+                "request {i} within budget must succeed"
+            );
+        }
+
+        // Next request on /status and /delta from same IP must both be 429 Too Many Requests.
+        let throttled_status = client.get(&status_url).send().await.unwrap();
+        assert_eq!(
+            throttled_status.status(),
+            reqwest::StatusCode::TOO_MANY_REQUESTS
+        );
+
+        let throttled_delta = client
+            .post(&delta_url)
+            .json(&LanDeltaRequest {
+                protocol_version: PROTOCOL_VERSION,
+                device_id: "peer-rl".to_string(),
+                device_name: "Peer".to_string(),
+                platform: "linux".to_string(),
+                since_hlc: None,
+                since_rev: None,
+                records: Vec::new(),
+            })
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            throttled_delta.status(),
+            reqwest::StatusCode::TOO_MANY_REQUESTS
+        );
+
+        core.lan_sync.stop().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn dropping_fira_core_releases_lan_sync_without_arc_cycle() {
+        let (core, dir) = temp_core("arc_cycle").await;
+        let port = core
+            .lan_sync
+            .start(
+                core.clone(),
+                LanSyncStartOptions {
+                    http_bind_ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                    http_port: 0,
+                    enable_udp_beacon: true,
+                    udp_port: 0,
+                    allow_loopback: true,
+                },
+            )
+            .await
+            .unwrap();
+
+        let weak_mgr = Arc::downgrade(&core.lan_sync);
+        // Wait briefly for FiraCore::open's post-boot background task to finish and drop its clone.
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        drop(core);
+
+        // Give aborted tasks a tick to unwind and drop listeners.
+        for _ in 0..20 {
+            if weak_mgr.upgrade().is_none() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(
+            weak_mgr.upgrade().is_none(),
+            "LanSyncManager must drop immediately with FiraCore (no Arc cycle)"
+        );
+        // Yield briefly so the aborted HTTP task unwinds and releases the OS TCP listener.
+        let mut closed = false;
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            if tokio::net::TcpStream::connect(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
+                .await
+                .is_err()
+            {
+                closed = true;
+                break;
+            }
+        }
+        assert!(
+            closed,
+            "HTTP listener socket must be closed when RunningServer drops"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn local_rev_cursor_delivers_older_hlc_from_third_peer_and_does_not_echo_sender() {
+        let (core_a, dir_a) = temp_core("rev_a").await;
+        let (core_b, dir_b) = temp_core("rev_b").await;
+        let port_a = core_a
+            .lan_sync
+            .start(core_a.clone(), loopback_opts())
+            .await
+            .unwrap();
+        let port_b = core_b
+            .lan_sync
+            .start(core_b.clone(), loopback_opts())
+            .await
+            .unwrap();
+
+        core_b.lan_sync.upsert_peer(LanSyncPeerEndpoint {
+            device_id: core_a.lan_sync.device_id(),
+            name: "Peer A",
+            platform: "linux",
+            host: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            http_port: port_a,
+            allow_loopback: true,
+            pinned: true,
+        });
+        core_a.lan_sync.upsert_peer(LanSyncPeerEndpoint {
+            device_id: core_b.lan_sync.device_id(),
+            name: "Peer B",
+            platform: "linux",
+            host: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            http_port: port_b,
+            allow_loopback: true,
+            pinned: true,
+        });
+
+        let now = now_ms();
+        // 1. Peer A has a newer-timestamp item X and syncs with Peer B.
+        core_a
+            .lan_sync
+            .merge_remote_records(
+                &core_a,
+                &[LanWatchProgressRecord {
+                    item_uid: "tmdb:movie:100".to_string(),
+                    position_ms: 50_000,
+                    duration_ms: 100_000,
+                    watched: false,
+                    updated_hlc: Hlc {
+                        wall_ms: now,
+                        counter: 0,
+                        device: "peer-a".to_string(),
+                    }
+                    .to_string(),
+                    deleted_at_ms: None,
+                }],
+            )
+            .await
+            .unwrap();
+        let first = core_b.lan_sync_now().await.unwrap();
+        assert_eq!(first.merged, 1);
+
+        // 2. Peer C later delivers item Y with an OLDER HLC timestamp (`now - 60_000`) to Peer A.
+        core_a
+            .lan_sync
+            .merge_remote_records(
+                &core_a,
+                &[LanWatchProgressRecord {
+                    item_uid: "tmdb:movie:200".to_string(),
+                    position_ms: 30_000,
+                    duration_ms: 90_000,
+                    watched: false,
+                    updated_hlc: Hlc {
+                        wall_ms: now - 60_000,
+                        counter: 0,
+                        device: "peer-c-skewed".to_string(),
+                    }
+                    .to_string(),
+                    deleted_at_ms: None,
+                }],
+            )
+            .await
+            .unwrap();
+
+        // 3. Peer B syncs again using `since_rev`: it MUST receive item Y even though Y's HLC < X's HLC!
+        let second = core_b.lan_sync_now().await.unwrap();
+        assert_eq!(
+            second.merged, 1,
+            "monotonic local_rev pagination must not drop older-HLC records from a 3rd peer"
+        );
+        let wp_y = core_b
+            .library()
+            .watch_progress("tmdb:movie:200".to_string())
+            .await
+            .unwrap()
+            .expect("peer B must receive movie:200");
+        assert_eq!(wp_y.position_ms, 30_000);
+
+        // 4. Direct POST /delta must NOT echo back the sender's own just-merged record.
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let sender_rec = LanWatchProgressRecord {
+            item_uid: "tmdb:movie:300".to_string(),
+            position_ms: 42_000,
+            duration_ms: 120_000,
+            watched: false,
+            updated_hlc: Hlc {
+                wall_ms: now + 1_000,
+                counter: 0,
+                device: "sender-c".to_string(),
+            }
+            .to_string(),
+            deleted_at_ms: None,
+        };
+        let resp: LanDeltaResponse = client
+            .post(format!("http://127.0.0.1:{port_a}{LAN_SYNC_DELTA_PATH}"))
+            .json(&LanDeltaRequest {
+                protocol_version: PROTOCOL_VERSION,
+                device_id: "sender-c".to_string(),
+                device_name: "Sender C".to_string(),
+                platform: "ios".to_string(),
+                since_hlc: None,
+                since_rev: None,
+                records: vec![sender_rec],
+            })
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(resp.merged, 1);
+        assert!(
+            !resp.records.iter().any(|r| r.item_uid == "tmdb:movie:300"),
+            "handle_delta_post must not echo back sender's just-merged record"
+        );
+        assert!(resp.latest_rev.is_some());
+
+        core_a.lan_sync.stop().await;
+        core_b.lan_sync.stop().await;
+        let _ = std::fs::remove_dir_all(&dir_a);
+        let _ = std::fs::remove_dir_all(&dir_b);
+    }
+
+    #[tokio::test]
+    async fn owner_history_removal_clear_progress_and_batch_clear_record_tombstones() {
+        use fira_library::{BatchLibraryActionKind, BatchLibraryActionRequest, CreateProfileInput};
+        use fira_scanner::filename::parse_video_filename;
+        use fira_scanner::ScannedVideo;
+        use fira_types::{SourceConfig, SourceKind, VideoProbeInfo};
+        use fira_vfs::VfsPath;
+
+        let (core, dir) = temp_core("tombstone_wiring").await;
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Local".into(),
+                addresses: vec![dir.to_string_lossy().into_owned()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.library()
+            .ingest_scanned_videos(
+                sid,
+                vec![
+                    ScannedVideo {
+                        path: VfsPath::parse("Alpha (2020).mkv").unwrap(),
+                        size: 1000,
+                        mtime_ms: 1000,
+                        parsed: parse_video_filename("Alpha (2020).mkv", None),
+                        nfo: None,
+                        series_nfo: None,
+                        probe: Some(VideoProbeInfo {
+                            container: "mkv".into(),
+                            duration_ms: 3_600_000,
+                            ..Default::default()
+                        }),
+                        external_subtitles: vec![],
+                        sidecar_poster: None,
+                        sidecar_backdrop: None,
+                        sidecar_episode_thumb: None,
+                        season_nfo: None,
+                        sidecar_clearlogo: None,
+                        sidecar_season_poster: None,
+                    },
+                    ScannedVideo {
+                        path: VfsPath::parse("Beta (2021).mkv").unwrap(),
+                        size: 1000,
+                        mtime_ms: 1000,
+                        parsed: parse_video_filename("Beta (2021).mkv", None),
+                        nfo: None,
+                        series_nfo: None,
+                        probe: Some(VideoProbeInfo {
+                            container: "mkv".into(),
+                            duration_ms: 3_600_000,
+                            ..Default::default()
+                        }),
+                        external_subtitles: vec![],
+                        sidecar_poster: None,
+                        sidecar_backdrop: None,
+                        sidecar_episode_thumb: None,
+                        season_nfo: None,
+                        sidecar_clearlogo: None,
+                        sidecar_season_poster: None,
+                    },
+                    ScannedVideo {
+                        path: VfsPath::parse("Gamma (2022).mkv").unwrap(),
+                        size: 1000,
+                        mtime_ms: 1000,
+                        parsed: parse_video_filename("Gamma (2022).mkv", None),
+                        nfo: None,
+                        series_nfo: None,
+                        probe: Some(VideoProbeInfo {
+                            container: "mkv".into(),
+                            duration_ms: 3_600_000,
+                            ..Default::default()
+                        }),
+                        external_subtitles: vec![],
+                        sidecar_poster: None,
+                        sidecar_backdrop: None,
+                        sidecar_episode_thumb: None,
+                        season_nfo: None,
+                        sidecar_clearlogo: None,
+                        sidecar_season_poster: None,
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+
+        let items = core.library().list_media(None, 10, 0).await.unwrap();
+        assert_eq!(items.len(), 3);
+        let alpha = &items[0];
+        let beta = &items[1];
+        let gamma = &items[2];
+
+        for item in &items {
+            core.save_watch_progress(WatchProgress {
+                item_uid: item.uid.0.clone(),
+                position_ms: 600_000,
+                duration_ms: 3_600_000,
+                is_watched: false,
+                play_count: 1,
+                last_played_at: now_ms(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        }
+
+        // 1. CMD_STATS_REMOVE_HISTORY on owner profile records a tombstone without needing prior snapshot.
+        core.set_setting(
+            crate::stats_rpc::CMD_STATS_REMOVE_HISTORY.to_string(),
+            json!({ "item_uid": alpha.uid.0 }).to_string(),
+        )
+        .await
+        .unwrap();
+
+        // 2. clear_watch_progress on owner profile records a tombstone.
+        core.clear_watch_progress(beta.id).await.unwrap();
+
+        // 3. Batch ClearProgress on owner profile records a tombstone.
+        core.execute_batch_library_action(BatchLibraryActionRequest {
+            action: BatchLibraryActionKind::ClearProgress,
+            item_ids: vec![gamma.id.0],
+            profile_id: None,
+            collection_id: None,
+        })
+        .await
+        .unwrap();
+
+        // 4. Member/Kids profile history removal must NOT record an owner tombstone.
+        let kids = core
+            .create_profile(CreateProfileInput {
+                name: "Kids".to_string(),
+                avatar_color: None,
+                is_kids: true,
+                max_rating: Some("PG".to_string()),
+                pin: None,
+            })
+            .await
+            .unwrap();
+        core.save_profile_progress(
+            kids.id,
+            fira_library::SaveProfileProgressInput {
+                media_uid: "tmdb:movie:kids-only".to_string(),
+                position_ms: 10_000,
+                duration_ms: 60_000,
+                is_watched: Some(false),
+                last_played_at: None,
+            },
+        )
+        .await
+        .unwrap();
+        core.set_setting(
+            crate::stats_rpc::CMD_STATS_REMOVE_HISTORY.to_string(),
+            json!({ "profile_id": kids.id, "item_uid": "tmdb:movie:kids-only" }).to_string(),
+        )
+        .await
+        .unwrap();
+
+        let delta = core.lan_sync.export_delta(None);
+        for expected_uid in [&alpha.uid.0, &beta.uid.0, &gamma.uid.0] {
+            let rec = delta
+                .iter()
+                .find(|r| &r.item_uid == expected_uid)
+                .expect("missing tombstone for cleared/removed owner item");
+            assert!(
+                rec.deleted_at_ms.is_some(),
+                "expected tombstone for {expected_uid}"
+            );
+        }
+        assert!(
+            !delta.iter().any(|r| r.item_uid == "tmdb:movie:kids-only"),
+            "kids profile deletion must not leak into owner lan_sync ledger"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn concurrent_ledger_saves_are_serialized_with_unique_temp_files() {
+        let (core, dir) = temp_core("save_race").await;
+        let mut handles = Vec::new();
+        for i in 0..16u64 {
+            let mgr = Arc::clone(&core.lan_sync);
+            handles.push(tokio::spawn(async move {
+                let uid = format!("tmdb:movie:{}", 1000 + i);
+                {
+                    let mut g = mgr.ledger.lock().unwrap();
+                    let hlc = g.clock.tick(now_ms()).to_string();
+                    g.upsert_record(
+                        uid.clone(),
+                        LanWatchProgressRecord {
+                            item_uid: uid,
+                            position_ms: i * 1000,
+                            duration_ms: 100_000,
+                            watched: false,
+                            updated_hlc: hlc,
+                            deleted_at_ms: None,
+                        },
+                    );
+                }
+                mgr.persist_ledger();
+            }));
+        }
+        for h in handles {
+            h.await.unwrap();
+        }
+
+        let loaded = load_ledger(&dir.join(LEDGER_FILE_NAME));
+        assert_eq!(loaded.records.len(), 16);
+        assert_eq!(loaded.next_rev, 16);
+        // No leftover .tmp files in data_dir.
+        let leftover_tmps: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftover_tmps.is_empty(), "leftover tmp files found");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn udp_reuse_bind_allows_port_sharing_and_status_surfaces_warning() {
+        let s1 = bind_udp_reuse(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0))).unwrap();
+        let port = s1.local_addr().unwrap().port();
+        // Second SO_REUSEADDR bind on the same port must succeed.
+        let s2 = bind_udp_reuse(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))).unwrap();
+        assert_eq!(s2.local_addr().unwrap().port(), port);
+        drop(s2);
+        drop(s1);
+
+        let (core, dir) = temp_core("udp_warning").await;
+        core.lan_sync
+            .set_udp_warning(Some("UDP discovery port 47657 busy".to_string()));
+        let status = core.lan_sync_status().await.unwrap();
+        assert_eq!(
+            status.warning.as_deref(),
+            Some("UDP discovery port 47657 busy")
+        );
+        let json = serde_json::to_string(&status).unwrap();
+        assert!(json.contains("\"warning\":\"UDP discovery port 47657 busy\""));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

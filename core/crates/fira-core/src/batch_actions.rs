@@ -46,11 +46,46 @@ impl FiraCore {
         &self,
         mut req: BatchLibraryActionRequest,
     ) -> Result<BatchLibraryActionReport> {
-        if req.profile_id.is_none() {
-            req.profile_id = Some(self.get_active_profile().await?.id);
+        let profile_id = match req.profile_id {
+            Some(pid) => pid,
+            None => self.get_active_profile().await?.id,
+        };
+        req.profile_id = Some(profile_id);
+
+        let mut cleared_owner_uids: Vec<String> = Vec::new();
+        if req.action == BatchLibraryActionKind::ClearProgress {
+            if let Ok(profile) = self.library.get_profile(profile_id).await {
+                if profile.uid == fira_library::DEFAULT_OWNER_PROFILE_UID {
+                    for &raw_id in &req.item_ids {
+                        if raw_id <= 0 {
+                            continue;
+                        }
+                        if let Ok(detail) = self
+                            .library
+                            .get_media_detail_for_profile(MediaItemId(raw_id), profile.id)
+                            .await
+                        {
+                            if !detail.summary.is_watched && detail.summary.position_ms > 0 {
+                                cleared_owner_uids.push(detail.summary.uid.0.clone());
+                            }
+                            if detail.summary.kind == fira_types::MediaKind::Series {
+                                for ep in &detail.episodes {
+                                    if !ep.is_watched && ep.position_ms > 0 {
+                                        cleared_owner_uids.push(ep.uid.0.clone());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
+
         let report = self.library.execute_batch_library_action(req).await?;
         if report.succeeded > 0 {
+            for uid in &cleared_owner_uids {
+                let _ = self.lan_sync_record_tombstone(uid).await;
+            }
             let _ = self.events.send(CoreEvent::LibraryChanged {
                 scope: LibraryScope::Catalog,
             });

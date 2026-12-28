@@ -15,49 +15,87 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 const AV_TRANSPORT: URN = URN::service("schemas-upnp-org", "AVTransport", 1);
+const AV_TRANSPORT_V2: URN = URN::service("schemas-upnp-org", "AVTransport", 2);
 const RENDERING_CONTROL: URN = URN::service("schemas-upnp-org", "RenderingControl", 1);
+const RENDERING_CONTROL_V2: URN = URN::service("schemas-upnp-org", "RenderingControl", 2);
 
-/// 发现局域网内支持 `AVTransport:1` 的 DLNA / UPnP 渲染设备。
+fn find_av_transport(device: &Device) -> Option<Service> {
+    device
+        .find_service(&AV_TRANSPORT)
+        .or_else(|| device.find_service(&AV_TRANSPORT_V2))
+        .cloned()
+}
+
+fn find_rendering_control(device: &Device) -> Option<Service> {
+    device
+        .find_service(&RENDERING_CONTROL)
+        .or_else(|| device.find_service(&RENDERING_CONTROL_V2))
+        .cloned()
+}
+
+/// 发现局域网内支持 `AVTransport:1` 或 `AVTransport:2` 的 DLNA / UPnP 渲染设备。
 pub async fn discover(timeout: Duration) -> Result<Vec<CastDevice>> {
-    let target = SearchTarget::URN(AV_TRANSPORT);
-    let devices = rupnp::discover(&target, timeout, None)
-        .await
-        .map_err(|e| FiraError::new(ErrorCode::Network, format!("upnp discover: {e}")))?;
-    let mut devices = std::pin::pin!(devices);
+    let target_v1 = SearchTarget::URN(AV_TRANSPORT);
+    let target_v2 = SearchTarget::URN(AV_TRANSPORT_V2);
+    let (res_v1, res_v2) = tokio::join!(
+        rupnp::discover(&target_v1, timeout, None),
+        rupnp::discover(&target_v2, timeout, None),
+    );
     let mut found: HashMap<String, CastDevice> = HashMap::new();
-    while let Ok(Some(dev)) = devices.try_next().await {
-        if dev.find_service(&AV_TRANSPORT).is_none() {
-            continue;
-        }
-        let uri = dev.url();
-        let host = uri.host().unwrap_or_default().to_string();
-        if host.is_empty() {
-            continue;
-        }
-        let port = uri.port_u16().unwrap_or(80);
-        let id = dev.udn().to_string();
-        let name = dev.friendly_name().to_string();
-        let model = {
-            let m = dev.model_name().trim();
-            if m.is_empty() {
-                None
-            } else {
-                Some(m.to_string())
+    let mut any_ok = false;
+    let mut last_err = None;
+    for res in [res_v1, res_v2] {
+        match res {
+            Ok(devices) => {
+                any_ok = true;
+                let mut devices = std::pin::pin!(devices);
+                while let Ok(Some(dev)) = devices.try_next().await {
+                    if find_av_transport(&dev).is_none() {
+                        continue;
+                    }
+                    let uri = dev.url();
+                    let host = uri.host().unwrap_or_default().to_string();
+                    if host.is_empty() {
+                        continue;
+                    }
+                    let port = uri.port_u16().unwrap_or(80);
+                    let id = dev.udn().to_string();
+                    let name = dev.friendly_name().to_string();
+                    let model = {
+                        let m = dev.model_name().trim();
+                        if m.is_empty() {
+                            None
+                        } else {
+                            Some(m.to_string())
+                        }
+                    };
+                    let location_url = Some(uri.to_string());
+                    found.insert(
+                        id.clone(),
+                        CastDevice {
+                            id,
+                            name,
+                            model,
+                            kind: CastKind::Dlna,
+                            host,
+                            port,
+                            location_url,
+                        },
+                    );
+                }
             }
-        };
-        let location_url = Some(uri.to_string());
-        found.insert(
-            id.clone(),
-            CastDevice {
-                id,
-                name,
-                model,
-                kind: CastKind::Dlna,
-                host,
-                port,
-                location_url,
-            },
-        );
+            Err(e) => {
+                last_err = Some(e);
+            }
+        }
+    }
+    if !any_ok {
+        if let Some(e) = last_err {
+            return Err(FiraError::new(
+                ErrorCode::Network,
+                format!("upnp discover: {e}"),
+            ));
+        }
     }
     Ok(found.into_values().collect())
 }
@@ -78,13 +116,13 @@ impl DlnaSession {
         let device = Device::from_url(uri)
             .await
             .map_err(|e| FiraError::new(ErrorCode::Network, format!("dlna device xml: {e}")))?;
-        let av_transport = device.find_service(&AV_TRANSPORT).cloned().ok_or_else(|| {
+        let av_transport = find_av_transport(&device).ok_or_else(|| {
             FiraError::new(
                 ErrorCode::Unsupported,
-                "DLNA device does not expose AVTransport:1",
+                "DLNA device does not expose AVTransport:1 or AVTransport:2",
             )
         })?;
-        let rendering_control = device.find_service(&RENDERING_CONTROL).cloned();
+        let rendering_control = find_rendering_control(&device);
 
         let sess = Self {
             device,
@@ -284,6 +322,7 @@ mod tests {
             subtitle: "S01E01".into(),
             duration_ms: 226_000,
             start_position_ms: 0,
+            delivery_mode: "lan_relay",
         }
     }
 
@@ -301,5 +340,89 @@ mod tests {
         assert!(didl.contains("video/x-matroska"));
         assert!(didl.contains("Dune &amp; &lt;Part Two&gt;"));
         assert!(didl.contains("duration=\"00:03:46\""));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn connect_and_load_supports_avtransport_v2_fallback() {
+        use std::sync::{Arc, Mutex};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let soap_actions: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let actions_clone = soap_actions.clone();
+
+        let desc_xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<root xmlns="urn:schemas-upnp-org:device-1-0">
+  <specVersion><major>1</major><minor>0</minor></specVersion>
+  <device>
+    <deviceType>urn:schemas-upnp-org:device:MediaRenderer:2</deviceType>
+    <friendlyName>AVTransport V2 TV</friendlyName>
+    <manufacturer>FiraTest</manufacturer>
+    <modelName>MockRendererV2</modelName>
+    <UDN>uuid:avt2-test-renderer</UDN>
+    <serviceList>
+      <service>
+        <serviceType>urn:schemas-upnp-org:service:AVTransport:2</serviceType>
+        <serviceId>urn:upnp-org:serviceId:AVTransport</serviceId>
+        <controlURL>/upnp/control/AVTransport2</controlURL>
+        <eventSubURL>/upnp/event/AVTransport2</eventSubURL>
+        <SCPDURL>/upnp/scpd/AVTransport2.xml</SCPDURL>
+      </service>
+    </serviceList>
+  </device>
+</root>"#;
+
+        let server = tokio::spawn(async move {
+            for _ in 0..8 {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = vec![0u8; 8192];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                if n == 0 {
+                    continue;
+                }
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let first_line = req.lines().next().unwrap_or_default();
+                if first_line.starts_with("GET /description.xml") {
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/xml; charset=\"utf-8\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        desc_xml.len(),
+                        desc_xml
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                } else if first_line.starts_with("POST /upnp/control/AVTransport2") {
+                    for line in req.lines() {
+                        if line.to_ascii_lowercase().starts_with("soapaction:") {
+                            actions_clone.lock().unwrap().push(line.to_string());
+                        }
+                    }
+                    let soap_resp = r#"<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:Response xmlns:u="urn:schemas-upnp-org:service:AVTransport:2"/></s:Body></s:Envelope>"#;
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/xml; charset=\"utf-8\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        soap_resp.len(),
+                        soap_resp
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                }
+            }
+        });
+
+        let loc = format!("http://{addr}/description.xml");
+        let sess = DlnaSession::connect_and_load(&loc, &sample())
+            .await
+            .expect("AVTransport:2 renderer must connect and load");
+        assert_eq!(
+            sess.av_transport.service_type().to_string(),
+            "urn:schemas-upnp-org:service:AVTransport:2"
+        );
+        let actions = soap_actions.lock().unwrap().clone();
+        assert!(actions
+            .iter()
+            .any(|a| a.contains("AVTransport:2#SetAVTransportURI")));
+        assert!(actions.iter().any(|a| a.contains("AVTransport:2#Play")));
+        server.abort();
     }
 }

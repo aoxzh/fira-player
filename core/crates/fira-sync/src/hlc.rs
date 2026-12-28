@@ -108,6 +108,22 @@ impl HlcClock {
         self.last.wall_ms = wall;
         self.last.counter = counter;
     }
+
+    /// 收到远端时间戳后有界推进本机时钟，确保物理时间永不超过 `now_ms + max_drift_ms`，
+    /// 防止恶意或严重超前的远端 HLC 永久污染本机时钟。
+    pub fn observe_bounded(&mut self, remote: &Hlc, now_ms: i64, max_drift_ms: i64) {
+        let max_wall = now_ms.saturating_add(max_drift_ms.max(0));
+        if remote.wall_ms > max_wall {
+            let clamped = Hlc {
+                wall_ms: max_wall,
+                counter: 0,
+                device: remote.device.clone(),
+            };
+            self.observe(&clamped, now_ms);
+        } else {
+            self.observe(remote, now_ms);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -149,5 +165,21 @@ mod tests {
         };
         assert!(a < b);
         assert!(a.to_string() < b.to_string());
+    }
+
+    #[test]
+    fn observe_bounded_clamps_future_drift() {
+        let mut c = HlcClock::new("a");
+        let now = 1_700_000_000_000i64;
+        let max_drift = 300_000i64;
+        c.tick(now);
+        let poisoned = Hlc {
+            wall_ms: i64::MAX,
+            counter: u32::MAX,
+            device: "evil".into(),
+        };
+        c.observe_bounded(&poisoned, now, max_drift);
+        let next = c.tick(now + 1);
+        assert!(next.wall_ms <= now + max_drift);
     }
 }

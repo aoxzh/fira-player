@@ -1666,9 +1666,26 @@ impl FiraCore {
             .get_media_detail_for_profile(item_id, profile.id)
             .await?;
         let was_in_progress = !detail.summary.is_watched && detail.summary.position_ms > 0;
+        let mut cleared_owner_uids: Vec<String> = Vec::new();
+        if profile.uid == DEFAULT_OWNER_PROFILE_UID {
+            if was_in_progress {
+                cleared_owner_uids.push(detail.summary.uid.0.clone());
+            }
+            if detail.summary.kind == MediaKind::Series {
+                for ep in &detail.episodes {
+                    if !ep.is_watched && ep.position_ms > 0 {
+                        cleared_owner_uids.push(ep.uid.0.clone());
+                    }
+                }
+            }
+        }
         self.library
             .clear_watch_progress_for_profile(item_id, profile.id)
             .await?;
+
+        for cleared_uid in &cleared_owner_uids {
+            let _ = self.lan_sync_record_tombstone(cleared_uid).await;
+        }
 
         if profile.uid == DEFAULT_OWNER_PROFILE_UID && was_in_progress {
             let uid = detail.summary.uid.0.clone();
