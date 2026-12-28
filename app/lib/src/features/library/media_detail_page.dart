@@ -193,6 +193,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
     List<FiraMediaItem> orderedEpisodes = const [],
     FiraMediaVersion? selectedVersion,
     bool startFromBeginning = false,
+    int? overridePositionMs,
     int? initialAudioIndex,
     int? initialSubtitleIndex,
   }) async {
@@ -207,9 +208,11 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
         );
         return;
       }
-      final target = startFromBeginning
-          ? resolved.copyWith(resumePositionMs: 0)
-          : resolved;
+      final target = overridePositionMs != null
+          ? resolved.copyWith(resumePositionMs: overridePositionMs)
+          : (startFromBeginning
+                ? resolved.copyWith(resumePositionMs: 0)
+                : resolved);
       if (await tryOpenLocalOpticalDiscForTarget(
         context,
         target: target,
@@ -962,6 +965,17 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
             preloadingEpisodes: _preloadingEpisodes,
             extras: extras,
             onPlayExtra: (extra) => _playItem(extra),
+            bookmarksSection: primaryPlayItem.uid.trim().isNotEmpty
+                ? MediaDetailBookmarksSection(
+                    itemUid: primaryPlayItem.uid,
+                    onJumpToPositionMs: (posMs) => _playItem(
+                      primaryPlayItem,
+                      orderedEpisodes: episodes,
+                      selectedVersion: manualVersion,
+                      overridePositionMs: posMs,
+                    ),
+                  )
+                : null,
             similarItems: similarItems,
             onTapSimilarItem: openSimilar,
           ),

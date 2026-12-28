@@ -151,6 +151,24 @@ impl Library {
             .map_err(|_| FiraError::new(ErrorCode::Database, "database writer dropped job"))?
     }
 
+    /// 同步在专用写线程执行轻量写入操作（供非 async 入口使用，避免嵌套 `block_on`）。
+    pub fn write_blocking<F, R>(&self, f: F) -> Result<R>
+    where
+        F: FnOnce(&mut Connection) -> Result<R> + Send + 'static,
+        R: Send + 'static,
+    {
+        let (tx, rx) = mpsc::channel();
+        let job: WriteJob = Box::new(move |conn| {
+            let _ = tx.send(f(conn));
+        });
+        self.inner
+            .writer
+            .send(job)
+            .map_err(|_| FiraError::new(ErrorCode::Database, "database writer stopped"))?;
+        rx.recv()
+            .map_err(|_| FiraError::new(ErrorCode::Database, "database writer dropped job"))?
+    }
+
     /// 在只读连接池执行查询操作。
     pub async fn read<F, R>(&self, f: F) -> Result<R>
     where

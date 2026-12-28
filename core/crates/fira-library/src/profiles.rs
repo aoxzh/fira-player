@@ -614,10 +614,11 @@ impl Library {
         .await
     }
 
-    /// 删除指定用户档案（默认 `"owner"` 档案受保护不可删除；级联清理该档案的观影进度）。
+    /// 删除指定用户档案（默认 `"owner"` 档案受保护不可删除；级联清理该档案的观影进度与视频书签）。
     pub async fn delete_profile(&self, id: i64) -> Result<bool> {
         self.write(move |conn| {
-            let uid: Option<String> = conn
+            let tx = conn.transaction().db()?;
+            let uid: Option<String> = tx
                 .query_row(
                     "SELECT uid FROM user_profile WHERE id = ?1",
                     params![id],
@@ -626,14 +627,21 @@ impl Library {
                 .optional()
                 .db()?;
             let Some(uid) = uid else {
+                tx.commit().db()?;
                 return Ok(false);
             };
             if uid == DEFAULT_OWNER_PROFILE_UID {
                 return Err(FiraError::invalid("cannot delete default Owner profile"));
             }
-            let affected = conn
+            tx.execute(
+                "DELETE FROM video_bookmark WHERE profile_id = ?1",
+                params![id],
+            )
+            .db()?;
+            let affected = tx
                 .execute("DELETE FROM user_profile WHERE id = ?1", params![id])
                 .db()?;
+            tx.commit().db()?;
             Ok(affected > 0)
         })
         .await

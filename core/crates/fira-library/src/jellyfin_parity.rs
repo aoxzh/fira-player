@@ -8,10 +8,15 @@
 //! - 整季 / 整剧批量标记已看 / 未看（原子事务 + HLC 同步）
 
 use crate::db::{DbResultExt, Library};
+use crate::profiles::{
+    item_allowed_for_profile_in_db, load_profile_by_id, UserProfile, DEFAULT_OWNER_PROFILE_UID,
+};
 use crate::sync_store::enqueue_local_op;
 use fira_sync::EntityKind;
-use fira_types::{now_ms, MediaItemId, MediaItemSummary, MediaKind, MediaUid, Result};
-use rusqlite::{params, OptionalExtension, Row};
+use fira_types::{
+    now_ms, ErrorCode, FiraError, MediaItemId, MediaItemSummary, MediaKind, MediaUid, Result,
+};
+use rusqlite::{params, types::Value, OptionalExtension, Row};
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -54,21 +59,75 @@ fn is_completed_or_nearly_finished(position_ms: u64, duration_ms: u64, is_watche
 
 impl Library {
     /// 获取 Jellyfin 风格的「接下来观看（Next Up）」分集列表。
-    ///
-    /// 语义：
-    /// - 仅针对正片分集（`season_no > 0`，跳过第 0 季特典），按 `(season_no, episode_no)` 排序；
-    /// - 对每部用户至少看完（或播放 >= 90%）一集的剧集，定位其最高已看分集之后的下一集未看正片；
-    /// - 若下一集已经处于中途播放（`position_ms > 0` 且未接近看完），则该集属于「继续观看（Continue Watching）」而非「Next Up」，跳过避免重复；
-    /// - 结果按各剧集最近一次观看时间 `last_played_at` 倒序排列。
     pub async fn list_next_up_episodes(&self, limit: u32) -> Result<Vec<MediaItemSummary>> {
+        self.list_next_up_episodes_for_profile(None, limit).await
+    }
+
+    /// 按家庭档案获取 Jellyfin 风格的「接下来观看（Next Up）」分集列表（隔离进度并执行儿童/分级过滤）。
+    pub async fn list_next_up_episodes_for_profile(
+        &self,
+        profile_id: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<MediaItemSummary>> {
         if limit == 0 {
             return Ok(Vec::new());
         }
         self.read(move |conn| {
-            // 先从 watch_progress 定位有观看记录的剧集 parent_id（CROSS JOIN 强制以 watch_progress 为驱动表），
-            // 避免在无统计信息时扫描片库内所有未看剧集的分集。
-            let mut stmt = conn
-                .prepare(
+            let profile = match profile_id {
+                Some(pid) => Some(load_profile_by_id(conn, pid)?),
+                None => None,
+            };
+            let is_member = profile
+                .as_ref()
+                .is_some_and(|p| p.uid != DEFAULT_OWNER_PROFILE_UID);
+            let needs_rating_filter =
+                profile.as_ref().is_some_and(|p| p.is_kids || p.max_rating.is_some());
+
+            let (sql, query_values): (String, Vec<Value>) = if is_member {
+                let pid = profile.as_ref().map(|p| p.id).unwrap_or(0);
+                (
+                    "WITH watched_series AS (
+                         SELECT DISTINCT ep.parent_id AS series_id
+                         FROM profile_watch_progress w
+                         CROSS JOIN media_item ep ON ep.uid = w.media_uid
+                         WHERE w.profile_id = ?1
+                           AND ep.kind = 'episode'
+                           AND ep.parent_id IS NOT NULL
+                           AND COALESCE(ep.season_no, 0) > 0
+                           AND ep.is_nsfw = 0
+                           AND (w.is_watched != 0 OR w.position_ms > 0)
+                     )
+                     SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
+                            m.title, m.original_title, m.year,
+                            CASE WHEN LENGTH(m.overview) > 240 THEN SUBSTR(m.overview, 1, 240) ELSE m.overview END,
+                            m.rating, m.duration_ms,
+                            m.poster_path,
+                            COALESCE(NULLIF(TRIM(m.backdrop_path), ''), p.backdrop_path),
+                            m.resolution_badge, m.hdr_badge, m.video_codec,
+                            COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
+                            0,
+                            COALESCE(w.duration_ms, 0),
+                            COALESCE(w.last_played_at, 0),
+                            COALESCE(p.overlay_json, '')
+                     FROM watched_series ws
+                     CROSS JOIN media_item p ON p.id = ws.series_id AND p.is_nsfw = 0
+                     CROSS JOIN media_item m ON m.parent_id = ws.series_id
+                     LEFT JOIN profile_watch_progress w
+                       ON w.media_uid = m.uid AND w.profile_id = ?1
+                     WHERE m.kind = 'episode'
+                       AND m.parent_id IS NOT NULL
+                       AND COALESCE(m.season_no, 0) > 0
+                       AND m.is_nsfw = 0
+                     ORDER BY m.parent_id ASC,
+                              COALESCE(m.season_no, 0) ASC,
+                              COALESCE(m.episode_no, 0) ASC,
+                              m.sort_title ASC,
+                              m.id ASC"
+                        .to_string(),
+                    vec![Value::Integer(pid)],
+                )
+            } else {
+                (
                     "WITH watched_series AS (
                          SELECT DISTINCT ep.parent_id AS series_id
                          FROM watch_progress w
@@ -89,7 +148,8 @@ impl Library {
                             COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
                             0,
                             COALESCE(w.duration_ms, 0),
-                            COALESCE(w.last_played_at, 0)
+                            COALESCE(w.last_played_at, 0),
+                            COALESCE(p.overlay_json, '')
                      FROM watched_series ws
                      CROSS JOIN media_item p ON p.id = ws.series_id AND p.is_nsfw = 0
                      CROSS JOIN media_item m ON m.parent_id = ws.series_id
@@ -102,26 +162,33 @@ impl Library {
                               COALESCE(m.season_no, 0) ASC,
                               COALESCE(m.episode_no, 0) ASC,
                               m.sort_title ASC,
-                              m.id ASC",
+                              m.id ASC"
+                        .to_string(),
+                    Vec::new(),
                 )
-                .db()?;
+            };
+
+            let mut stmt = conn.prepare(&sql).db()?;
 
             struct EpRow {
                 summary: MediaItemSummary,
                 progress_duration_ms: u64,
                 last_played_at: i64,
+                parent_overlay_json: String,
             }
 
             let mut by_series: HashMap<i64, Vec<EpRow>> = HashMap::new();
             let rows = stmt
-                .query_map([], |r| {
+                .query_map(rusqlite::params_from_iter(query_values.iter()), |r| {
                     let summary = map_summary_row(r)?;
                     let progress_duration_ms = r.get::<_, i64>(21)?.max(0) as u64;
                     let last_played_at = r.get::<_, i64>(22)?;
+                    let parent_overlay_json: String = r.get(23)?;
                     Ok(EpRow {
                         summary,
                         progress_duration_ms,
                         last_played_at,
+                        parent_overlay_json,
                     })
                 })
                 .db()?;
@@ -135,6 +202,23 @@ impl Library {
 
             let mut candidates: Vec<(i64, i64, MediaItemSummary)> = Vec::new();
             for (series_id, episodes) in by_series {
+                if let Some(ref prof) = profile {
+                    if needs_rating_filter {
+                        let parent_overlay = episodes
+                            .first()
+                            .map(|e| e.parent_overlay_json.as_str())
+                            .unwrap_or("");
+                        if !item_allowed_for_profile_in_db(
+                            conn,
+                            prof,
+                            series_id,
+                            None,
+                            parent_overlay,
+                        )? {
+                            continue;
+                        }
+                    }
+                }
                 let mut highest_finished_idx: Option<usize> = None;
                 let mut latest_played_at: i64 = 0;
 
@@ -184,17 +268,32 @@ impl Library {
     }
 
     /// 获取 Jellyfin 风格的「更多类似内容（More Like This）」本地相似片库推荐。
-    ///
-    /// 按共享类型标签（`media_genre`）、共享导演/演职员（`media_credit`）、同媒体类型及年份接近度综合打分。
     pub async fn list_similar_items(
         &self,
         item_id: MediaItemId,
+        limit: u32,
+    ) -> Result<Vec<MediaItemSummary>> {
+        self.list_similar_items_for_profile(item_id, None, limit)
+            .await
+    }
+
+    /// 按家庭档案获取「更多类似内容」推荐（在截断 LIMIT 前强制执行儿童模式/内容分级与分档案进度）。
+    pub async fn list_similar_items_for_profile(
+        &self,
+        item_id: MediaItemId,
+        profile_id: Option<i64>,
         limit: u32,
     ) -> Result<Vec<MediaItemSummary>> {
         if limit == 0 {
             return Ok(Vec::new());
         }
         self.read(move |conn| {
+            let profile = match profile_id {
+                Some(pid) => Some(load_profile_by_id(conn, pid)?),
+                None => None,
+            };
+            let needs_rating_filter =
+                profile.as_ref().is_some_and(|p| p.is_kids || p.max_rating.is_some());
             // 若传入的是单集，自动归并到其父剧集进行相似度匹配
             let target_meta: Option<(i64, String, Option<i64>, Option<i32>)> = conn
                 .query_row(
@@ -243,7 +342,6 @@ impl Library {
                 )
             };
 
-            // 将相似片库候选召回与打分完全下推至 SQL（命中 media_genre / media_credit 索引，避免全库扫描）
             let target_genre_count: i64 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM media_genre WHERE item_id = ?1",
@@ -252,142 +350,187 @@ impl Library {
                 )
                 .db()?;
 
-            let candidate_cap = i64::from(limit).saturating_mul(3).max(50);
-            let mut stmt = conn
-                .prepare(
-                    "WITH
-                     genre_hits AS (
-                         SELECT mg.item_id, COUNT(*) AS shared_genres
-                         FROM media_genre mg
-                         WHERE mg.genre_id IN (SELECT genre_id FROM media_genre WHERE item_id = ?1)
-                           AND mg.item_id != ?1
-                           AND mg.item_id != ?2
-                         GROUP BY mg.item_id
-                         ORDER BY shared_genres DESC
-                         LIMIT ?6
-                     ),
-                     credit_hits AS (
-                         SELECT item_id, SUM(person_weight) AS credit_score, COUNT(*) AS shared_people
-                         FROM (
-                             SELECT mc.item_id,
-                                    mc.person_id,
-                                    MAX(
-                                        CASE
-                                            WHEN mc.role = 'director' OR tc.role = 'director' THEN 4.5
-                                            WHEN mc.role IN ('writer', 'studio') OR tc.role IN ('writer', 'studio') THEN 2.5
-                                            ELSE 2.0
-                                        END
-                                    ) AS person_weight
-                             FROM media_credit mc
-                             INNER JOIN media_credit tc
-                                ON tc.person_id = mc.person_id AND tc.item_id = ?1
-                             WHERE mc.item_id != ?1
-                               AND mc.item_id != ?2
-                             GROUP BY mc.item_id, mc.person_id
-                         )
-                         GROUP BY item_id
-                         ORDER BY credit_score DESC
-                         LIMIT ?6
-                     ),
-                     year_hits AS (
-                         SELECT m.id AS item_id
-                         FROM media_item m
-                         WHERE ?4 IS NOT NULL
-                           AND m.is_nsfw = 0
-                           AND m.parent_id IS NULL
-                           AND COALESCE(m.extra_type, '') = ''
-                           AND m.kind = ?3
-                           AND m.id != ?1
-                           AND m.id != ?2
-                           AND m.year IS NOT NULL
-                           AND m.year BETWEEN (?4 - 10) AND (?4 + 10)
-                         ORDER BY ABS(m.year - ?4) ASC, COALESCE(m.rating, 0.0) DESC, m.added_at DESC
-                         LIMIT ?6
-                     ),
-                     candidate_ids AS (
-                         SELECT item_id FROM genre_hits
-                         UNION
-                         SELECT item_id FROM credit_hits
-                         UNION
-                         SELECT item_id FROM year_hits
-                     ),
-                     scored AS (
-                         SELECT m.id,
-                                (
-                                    COALESCE(gh.shared_genres, 0) * 3.0
-                                    + COALESCE(ch.credit_score, 0.0)
-                                    + CASE
-                                        WHEN COALESCE(gh.shared_genres, 0) > 0 THEN
-                                            2.0 * CAST(gh.shared_genres AS REAL) /
-                                            MAX(
-                                                1,
-                                                ?5 + (SELECT COUNT(*) FROM media_genre cmg WHERE cmg.item_id = m.id) - gh.shared_genres
-                                            )
-                                        ELSE 0.0
-                                      END
-                                    + CASE WHEN m.kind = ?3 THEN 1.5 ELSE 0.0 END
-                                    + CASE
-                                        WHEN ?4 IS NOT NULL AND m.year IS NOT NULL THEN
-                                            CASE
-                                                WHEN ABS(m.year - ?4) <= 3 THEN 1.2
-                                                WHEN ABS(m.year - ?4) <= 7 THEN 0.7
-                                                WHEN ABS(m.year - ?4) <= 15 THEN 0.3
-                                                ELSE 0.0
-                                            END
-                                        ELSE 0.0
-                                      END
-                                ) AS sim_score
-                         FROM candidate_ids c
-                         INNER JOIN media_item m ON m.id = c.item_id
-                         LEFT JOIN genre_hits gh ON gh.item_id = m.id
-                         LEFT JOIN credit_hits ch ON ch.item_id = m.id
-                         WHERE m.kind IN ('movie', 'series', 'other')
-                           AND m.parent_id IS NULL
-                           AND COALESCE(m.extra_type, '') = ''
-                           AND m.is_nsfw = 0
-                           AND m.id != ?1
-                           AND m.id != ?2
-                           AND (
-                               COALESCE(gh.shared_genres, 0) > 0
-                               OR COALESCE(ch.shared_people, 0) > 0
-                               OR (m.kind = ?3 AND ?4 IS NOT NULL AND m.year IS NOT NULL AND ABS(m.year - ?4) <= 10)
-                           )
+            let candidate_cap = i64::from(limit).saturating_mul(4).max(60);
+            let sql_limit = if needs_rating_filter {
+                candidate_cap
+            } else {
+                i64::from(limit)
+            };
+            let is_member = profile
+                .as_ref()
+                .is_some_and(|p| p.uid != DEFAULT_OWNER_PROFILE_UID);
+            let (pos_expr, watched_expr, progress_join) = if is_member {
+                (
+                    "COALESCE(pwp.position_ms, 0)",
+                    "COALESCE(pwp.is_watched, 0)",
+                    "LEFT JOIN profile_watch_progress pwp ON pwp.media_uid = m.uid AND pwp.profile_id = ?8",
+                )
+            } else {
+                (
+                    "COALESCE(w.position_ms, 0)",
+                    "COALESCE(w.is_watched, 0)",
+                    "LEFT JOIN watch_progress w ON w.item_uid = m.uid",
+                )
+            };
+            let sql = format!(
+                "WITH
+                 genre_hits AS (
+                     SELECT mg.item_id, COUNT(*) AS shared_genres
+                     FROM media_genre mg
+                     WHERE mg.genre_id IN (SELECT genre_id FROM media_genre WHERE item_id = ?1)
+                       AND mg.item_id != ?1
+                       AND mg.item_id != ?2
+                     GROUP BY mg.item_id
+                     ORDER BY shared_genres DESC
+                     LIMIT ?6
+                 ),
+                 credit_hits AS (
+                     SELECT item_id, SUM(person_weight) AS credit_score, COUNT(*) AS shared_people
+                     FROM (
+                         SELECT mc.item_id,
+                                mc.person_id,
+                                MAX(
+                                    CASE
+                                        WHEN mc.role = 'director' OR tc.role = 'director' THEN 4.5
+                                        WHEN mc.role IN ('writer', 'studio') OR tc.role IN ('writer', 'studio') THEN 2.5
+                                        ELSE 2.0
+                                    END
+                                ) AS person_weight
+                         FROM media_credit mc
+                         INNER JOIN media_credit tc
+                            ON tc.person_id = mc.person_id AND tc.item_id = ?1
+                         WHERE mc.item_id != ?1
+                           AND mc.item_id != ?2
+                         GROUP BY mc.item_id, mc.person_id
                      )
-                     SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
-                            m.title, m.original_title, m.year,
-                            CASE WHEN LENGTH(m.overview) > 240 THEN SUBSTR(m.overview, 1, 240) ELSE m.overview END,
-                            m.rating, m.duration_ms,
-                            m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
-                            COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
-                            0
-                     FROM scored sc
-                     INNER JOIN media_item m ON m.id = sc.id
-                     LEFT JOIN watch_progress w ON w.item_uid = m.uid
-                     ORDER BY sc.sim_score DESC,
-                              COALESCE(m.rating, 0.0) DESC,
-                              m.added_at DESC,
-                              m.id ASC
-                     LIMIT ?7",
-                )
-                .db()?;
+                     GROUP BY item_id
+                     ORDER BY credit_score DESC
+                     LIMIT ?6
+                 ),
+                 year_hits AS (
+                     SELECT m.id AS item_id
+                     FROM media_item m
+                     WHERE ?4 IS NOT NULL
+                       AND m.is_nsfw = 0
+                       AND m.parent_id IS NULL
+                       AND COALESCE(m.extra_type, '') = ''
+                       AND m.kind = ?3
+                       AND m.id != ?1
+                       AND m.id != ?2
+                       AND m.year IS NOT NULL
+                       AND m.year BETWEEN (?4 - 10) AND (?4 + 10)
+                     ORDER BY ABS(m.year - ?4) ASC, COALESCE(m.rating, 0.0) DESC, m.added_at DESC
+                     LIMIT ?6
+                 ),
+                 candidate_ids AS (
+                     SELECT item_id FROM genre_hits
+                     UNION
+                     SELECT item_id FROM credit_hits
+                     UNION
+                     SELECT item_id FROM year_hits
+                 ),
+                 scored AS (
+                     SELECT m.id,
+                            (
+                                COALESCE(gh.shared_genres, 0) * 3.0
+                                + COALESCE(ch.credit_score, 0.0)
+                                + CASE
+                                    WHEN COALESCE(gh.shared_genres, 0) > 0 THEN
+                                        2.0 * CAST(gh.shared_genres AS REAL) /
+                                        MAX(
+                                            1,
+                                            ?5 + (SELECT COUNT(*) FROM media_genre cmg WHERE cmg.item_id = m.id) - gh.shared_genres
+                                        )
+                                    ELSE 0.0
+                                  END
+                                + CASE WHEN m.kind = ?3 THEN 1.5 ELSE 0.0 END
+                                + CASE
+                                    WHEN ?4 IS NOT NULL AND m.year IS NOT NULL THEN
+                                        CASE
+                                            WHEN ABS(m.year - ?4) <= 3 THEN 1.2
+                                            WHEN ABS(m.year - ?4) <= 7 THEN 0.7
+                                            WHEN ABS(m.year - ?4) <= 15 THEN 0.3
+                                            ELSE 0.0
+                                        END
+                                    ELSE 0.0
+                                  END
+                            ) AS sim_score
+                     FROM candidate_ids c
+                     INNER JOIN media_item m ON m.id = c.item_id
+                     LEFT JOIN genre_hits gh ON gh.item_id = m.id
+                     LEFT JOIN credit_hits ch ON ch.item_id = m.id
+                     WHERE m.kind IN ('movie', 'series', 'other')
+                       AND m.parent_id IS NULL
+                       AND COALESCE(m.extra_type, '') = ''
+                       AND m.is_nsfw = 0
+                       AND m.id != ?1
+                       AND m.id != ?2
+                       AND (
+                           COALESCE(gh.shared_genres, 0) > 0
+                           OR COALESCE(ch.shared_people, 0) > 0
+                           OR (m.kind = ?3 AND ?4 IS NOT NULL AND m.year IS NOT NULL AND ABS(m.year - ?4) <= 10)
+                       )
+                 )
+                 SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
+                        m.title, m.original_title, m.year,
+                        CASE WHEN LENGTH(m.overview) > 240 THEN SUBSTR(m.overview, 1, 240) ELSE m.overview END,
+                        m.rating, m.duration_ms,
+                        m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
+                        {pos_expr}, {watched_expr}, m.is_favorite,
+                        0,
+                        COALESCE(m.overlay_json, '')
+                 FROM scored sc
+                 INNER JOIN media_item m ON m.id = sc.id
+                 {progress_join}
+                 ORDER BY sc.sim_score DESC,
+                          COALESCE(m.rating, 0.0) DESC,
+                          m.added_at DESC,
+                          m.id ASC
+                 LIMIT ?7"
+            );
 
+            let mut values = vec![
+                Value::Integer(target_id),
+                Value::Integer(raw_id),
+                Value::Text(target_kind.as_str().to_string()),
+                match target_year {
+                    Some(y) => Value::Integer(i64::from(y)),
+                    None => Value::Null,
+                },
+                Value::Integer(target_genre_count),
+                Value::Integer(candidate_cap),
+                Value::Integer(sql_limit),
+            ];
+            if is_member {
+                values.push(Value::Integer(profile.as_ref().map(|p| p.id).unwrap_or(0)));
+            }
+
+            let mut stmt = conn.prepare(&sql).db()?;
             let rows = stmt
-                .query_map(
-                    params![
-                        target_id,
-                        raw_id,
-                        target_kind.as_str(),
-                        target_year,
-                        target_genre_count,
-                        candidate_cap,
-                        i64::from(limit),
-                    ],
-                    map_summary_row,
-                )
+                .query_map(rusqlite::params_from_iter(values.iter()), |r| {
+                    Ok((map_summary_row(r)?, r.get::<_, String>(21)?))
+                })
                 .db()?;
             let mut out = Vec::new();
             for row in rows {
-                out.push(row.db()?);
+                let (summary, overlay_json) = row.db()?;
+                if let Some(ref prof) = profile {
+                    if needs_rating_filter
+                        && !item_allowed_for_profile_in_db(
+                            conn,
+                            prof,
+                            summary.id.0,
+                            summary.parent_id.map(|p| p.0),
+                            &overlay_json,
+                        )?
+                    {
+                        continue;
+                    }
+                }
+                out.push(summary);
+                if out.len() >= limit as usize {
+                    break;
+                }
             }
             crate::populate_episode_counts(conn, &mut out)?;
             Ok(out)
@@ -396,18 +539,65 @@ impl Library {
     }
 
     /// 原子批量标记整部剧集或指定季的全部单集为「已看」或「未看」，并写入 HLC 跨设备同步操作。
-    ///
-    /// - `watched == true`：`is_watched = 1`、`play_count = MAX(play_count, 1)`、`position_ms = duration_ms`；
-    /// - `watched == false`：`is_watched = 0`、`position_ms = 0`；
-    /// - 返回实际更新的条目数量。
     pub async fn mark_series_or_season_watched(
         &self,
         series_id: MediaItemId,
         season_no: Option<i32>,
         watched: bool,
     ) -> Result<u32> {
+        self.mark_series_or_season_watched_inner(series_id, season_no, watched, None)
+            .await
+    }
+
+    /// 按家庭档案原子批量标记整部剧集或指定季的全部单集为「已看」或「未看」。
+    ///
+    /// - 默认 `"owner"` 主档案写入 `watch_progress` + HLC 同步队列并清理主档案陈旧 `profile_watch_progress`；
+    /// - 家庭成员档案仅写入 `profile_watch_progress`，不污染主档案进度且执行内容分级检查。
+    pub async fn mark_series_or_season_watched_for_profile(
+        &self,
+        series_id: MediaItemId,
+        season_no: Option<i32>,
+        watched: bool,
+        profile_id: i64,
+    ) -> Result<u32> {
+        let profile = self.get_profile(profile_id).await?;
+        self.mark_series_or_season_watched_inner(series_id, season_no, watched, Some(profile))
+            .await
+    }
+
+    async fn mark_series_or_season_watched_inner(
+        &self,
+        series_id: MediaItemId,
+        season_no: Option<i32>,
+        watched: bool,
+        profile: Option<UserProfile>,
+    ) -> Result<u32> {
         self.write(move |conn| {
             let tx = conn.transaction().db()?;
+
+            if let Some(ref prof) = profile {
+                if prof.is_kids || prof.max_rating.is_some() {
+                    if let Some((parent_id, overlay)) = tx
+                        .query_row(
+                            "SELECT parent_id, COALESCE(overlay_json, '') FROM media_item WHERE id = ?1",
+                            params![series_id.0],
+                            |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, String>(1)?)),
+                        )
+                        .optional()
+                        .db()?
+                    {
+                        if !item_allowed_for_profile_in_db(&tx, prof, series_id.0, parent_id, &overlay)? {
+                            return Err(FiraError::new(
+                                ErrorCode::PermissionDenied,
+                                format!(
+                                    "media item {series_id} is restricted for profile '{}'",
+                                    prof.name
+                                ),
+                            ));
+                        }
+                    }
+                }
+            }
 
             let mut targets: Vec<(String, i64)> = Vec::new();
             if let Some(s_no) = season_no {
@@ -470,7 +660,53 @@ impl Library {
 
             let now = now_ms();
             let mut updated = 0u32;
+            let is_member = profile
+                .as_ref()
+                .is_some_and(|p| p.uid != DEFAULT_OWNER_PROFILE_UID);
 
+            if is_member {
+                let pid = profile.as_ref().map(|p| p.id).unwrap_or(0);
+                for (uid, item_duration_ms) in targets {
+                    if watched {
+                        tx.execute(
+                            "INSERT INTO profile_watch_progress
+                             (profile_id, media_uid, position_ms, duration_ms, is_watched, play_count, last_played_at)
+                             VALUES (?1, ?2, ?3, ?3, 1, 1, ?4)
+                             ON CONFLICT(profile_id, media_uid) DO UPDATE SET
+                               position_ms = CASE
+                                 WHEN profile_watch_progress.duration_ms > 0 THEN profile_watch_progress.duration_ms
+                                 ELSE excluded.position_ms
+                               END,
+                               duration_ms = CASE
+                                 WHEN profile_watch_progress.duration_ms > 0 THEN profile_watch_progress.duration_ms
+                                 ELSE excluded.duration_ms
+                               END,
+                               is_watched = 1,
+                               play_count = MAX(profile_watch_progress.play_count, 1),
+                               last_played_at = excluded.last_played_at",
+                            params![pid, uid, item_duration_ms, now],
+                        )
+                        .db()?;
+                    } else {
+                        tx.execute(
+                            "INSERT INTO profile_watch_progress
+                             (profile_id, media_uid, position_ms, duration_ms, is_watched, play_count, last_played_at)
+                             VALUES (?1, ?2, 0, ?3, 0, 0, ?4)
+                             ON CONFLICT(profile_id, media_uid) DO UPDATE SET
+                               position_ms = 0,
+                               is_watched = 0,
+                               last_played_at = excluded.last_played_at",
+                            params![pid, uid, item_duration_ms, now],
+                        )
+                        .db()?;
+                    }
+                    updated += 1;
+                }
+                tx.commit().db()?;
+                return Ok(updated);
+            }
+
+            let owner_pid = profile.as_ref().map(|p| p.id);
             for (uid, item_duration_ms) in targets {
                 if watched {
                     tx.execute(
@@ -504,6 +740,13 @@ impl Library {
                            is_watched = 0,
                            last_played_at = excluded.last_played_at",
                         params![uid, item_duration_ms, now],
+                    )
+                    .db()?;
+                }
+                if let Some(pid) = owner_pid {
+                    tx.execute(
+                        "DELETE FROM profile_watch_progress WHERE profile_id = ?1 AND media_uid = ?2",
+                        params![pid, uid],
                     )
                     .db()?;
                 }

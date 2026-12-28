@@ -15,12 +15,18 @@ import '../../layout/adaptive_layout.dart';
 import '../../platform/fira_deep_link.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
-import '../../widgets/fira_motion.dart';
-import '../player/player_features.dart';
 import '../player/video_player_page.dart';
-import '../sources/bluray_folder_opener.dart';
+import 'collection_editors.dart';
+import 'library_facets.dart';
 import 'media_detail_page.dart';
 import 'poster_card.dart';
+
+export 'collection_editors.dart'
+    show
+        applySavedIdOrder,
+        fisherYatesShuffle,
+        launchShuffledMediaPlayback,
+        smartCollectionRulesFromLibraryFilter;
 
 /// SQLite setting key storing the persisted custom order of collections (LIB-09).
 const String kCollectionsOrderSettingKey = 'collections.custom_order';
@@ -28,127 +34,6 @@ const String kCollectionsOrderSettingKey = 'collections.custom_order';
 /// SQLite setting key prefix storing persisted item order inside a custom collection.
 String collectionItemOrderSettingKey(int collectionId) =>
     'collections.item_order.$collectionId';
-
-/// Pure Fisher-Yates shuffle returning a new list without mutating [items].
-List<T> fisherYatesShuffle<T>(List<T> items, {math.Random? random}) {
-  final out = List<T>.of(items);
-  if (out.length < 2) return out;
-  final rng = random ?? math.Random();
-  for (var i = out.length - 1; i > 0; i--) {
-    final j = rng.nextInt(i + 1);
-    final tmp = out[i];
-    out[i] = out[j];
-    out[j] = tmp;
-  }
-  return out;
-}
-
-/// Filters playable items (`id > 0`), runs Fisher-Yates shuffle into a
-/// [FiraPlaybackQueue], resolves the first playable entry, and starts playback.
-Future<bool> launchShuffledMediaPlayback(
-  BuildContext context,
-  WidgetRef ref,
-  List<FiraMediaItem> sourceItems, {
-  math.Random? random,
-  void Function(VideoPlayerPage page)? onLaunchPlayerForTest,
-}) async {
-  final locale = Localizations.localeOf(context);
-  final playable = sourceItems.where((m) => m.id > 0).toList(growable: false);
-  if (playable.isEmpty) {
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-        content: Text(
-          deepLinkLocalized(
-            locale,
-            en: 'No playable items to shuffle.',
-            zhHans: '没有可随机播放的影片。',
-            zhHant: '沒有可隨機播放的影片。',
-            ja: 'シャッフル再生できる項目がありません。',
-          ),
-        ),
-      ),
-    );
-    return false;
-  }
-
-  final shuffled = fisherYatesShuffle(playable, random: random);
-  final core = ref.read(firaCoreProvider);
-  FiraPlaybackTarget? resolvedTarget;
-  var startIndex = 0;
-  for (var i = 0; i < shuffled.length; i++) {
-    try {
-      final t = await core.resolvePlayback(shuffled[i].id);
-      if (t != null) {
-        resolvedTarget = t;
-        startIndex = i;
-        break;
-      }
-    } catch (_) {}
-  }
-
-  if (!context.mounted) return false;
-  if (resolvedTarget == null) {
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(content: Text(AppLocalizations.of(context).mediaPlaybackUnavailable)),
-    );
-    return false;
-  }
-  if (onLaunchPlayerForTest == null &&
-      await tryOpenLocalOpticalDiscForTarget(
-        context,
-        target: resolvedTarget,
-        ref: ref,
-        mediaItemId: shuffled[startIndex].id,
-      )) {
-    return true;
-  }
-  if (!context.mounted) return false;
-  final queue = FiraPlaybackQueue(items: shuffled, currentIndex: startIndex);
-  final playerPage = VideoPlayerPage(target: resolvedTarget, queue: queue);
-  if (onLaunchPlayerForTest != null) {
-    onLaunchPlayerForTest(playerPage);
-    return true;
-  }
-  await Navigator.of(context).push(FiraCinemaPageRoute<void>(builder: (_) => playerPage));
-  return true;
-}
-
-/// Applies a saved ID order to [items], preserving relative order of unseen items.
-List<T> applySavedIdOrder<T>(
-  List<T> items,
-  List<int> savedOrder,
-  int Function(T) idOf,
-) {
-  if (savedOrder.isEmpty || items.length < 2) return List<T>.of(items);
-  final rank = <int, int>{};
-  for (var i = 0; i < savedOrder.length; i++) {
-    rank.putIfAbsent(savedOrder[i], () => i);
-  }
-  final indexed = items.indexed.toList();
-  indexed.sort((a, b) {
-    final ra = rank[idOf(a.$2)];
-    final rb = rank[idOf(b.$2)];
-    if (ra != null && rb != null) return ra.compareTo(rb);
-    if (ra != null) return -1;
-    if (rb != null) return 1;
-    return a.$1.compareTo(b.$1);
-  });
-  return [for (final entry in indexed) entry.$2];
-}
-
-List<int> _decodeOrderIds(String? raw) {
-  if (raw == null || raw.trim().isEmpty) return const [];
-  try {
-    final decoded = jsonDecode(raw);
-    if (decoded is List) {
-      return [
-        for (final entry in decoded)
-          if (entry is num) entry.toInt(),
-      ];
-    }
-  } catch (_) {}
-  return const [];
-}
 
 class CollectionsPage extends ConsumerStatefulWidget {
   const CollectionsPage({super.key});
@@ -172,7 +57,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
           .read(firaCoreProvider)
           .getSetting(kCollectionsOrderSettingKey);
       if (!mounted) return;
-      final parsed = _decodeOrderIds(raw);
+      final parsed = decodeCollectionOrderIds(raw);
       if (parsed.isNotEmpty) setState(() => _savedOrder = parsed);
     } catch (_) {}
   }
@@ -228,7 +113,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
     final l10n = AppLocalizations.of(context);
     final result = await showDialog<(String, String)>(
       context: context,
-      builder: (_) => _ManualCollectionDialog(l10n: l10n),
+      builder: (_) => ManualCollectionEditorDialog(l10n: l10n),
     );
     if (result == null || !mounted) return;
     await ref
@@ -239,18 +124,84 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
 
   Future<void> _createSmart() async {
     final l10n = AppLocalizations.of(context);
-    final result = await showDialog<(String, Map<String, Object?>)>(
+    final result = await showDialog<(String, String, Map<String, Object?>)>(
       context: context,
-      builder: (_) => _SmartCollectionDialog(l10n: l10n),
+      builder: (_) => SmartCollectionEditorDialog(l10n: l10n),
     );
     if (result == null || !mounted) return;
     await ref.read(firaCoreProvider).createCollection(
       name: result.$1,
-      description: '',
+      description: result.$2,
       isSmart: true,
-      smartRulesJson: jsonEncode(result.$2),
+      smartRulesJson: jsonEncode(result.$3),
     );
     ref.read(libraryRefreshTickProvider.notifier).bump();
+  }
+
+  Future<void> _editCollection(FiraCollectionSummary col) async {
+    final l10n = AppLocalizations.of(context);
+    if (col.isSmart) {
+      final result = await showDialog<(String, String, Map<String, Object?>)>(
+        context: context,
+        builder: (_) => SmartCollectionEditorDialog(l10n: l10n, existing: col),
+      );
+      if (result == null || !mounted) return;
+      await ref.read(firaCoreProvider).updateCollection(
+        id: col.id,
+        name: result.$1,
+        description: result.$2,
+        smartRulesJson: jsonEncode(result.$3),
+      );
+    } else {
+      final result = await showDialog<(String, String)>(
+        context: context,
+        builder: (_) => ManualCollectionEditorDialog(l10n: l10n, existing: col),
+      );
+      if (result == null || !mounted) return;
+      await ref.read(firaCoreProvider).updateCollection(
+        id: col.id,
+        name: result.$1,
+        description: result.$2,
+      );
+    }
+    if (!mounted) return;
+    ref.read(libraryRefreshTickProvider.notifier).bump();
+  }
+
+  Future<void> _importLibrarySmartFilters(
+    List<LibrarySmartCollectionRule> missingRules,
+  ) async {
+    if (missingRules.isEmpty) return;
+    final core = ref.read(firaCoreProvider);
+    var imported = 0;
+    for (final rule in missingRules) {
+      final rulesMap = smartCollectionRulesFromLibraryFilter(rule);
+      await core.createCollection(
+        name: rule.name,
+        description: rule.genre != null ? '#${rule.genre}' : '',
+        isSmart: true,
+        smartRulesJson: jsonEncode(rulesMap),
+      );
+      imported++;
+    }
+    if (!mounted) return;
+    ref.read(libraryRefreshTickProvider.notifier).bump();
+    final locale = Localizations.localeOf(context);
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            deepLinkLocalized(
+              locale,
+              en: 'Imported $imported library smart filter(s) into Collections',
+              zhHans: '已导入 $imported 个片库智能筛选到片单',
+              zhHant: '已匯入 $imported 個片庫智慧篩選至片單',
+              ja: '$imported 件のライブラリスマートフィルタをコレクションに取り込みました',
+            ),
+          ),
+        ),
+      );
   }
 
   Future<void> _delete(FiraCollectionSummary col) async {
@@ -374,6 +325,18 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 IconButton(
+                  key: Key('collection_edit_btn_${col.id}'),
+                  tooltip: deepLinkLocalized(
+                    Localizations.localeOf(context),
+                    en: 'Edit',
+                    zhHans: '编辑',
+                    zhHant: '編輯',
+                    ja: '編集',
+                  ),
+                  onPressed: () => _editCollection(col),
+                  icon: const Icon(Icons.edit_outlined),
+                ),
+                IconButton(
                   tooltip: l10n.connectForget,
                   onPressed: () => _delete(col),
                   icon: const Icon(Icons.delete_outline_rounded),
@@ -397,34 +360,113 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
     );
   }
 
+  Widget _buildSmartFilterBridgeBanner(
+    BuildContext context,
+    List<LibrarySmartCollectionRule> missingRules,
+    Locale locale,
+    FiraColors colors,
+    double gutter,
+  ) {
+    if (missingRules.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: EdgeInsets.fromLTRB(gutter, FiraSpacing.xs, gutter, FiraSpacing.xs),
+      child: FiraSurfaceCard(
+        padding: const EdgeInsets.symmetric(
+          horizontal: FiraSpacing.md,
+          vertical: FiraSpacing.sm,
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.auto_awesome_motion_rounded, size: 18, color: colors.accent),
+            const SizedBox(width: FiraSpacing.sm),
+            Expanded(
+              child: Text(
+                deepLinkLocalized(
+                  locale,
+                  en: '${missingRules.length} Library Smart Filter(s) ready to sync as Collections',
+                  zhHans: '发现 ${missingRules.length} 个片库智能筛选，可一键同步为统一片单',
+                  zhHant: '發現 ${missingRules.length} 個片庫智慧篩選，可一鍵同步為統一片單',
+                  ja: '${missingRules.length} 件のライブラリスマートフィルタをコレクションへ同期できます',
+                ),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+            const SizedBox(width: FiraSpacing.sm),
+            FilledButton.tonal(
+              key: const Key('collections_import_smart_filters_btn'),
+              onPressed: () => unawaited(_importLibrarySmartFilters(missingRules)),
+              child: Text(
+                deepLinkLocalized(
+                  locale,
+                  en: 'Import',
+                  zhHans: '导入',
+                  zhHant: '匯入',
+                  ja: '取り込み',
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildCollectionsBody(
     BuildContext context,
     List<FiraCollectionSummary> rawCollections,
+    List<LibrarySmartCollectionRule> librarySmartRules,
     AppLocalizations l10n,
     Locale locale,
     FiraColors colors,
     double gutter,
     bool disableAnimations,
   ) {
+    final existingNames = {
+      for (final c in rawCollections) c.name.trim().toLowerCase(),
+    };
+    final missingRules = [
+      for (final r in librarySmartRules)
+        if (!existingNames.contains(r.name.trim().toLowerCase())) r,
+    ];
     final collections = applySavedIdOrder(rawCollections, _savedOrder, (c) => c.id);
     if (collections.isEmpty) {
-      return FiraEmptyState(
-        pose: FiraMascotPose.happy,
-        title: l10n.collectionsEmpty,
-        primaryAction: FilledButton.icon(
-          onPressed: _createManual,
-          icon: const Icon(Icons.playlist_add_rounded),
-          label: Text(l10n.collectionsNewManual),
-        ),
-        secondaryAction: OutlinedButton.icon(
-          onPressed: _createSmart,
-          icon: const Icon(Icons.auto_awesome_rounded),
-          label: Text(l10n.collectionsNewSmart),
-        ),
+      return Column(
+        children: [
+          _buildSmartFilterBridgeBanner(
+            context,
+            missingRules,
+            locale,
+            colors,
+            gutter,
+          ),
+          Expanded(
+            child: FiraEmptyState(
+              pose: FiraMascotPose.happy,
+              title: l10n.collectionsEmpty,
+              primaryAction: FilledButton.icon(
+                onPressed: _createManual,
+                icon: const Icon(Icons.playlist_add_rounded),
+                label: Text(l10n.collectionsNewManual),
+              ),
+              secondaryAction: OutlinedButton.icon(
+                onPressed: _createSmart,
+                icon: const Icon(Icons.auto_awesome_rounded),
+                label: Text(l10n.collectionsNewSmart),
+              ),
+            ),
+          ),
+        ],
       );
     }
     return Column(
       children: [
+        _buildSmartFilterBridgeBanner(
+          context,
+          missingRules,
+          locale,
+          colors,
+          gutter,
+        ),
         if (collections.length > 1)
           Padding(
             padding: EdgeInsets.fromLTRB(gutter, FiraSpacing.xs, gutter, 0),
@@ -491,6 +533,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
     final gutter = adaptive.horizontalGutter;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final colsAsync = ref.watch(collectionsProvider);
+    final librarySmartRules = ref.watch(librarySmartCollectionsProvider);
 
     return Scaffold(
       body: SafeArea(
@@ -540,6 +583,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
                 data: (raw) => _buildCollectionsBody(
                   context,
                   raw,
+                  librarySmartRules,
                   l10n,
                   locale,
                   colors,
@@ -575,6 +619,7 @@ class CollectionDetailPage extends ConsumerStatefulWidget {
 }
 
 class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
+  late FiraCollectionSummary _collection;
   bool _reorderMode = false;
   bool _shuffling = false;
   List<int> _savedItemOrder = const [];
@@ -582,7 +627,66 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
   @override
   void initState() {
     super.initState();
-    if (!widget.collection.isSmart) unawaited(_loadItemOrder());
+    _collection = widget.collection;
+    if (!_collection.isSmart) unawaited(_loadItemOrder());
+  }
+
+  Future<void> _editCurrentCollection() async {
+    final l10n = AppLocalizations.of(context);
+    if (_collection.isSmart) {
+      final result = await showDialog<(String, String, Map<String, Object?>)>(
+        context: context,
+        builder: (_) => SmartCollectionEditorDialog(l10n: l10n, existing: _collection),
+      );
+      if (result == null || !mounted) return;
+      final rulesJson = jsonEncode(result.$3);
+      await ref.read(firaCoreProvider).updateCollection(
+        id: _collection.id,
+        name: result.$1,
+        description: result.$2,
+        smartRulesJson: rulesJson,
+      );
+      if (!mounted) return;
+      setState(() {
+        _collection = FiraCollectionSummary(
+          id: _collection.id,
+          uid: _collection.uid,
+          name: result.$1,
+          description: result.$2,
+          isSmart: true,
+          smartRulesJson: rulesJson,
+          itemCount: _collection.itemCount,
+          coverPosterPath: _collection.coverPosterPath,
+          updatedAt: DateTime.now().millisecondsSinceEpoch,
+        );
+      });
+    } else {
+      final result = await showDialog<(String, String)>(
+        context: context,
+        builder: (_) => ManualCollectionEditorDialog(l10n: l10n, existing: _collection),
+      );
+      if (result == null || !mounted) return;
+      await ref.read(firaCoreProvider).updateCollection(
+        id: _collection.id,
+        name: result.$1,
+        description: result.$2,
+      );
+      if (!mounted) return;
+      setState(() {
+        _collection = FiraCollectionSummary(
+          id: _collection.id,
+          uid: _collection.uid,
+          name: result.$1,
+          description: result.$2,
+          isSmart: false,
+          smartRulesJson: null,
+          itemCount: _collection.itemCount,
+          coverPosterPath: _collection.coverPosterPath,
+          updatedAt: DateTime.now().millisecondsSinceEpoch,
+        );
+      });
+    }
+    ref.read(libraryRefreshTickProvider.notifier).bump();
   }
 
   Future<void> _loadItemOrder() async {
@@ -591,7 +695,7 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
           .read(firaCoreProvider)
           .getSetting(collectionItemOrderSettingKey(widget.collection.id));
       if (!mounted) return;
-      final parsed = _decodeOrderIds(raw);
+      final parsed = decodeCollectionOrderIds(raw);
       if (parsed.isNotEmpty) setState(() => _savedItemOrder = parsed);
     } catch (_) {}
   }
@@ -721,7 +825,7 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
 
   @override
   Widget build(BuildContext context) {
-    final collection = widget.collection;
+    final collection = _collection;
     final l10n = AppLocalizations.of(context);
     final locale = Localizations.localeOf(context);
     final colors = context.firaColors;
@@ -757,6 +861,18 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
                 icon: const Icon(Icons.arrow_back_rounded),
               ),
               actions: [
+                IconButton(
+                  key: const Key('collection_detail_edit_btn'),
+                  tooltip: deepLinkLocalized(
+                    locale,
+                    en: 'Edit Collection',
+                    zhHans: '编辑片单',
+                    zhHant: '編輯片單',
+                    ja: 'コレクションを編集',
+                  ),
+                  onPressed: _editCurrentCollection,
+                  icon: const Icon(Icons.edit_outlined),
+                ),
                 if (!collection.isSmart)
                   adaptive.isCompact
                       ? IconButton(
@@ -829,153 +945,6 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
           ],
         ),
       ),
-    );
-  }
-}
-
-class _ManualCollectionDialog extends StatefulWidget {
-  const _ManualCollectionDialog({required this.l10n});
-  final AppLocalizations l10n;
-  @override
-  State<_ManualCollectionDialog> createState() => _ManualCollectionDialogState();
-}
-
-class _ManualCollectionDialogState extends State<_ManualCollectionDialog> {
-  final _nameCtrl = TextEditingController();
-  final _descCtrl = TextEditingController();
-  @override
-  void dispose() {
-    _nameCtrl.dispose();
-    _descCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = widget.l10n;
-    return AlertDialog(
-      title: Text(l10n.collectionsNewManual),
-      content: SizedBox(
-        width: 360,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: _nameCtrl,
-              autofocus: true,
-              decoration: InputDecoration(labelText: l10n.collectionsNameLabel, border: const OutlineInputBorder()),
-            ),
-            const SizedBox(height: FiraSpacing.sm),
-            TextField(
-              controller: _descCtrl,
-              decoration: InputDecoration(labelText: l10n.collectionsDescLabel, border: const OutlineInputBorder()),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(l10n.connectCancel)),
-        FilledButton(
-          onPressed: () {
-            final name = _nameCtrl.text.trim();
-            if (name.isEmpty) return;
-            Navigator.of(context).pop((name, _descCtrl.text.trim()));
-          },
-          child: Text(l10n.connectSave),
-        ),
-      ],
-    );
-  }
-}
-
-class _SmartCollectionDialog extends StatefulWidget {
-  const _SmartCollectionDialog({required this.l10n});
-  final AppLocalizations l10n;
-  @override
-  State<_SmartCollectionDialog> createState() => _SmartCollectionDialogState();
-}
-
-class _SmartCollectionDialogState extends State<_SmartCollectionDialog> {
-  final _nameCtrl = TextEditingController();
-  bool _unwatchedOnly = false;
-  bool _favoritesOnly = false;
-  bool _hdrOnly = false;
-  bool _only4k = false;
-  double? _minRating;
-  int? _recentDays;
-
-  @override
-  void dispose() {
-    _nameCtrl.dispose();
-    super.dispose();
-  }
-
-  void _applyPreset({required String name, bool unwatched = false, bool hdr = false, bool only4k = false, double? rating, int? days}) => setState(() {
-    _nameCtrl.text = name;
-    _unwatchedOnly = unwatched;
-    _favoritesOnly = false;
-    _hdrOnly = hdr;
-    _only4k = only4k;
-    _minRating = rating;
-    _recentDays = days;
-  });
-
-  Widget _ruleSwitch(String title, bool value, ValueChanged<bool> onChanged) =>
-      SwitchListTile(contentPadding: EdgeInsets.zero, dense: true, title: Text(title), value: value, onChanged: onChanged);
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = widget.l10n;
-    return AlertDialog(
-      title: Text(l10n.collectionsNewSmart),
-      content: SizedBox(
-        width: 420,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Wrap(
-                spacing: FiraSpacing.xs,
-                runSpacing: FiraSpacing.xs,
-                children: [
-                  ActionChip(label: Text(l10n.collectionsPreset4kUnwatched), onPressed: () => _applyPreset(name: l10n.collectionsPreset4kUnwatched, unwatched: true, hdr: true, only4k: true)),
-                  ActionChip(label: Text(l10n.collectionsPresetTopRated), onPressed: () => _applyPreset(name: l10n.collectionsPresetTopRated, rating: 8.0)),
-                  ActionChip(label: Text(l10n.collectionsPresetRecent), onPressed: () => _applyPreset(name: l10n.collectionsPresetRecent, days: 7)),
-                ],
-              ),
-              const SizedBox(height: FiraSpacing.md),
-              TextField(controller: _nameCtrl, decoration: InputDecoration(labelText: l10n.collectionsNameLabel, border: const OutlineInputBorder())),
-              _ruleSwitch(l10n.collectionsRuleUnwatched, _unwatchedOnly, (v) => setState(() => _unwatchedOnly = v)),
-              _ruleSwitch(l10n.collectionsRuleFavorites, _favoritesOnly, (v) => setState(() => _favoritesOnly = v)),
-              _ruleSwitch(l10n.collectionsRule4k, _only4k, (v) => setState(() => _only4k = v)),
-              _ruleSwitch(l10n.collectionsRuleHdr, _hdrOnly, (v) => setState(() => _hdrOnly = v)),
-              _ruleSwitch(l10n.collectionsRuleMinRating, _minRating != null, (v) => setState(() => _minRating = v ? 8.0 : null)),
-              _ruleSwitch(l10n.collectionsRuleRecentDays, _recentDays != null, (v) => setState(() => _recentDays = v ? 7 : null)),
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(l10n.connectCancel)),
-        FilledButton(
-          onPressed: () {
-            final name = _nameCtrl.text.trim();
-            if (name.isEmpty) return;
-            Navigator.of(context).pop((name, <String, Object?>{
-              'unwatched_only': _unwatchedOnly,
-              'favorites_only': _favoritesOnly,
-              'hdr_only': _hdrOnly,
-              if (_only4k) 'resolution': '4K',
-              if (_minRating != null) 'min_rating': _minRating,
-              if (_recentDays != null) 'added_within_days': _recentDays,
-              'sort_by': _minRating != null ? 'rating_desc' : 'added_desc',
-              'limit': 120,
-            }));
-          },
-          child: Text(l10n.connectSave),
-        ),
-      ],
     );
   }
 }

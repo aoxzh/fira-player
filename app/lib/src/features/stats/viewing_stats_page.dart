@@ -1,4 +1,4 @@
-// 观影统计页：累计观影时长、电影/剧集规模、4K/HDR 占比与最近观看记录。
+// 观影统计与历史时间线页（F3：分档案统计、12 周热力图、月度趋势、类型/年代/编码/HDR 分布与可检索观影历史）。
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,20 +10,28 @@ import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/fira_motion.dart';
 import '../library/media_detail_page.dart';
+import 'viewing_stats_charts.dart';
+import 'viewing_stats_models.dart';
+import 'watch_history_timeline.dart';
+
+export 'viewing_stats_charts.dart';
+export 'viewing_stats_models.dart';
+export 'watch_history_timeline.dart';
 
 class ViewingStatsPage extends ConsumerWidget {
-  const ViewingStatsPage({super.key, this.initialStats});
+  const ViewingStatsPage({
+    super.key,
+    this.initialStats,
+    this.initialDetailedStats,
+  });
 
-  /// 可选预注入统计数据（便于单测与离线快照渲染）。
+  /// 可选预注入基础统计数据（兼容单测与离线快照渲染）。
   final FiraViewingStats? initialStats;
 
-  String _fmtDuration(int ms) {
-    final totalMinutes = (ms / 60000).floor();
-    final hours = totalMinutes ~/ 60;
-    final mins = totalMinutes % 60;
-    if (hours > 0) return '${hours}h ${mins}m';
-    return '${mins}m';
-  }
+  /// 可选预注入深度统计数据（热力图、月度趋势、分布与观影历史）。
+  final FiraDetailedViewingStats? initialDetailedStats;
+
+  String _fmtDuration(int ms) => formatStatsDurationShort(ms);
 
   String _fmtSize(int bytes) {
     if (bytes <= 0) return '0 GB';
@@ -36,239 +44,411 @@ class ViewingStatsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final locale = Localizations.localeOf(context);
     final colors = context.firaColors;
     final adaptive = FiraAdaptiveInfo.of(context);
     final gutter = adaptive.horizontalGutter;
     final canPop = Navigator.of(context).canPop();
     final bottomPad = MediaQuery.paddingOf(context).bottom + FiraSpacing.xxxl;
 
-    final statsAsync = initialStats != null
-        ? AsyncValue.data(initialStats!)
-        : ref.watch(viewingStatsProvider);
+    final AsyncValue<FiraDetailedViewingStats> detailedAsync =
+        initialDetailedStats != null
+        ? AsyncValue.data(initialDetailedStats!)
+        : (initialStats != null
+              ? AsyncValue.data(
+                  FiraDetailedViewingStats.fromLegacySummary(initialStats!),
+                )
+              : ref.watch(detailedViewingStatsProvider));
 
-    return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            FiraPageHeader(
-              leading: canPop
-                  ? IconButton(
-                      key: const Key('viewing_stats_back_btn'),
-                      tooltip: l10n.playerBack,
-                      onPressed: () => Navigator.of(context).maybePop(),
-                      icon: const Icon(Icons.arrow_back_rounded),
-                    )
-                  : null,
-              title: l10n.statsTitle,
-              padding: EdgeInsets.fromLTRB(
-                gutter,
-                FiraSpacing.lg,
-                gutter,
-                FiraSpacing.sm,
-              ),
-              actions: [
-                if (initialStats == null)
-                  IconButton(
-                    key: const Key('viewing_stats_refresh_btn'),
-                    tooltip: l10n.connectRefresh,
-                    onPressed: () => ref.invalidate(viewingStatsProvider),
-                    icon: const Icon(Icons.refresh_rounded),
-                  ),
-              ],
-            ),
-            Expanded(
-              child: FiraAnimatedSwitch(
-                alignment: Alignment.topCenter,
-                child: statsAsync.when(
-          loading: () => const Center(
-            key: ValueKey('stats_loading'),
-            child: FiraMascot(pose: FiraMascotPose.flying, size: 108),
-          ),
-          error: (e, _) => FiraEmptyState(
-            key: const ValueKey('stats_error'),
-            pose: FiraMascotPose.shocked,
-            title: l10n.statsTitle,
-            body: '$e',
-          ),
-          data: (stats) {
-            final tiles = [
-              (
-                Icons.schedule_rounded,
-                l10n.statsWatchTime,
-                _fmtDuration(stats.totalWatchMs),
-              ),
-              (
-                Icons.movie_rounded,
-                l10n.statsMovies,
-                '${stats.totalMovies}',
-              ),
-              (
-                Icons.tv_rounded,
-                l10n.statsSeries,
-                '${stats.totalSeries}',
-              ),
-              (
-                Icons.video_library_rounded,
-                l10n.statsEpisodes,
-                '${stats.totalEpisodes}',
-              ),
-              (
-                Icons.check_circle_outline_rounded,
-                l10n.statsWatched,
-                '${stats.watchedCount}',
-              ),
-              (
-                Icons.favorite_rounded,
-                l10n.statsFavorites,
-                '${stats.favoriteCount}',
-              ),
-              (
-                Icons.hd_rounded,
-                l10n.stats4kHdr,
-                '${stats.uhd4kCount} / ${stats.hdrCount}',
-              ),
-              (
-                Icons.storage_rounded,
-                l10n.statsLibrarySize,
-                _fmtSize(stats.totalLibraryBytes),
-              ),
-            ];
+    final profileName = detailedAsync.asData?.value.profileName;
 
-            final totalItems =
-                stats.totalMovies + stats.totalEpisodes + stats.totalSeries;
-            final watchedDenom = stats.totalMovies + stats.totalEpisodes;
-            final watchedRatio = watchedDenom > 0
-                ? (stats.watchedCount / watchedDenom).clamp(0.0, 1.0)
-                : (totalItems > 0
-                      ? (stats.watchedCount / totalItems).clamp(0.0, 1.0)
-                      : 0.0);
-            final uhdRatio = totalItems > 0
-                ? (stats.uhd4kCount / totalItems).clamp(0.0, 1.0)
-                : 0.0;
-            final hdrRatio = totalItems > 0
-                ? (stats.hdrCount / totalItems).clamp(0.0, 1.0)
-                : 0.0;
-
-            return ListView(
-              key: const ValueKey('stats_loaded'),
-              padding: EdgeInsets.fromLTRB(
-                gutter,
-                FiraSpacing.sm,
-                gutter,
-                bottomPad,
-              ),
-              children: [
-                // Animated library progress breakdown card
-                FiraEntrance(
-                  staggerIndex: 0,
-                  offset: const Offset(0, 10),
-                  child: _CinemaProgressOverviewCard(
-                    title: zh ? '影院片库规格分布' : 'Cinema Library Overview',
-                    rows: [
-                      _StatProgressMetric(
-                        label: l10n.statsWatched,
-                        valueText: watchedDenom > 0
-                            ? '${stats.watchedCount} / $watchedDenom'
-                            : '${stats.watchedCount}',
-                        fraction: watchedRatio,
-                        color: colors.accent,
-                      ),
-                      _StatProgressMetric(
-                        label: zh ? '4K 超清占比' : '4K UHD Share',
-                        valueText: '${(uhdRatio * 100).round()}%',
-                        fraction: uhdRatio,
-                        color: colors.accent,
-                      ),
-                      _StatProgressMetric(
-                        label: zh ? 'HDR 杜比视界占比' : 'HDR / Dolby Vision',
-                        valueText: '${(hdrRatio * 100).round()}%',
-                        fraction: hdrRatio,
-                        color: colors.accent,
-                      ),
-                    ],
-                  ),
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        body: SafeArea(
+          bottom: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              FiraPageHeader(
+                leading: canPop
+                    ? IconButton(
+                        key: const Key('viewing_stats_back_btn'),
+                        tooltip: l10n.playerBack,
+                        onPressed: () => Navigator.of(context).maybePop(),
+                        icon: const Icon(Icons.arrow_back_rounded),
+                      )
+                    : null,
+                title: l10n.statsTitle,
+                padding: EdgeInsets.fromLTRB(
+                  gutter,
+                  FiraSpacing.lg,
+                  gutter,
+                  FiraSpacing.xs,
                 ),
-                const SizedBox(height: FiraSpacing.md),
-
-                // Responsive animated stat metric tiles
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final maxW = constraints.maxWidth;
-                    final cols = maxW >= 720
-                        ? 4
-                        : (maxW >= 500 ? 3 : 2);
-                    const gap = FiraSpacing.sm + 2;
-                    final tileW = ((maxW - gap * (cols - 1)) / cols).clamp(
-                      120.0,
-                      360.0,
-                    );
-                    return Wrap(
-                      spacing: gap,
-                      runSpacing: gap,
-                      children: [
-                        for (int i = 0; i < tiles.length; i++)
-                          SizedBox(
-                            width: tileW,
-                            child: FiraEntrance(
-                              staggerIndex: i + 1,
-                              offset: const Offset(0, 12),
-                              child: _CinemaStatTile(
-                                icon: tiles[i].$1,
-                                label: tiles[i].$2,
-                                value: tiles[i].$3,
-                              ),
-                            ),
-                          ),
-                      ],
-                    );
-                  },
-                ),
-
-                const SizedBox(height: FiraSpacing.lg),
-                FiraSectionHeader(
-                  title: l10n.statsRecentWatched,
-                  count: stats.recentWatched.length,
-                ),
-                const SizedBox(height: FiraSpacing.sm + 2),
-                if (stats.recentWatched.isEmpty)
-                  FiraEmptyState(
-                    pose: FiraMascotPose.sleeping,
-                    mascotSize: 112,
-                    title: l10n.statsRecentWatched,
-                    body: l10n.statsEmpty,
-                  )
-                else
-                  for (int i = 0; i < stats.recentWatched.length; i++)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: FiraSpacing.sm),
-                      child: FiraEntrance(
-                        staggerIndex: i,
-                        offset: const Offset(0, 10),
-                        child: _RecentWatchedRow(
-                          item: stats.recentWatched[i],
-                          watchedLabel: l10n.statsWatched,
-                          onTap: () => Navigator.of(context).push(
-                            FiraCinemaPageRoute<void>(
-                              builder: (_) => MediaDetailPage(
-                                initialItem: stats.recentWatched[i],
-                              ),
-                            ),
-                          ),
-                        ),
+                actions: [
+                  if (profileName != null && profileName.isNotEmpty)
+                    FiraMetaTag(label: profileName),
+                  if (initialStats == null && initialDetailedStats == null)
+                    IconButton(
+                      key: const Key('viewing_stats_refresh_btn'),
+                      tooltip: l10n.connectRefresh,
+                      onPressed: () {
+                        ref.invalidate(detailedViewingStatsProvider);
+                        ref.invalidate(viewingStatsProvider);
+                      },
+                      icon: const Icon(Icons.refresh_rounded),
+                    ),
+                ],
+              ),
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: gutter),
+                child: TabBar(
+                  isScrollable: true,
+                  tabAlignment: TabAlignment.start,
+                  dividerColor: colors.hairlineBorder,
+                  tabs: [
+                    Tab(
+                      key: const Key('stats_tab_overview'),
+                      text: statsL10n(
+                        locale,
+                        en: 'Analytics',
+                        zhHans: '观影分析',
+                        zhHant: '觀影分析',
+                        ja: '分析',
                       ),
                     ),
+                    Tab(
+                      key: const Key('stats_tab_history'),
+                      text: statsL10n(
+                        locale,
+                        en: 'Watch History',
+                        zhHans: '观影历史',
+                        zhHant: '觀影歷史',
+                        ja: '視聴履歴',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: FiraAnimatedSwitch(
+                  alignment: Alignment.topCenter,
+                  child: detailedAsync.when(
+                    loading: () => const Center(
+                      key: ValueKey('stats_loading'),
+                      child: FiraMascot(pose: FiraMascotPose.flying, size: 108),
+                    ),
+                    error: (e, _) => FiraEmptyState(
+                      key: const ValueKey('stats_error'),
+                      pose: FiraMascotPose.shocked,
+                      title: l10n.statsTitle,
+                      body: '$e',
+                    ),
+                    data: (detailed) => TabBarView(
+                      key: const ValueKey('stats_loaded'),
+                      children: [
+                        _buildOverviewTab(
+                          context,
+                          l10n,
+                          locale,
+                          colors,
+                          gutter,
+                          bottomPad,
+                          detailed,
+                        ),
+                        WatchHistoryTimelineView(
+                          entries: detailed.watchHistory,
+                          profileId: detailed.profileId,
+                          gutter: gutter,
+                          bottomPad: bottomPad,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOverviewTab(
+    BuildContext context,
+    AppLocalizations l10n,
+    Locale locale,
+    FiraColors colors,
+    double gutter,
+    double bottomPad,
+    FiraDetailedViewingStats detailed,
+  ) {
+    final stats = detailed.summary;
+    final tiles = [
+      (
+        Icons.schedule_rounded,
+        l10n.statsWatchTime,
+        _fmtDuration(stats.totalWatchMs),
+      ),
+      (Icons.movie_rounded, l10n.statsMovies, '${stats.totalMovies}'),
+      (Icons.tv_rounded, l10n.statsSeries, '${stats.totalSeries}'),
+      (
+        Icons.video_library_rounded,
+        l10n.statsEpisodes,
+        '${stats.totalEpisodes}',
+      ),
+      (
+        Icons.check_circle_outline_rounded,
+        l10n.statsWatched,
+        '${stats.watchedCount}',
+      ),
+      (Icons.favorite_rounded, l10n.statsFavorites, '${stats.favoriteCount}'),
+      (
+        Icons.hd_rounded,
+        l10n.stats4kHdr,
+        '${stats.uhd4kCount} / ${stats.hdrCount}',
+      ),
+      (
+        Icons.storage_rounded,
+        l10n.statsLibrarySize,
+        _fmtSize(stats.totalLibraryBytes),
+      ),
+    ];
+
+    final totalItems =
+        stats.totalMovies + stats.totalEpisodes + stats.totalSeries;
+    final watchedDenom = stats.totalMovies + stats.totalEpisodes;
+    final watchedRatio = watchedDenom > 0
+        ? (stats.watchedCount / watchedDenom).clamp(0.0, 1.0)
+        : (totalItems > 0
+              ? (stats.watchedCount / totalItems).clamp(0.0, 1.0)
+              : 0.0);
+    final uhdRatio = totalItems > 0
+        ? (stats.uhd4kCount / totalItems).clamp(0.0, 1.0)
+        : 0.0;
+    final hdrRatio = totalItems > 0
+        ? (stats.hdrCount / totalItems).clamp(0.0, 1.0)
+        : 0.0;
+
+    return ListView(
+      padding: EdgeInsets.fromLTRB(
+        gutter,
+        FiraSpacing.md,
+        gutter,
+        bottomPad,
+      ),
+      children: [
+        // Animated library progress breakdown card
+        FiraEntrance(
+          staggerIndex: 0,
+          offset: const Offset(0, 10),
+          child: _CinemaProgressOverviewCard(
+            title: statsL10n(
+              locale,
+              en: 'Cinema Library Overview',
+              zhHans: '影院片库规格分布',
+              zhHant: '影院片庫規格分布',
+              ja: 'シネマライブラリ概要',
+            ),
+            rows: [
+              _StatProgressMetric(
+                label: l10n.statsWatched,
+                valueText: watchedDenom > 0
+                    ? '${stats.watchedCount} / $watchedDenom'
+                    : '${stats.watchedCount}',
+                fraction: watchedRatio,
+                color: colors.accent,
+              ),
+              _StatProgressMetric(
+                label: statsL10n(
+                  locale,
+                  en: '4K UHD Share',
+                  zhHans: '4K 超清占比',
+                  zhHant: '4K 超清佔比',
+                  ja: '4K UHD 比率',
+                ),
+                valueText: '${(uhdRatio * 100).round()}%',
+                fraction: uhdRatio,
+                color: colors.accent,
+              ),
+              _StatProgressMetric(
+                label: statsL10n(
+                  locale,
+                  en: 'HDR / Dolby Vision',
+                  zhHans: 'HDR 杜比视界占比',
+                  zhHant: 'HDR 杜比視界佔比',
+                  ja: 'HDR / Dolby Vision 比率',
+                ),
+                valueText: '${(hdrRatio * 100).round()}%',
+                fraction: hdrRatio,
+                color: colors.accent,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: FiraSpacing.md),
+
+        // Responsive animated stat metric tiles
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final maxW = constraints.maxWidth;
+            final cols = maxW >= 720 ? 4 : (maxW >= 500 ? 3 : 2);
+            const gap = FiraSpacing.sm + 2;
+            final tileW = ((maxW - gap * (cols - 1)) / cols).clamp(
+              120.0,
+              360.0,
+            );
+            return Wrap(
+              spacing: gap,
+              runSpacing: gap,
+              children: [
+                for (int i = 0; i < tiles.length; i++)
+                  SizedBox(
+                    width: tileW,
+                    child: FiraEntrance(
+                      staggerIndex: i + 1,
+                      offset: const Offset(0, 12),
+                      child: _CinemaStatTile(
+                        icon: tiles[i].$1,
+                        label: tiles[i].$2,
+                        value: tiles[i].$3,
+                      ),
+                    ),
+                  ),
               ],
             );
           },
         ),
+
+        if (detailed.dailyActivity.isNotEmpty) ...[
+          const SizedBox(height: FiraSpacing.md),
+          WatchActivityHeatmapCard(
+            dailyActivity: detailed.dailyActivity,
+            currentStreakDays: detailed.currentStreakDays,
+            longestStreakDays: detailed.longestStreakDays,
+          ),
+        ],
+
+        if (detailed.monthlyWatchMs.isNotEmpty) ...[
+          const SizedBox(height: FiraSpacing.md),
+          MonthlyWatchTimeBarChartCard(buckets: detailed.monthlyWatchMs),
+        ],
+
+        if (detailed.topGenres.isNotEmpty ||
+            detailed.codecs.isNotEmpty ||
+            detailed.hdrFormats.isNotEmpty ||
+            detailed.decades.isNotEmpty) ...[
+          const SizedBox(height: FiraSpacing.md),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final cards = <Widget>[
+                if (detailed.topGenres.isNotEmpty)
+                  CinemaBreakdownBarsCard(
+                    key: const Key('stats_top_genres_card'),
+                    title: statsL10n(
+                      locale,
+                      en: 'Top Genres',
+                      zhHans: '热门类型分布',
+                      zhHant: '熱門類型分布',
+                      ja: '人気ジャンル',
+                    ),
+                    buckets: detailed.topGenres,
+                  ),
+                if (detailed.codecs.isNotEmpty)
+                  CinemaBreakdownBarsCard(
+                    key: const Key('stats_codecs_card'),
+                    title: statsL10n(
+                      locale,
+                      en: 'Video Codecs',
+                      zhHans: '视频编码分布',
+                      zhHant: '影片編碼分布',
+                      ja: 'ビデオコーデック',
+                    ),
+                    buckets: detailed.codecs,
+                  ),
+                if (detailed.hdrFormats.isNotEmpty)
+                  CinemaBreakdownBarsCard(
+                    key: const Key('stats_hdr_formats_card'),
+                    title: statsL10n(
+                      locale,
+                      en: 'Dynamic Range (HDR)',
+                      zhHans: '动态范围规格',
+                      zhHant: '動態範圍規格',
+                      ja: 'ダイナミックレンジ (HDR)',
+                    ),
+                    buckets: detailed.hdrFormats,
+                  ),
+                if (detailed.decades.isNotEmpty)
+                  CinemaBreakdownBarsCard(
+                    key: const Key('stats_decades_card'),
+                    title: statsL10n(
+                      locale,
+                      en: 'Release Decades',
+                      zhHans: '影片年代分布',
+                      zhHant: '影片年代分布',
+                      ja: '年代別分布',
+                    ),
+                    buckets: detailed.decades,
+                  ),
+              ];
+              final twoCol = constraints.maxWidth >= 680;
+              if (!twoCol) {
+                return Column(
+                  children: [
+                    for (var i = 0; i < cards.length; i++) ...[
+                      if (i > 0) const SizedBox(height: FiraSpacing.md),
+                      cards[i],
+                    ],
+                  ],
+                );
+              }
+              const gap = FiraSpacing.md;
+              final cardW = (constraints.maxWidth - gap) / 2;
+              return Wrap(
+                spacing: gap,
+                runSpacing: gap,
+                children: [
+                  for (final c in cards) SizedBox(width: cardW, child: c),
+                ],
+              );
+            },
+          ),
+        ],
+
+        const SizedBox(height: FiraSpacing.lg),
+        FiraSectionHeader(
+          title: l10n.statsRecentWatched,
+          count: stats.recentWatched.length,
+        ),
+        const SizedBox(height: FiraSpacing.sm + 2),
+        if (stats.recentWatched.isEmpty)
+          FiraEmptyState(
+            pose: FiraMascotPose.sleeping,
+            mascotSize: 112,
+            title: l10n.statsRecentWatched,
+            body: l10n.statsEmpty,
+          )
+        else
+          for (int i = 0; i < stats.recentWatched.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: FiraSpacing.sm),
+              child: FiraEntrance(
+                staggerIndex: i,
+                offset: const Offset(0, 10),
+                child: _RecentWatchedRow(
+                  item: stats.recentWatched[i],
+                  watchedLabel: l10n.statsWatched,
+                  onTap: () => Navigator.of(context).push(
+                    FiraCinemaPageRoute<void>(
+                      builder: (_) =>
+                          MediaDetailPage(initialItem: stats.recentWatched[i]),
+                    ),
+                  ),
+                ),
               ),
             ),
-          ],
-        ),
-      ),
+      ],
     );
   }
 }
@@ -479,74 +659,41 @@ class _RecentWatchedRow extends StatelessWidget {
     ];
 
     return FiraSurfaceCard(
-      onTap: onTap,
-      padding: const EdgeInsets.symmetric(
-        horizontal: FiraSpacing.md,
-        vertical: FiraSpacing.sm + 4,
-      ),
-      child: Row(
-        children: [
-          Icon(
+      padding: EdgeInsets.zero,
+      child: Material(
+        type: MaterialType.transparency,
+        borderRadius: BorderRadius.circular(FiraRadius.card),
+        clipBehavior: Clip.antiAlias,
+        child: ListTile(
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: FiraSpacing.md,
+            vertical: FiraSpacing.xs,
+          ),
+          leading: Icon(
             item.isWatched
                 ? Icons.check_circle_rounded
                 : Icons.play_circle_outline_rounded,
-            color: item.isWatched ? colors.success : colors.onSurfaceVariant,
-            size: 20,
+            color: item.isWatched ? colors.success : colors.accent,
           ),
-          const SizedBox(width: FiraSpacing.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  item.title,
+          title: Text(
+            item.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+          ),
+          subtitle: meta.isNotEmpty
+              ? Text(
+                  meta.join(' · '),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: textTheme.bodyLarge?.copyWith(
-                    fontWeight: FontWeight.w600,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
                   ),
-                ),
-                if (meta.isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    meta.join(' · '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.bodySmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-                if (!item.isWatched && item.progressFraction > 0) ...[
-                  const SizedBox(height: 6),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(FiraRadius.pill),
-                    child: LinearProgressIndicator(
-                      value: item.progressFraction,
-                      minHeight: 3,
-                      backgroundColor: colors.surfaceVariant,
-                      valueColor: AlwaysStoppedAnimation(colors.accent),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          if (item.isWatched) ...[
-            const SizedBox(width: FiraSpacing.sm),
-            FiraMetaTag(
-              label: watchedLabel,
-              tone: FiraMetaTagTone.success,
-            ),
-          ] else ...[
-            const SizedBox(width: FiraSpacing.xs),
-            Icon(
-              Icons.chevron_right_rounded,
-              size: 20,
-              color: colors.onSurfaceVariant,
-            ),
-          ],
-        ],
+                )
+              : null,
+          trailing: item.isWatched ? FiraMetaTag(label: watchedLabel) : null,
+          onTap: onTap,
+        ),
       ),
     );
   }
