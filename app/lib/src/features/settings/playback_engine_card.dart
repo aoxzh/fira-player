@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import '../player/device_memory_profile.dart';
 import '../player/player_engine.dart';
 import 'settings_card_primitives.dart';
 
@@ -138,6 +139,7 @@ class _PlaybackEngineSettingsCardState
     final colors = context.firaColors;
     final settings = ref.watch(playerEngineSettingsProvider);
     final notifier = ref.read(playerEngineSettingsProvider.notifier);
+    final deviceProfile = ref.watch(deviceProfileProvider);
     if (!_userEditedConf && _lastSyncedConf != settings.customMpvConf) {
       _mpvConfCtrl.text = settings.customMpvConf;
       _lastSyncedConf = settings.customMpvConf;
@@ -284,6 +286,19 @@ class _PlaybackEngineSettingsCardState
                         ja: '最高ハードウェア画質に戻す',
                       ),
                     ),
+                  ),
+                if (deviceProfile.isConstrained || deviceProfile.isTv)
+                  FiraMetaTag(
+                    key: const Key('playback_engine_low_ram_profile_pill'),
+                    label: () {
+                      // TODO(l10n): playerLowRamProfileBadge
+                      const base = 'Low-RAM Adaptive Profile';
+                      final summary = deviceProfile.formatCompactHardwareSummary();
+                      return summary.isEmpty ? base : '$base · $summary';
+                    }(),
+                    tone: deviceProfile.isConstrained
+                        ? FiraMetaTagTone.accent
+                        : FiraMetaTagTone.neutral,
                   ),
               ],
             ),
@@ -437,6 +452,21 @@ class _PlaybackEngineSettingsCardState
                     ),
                   ),
               ],
+            ),
+            const SizedBox(height: FiraSpacing.xs),
+            SwitchListTile(
+              key: const Key('settings_dovi_p5_shader_switch'),
+              contentPadding: EdgeInsets.zero,
+              // TODO(l10n): playerDoviShaderFallback
+              title: const Text('Dolby Vision P5 Fallback Shader'),
+              // TODO(l10n): playerDoviShaderFallbackDesc
+              subtitle: const Text(
+                'Apply portable IPT-PQ-c2 color mapping on vo=gpu when gpu-next is unavailable (excludes HDR10, HLG, P7/P8, and 8-bit).',
+              ),
+              value: settings.enableDoviP5ShaderFallback,
+              onChanged: (v) => notifier.update(
+                settings.copyWith(enableDoviP5ShaderFallback: v),
+              ),
             ),
             const SizedBox(height: FiraSpacing.md),
 

@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../bridge/fira_core_service.dart';
 import 'anime4k_shaders.dart';
+import 'device_memory_profile.dart';
 import 'player_engine_types.dart';
 import 'player_pro_controls.dart';
 
@@ -57,6 +58,7 @@ class PlayerEngineSettings {
     this.afrAllowNonSeamless = false,
     this.diskCacheEnabled = false,
     this.diskCacheMaxGb = 2,
+    this.enableDoviP5ShaderFallback = true,
   });
 
   final FiraHwdecMode hwdecMode;
@@ -98,6 +100,10 @@ class PlayerEngineSettings {
 
   /// Persisted playback disk cache quota in GB (`playback.cache_max_gb`, 1–10 GB).
   final int diskCacheMaxGb;
+
+  /// Whether to attach the clean-room portable Dolby Vision Profile 5
+  /// IPT-PQ-c2 -> BT.709 GLSL fallback shader when `vo=gpu-next` is unavailable.
+  final bool enableDoviP5ShaderFallback;
 
   /// Shared setting keys synchronized with `StorageCacheCard`.
   static const String playbackCacheEnabledSettingKey = 'playback.cache_enabled';
@@ -162,6 +168,7 @@ class PlayerEngineSettings {
     bool? afrAllowNonSeamless,
     bool? diskCacheEnabled,
     int? diskCacheMaxGb,
+    bool? enableDoviP5ShaderFallback,
   }) {
     final nextMode =
         audioPassthroughMode ??
@@ -218,6 +225,8 @@ class PlayerEngineSettings {
       afrAllowNonSeamless: afrAllowNonSeamless ?? this.afrAllowNonSeamless,
       diskCacheEnabled: diskCacheEnabled ?? this.diskCacheEnabled,
       diskCacheMaxGb: (diskCacheMaxGb ?? this.diskCacheMaxGb).clamp(1, 10),
+      enableDoviP5ShaderFallback:
+          enableDoviP5ShaderFallback ?? this.enableDoviP5ShaderFallback,
     );
   }
 
@@ -302,6 +311,7 @@ class PlayerEngineSettings {
         'afrAllowNonSeamless': afrAllowNonSeamless,
         'diskCacheEnabled': diskCacheEnabled,
         'diskCacheMaxGb': diskCacheMaxGb,
+        'enableDoviP5ShaderFallback': enableDoviP5ShaderFallback,
       };
 
   factory PlayerEngineSettings.fromJson(Map<String, dynamic> json) {
@@ -455,6 +465,9 @@ class PlayerEngineSettings {
       diskCacheMaxGb: json['diskCacheMaxGb'] is num
           ? (json['diskCacheMaxGb'] as num).round().clamp(1, 10)
           : 2,
+      enableDoviP5ShaderFallback: json['enableDoviP5ShaderFallback'] is bool
+          ? json['enableDoviP5ShaderFallback'] as bool
+          : true,
     );
   }
 
@@ -528,6 +541,7 @@ class PlayerEngineSettings {
     String? gpuShaderCacheDir,
     String? appLocale,
     double subtitleLuminance = 1.0,
+    FiraDeviceMemoryTier? memoryTier,
   }) {
     final hwdec = resolveHwdecValue(
       isWindows: isWindows,
@@ -537,13 +551,22 @@ class PlayerEngineSettings {
       isLinux: isLinux,
       androidSdkVersion: androidSdkVersion,
     );
-    // Android 移动端上限 128 MiB（native 内存），足够流畅缓冲 4K UHD 原盘 remux 且避免内存压力。
-    final effectiveBufferMb = isAndroid
-        ? bufferSizeMb.clamp(32, 128)
-        : bufferSizeMb;
-    final backBytesMb = isAndroid
-        ? (effectiveBufferMb ~/ 3).clamp(16, 42)
-        : (effectiveBufferMb ~/ 3).clamp(32, 170);
+    final androidVo = isAndroid
+        ? resolveAndroidVo(androidSdkVersion: androidSdkVersion)
+        : null;
+    final isConstrained = memoryTier?.isConstrained ?? false;
+    // Android 移动端上限 128 MiB（native 内存），低内存 TV 按档位收紧至 24–32 MiB 防 OOM LMK。
+    final effectiveBufferMb = isConstrained
+        ? bufferSizeMb.clamp(16, memoryTier!.recommendedMpvBufferMb)
+        : (isAndroid ? bufferSizeMb.clamp(32, 128) : bufferSizeMb);
+    final backBytesMb = isConstrained
+        ? (effectiveBufferMb ~/ 3).clamp(
+            6,
+            memoryTier!.recommendedMpvBackBufferMb,
+          )
+        : (isAndroid
+              ? (effectiveBufferMb ~/ 3).clamp(16, 42)
+              : (effectiveBufferMb ~/ 3).clamp(32, 170));
     final useDiskCache =
         diskCacheEnabled &&
         demuxerCacheDir != null &&
@@ -557,9 +580,14 @@ class PlayerEngineSettings {
         : 1.0;
     final subLumChannel =
         (safeSubLum * 255).round().clamp(0, 255).toRadixString(16).padLeft(2, '0').toUpperCase();
-    final isCinema = renderProfile == FiraRenderProfile.cinema;
-    final isBalanced = renderProfile == FiraRenderProfile.balanced;
-    final isSmooth = renderProfile == FiraRenderProfile.smooth;
+    final isCinema = !isConstrained && renderProfile == FiraRenderProfile.cinema;
+    final isBalanced =
+        !isConstrained && renderProfile == FiraRenderProfile.balanced;
+    final isSmooth = isConstrained || renderProfile == FiraRenderProfile.smooth;
+    final enableGpuDumbMode =
+        isAndroid &&
+        hwdecMode == FiraHwdecMode.software &&
+        androidVo == 'gpu';
 
     final props = <String, String>{
       // 1. 硬件解码与声画同步管线（覆盖 4K/8K H.264 / HEVC 10bit / AV1 / VP9）
@@ -567,6 +595,7 @@ class PlayerEngineSettings {
       // 交由 VideoControllerConfiguration 托管以便 Android 14+ 正常启用 Vulkan gpu-next。
       'hwdec': hwdec,
       'hwdec-codecs': 'all',
+      if (enableGpuDumbMode) 'gpu-dumb-mode': 'yes',
       'vd-lavc-threads': '0',
       'vd-lavc-dr': 'yes',
       'vd-lavc-fast': isSmooth ? 'yes' : 'no',
@@ -597,7 +626,9 @@ class PlayerEngineSettings {
           : '${backBytesMb}MiB',
       'demuxer-readahead-secs': useDiskCache
           ? '180'
-          : (isAndroid ? '30' : '60'),
+          : (isConstrained
+                ? '${memoryTier!.recommendedMpvReadaheadSecs}'
+                : (isAndroid ? '30' : '60')),
       'cache-pause': 'yes',
       'cache-pause-wait': '1',
       'hr-seek': 'yes',
@@ -776,7 +807,8 @@ class PlayerEngineSettings {
       other.autoFrameRateMatching == autoFrameRateMatching &&
       other.afrAllowNonSeamless == afrAllowNonSeamless &&
       other.diskCacheEnabled == diskCacheEnabled &&
-      other.diskCacheMaxGb == diskCacheMaxGb;
+      other.diskCacheMaxGb == diskCacheMaxGb &&
+      other.enableDoviP5ShaderFallback == enableDoviP5ShaderFallback;
 
   @override
   int get hashCode => Object.hashAll([
@@ -814,6 +846,7 @@ class PlayerEngineSettings {
         afrAllowNonSeamless,
         diskCacheEnabled,
         diskCacheMaxGb,
+        enableDoviP5ShaderFallback,
       ]);
 }
 
