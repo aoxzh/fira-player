@@ -5,6 +5,7 @@
 //! Fira Player（焰狮影院）核心装配层。
 
 pub mod bluray;
+pub mod bookmarks;
 pub mod cast;
 pub mod connect;
 pub mod custom_libraries;
@@ -29,6 +30,10 @@ pub mod tmm_nfo;
 
 pub use bluray::{
     BlurayPlaybackPlan, RemoteIsoDiscKind, RemoteIsoPlaybackPlan, ResolvedStrmPlayback,
+};
+pub use bookmarks::{
+    QUERY_BOOKMARKS_DELETE_PREFIX, QUERY_BOOKMARKS_LIST_PREFIX, QUERY_BOOKMARKS_PREFIX,
+    QUERY_BOOKMARKS_UPSERT_PREFIX,
 };
 pub use custom_libraries::CustomLibraryRescanReport;
 pub use direct_mode::{
@@ -60,8 +65,8 @@ pub use fira_library::{
     NsfwItemMetadata, NsfwLibraryFilter, NsfwMediaItem, NsfwMetadataUpdate, NsfwSortBy,
     OfflineDownloadRecord, OfflineStatus, OrphanPurgeReport, PersonCreditItem, PersonDetail,
     ProfileWatchProgress, SaveProfileProgressInput, SmartCollectionRules, SourceRecord,
-    UpdateProfileInput, UserProfile, ViewingStats, WatchedStateFilter, DEFAULT_OWNER_PROFILE_UID,
-    WATCHED_THRESHOLD_PERCENT,
+    UpdateProfileInput, UserProfile, VideoBookmark, ViewingStats, WatchedStateFilter,
+    DEFAULT_OWNER_PROFILE_UID, WATCHED_THRESHOLD_PERCENT,
 };
 
 /// 统一计算播放目标的续播起始位置（毫秒）。
@@ -661,6 +666,9 @@ impl FiraCore {
     pub async fn get_setting(&self, key: String) -> Result<Option<String>> {
         if key == sync_engine::QUERY_SYNC_PENDING_STATS {
             return self.handle_sync_query(&key).await;
+        }
+        if key.starts_with(bookmarks::QUERY_BOOKMARKS_PREFIX) {
+            return self.try_handle_bookmarks_query(&key).await;
         }
         if key.starts_with("__fira_query__:playback:") {
             return self.handle_playback_setting_query(&key).await;
