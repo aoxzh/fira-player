@@ -49,6 +49,9 @@ const PMAP_PORT: u16 = 111;
 /// NFSv3 挂载与握手超时（8 秒），防止黑洞内网地址拖死 `FailoverVfs` 快速切换。
 pub const NFS_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 
+/// 单次 NFSv3 远端 RPC 操作超时（30 秒），防止 NAS 休眠或网络半开连接导致扫描与流媒体代理永久挂起。
+pub const NFS_OP_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// `VfsPath -> nfs_fh3` 句柄缓存上限（覆盖活跃媒体文件及中间目录层级，消除每块 N 级 `LOOKUP` RPC）。
 const FH_CACHE_MAX_ENTRIES: u64 = 512;
 
@@ -144,35 +147,29 @@ impl NfsVfs {
         }
     }
 
-    /// 取得会话；没有就建立一个。
+    /// 取得会话并在 [`NFS_OP_TIMEOUT`] 保护下执行 RPC 操作。
     ///
-    /// 失败不缓存：下次调用会重新挂载，避免一次网络抖动让源永久失效。
+    /// - 失败不缓存：下次调用会重新挂载，避免一次网络抖动让源永久失效；
+    /// - 复用已有缓存会话时，若遇到网络断开或操作超时，自动清空会话与 `fh_cache` 并重挂重试一次。
     async fn with_session<T, F>(&self, f: F) -> Result<T>
     where
-        F: for<'a> FnOnce(
+        F: for<'a> Fn(
             &'a mut Nfs3Connection<TokioIo<TcpStream>>,
             &'a nfs_fh3,
         ) -> futures_util::future::BoxFuture<'a, Result<T>>,
     {
-        let mut guard = self.session.lock().await;
-        if guard.is_none() {
-            *guard = Some(self.mount().await?);
-        }
-        let session = match guard.as_mut() {
-            Some(s) => s,
-            None => {
-                return Err(FiraError::internal("NFS 会话在挂载后消失"));
-            }
-        };
-        let res = f(&mut session.conn, &session.root).await;
-        if let Err(ref err) = res {
-            if err.code == ErrorCode::Network {
-                // 底层连接断开或句柄整体失效：清空会话与句柄缓存以便下次自动重挂恢复。
-                *guard = None;
-                self.fh_cache.invalidate_all();
-            }
-        }
-        res
+        let host = self.target.host.clone();
+        let export = self.target.export.clone();
+        run_nfs_session_op(
+            &self.session,
+            NFS_OP_TIMEOUT,
+            &host,
+            &export,
+            || async { self.mount().await },
+            || self.fh_cache.invalidate_all(),
+            |session| f(&mut session.conn, &session.root),
+        )
+        .await
     }
 
     /// 真正去 mountd 那里挂载导出目录，并记下根文件句柄（受 [`NFS_CONNECT_TIMEOUT`] 保护）。
@@ -245,6 +242,8 @@ impl Vfs for NfsVfs {
         let dir = dir.clone();
         let fh_cache = self.fh_cache.clone();
         self.with_session(move |conn, root| {
+            let dir = dir.clone();
+            let fh_cache = fh_cache.clone();
             Box::pin(async move {
                 let (fh, from_cache) = resolve_fh_cached(conn, root, &dir, &fh_cache).await?;
                 let (fh, attrs) = match getattr(conn, &fh).await {
@@ -302,6 +301,8 @@ impl Vfs for NfsVfs {
         let path = path.clone();
         let fh_cache = self.fh_cache.clone();
         self.with_session(move |conn, root| {
+            let path = path.clone();
+            let fh_cache = fh_cache.clone();
             Box::pin(async move {
                 let (fh, from_cache) = resolve_fh_cached(conn, root, &path, &fh_cache).await?;
                 let attrs = match getattr(conn, &fh).await {
@@ -333,6 +334,8 @@ impl Vfs for NfsVfs {
         let path = path.clone();
         let fh_cache = self.fh_cache.clone();
         self.with_session(move |conn, root| {
+            let path = path.clone();
+            let fh_cache = fh_cache.clone();
             Box::pin(async move {
                 let (mut fh, mut from_cache) =
                     resolve_fh_cached(conn, root, &path, &fh_cache).await?;
@@ -368,6 +371,9 @@ impl Vfs for NfsVfs {
         self.invalidate_fh(path);
         let res = self
             .with_session(move |conn, root| {
+                let target = target.clone();
+                let fh_cache = fh_cache.clone();
+                let data = data.clone();
                 Box::pin(async move {
                     let parent = target.parent().unwrap_or_else(VfsPath::root);
                     let name = target.file_name().ok_or_else(|| {
@@ -447,6 +453,8 @@ impl Vfs for NfsVfs {
         self.invalidate_fh(path);
         let res = self
             .with_session(move |conn, root| {
+                let target = target.clone();
+                let fh_cache = fh_cache.clone();
                 Box::pin(async move {
                     let parent = target.parent().unwrap_or_else(VfsPath::root);
                     let name = target.file_name().ok_or_else(|| {
@@ -470,6 +478,8 @@ impl Vfs for NfsVfs {
         let dir = dir.clone();
         let fh_cache = self.fh_cache.clone();
         self.with_session(move |conn, root| {
+            let dir = dir.clone();
+            let fh_cache = fh_cache.clone();
             Box::pin(async move {
                 let mut current = root.clone();
                 let mut acc = VfsPath::root();
@@ -507,6 +517,79 @@ impl Vfs for NfsVfs {
             })
         })
         .await
+    }
+}
+
+/// 通用 NFS 会话执行器：受 `op_timeout` 保护，并在复用已有会话遇到网络错误或超时时自动清空缓存并重挂重试一次。
+async fn run_nfs_session_op<S, T, MountF, MountFut, InvalidateF, OpF>(
+    slot: &Mutex<Option<S>>,
+    op_timeout: Duration,
+    host: &str,
+    export: &str,
+    mut mount: MountF,
+    invalidate_cache: InvalidateF,
+    op: OpF,
+) -> Result<T>
+where
+    MountF: FnMut() -> MountFut,
+    MountFut: std::future::Future<Output = Result<S>>,
+    InvalidateF: Fn(),
+    OpF: for<'a> Fn(&'a mut S) -> futures_util::future::BoxFuture<'a, Result<T>>,
+{
+    let mut guard = slot.lock().await;
+    let mut attempt = 0u8;
+    loop {
+        attempt += 1;
+        let reused = guard.is_some();
+        if guard.is_none() {
+            *guard = Some(mount().await?);
+        }
+        let session = match guard.as_mut() {
+            Some(s) => s,
+            None => {
+                return Err(FiraError::internal("NFS 会话在挂载后消失"));
+            }
+        };
+        match tokio::time::timeout(op_timeout, op(session)).await {
+            Ok(Ok(v)) => return Ok(v),
+            Ok(Err(err)) if err.code == ErrorCode::Network => {
+                tracing::debug!(
+                    target: "vfs::nfs",
+                    host = %host,
+                    export = %export,
+                    error = %err,
+                    reused,
+                    "NFS 会话异常，清空会话与句柄缓存"
+                );
+                *guard = None;
+                invalidate_cache();
+                if !(reused && attempt == 1) {
+                    return Err(err);
+                }
+            }
+            Ok(Err(err)) => return Err(err),
+            Err(_) => {
+                tracing::warn!(
+                    target: "vfs::nfs",
+                    host = %host,
+                    export = %export,
+                    timeout_secs = op_timeout.as_secs(),
+                    reused,
+                    "NFS 操作超时，丢弃会话并清空句柄缓存"
+                );
+                *guard = None;
+                invalidate_cache();
+                if !(reused && attempt == 1) {
+                    return Err(FiraError::new(
+                        ErrorCode::Network,
+                        format!(
+                            "NFS: 操作 {host}:{export} 超时（>{}s）",
+                            op_timeout.as_secs()
+                        ),
+                    ));
+                }
+            }
+        }
     }
 }
 
@@ -1411,5 +1494,102 @@ mod tests {
             nfsstat3::NFS3ERR_NOENT,
             "lookup"
         )));
+    }
+
+    #[tokio::test]
+    async fn session_op_times_out_evicts_cache_and_retries_once_when_reused() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        // 1. Fresh session stalling mid-RPC times out promptly, drops session & clears fh_cache.
+        let slot: Mutex<Option<u32>> = Mutex::new(None);
+        let mounts = AtomicUsize::new(0);
+        let invalidations = AtomicUsize::new(0);
+        let err = run_nfs_session_op(
+            &slot,
+            Duration::from_millis(40),
+            "nas.invalid",
+            "/media",
+            || async {
+                let id = mounts.fetch_add(1, Ordering::SeqCst) as u32 + 1;
+                Ok(id)
+            },
+            || {
+                invalidations.fetch_add(1, Ordering::SeqCst);
+            },
+            |_s| {
+                Box::pin(async {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    Ok::<u32, FiraError>(1)
+                })
+            },
+        )
+        .await
+        .expect_err("stalled fresh RPC must time out");
+        assert_eq!(err.code, ErrorCode::Network);
+        assert!(slot.lock().await.is_none(), "session must be dropped");
+        assert_eq!(invalidations.load(Ordering::SeqCst), 1);
+        assert_eq!(mounts.load(Ordering::SeqCst), 1);
+
+        // 2. Cached idle session failing with Network automatically remounts & retries once.
+        let slot: Mutex<Option<u32>> = Mutex::new(Some(1));
+        let mounts = AtomicUsize::new(0);
+        let invalidations = AtomicUsize::new(0);
+        let val = run_nfs_session_op(
+            &slot,
+            Duration::from_millis(200),
+            "nas.invalid",
+            "/media",
+            || async {
+                let id = mounts.fetch_add(1, Ordering::SeqCst) as u32 + 2;
+                Ok(id)
+            },
+            || {
+                invalidations.fetch_add(1, Ordering::SeqCst);
+            },
+            |s| {
+                let session_gen = *s;
+                Box::pin(async move {
+                    if session_gen == 1 {
+                        Err(FiraError::new(ErrorCode::Network, "broken pipe"))
+                    } else {
+                        Ok(session_gen * 10)
+                    }
+                })
+            },
+        )
+        .await
+        .expect("reused stale session should reconnect and succeed");
+        assert_eq!(val, 20);
+        assert_eq!(*slot.lock().await, Some(2));
+        assert_eq!(mounts.load(Ordering::SeqCst), 1);
+        assert_eq!(invalidations.load(Ordering::SeqCst), 1);
+
+        // 3. Reused session stalling mid-RPC times out, remounts once, and succeeds on fresh session.
+        let slot: Mutex<Option<u32>> = Mutex::new(Some(1));
+        let mounts = AtomicUsize::new(0);
+        let val = run_nfs_session_op(
+            &slot,
+            Duration::from_millis(40),
+            "nas.invalid",
+            "/media",
+            || async {
+                let id = mounts.fetch_add(1, Ordering::SeqCst) as u32 + 2;
+                Ok(id)
+            },
+            || {},
+            |s| {
+                let session_gen = *s;
+                Box::pin(async move {
+                    if session_gen == 1 {
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                    }
+                    Ok(session_gen)
+                })
+            },
+        )
+        .await
+        .expect("reused timed-out session should remount once and succeed");
+        assert_eq!(val, 2);
+        assert_eq!(mounts.load(Ordering::SeqCst), 1);
     }
 }

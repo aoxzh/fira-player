@@ -500,8 +500,21 @@ impl Library {
                 .get("local_backdrop")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
+            let has_manual_overwrite = overlay_obj
+                .get("manual_overwrite")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             let local_fields: std::collections::HashSet<String> = overlay_obj
                 .get("local_fields")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let manual_fields: std::collections::HashSet<String> = overlay_obj
+                .get("manual_fields")
                 .and_then(|v| v.as_array())
                 .map(|arr| {
                     arr.iter()
@@ -520,7 +533,11 @@ impl Library {
             let protect_field = |field: &str, has_existing: bool| -> bool {
                 !overwrite
                     && (has_lock_data
-                        || (has_existing && (has_local_nfo || local_fields.contains(field))))
+                        || manual_fields.contains(field)
+                        || (has_existing
+                            && (has_local_nfo
+                                || has_manual_overwrite
+                                || local_fields.contains(field))))
             };
 
             let cleaned_title = payload
@@ -549,7 +566,9 @@ impl Library {
             let final_sort = if !overwrite
                 && (has_lock_data
                     || local_fields.contains("sort_title")
-                    || (has_local_nfo && !row.sort_title.trim().is_empty()))
+                    || manual_fields.contains("title")
+                    || ((has_local_nfo || has_manual_overwrite)
+                        && !row.sort_title.trim().is_empty()))
             {
                 row.sort_title.clone()
             } else {
@@ -919,13 +938,16 @@ impl Library {
                 .map(str::to_string);
             let final_title = new_title.as_deref().unwrap_or(&existing_title);
 
-            let new_original = override_data
-                .original_title
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string);
-            let final_original = new_original.as_deref().or(existing_original.as_deref());
+            // `Some("")` / `Some("   ")` 显式清空 `original_title`，`None` 保持原值不变。
+            let normalized_original_override: Option<Option<String>> =
+                override_data.original_title.as_deref().map(|s| {
+                    let trimmed = s.trim();
+                    (!trimmed.is_empty()).then(|| trimmed.to_string())
+                });
+            let final_original = match &normalized_original_override {
+                Some(opt) => opt.as_deref(),
+                None => existing_original.as_deref(),
+            };
 
             let final_year = override_data.year.or(existing_year);
             let final_overview = override_data
@@ -953,6 +975,32 @@ impl Library {
                 None => existing_imdb.as_deref(),
             };
 
+            let mut edited_fields: Vec<&'static str> = Vec::new();
+            if new_title.is_some() {
+                edited_fields.push("title");
+            }
+            if normalized_original_override.is_some() {
+                edited_fields.push("original_title");
+            }
+            if override_data.year.is_some() {
+                edited_fields.push("year");
+            }
+            if override_data.overview.is_some() {
+                edited_fields.push("overview");
+            }
+            if override_data.rating.is_some() {
+                edited_fields.push("rating");
+            }
+            if override_data.tmdb_id.is_some() {
+                edited_fields.push("tmdb_id");
+            }
+            if override_data.bangumi_id.is_some() {
+                edited_fields.push("bangumi_id");
+            }
+            if normalized_imdb_override.is_some() {
+                edited_fields.push("imdb_id");
+            }
+
             let mut overlay_val = serde_json::from_str::<JsonValue>(&existing_overlay_raw)
                 .unwrap_or_else(|_| json!({}));
             if let Some(ref patch) = override_data.overlay_json {
@@ -965,6 +1013,32 @@ impl Library {
                     (_, other) => {
                         overlay_val = other.clone();
                     }
+                }
+            }
+            let overlay_modified =
+                override_data.overlay_json.is_some() || !edited_fields.is_empty();
+            if !edited_fields.is_empty() {
+                if !overlay_val.is_object() {
+                    overlay_val = json!({});
+                }
+                if let Some(obj) = overlay_val.as_object_mut() {
+                    obj.insert("manual_overwrite".to_string(), json!(true));
+                    let mut fields: std::collections::BTreeSet<String> = obj
+                        .get("manual_fields")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|v| v.as_str().map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    for f in &edited_fields {
+                        fields.insert((*f).to_string());
+                    }
+                    obj.insert(
+                        "manual_fields".to_string(),
+                        json!(fields.into_iter().collect::<Vec<_>>()),
+                    );
                 }
             }
             let overlay_str = serde_json::to_string(&overlay_val)
@@ -1003,7 +1077,7 @@ impl Library {
             )
             .db()?;
 
-            if new_title.is_some() || new_original.is_some() {
+            if new_title.is_some() || normalized_original_override.is_some() {
                 tx.execute(
                     "DELETE FROM search_index WHERE item_id = ?1",
                     params![item_id.0],
@@ -1030,13 +1104,13 @@ impl Library {
                     Some(json!(t)),
                 )?;
             }
-            if let Some(ref o) = new_original {
+            if let Some(ref opt_orig) = normalized_original_override {
                 enqueue_local_op(
                     &tx,
                     EntityKind::MediaOverlay,
                     &item_uid,
                     "original_title",
-                    Some(json!(o)),
+                    Some(json!(opt_orig)),
                 )?;
             }
             if let Some(y) = override_data.year {
@@ -1093,7 +1167,7 @@ impl Library {
                     Some(json!(iid)),
                 )?;
             }
-            if override_data.overlay_json.is_some() {
+            if overlay_modified {
                 enqueue_local_op(
                     &tx,
                     EntityKind::MediaOverlay,
@@ -2166,6 +2240,151 @@ mod tests {
             .await
             .expect("no longer needing")
             .is_empty());
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[tokio::test]
+    async fn manual_metadata_override_survives_rescan_and_auto_enrich_and_clears_original_title() {
+        let db_path = std::env::temp_dir().join(format!(
+            "fira_manual_override_protect_{}_{}.sqlite",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_file(&db_path);
+        let lib = Library::open(&db_path).expect("open");
+
+        let sid = lib
+            .add_source(SourceConfig {
+                id: None,
+                name: "Local".into(),
+                kind: SourceKind::Local,
+                addresses: vec!["/media".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .expect("add source");
+
+        let make_video = || ScannedVideo {
+            path: VfsPath::parse("Solaris.1972.1080p.mkv").expect("path"),
+            size: 1_000_000,
+            mtime_ms: 1_700_000_000_000,
+            parsed: parse_video_filename("Solaris.1972.1080p.mkv", None),
+            nfo: Some(fira_scanner::ParsedNfo {
+                kind: Some(fira_scanner::NfoKind::Movie),
+                title: Some("NFO Original Title".into()),
+                original_title: Some("Solyaris".into()),
+                year: Some(1972),
+                overview: Some("Original NFO plot.".into()),
+                rating: Some(8.0),
+                ..Default::default()
+            }),
+            series_nfo: None,
+            season_nfo: None,
+            probe: None,
+            external_subtitles: Vec::new(),
+            sidecar_poster: None,
+            sidecar_backdrop: None,
+            sidecar_clearlogo: None,
+            sidecar_season_poster: None,
+            sidecar_episode_thumb: None,
+        };
+
+        lib.ingest_scanned_videos(sid, vec![make_video()])
+            .await
+            .expect("initial ingest");
+        let item = lib
+            .list_media(Some(MediaKind::Movie), 10, 0)
+            .await
+            .expect("list")
+            .into_iter()
+            .next()
+            .expect("movie present");
+        assert_eq!(item.title, "NFO Original Title");
+        assert_eq!(item.original_title.as_deref(), Some("Solyaris"));
+
+        // 1. User manually edits title, overview, and explicitly clears original_title with "".
+        lib.set_manual_metadata_override(
+            item.id,
+            ManualMetadataOverride {
+                title: Some("My Custom Solaris".into()),
+                original_title: Some(String::new()),
+                overview: Some("Hand-edited summary.".into()),
+                year: Some(1973),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("manual override");
+
+        let after_edit = lib.get_media_detail(item.id).await.expect("detail");
+        assert_eq!(after_edit.summary.title, "My Custom Solaris");
+        assert_eq!(
+            after_edit.summary.original_title, None,
+            "passing Some(\"\") must explicitly clear original_title"
+        );
+        assert_eq!(
+            after_edit.summary.overview.as_deref(),
+            Some("Hand-edited summary.")
+        );
+        assert_eq!(after_edit.summary.year, Some(1973));
+
+        let overlay = lib.get_item_overlay_json(item.id).await.expect("overlay");
+        assert_eq!(overlay["manual_overwrite"], serde_json::json!(true));
+        let mf = overlay["manual_fields"]
+            .as_array()
+            .expect("manual_fields array");
+        assert!(mf.iter().any(|v| v == "title"));
+        assert!(mf.iter().any(|v| v == "original_title"));
+
+        // 2. Subsequent rescan (re-ingesting same file & NFO) must NOT overwrite manual edits.
+        lib.ingest_scanned_videos(sid, vec![make_video()])
+            .await
+            .expect("rescan ingest");
+        let after_rescan = lib.get_media_detail(item.id).await.expect("detail rescan");
+        assert_eq!(after_rescan.summary.title, "My Custom Solaris");
+        assert_eq!(
+            after_rescan.summary.overview.as_deref(),
+            Some("Hand-edited summary.")
+        );
+        assert_eq!(after_rescan.summary.year, Some(1973));
+
+        // 3. Auto-enrich (overwrite_local = false) must NOT overwrite manual edits OR refill cleared original_title,
+        //    while still allowing missing artwork (poster_path) to be filled.
+        lib.apply_enrich_metadata(
+            item.id,
+            EnrichApplyPayload {
+                title: Some("Scraper Title".into()),
+                original_title: Some("Scraper Original".into()),
+                year: Some(1999),
+                overview: Some("Scraper overview.".into()),
+                poster_path: Some("/cache/posters/solaris.webp".into()),
+                overwrite_local: false,
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("auto enrich");
+        let after_enrich = lib.get_media_detail(item.id).await.expect("detail enrich");
+        assert_eq!(after_enrich.summary.title, "My Custom Solaris");
+        assert_eq!(
+            after_enrich.summary.original_title, None,
+            "cleared original_title in manual_fields must not be refilled by auto-enrich"
+        );
+        assert_eq!(
+            after_enrich.summary.overview.as_deref(),
+            Some("Hand-edited summary.")
+        );
+        assert_eq!(after_enrich.summary.year, Some(1973));
+        assert_eq!(
+            after_enrich.summary.poster_path.as_deref(),
+            Some("/cache/posters/solaris.webp"),
+            "missing artwork should still be fillable by auto-enrich"
+        );
 
         let _ = std::fs::remove_file(&db_path);
     }

@@ -72,6 +72,19 @@ impl MediaUid {
         }
     }
 
+    /// 由 Bangumi 条目 ID 与季集编号生成单集稳定标识。
+    ///
+    /// 第 1 季沿用 `bangumi:<subject_id>:e<episode_no>` 保持与既有观影进度兼容；
+    /// 特别篇（`season_no == 0`）或第 2 季及以上编码为 `bangumi:<subject_id>:s<season_no>:e<episode_no>`，
+    /// 避免不同季或特别篇与第 1 季同名集号碰撞覆写。
+    pub fn from_bangumi_episode(subject_id: i64, season_no: u32, episode_no: u32) -> Self {
+        if season_no == 1 {
+            Self::from_bangumi(subject_id, Some(episode_no))
+        } else {
+            Self(format!("bangumi:{subject_id}:s{season_no}:e{episode_no}"))
+        }
+    }
+
     /// 由 IMDb ID（如 `tt1375666`）生成稳定标识。
     pub fn from_imdb(imdb_id: &str) -> Self {
         Self(format!("imdb:{}", imdb_id.trim().to_ascii_lowercase()))
@@ -164,6 +177,18 @@ mod tests {
         assert_eq!(
             MediaUid::from_bangumi(400602, Some(3)).0,
             "bangumi:400602:e3"
+        );
+        assert_eq!(
+            MediaUid::from_bangumi_episode(400602, 1, 1).0,
+            "bangumi:400602:e1"
+        );
+        assert_eq!(
+            MediaUid::from_bangumi_episode(400602, 0, 1).0,
+            "bangumi:400602:s0:e1"
+        );
+        assert_eq!(
+            MediaUid::from_bangumi_episode(400602, 2, 1).0,
+            "bangumi:400602:s2:e1"
         );
     }
 }

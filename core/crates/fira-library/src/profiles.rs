@@ -1296,11 +1296,14 @@ impl Library {
             let sql = if is_owner {
                 "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
                         m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
-                        m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
+                        COALESCE(NULLIF(TRIM(m.poster_path), ''), parent.poster_path),
+                        COALESCE(NULLIF(TRIM(m.backdrop_path), ''), parent.backdrop_path),
+                        m.resolution_badge, m.hdr_badge, m.video_codec,
                         eff.position_ms, eff.is_watched, m.is_favorite,
                         (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
                         COALESCE(m.overlay_json, '')
                  FROM media_item m
+                 LEFT JOIN media_item parent ON parent.id = m.parent_id
                  INNER JOIN (
                    SELECT media_uid AS item_uid, position_ms, is_watched, last_played_at
                    FROM profile_watch_progress
@@ -1320,11 +1323,14 @@ impl Library {
             } else {
                 "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
                         m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
-                        m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
+                        COALESCE(NULLIF(TRIM(m.poster_path), ''), parent.poster_path),
+                        COALESCE(NULLIF(TRIM(m.backdrop_path), ''), parent.backdrop_path),
+                        m.resolution_badge, m.hdr_badge, m.video_codec,
                         COALESCE(p.position_ms, 0), COALESCE(p.is_watched, 0), m.is_favorite,
                         (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
                         COALESCE(m.overlay_json, '')
                  FROM media_item m
+                 LEFT JOIN media_item parent ON parent.id = m.parent_id
                  INNER JOIN profile_watch_progress p
                    ON p.media_uid = m.uid AND p.profile_id = ?1
                  WHERE p.position_ms > 0 AND p.is_watched = 0

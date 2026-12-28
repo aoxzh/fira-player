@@ -227,6 +227,8 @@ pub const SETTING_PROGRESS_ENRICH: &str = "__fira_cmd_result__:progress_enrich";
 pub const QUERY_PLAYBACK_INFO_PREFIX: &str = "__fira_query__:playback:info:";
 /// 经 `get_setting` 路由的画质/转码重新协商查询前缀（零 FRB 变更，入参 [`PlaybackQualityRequest`] JSON，返回 [`PlaybackStreamInfo`] JSON）。
 pub const QUERY_PLAYBACK_RENEGOTIATE_PREFIX: &str = "__fira_query__:playback:renegotiate:";
+/// 经 `get_setting` 路由的单条影视 `overlay_json` 富元数据只读查询前缀（零 FRB 变更，含 `local_clearlogo`/`season_posters`/`seasons`/`lock_data` 等）。
+pub const QUERY_MEDIA_OVERLAY_PREFIX: &str = "__fira_query__:media:overlay:";
 
 /// 播放流运行时元数据与转码能力信息（供播放器画质抽屉与播放信息面板展示）。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -393,6 +395,10 @@ pub struct RescanAllReport {
     pub updated: u64,
     /// 合计移除的失效文件与孤立影视条目数。
     pub orphans_purged: u64,
+    /// 扫描失败的媒体源数量。
+    pub failed_sources: usize,
+    /// 各失败媒体源的错误摘要列表。
+    pub errors: Vec<String>,
 }
 
 /// 系统钥匙串凭据存储抽象：明文密钥仅留在系统钥匙串中，核心层按引用读取。
@@ -522,6 +528,7 @@ impl FiraCore {
     ) -> Result<Self> {
         let data_dir = data_dir.as_ref().to_path_buf();
         std::fs::create_dir_all(&data_dir)?;
+        fira_vfs::sftp::set_known_hosts_path(data_dir.join("ssh_known_hosts"));
         let db_path = data_dir.join("fira-library.sqlite");
         let library = Library::open(&db_path)?;
         let proxy = LoopbackStreamProxy::start().await?;
@@ -736,6 +743,22 @@ impl FiraCore {
             || key.starts_with(cast::QUERY_CAST_PROBE_DLNA_PREFIX)
         {
             return self.try_handle_cast_direct_query(&key).await;
+        }
+        if let Some(raw_id) = key.strip_prefix(QUERY_MEDIA_OVERLAY_PREFIX) {
+            let item_id = raw_id.trim().parse::<i64>().map_err(|_| {
+                FiraError::invalid(format!("invalid media overlay item_id: {raw_id}"))
+            })?;
+            // 强制按当前激活家庭档案执行儿童/分级访问校验，避免绕过详情页门禁读取受限条目的 overlay_json。
+            let _ = self.get_media_detail(MediaItemId(item_id)).await?;
+            let val = self
+                .library
+                .get_item_overlay_json(MediaItemId(item_id))
+                .await?;
+            let encoded = match val {
+                serde_json::Value::Object(map) => serde_json::Value::Object(map).to_string(),
+                _ => "{}".to_string(),
+            };
+            return Ok(Some(encoded));
         }
         if key.starts_with("__fira_query__:playback:") {
             return self.handle_playback_setting_query(&key).await;
@@ -1034,6 +1057,8 @@ impl FiraCore {
                     "added": report.added,
                     "updated": report.updated,
                     "orphans_purged": report.orphans_purged,
+                    "failed_sources": report.failed_sources,
+                    "errors": report.errors,
                 })
                 .to_string();
                 self.library
@@ -1936,6 +1961,14 @@ impl FiraCore {
             .await
     }
 
+    /// 按当前激活家庭档案获取「继续观看」列表（严格隔离进度并执行儿童/分级过滤）。
+    pub async fn list_continue_watching(&self, limit: u32) -> Result<Vec<MediaItemSummary>> {
+        let active = self.get_active_profile().await?;
+        self.library
+            .list_continue_watching_for_profile(active.id, limit)
+            .await
+    }
+
     /// 按指定档案获取「继续观看」列表（严格隔离进度并执行儿童/分级过滤）。
     pub async fn list_continue_watching_for_profile(
         &self,
@@ -2592,18 +2625,18 @@ impl FiraCore {
         })
     }
 
-    /// 重新扫描全部已启用媒体源并返回包含扫描源数量与清理孤立条目数的详细报告。
+    /// 重新扫描全部已启用媒体源并返回包含扫描源数量、清理孤立条目数与失败摘要的详细报告。
     pub async fn rescan_all_sources_report(&self, force: bool) -> Result<RescanAllReport> {
         let sources = self.library.list_sources().await?;
         let mut out = RescanAllReport::default();
-        let eligible: Vec<SourceId> = sources
+        let eligible: Vec<(SourceId, String)> = sources
             .into_iter()
             .filter(|s| s.config.enabled && !s.config.scan_mode().skips_auto_scan())
-            .filter_map(|s| s.config.id)
+            .filter_map(|s| s.config.id.map(|id| (id, s.config.name)))
             .collect();
         let total_sources = eligible.len() as u32;
         let batch_guard = ScanBatchContextGuard::new(self.scan_batch_context.clone());
-        for (idx, source_id) in eligible.into_iter().enumerate() {
+        for (idx, (source_id, source_name)) in eligible.into_iter().enumerate() {
             batch_guard.set((idx + 1) as u32, total_sources);
             out.sources_scanned += 1;
             match self.rescan_source(source_id, force).await {
@@ -2613,6 +2646,8 @@ impl FiraCore {
                     out.orphans_purged += stats.removed;
                 }
                 Err(err) => {
+                    out.failed_sources += 1;
+                    out.errors.push(format!("{source_name}: {}", err.message));
                     tracing::warn!(
                         target: "fira_core::scanner",
                         source_id = source_id.0,
@@ -3499,12 +3534,7 @@ impl FiraCore {
             .get_media_detail_for_profile(item_id, profile_id)
             .await?;
         if detail.summary.kind == MediaKind::Series {
-            if let Some(next_ep) = detail
-                .episodes
-                .iter()
-                .find(|e| !e.is_watched)
-                .or_else(|| detail.episodes.first())
-            {
+            if let Some(next_ep) = pick_series_playback_episode(&detail.episodes) {
                 detail = self
                     .library
                     .get_media_detail_for_profile(next_ep.id, profile_id)
@@ -3607,14 +3637,9 @@ impl FiraCore {
             .library
             .get_media_detail_for_profile(item_id, profile_id)
             .await?;
-        // 如果点击的是剧集主条目，自动选择上次看到或第 1 集播放
+        // 如果点击的是剧集主条目，自动选择续播中或下一集正片播放（绝不误播特别篇或特典）
         if detail.summary.kind == MediaKind::Series {
-            if let Some(next_ep) = detail
-                .episodes
-                .iter()
-                .find(|e| !e.is_watched)
-                .or_else(|| detail.episodes.first())
-            {
+            if let Some(next_ep) = pick_series_playback_episode(&detail.episodes) {
                 detail = self
                     .library
                     .get_media_detail_for_profile(next_ep.id, profile_id)
@@ -4706,7 +4731,7 @@ impl FiraCore {
                         let prev = segs[segs.len() - 2];
                         if matches!(
                             prev.to_ascii_lowercase().as_str(),
-                            "metadata" | "extrafanart" | "backdrops"
+                            "metadata" | "extrafanart" | "backdrops" | ".actors" | "actors"
                         ) {
                             rels.push(join_dir(&format!("{prev}/{last}")));
                         }
@@ -4720,6 +4745,53 @@ impl FiraCore {
             }
             (None, vec![join_dir(&t)])
         }
+
+        fn resolve_item_base_dir(video_path: &str, go_up_if_season: bool) -> String {
+            let mut dir = video_path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+            if go_up_if_season {
+                if let Some((parent, last)) = dir.rsplit_once('/') {
+                    if fira_scanner::is_season_dir_name(last) {
+                        dir = parent;
+                    }
+                } else if fira_scanner::is_season_dir_name(dir) {
+                    dir = "";
+                }
+            }
+            dir.to_string()
+        }
+
+        fn actor_thumb_stem_candidates(actor_name: &str) -> Vec<String> {
+            let trimmed = actor_name.trim();
+            if trimmed.is_empty()
+                || trimmed.contains('/')
+                || trimmed.contains('\\')
+                || trimmed.contains("..")
+            {
+                return Vec::new();
+            }
+            let underscored = trimmed.split_whitespace().collect::<Vec<_>>().join("_");
+            let mut out = Vec::with_capacity(2);
+            if !underscored.is_empty() {
+                out.push(underscored);
+            }
+            if !out.iter().any(|s| s.eq_ignore_ascii_case(trimmed)) {
+                out.push(trimmed.to_string());
+            }
+            out
+        }
+
+        fn collect_nfo_actor_entries(nfo: &fira_scanner::ParsedNfo) -> Vec<(&str, Option<&str>)> {
+            if !nfo.actor_details.is_empty() {
+                nfo.actor_details
+                    .iter()
+                    .map(|a| (a.name.as_str(), a.thumb.as_deref()))
+                    .collect()
+            } else {
+                nfo.actors.iter().map(|n| (n.as_str(), None)).collect()
+            }
+        }
+
+        const ACTOR_IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp"];
 
         if config.kind == SourceKind::Local {
             let Some(base) = config.addresses.first() else {
@@ -4757,6 +4829,101 @@ impl FiraCore {
                 }
                 None
             };
+            let mut local_actors_dir_cache: HashMap<String, Option<HashMap<String, String>>> =
+                HashMap::new();
+            let resolve_local_actors_for_nfo =
+                |video_path: &str,
+                 nfo: &fira_scanner::ParsedNfo,
+                 go_up_if_season: bool,
+                 dir_cache: &mut HashMap<String, Option<HashMap<String, String>>>,
+                 resolved: &mut HashMap<String, String>| {
+                    let actors = collect_nfo_actor_entries(nfo);
+                    if actors.is_empty() {
+                        return;
+                    }
+                    let base_dir = resolve_item_base_dir(video_path, go_up_if_season);
+                    let actors_map = dir_cache
+                        .entry(base_dir.clone())
+                        .or_insert_with(|| {
+                            let rel_actors = if base_dir.is_empty() {
+                                ".actors".to_string()
+                            } else {
+                                format!("{base_dir}/.actors")
+                            };
+                            let abs_actors = join_local_path(base, &rel_actors);
+                            let rd = std::fs::read_dir(&abs_actors).ok()?;
+                            let mut map = HashMap::new();
+                            for ent in rd.flatten() {
+                                let path = ent.path();
+                                if !path.is_file() {
+                                    continue;
+                                }
+                                let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
+                                    continue;
+                                };
+                                let lower = fname.to_ascii_lowercase();
+                                if let Some((stem, ext)) = lower.rsplit_once('.') {
+                                    if ACTOR_IMAGE_EXTS.contains(&ext) {
+                                        let full = path.to_string_lossy().to_string();
+                                        map.entry(lower.clone()).or_insert_with(|| full.clone());
+                                        map.entry(stem.to_string()).or_insert(full);
+                                    }
+                                }
+                            }
+                            Some(map)
+                        })
+                        .as_ref();
+
+                    for (actor_name, raw_thumb) in actors {
+                        let mut found: Option<String> = None;
+                        if let Some(raw) = raw_thumb.map(str::trim).filter(|s| !s.is_empty()) {
+                            if raw.starts_with("http://") || raw.starts_with("https://") {
+                                continue;
+                            }
+                            let (abs_opt, rels) =
+                                resolve_nfo_art_candidates(video_path, raw, go_up_if_season);
+                            if let Some(ref abs_path) = abs_opt {
+                                if Path::new(abs_path).is_file() {
+                                    found = Some(abs_path.clone());
+                                }
+                            }
+                            if found.is_none() {
+                                for rel in rels {
+                                    let candidate = join_local_path(base, &rel);
+                                    if Path::new(&candidate).is_file() {
+                                        found = Some(candidate);
+                                        break;
+                                    }
+                                }
+                            }
+                            if let Some(ref resolved_path) = found {
+                                resolved.insert(raw.to_string(), resolved_path.clone());
+                            }
+                        }
+                        if found.is_none() {
+                            if let Some(map) = actors_map {
+                                for stem in actor_thumb_stem_candidates(actor_name) {
+                                    if let Some(hit) = map.get(&stem.to_ascii_lowercase()) {
+                                        found = Some(hit.clone());
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if let Some(resolved_path) = found {
+                            if let Some(raw) = raw_thumb.map(str::trim).filter(|s| !s.is_empty()) {
+                                resolved
+                                    .entry(raw.to_string())
+                                    .or_insert_with(|| resolved_path.clone());
+                            }
+                            let actor_key = format!(
+                                "__actor_thumb__:{}",
+                                actor_name.trim().to_ascii_lowercase()
+                            );
+                            resolved.insert(actor_key, resolved_path);
+                        }
+                    }
+                };
             for video in videos.iter_mut() {
                 for p in [
                     &video.sidecar_poster,
@@ -4793,6 +4960,13 @@ impl FiraCore {
                         video.sidecar_clearlogo =
                             try_resolve_local(&vpath, &nfo.clearlogos, false, &mut resolved);
                     }
+                    resolve_local_actors_for_nfo(
+                        &vpath,
+                        nfo,
+                        false,
+                        &mut local_actors_dir_cache,
+                        &mut resolved,
+                    );
                 }
                 if let Some(ref snfo) = video.series_nfo {
                     if video.sidecar_poster.is_none() {
@@ -4807,6 +4981,13 @@ impl FiraCore {
                         video.sidecar_clearlogo =
                             try_resolve_local(&vpath, &snfo.clearlogos, true, &mut resolved);
                     }
+                    resolve_local_actors_for_nfo(
+                        &vpath,
+                        snfo,
+                        true,
+                        &mut local_actors_dir_cache,
+                        &mut resolved,
+                    );
                 }
                 if let Some(ref season_nfo) = video.season_nfo {
                     if is_episode && video.sidecar_season_poster.is_none() {
@@ -4879,6 +5060,136 @@ impl FiraCore {
                 }
             }
             None
+        }
+
+        let mut remote_actors_dir_cache: HashMap<String, Option<HashMap<String, VfsPath>>> =
+            HashMap::new();
+        #[allow(clippy::too_many_arguments)]
+        async fn resolve_remote_actors_for_nfo(
+            vfs: &dyn Vfs,
+            artwork: &ArtworkCache,
+            dedup: &mut HashMap<(ArtworkKind, String), Option<String>>,
+            actors_dir_cache: &mut HashMap<String, Option<HashMap<String, VfsPath>>>,
+            resolved: &mut HashMap<String, String>,
+            video_path: &str,
+            nfo: &fira_scanner::ParsedNfo,
+            go_up_if_season: bool,
+        ) {
+            let actors = collect_nfo_actor_entries(nfo);
+            if actors.is_empty() {
+                return;
+            }
+            let base_dir = resolve_item_base_dir(video_path, go_up_if_season);
+            if !actors_dir_cache.contains_key(&base_dir) {
+                let rel_actors = if base_dir.is_empty() {
+                    ".actors".to_string()
+                } else {
+                    format!("{base_dir}/.actors")
+                };
+                let loaded = if let Some(vp) = VfsPath::parse(&rel_actors) {
+                    match tokio::time::timeout(REMOTE_OP_TIMEOUT, vfs.list_dir(&vp)).await {
+                        Ok(Ok(entries)) => {
+                            let mut map = HashMap::new();
+                            for e in entries {
+                                if e.meta.kind != fira_vfs::EntryKind::File {
+                                    continue;
+                                }
+                                let Some(fname) = e.path.file_name() else {
+                                    continue;
+                                };
+                                let lower = fname.to_ascii_lowercase();
+                                if let Some((stem, ext)) = lower.rsplit_once('.') {
+                                    if ACTOR_IMAGE_EXTS.contains(&ext) {
+                                        map.entry(lower.clone()).or_insert_with(|| e.path.clone());
+                                        map.entry(stem.to_string()).or_insert(e.path);
+                                    }
+                                }
+                            }
+                            Some(map)
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                actors_dir_cache.insert(base_dir.clone(), loaded);
+            }
+            let actors_map = actors_dir_cache.get(&base_dir).and_then(|o| o.as_ref());
+
+            for (actor_name, raw_thumb) in actors {
+                let mut cached_local: Option<String> = None;
+                if let Some(raw) = raw_thumb.map(str::trim).filter(|s| !s.is_empty()) {
+                    if raw.starts_with("http://") || raw.starts_with("https://") {
+                        continue;
+                    }
+                    let (_, rels) = resolve_nfo_art_candidates(video_path, raw, go_up_if_season);
+                    for rel in rels {
+                        // 若候选路径位于 `.actors/` 内且已缓存该目录列表，直接按列表命中跳过无效 404 往返。
+                        if let Some((parent, leaf)) = rel.rsplit_once('/') {
+                            if parent
+                                .rsplit('/')
+                                .next()
+                                .is_some_and(|seg| seg.eq_ignore_ascii_case(".actors"))
+                            {
+                                if let Some(hit_vp) =
+                                    actors_map.and_then(|m| m.get(&leaf.to_ascii_lowercase()))
+                                {
+                                    if let Some(local) = cache_with_dedup(
+                                        vfs,
+                                        artwork,
+                                        dedup,
+                                        ArtworkKind::Poster,
+                                        hit_vp,
+                                    )
+                                    .await
+                                    {
+                                        cached_local = Some(local);
+                                        break;
+                                    }
+                                }
+                                continue;
+                            }
+                        }
+                        let Some(vp) = VfsPath::parse(&rel) else {
+                            continue;
+                        };
+                        if let Some(local) =
+                            cache_with_dedup(vfs, artwork, dedup, ArtworkKind::Poster, &vp).await
+                        {
+                            cached_local = Some(local);
+                            break;
+                        }
+                    }
+                }
+                if cached_local.is_none() {
+                    if let Some(map) = actors_map {
+                        for stem in actor_thumb_stem_candidates(actor_name) {
+                            if let Some(hit_vp) = map.get(&stem.to_ascii_lowercase()) {
+                                if let Some(local) = cache_with_dedup(
+                                    vfs,
+                                    artwork,
+                                    dedup,
+                                    ArtworkKind::Poster,
+                                    hit_vp,
+                                )
+                                .await
+                                {
+                                    cached_local = Some(local);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(local_path) = cached_local {
+                    if let Some(raw) = raw_thumb.map(str::trim).filter(|s| !s.is_empty()) {
+                        resolved.insert(raw.to_string(), local_path.clone());
+                    }
+                    let actor_key =
+                        format!("__actor_thumb__:{}", actor_name.trim().to_ascii_lowercase());
+                    resolved.insert(actor_key, local_path);
+                }
+            }
         }
 
         for video in videos.iter_mut() {
@@ -4987,6 +5298,17 @@ impl FiraCore {
                     )
                     .await;
                 }
+                resolve_remote_actors_for_nfo(
+                    vfs,
+                    &artwork,
+                    &mut dedup,
+                    &mut remote_actors_dir_cache,
+                    &mut resolved,
+                    &vpath,
+                    nfo,
+                    false,
+                )
+                .await;
             }
             if let Some(ref snfo) = video.series_nfo {
                 if video.sidecar_poster.is_none() {
@@ -5028,6 +5350,17 @@ impl FiraCore {
                     )
                     .await;
                 }
+                resolve_remote_actors_for_nfo(
+                    vfs,
+                    &artwork,
+                    &mut dedup,
+                    &mut remote_actors_dir_cache,
+                    &mut resolved,
+                    &vpath,
+                    snfo,
+                    true,
+                )
+                .await;
             }
             if let Some(ref season_nfo) = video.season_nfo {
                 if is_episode && video.sidecar_season_poster.is_none() {
@@ -5439,6 +5772,49 @@ async fn cache_remote_sidecar(
             None
         }
     }
+}
+
+/// 为剧集主条目「播放」操作挑选最合理的播放分集：
+///
+/// 1. 仅考虑 `MediaKind::Episode`（绝不自动播放 `MediaKind::Other` 预告片/特典）；
+/// 2. 优先常规正片季（`season_no.unwrap_or(1) > 0`），仅当整部剧集完全无常规分集时才回退至第 0 季特别篇；
+/// 3. 依次优先：正在续播中的分集 → 最高已看分集之后的下一集未看正片 → 首个未看正片 → 正片第 1 集。
+pub(crate) fn pick_series_playback_episode(
+    episodes: &[MediaItemSummary],
+) -> Option<&MediaItemSummary> {
+    let all_eps: Vec<&MediaItemSummary> = episodes
+        .iter()
+        .filter(|e| e.kind == MediaKind::Episode)
+        .collect();
+    if all_eps.is_empty() {
+        return None;
+    }
+    let regular: Vec<&MediaItemSummary> = all_eps
+        .iter()
+        .copied()
+        .filter(|e| e.season_no.unwrap_or(1) > 0)
+        .collect();
+    let pool = if !regular.is_empty() {
+        &regular
+    } else {
+        &all_eps
+    };
+
+    if let Some(&in_progress) = pool.iter().find(|e| e.position_ms > 0 && !e.is_watched) {
+        return Some(in_progress);
+    }
+    if let Some(highest_watched_idx) = pool.iter().rposition(|e| e.is_watched) {
+        if let Some(&next_after_watched) = pool[highest_watched_idx + 1..]
+            .iter()
+            .find(|e| !e.is_watched)
+        {
+            return Some(next_after_watched);
+        }
+    }
+    if let Some(&first_unwatched) = pool.iter().find(|e| !e.is_watched) {
+        return Some(first_unwatched);
+    }
+    pool.first().copied()
 }
 
 pub(crate) fn join_local_path(base: &str, rel: &str) -> String {
@@ -8941,6 +9317,387 @@ mod tests {
         let rpc_items: Vec<MediaItemSummary> = serde_json::from_str(&rpc_raw).unwrap();
         assert_eq!(rpc_items.len(), 1);
         assert_eq!(rpc_items[0].title, "Dune");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn make_valid_test_png_bytes() -> Vec<u8> {
+        vec![
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
+            0x00, 0x90, 0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08,
+            0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D,
+            0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ]
+    }
+
+    #[tokio::test]
+    async fn actor_thumbs_and_media_overlay_query_work_and_enforce_kids_profile() {
+        let base = std::env::temp_dir().join(format!(
+            "fira_actor_overlay_{}_{}",
+            std::process::id(),
+            current_unix_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let data_dir = base.join("data");
+        let media_dir = base.join("media");
+        let show_dir = media_dir.join("Aurora");
+        let s01_dir = show_dir.join("Season 01");
+        let actors_dir = show_dir.join(".actors");
+        std::fs::create_dir_all(&s01_dir).unwrap();
+        std::fs::create_dir_all(&actors_dir).unwrap();
+
+        let png_bytes = make_valid_test_png_bytes();
+        std::fs::write(show_dir.join("poster.jpg"), &png_bytes).unwrap();
+        std::fs::write(show_dir.join("clearlogo.png"), &png_bytes).unwrap();
+        std::fs::write(show_dir.join("season01-poster.jpg"), &png_bytes).unwrap();
+        std::fs::write(actors_dir.join("Jane_Doe.jpg"), &png_bytes).unwrap();
+        std::fs::write(actors_dir.join("John_Smith.png"), &png_bytes).unwrap();
+        std::fs::write(s01_dir.join("Aurora.S01E01.mkv"), b"fake-video").unwrap();
+        std::fs::write(
+            show_dir.join("tvshow.nfo"),
+            r#"<tvshow>
+                <title>Aurora</title>
+                <tagline>Beyond the horizon</tagline>
+                <mpaa>R</mpaa>
+                <lockdata>true</lockdata>
+                <actor>
+                    <name>Jane Doe</name>
+                    <role>Captain</role>
+                    <thumb>.actors/Jane_Doe.jpg</thumb>
+                </actor>
+                <actor>
+                    <name>John Smith</name>
+                    <role>Engineer</role>
+                </actor>
+                <actor>
+                    <name>Ghost Actor</name>
+                    <role>Mystery</role>
+                    <thumb>/nonexistent_docker/People/Ghost_Actor.jpg</thumb>
+                </actor>
+            </tvshow>"#,
+        )
+        .unwrap();
+        std::fs::write(
+            s01_dir.join("season.nfo"),
+            r#"<season>
+                <seasonnumber>1</seasonnumber>
+                <title>Book One: Dawn</title>
+                <plot>The journey begins.</plot>
+                <year>2024</year>
+            </season>"#,
+        )
+        .unwrap();
+
+        let core = FiraCore::open(&data_dir, None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                name: "Local Show".into(),
+                kind: SourceKind::Local,
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+
+        // 1. Verify Local `.actors/` thumb resolution + fallback + dropping dead paths.
+        let series = core
+            .library()
+            .list_media(Some(MediaKind::Series), 10, 0)
+            .await
+            .unwrap()
+            .into_iter()
+            .next()
+            .expect("series ingested");
+        let credits = core.list_item_credits(series.id).await.unwrap();
+        let jane = credits.iter().find(|c| c.name == "Jane Doe").expect("jane");
+        assert!(
+            jane.profile_image_path
+                .as_deref()
+                .is_some_and(|p| Path::new(p).is_file()),
+            "Jane's relative .actors thumb must resolve to an existing file: {:?}",
+            jane.profile_image_path
+        );
+        let john = credits
+            .iter()
+            .find(|c| c.name == "John Smith")
+            .expect("john");
+        assert!(
+            john.profile_image_path
+                .as_deref()
+                .is_some_and(|p| Path::new(p).is_file()),
+            "John's missing <thumb> must fall back to .actors/John_Smith.png: {:?}",
+            john.profile_image_path
+        );
+        let ghost = credits
+            .iter()
+            .find(|c| c.name == "Ghost Actor")
+            .expect("ghost");
+        assert!(
+            ghost.profile_image_path.is_none(),
+            "Unresolvable Docker/NAS actor thumb path MUST be dropped, got {:?}",
+            ghost.profile_image_path
+        );
+
+        // 2. Verify zero-FRB `__fira_query__:media:overlay:<id>` exposes rich local metadata.
+        let overlay_raw = core
+            .get_setting(format!("{QUERY_MEDIA_OVERLAY_PREFIX}{}", series.id.0))
+            .await
+            .expect("overlay query ok")
+            .expect("overlay payload present");
+        let overlay_val: serde_json::Value = serde_json::from_str(&overlay_raw).unwrap();
+        assert_eq!(overlay_val["lock_data"], serde_json::json!(true));
+        assert_eq!(
+            overlay_val["tagline"],
+            serde_json::json!("Beyond the horizon")
+        );
+        assert!(
+            overlay_val["local_clearlogo"]
+                .as_str()
+                .is_some_and(|p| Path::new(p).is_file()),
+            "local_clearlogo must be exposed"
+        );
+        assert!(
+            overlay_val["season_posters"]["1"]
+                .as_str()
+                .is_some_and(|p| Path::new(p).is_file()),
+            "season_posters['1'] must be exposed"
+        );
+        assert_eq!(
+            overlay_val["seasons"]["1"]["title"],
+            serde_json::json!("Book One: Dawn")
+        );
+
+        // 3. Kids profile must be denied overlay query for R-rated series.
+        let kids = core
+            .create_profile(CreateProfileInput {
+                name: "Kids".into(),
+                avatar_color: None,
+                is_kids: true,
+                max_rating: Some("PG".into()),
+                pin: None,
+            })
+            .await
+            .unwrap();
+        core.set_active_profile(kids.id).await.unwrap();
+        let denied = core
+            .get_setting(format!("{QUERY_MEDIA_OVERLAY_PREFIX}{}", series.id.0))
+            .await;
+        assert!(
+            denied.is_err(),
+            "Kids profile must not read overlay_json of R-rated series"
+        );
+
+        // 4. Verify remote VFS actor thumb caching into ArtworkCache WebP.
+        let owner = core
+            .library()
+            .resolve_profile(DEFAULT_OWNER_PROFILE_UID)
+            .await
+            .unwrap();
+        core.set_active_profile(owner.id).await.unwrap();
+        let local_vfs = LocalVfs::new(&media_dir).unwrap();
+        let remote_cfg = SourceConfig {
+            id: None,
+            name: "Remote Mock".into(),
+            kind: SourceKind::Smb,
+            addresses: vec!["smb://nas.invalid/media".into()],
+            root_path: String::new(),
+            credential_ref: None,
+            options: BTreeMap::new(),
+            enabled: true,
+            allow_insecure_tls: false,
+        };
+        let mut videos = fira_scanner::scan_directory(
+            &local_vfs,
+            &VfsPath::root(),
+            &ScanOptions {
+                probe_headers: false,
+                read_nfo: true,
+                use_shared_index: false,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let remote_resolved = core
+            .prepare_sidecar_artwork(&remote_cfg, &local_vfs, &mut videos)
+            .await;
+        let cached_jane = remote_resolved
+            .get(".actors/Jane_Doe.jpg")
+            .expect("remote actor thumb must be cached");
+        assert!(
+            cached_jane.ends_with(".webp") && Path::new(cached_jane).is_file(),
+            "remote actor thumb should be transcoded to cached WebP: {cached_jane}"
+        );
+        let cached_john = remote_resolved
+            .get("__actor_thumb__:john smith")
+            .expect("remote .actors fallback thumb must be cached");
+        assert!(cached_john.ends_with(".webp") && Path::new(cached_john).is_file());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn series_play_skips_specials_and_extras_and_rescan_all_reports_errors() {
+        let base = std::env::temp_dir().join(format!(
+            "fira_series_play_rescan_{}_{}",
+            std::process::id(),
+            current_unix_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let data_dir = base.join("data");
+        let media_dir = base.join("media");
+        let show_dir = media_dir.join("Chronicle");
+        let s00_dir = show_dir.join("Season 00");
+        let s01_dir = show_dir.join("Season 01");
+        let extras_dir = show_dir.join("Trailers");
+        std::fs::create_dir_all(&s00_dir).unwrap();
+        std::fs::create_dir_all(&s01_dir).unwrap();
+        std::fs::create_dir_all(&extras_dir).unwrap();
+
+        std::fs::write(s00_dir.join("Chronicle.S00E01.mkv"), b"special-01").unwrap();
+        std::fs::write(s01_dir.join("Chronicle.S01E01.mkv"), b"episode-01").unwrap();
+        std::fs::write(s01_dir.join("Chronicle.S01E02.mkv"), b"episode-02").unwrap();
+        std::fs::write(extras_dir.join("Official Trailer.mkv"), b"trailer-01").unwrap();
+
+        let core = FiraCore::open(&data_dir, None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                name: "Local Series".into(),
+                kind: SourceKind::Local,
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+
+        let series = core
+            .library()
+            .list_media(Some(MediaKind::Series), 10, 0)
+            .await
+            .unwrap()
+            .into_iter()
+            .next()
+            .expect("series present");
+        let detail = core.get_media_detail(series.id).await.unwrap();
+        let ep1 = detail
+            .episodes
+            .iter()
+            .find(|e| {
+                e.kind == MediaKind::Episode && e.season_no == Some(1) && e.episode_no == Some(1)
+            })
+            .expect("S01E01");
+        let ep2 = detail
+            .episodes
+            .iter()
+            .find(|e| {
+                e.kind == MediaKind::Episode && e.season_no == Some(1) && e.episode_no == Some(2)
+            })
+            .expect("S01E02");
+
+        // 1. Fresh series with unwatched S00E01 + S01E01 + S01E02 + Trailer -> plays S01E01 (NOT S00E01).
+        let t1 = core.resolve_playback(series.id).await.unwrap();
+        assert_eq!(t1.item_id, ep1.id, "must launch S01E01 instead of S00E01");
+
+        // 2. Watch S01E01 -> plays S01E02 (NOT S00E01).
+        core.set_item_watched(ep1.id, true).await.unwrap();
+        let t2 = core.resolve_playback(series.id).await.unwrap();
+        assert_eq!(
+            t2.item_id, ep2.id,
+            "must advance to S01E02 instead of S00E01"
+        );
+
+        // 3. Start S01E02 (in-progress) while unwatching S01E01 -> resumes S01E02.
+        core.set_item_watched(ep1.id, false).await.unwrap();
+        core.save_watch_progress(WatchProgress {
+            item_uid: ep2.uid.0.clone(),
+            position_ms: 90_000,
+            duration_ms: 1_800_000,
+            is_watched: false,
+            play_count: 1,
+            last_played_at: current_unix_ms(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let t3 = core.resolve_playback(series.id).await.unwrap();
+        assert_eq!(t3.item_id, ep2.id, "must resume in-progress S01E02");
+
+        // 4. Mark all regular episodes watched -> restarts S01E01 (NEVER Trailer or S00E01).
+        core.set_item_watched(ep1.id, true).await.unwrap();
+        core.set_item_watched(ep2.id, true).await.unwrap();
+        let t4 = core.resolve_playback(series.id).await.unwrap();
+        assert_eq!(
+            t4.item_id, ep1.id,
+            "all regular watched must restart S01E01, never Trailer or Special"
+        );
+
+        // 5. Pure unit checks: only specials falls back to S00E01; only extras returns None.
+        let special_only = detail
+            .episodes
+            .iter()
+            .filter(|e| e.season_no == Some(0))
+            .cloned()
+            .collect::<Vec<_>>();
+        let picked_special = pick_series_playback_episode(&special_only)
+            .expect("falls back to S00E01 when no regular episodes exist");
+        assert_eq!(picked_special.kind, MediaKind::Episode);
+        assert_eq!(picked_special.season_no, Some(0));
+
+        let extras_only = detail
+            .episodes
+            .iter()
+            .filter(|e| e.kind == MediaKind::Other)
+            .cloned()
+            .collect::<Vec<_>>();
+        assert!(!extras_only.is_empty());
+        assert!(
+            pick_series_playback_episode(&extras_only).is_none(),
+            "extras alone must never be auto-played"
+        );
+
+        // 6. Add a broken local source and run CMD_RESCAN_ALL_SOURCES -> failed_sources & errors are reported.
+        let broken_path = base.join("does_not_exist_folder");
+        core.add_source(SourceConfig {
+            id: None,
+            name: "Offline NAS".into(),
+            kind: SourceKind::Local,
+            addresses: vec![broken_path.to_string_lossy().to_string()],
+            root_path: String::new(),
+            credential_ref: None,
+            options: BTreeMap::new(),
+            enabled: true,
+            allow_insecure_tls: false,
+        })
+        .await
+        .unwrap();
+
+        core.set_setting(CMD_RESCAN_ALL_SOURCES.to_string(), "1".to_string())
+            .await
+            .unwrap();
+        let raw_res = core
+            .get_setting(CMD_RESULT_RESCAN_ALL_SOURCES.to_string())
+            .await
+            .unwrap()
+            .expect("rescan all result");
+        let parsed_res: serde_json::Value = serde_json::from_str(&raw_res).unwrap();
+        assert_eq!(parsed_res["sources_scanned"], serde_json::json!(2));
+        assert_eq!(parsed_res["failed_sources"], serde_json::json!(1));
+        let errs = parsed_res["errors"].as_array().expect("errors array");
+        assert_eq!(errs.len(), 1);
+        assert!(errs[0].as_str().unwrap_or_default().contains("Offline NAS"));
 
         let _ = std::fs::remove_dir_all(&base);
     }

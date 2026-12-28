@@ -84,6 +84,8 @@ pub struct OpenListConfig {
     pub per_page: u32,
     /// 列目录时是否强制远端刷新缓存。
     pub refresh: bool,
+    /// 是否显式允许自签名/无效 HTTPS TLS 证书（默认 `false`）。
+    pub allow_insecure_tls: bool,
 }
 
 impl OpenListConfig {
@@ -96,6 +98,7 @@ impl OpenListConfig {
             folder_password: None,
             per_page: DEFAULT_OPENLIST_PER_PAGE,
             refresh: false,
+            allow_insecure_tls: false,
         }
     }
 
@@ -128,6 +131,12 @@ impl OpenListConfig {
     pub fn with_folder_password(mut self, password: impl Into<String>) -> Self {
         let p = password.into();
         self.folder_password = (!p.is_empty()).then_some(p);
+        self
+    }
+
+    /// 设置是否显式放行自签名/无效 HTTPS TLS 证书。
+    pub fn with_allow_insecure_tls(mut self, allow: bool) -> Self {
+        self.allow_insecure_tls = allow;
         self
     }
 }
@@ -180,6 +189,7 @@ pub struct OpenListVfs {
     folder_password: String,
     per_page: u32,
     refresh: bool,
+    allow_insecure_tls: bool,
     client: reqwest::Client,
     token: Mutex<Option<String>>,
     direct_cache: RwLock<HashMap<String, CachedDirectLink>>,
@@ -188,13 +198,22 @@ pub struct OpenListVfs {
 impl OpenListVfs {
     /// 根据 [`OpenListConfig`] 创建客户端实例。
     pub fn new(config: OpenListConfig) -> Result<Self> {
-        let client = reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder()
             .user_agent(concat!("FiraPlayer/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(30))
+            .read_timeout(Duration::from_secs(30));
+        if config.allow_insecure_tls {
+            builder = builder.danger_accept_invalid_certs(true);
+        }
+        let client = builder
             .build()
             .map_err(|e| FiraError::internal(format!("openlist: build HTTP client failed: {e}")))?;
         Self::with_client(config, client)
+    }
+
+    /// 返回当前客户端是否显式启用了自签名/无效 HTTPS TLS 证书放行。
+    pub fn allow_insecure_tls(&self) -> bool {
+        self.allow_insecure_tls
     }
 
     /// 使用自定义 `reqwest::Client` 创建实例（便于代理或测试注入）。
@@ -226,6 +245,7 @@ impl OpenListVfs {
             folder_password: config.folder_password.unwrap_or_default(),
             per_page: config.per_page.clamp(1, 1000),
             refresh: config.refresh,
+            allow_insecure_tls: config.allow_insecure_tls,
             client,
             token: Mutex::new(initial_token),
             direct_cache: RwLock::new(HashMap::new()),
@@ -1056,5 +1076,18 @@ mod tests {
         assert_eq!(cdn_hits.load(Ordering::SeqCst), 1);
 
         server.abort();
+    }
+
+    #[test]
+    fn openlist_config_propagates_allow_insecure_tls_flag() {
+        let strict = OpenListVfs::new(OpenListConfig::new("https://pan.example.invalid"))
+            .expect("strict openlist vfs");
+        assert!(!strict.allow_insecure_tls());
+
+        let insecure = OpenListVfs::new(
+            OpenListConfig::new("https://pan.example.invalid").with_allow_insecure_tls(true),
+        )
+        .expect("insecure openlist vfs");
+        assert!(insecure.allow_insecure_tls());
     }
 }

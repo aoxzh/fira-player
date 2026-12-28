@@ -1847,13 +1847,13 @@ pub fn scan_source(
     })
 }
 
-/// 获取「继续观看」列表。
+/// 获取「继续观看」列表（自动按当前激活家庭档案隔离与分级过滤）。
 #[frb]
 pub fn list_continue_watching(limit: u32) -> std::result::Result<Vec<MediaItemDto>, String> {
     let st = state().map_err(|e| e.to_string())?;
     let items = st
         .runtime
-        .block_on(st.core.library().list_continue_watching(limit))
+        .block_on(st.core.list_continue_watching(limit))
         .map_err(|e| e.to_string())?;
     Ok(items.into_iter().map(to_media_dto).collect())
 }
@@ -7195,10 +7195,31 @@ https://live.example.invalid/news/index.m3u8\n";
         assert_eq!(switched.id, kids.id);
         assert_eq!(get_active_profile().expect("active is kids").id, kids.id);
 
+        // Save owner progress on cw_target, then verify list_continue_watching respects active Kids profile isolation.
+        set_active_profile(owner.id).expect("switch owner");
+        save_watch_progress(cw_target.uid.clone(), 45_000, 120_000).expect("save owner cw");
+        assert!(list_continue_watching(20)
+            .expect("owner cw")
+            .iter()
+            .any(|m| m.id == item_id));
+        set_active_profile(kids.id).expect("switch back kids");
+        assert!(
+            list_continue_watching(20)
+                .expect("kids cw isolated from owner")
+                .is_empty(),
+            "list_continue_watching must isolate active non-owner profile from owner progress"
+        );
+
         let saved_prof_prog =
             save_profile_progress(kids.id, cw_target.uid.clone(), 30_000, 120_000, None)
                 .expect("save_profile_progress");
         assert_eq!(saved_prof_prog.position_ms, 30_000);
+        assert_eq!(
+            list_continue_watching(20)
+                .expect("kids cw shows own progress")
+                .len(),
+            1
+        );
         assert_eq!(
             list_profile_progress(kids.id, 20)
                 .expect("list_profile_progress")

@@ -194,7 +194,8 @@ fn build_backend(
                 .get("auth")
                 .is_some_and(|v| v.trim().eq_ignore_ascii_case("token"));
 
-            let mut ol_cfg = openlist::OpenListConfig::new(parsed.to_string());
+            let mut ol_cfg = openlist::OpenListConfig::new(parsed.to_string())
+                .with_allow_insecure_tls(config.allow_insecure_tls());
             if let Some(secret) = password.filter(|s| !s.trim().is_empty()) {
                 if force_token {
                     ol_cfg = ol_cfg.with_token(secret);

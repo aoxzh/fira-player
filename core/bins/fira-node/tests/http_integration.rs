@@ -1741,17 +1741,17 @@ async fn sync_hub_issue4_all_three_orders_scan_then_sync_sync_then_scan_and_rest
                 assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 0);
             }
             Order::SyncThenScan => {
-                assert_eq!(pulled.pending_match, 6);
+                assert_eq!(pulled.pending_match, 7);
                 assert_eq!(pulled.applied + pulled.pending_match, pulled.pulled);
-                assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 6);
+                assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 7);
                 let _ = seed_sync_movie(&lib_b, "Arrival (2016).mkv", Some(329865)).await;
                 assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 0);
             }
             Order::RestartMidway => {
-                assert_eq!(pulled.pending_match, 6);
+                assert_eq!(pulled.pending_match, 7);
                 drop(lib_b);
                 lib_b = fira_library::Library::open(&db_b).unwrap();
-                assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 6);
+                assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 7);
                 let _ = seed_sync_movie(&lib_b, "Arrival (2016).mkv", Some(329865)).await;
                 assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 0);
             }

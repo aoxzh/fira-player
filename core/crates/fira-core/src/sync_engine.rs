@@ -1060,18 +1060,18 @@ mod tests {
                     assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 0);
                 }
                 Order::SyncThenScan => {
-                    // 1 favorite + 3 collection_item fields + 2 overlay fields = 6 pending
-                    assert_eq!(r_pull.pending_match, 6);
+                    // 1 favorite + 3 collection_item fields + 3 overlay fields (title, overview, overlay_json) = 7 pending
+                    assert_eq!(r_pull.pending_match, 7);
                     assert_eq!(r_pull.applied + r_pull.pending_match, r_pull.pulled);
                     assert_eq!(r_pull.favorites, 0);
                     assert_eq!(r_pull.metadata_overrides, 0);
-                    assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 6);
+                    assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 7);
 
                     // 再次同步（仍未扫库）：游标已推进，待匹配记录依然保留
                     let r_again = sync_once(&ch_b, &lib_b).await.unwrap();
                     assert_eq!(r_again.pulled, 0);
                     assert_eq!(r_again.applied, 0);
-                    assert_eq!(r_again.pending_match, 6);
+                    assert_eq!(r_again.pending_match, 7);
 
                     // 扫库入库后自动回放待匹配字段
                     let _ =
@@ -1079,13 +1079,13 @@ mod tests {
                     assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 0);
                 }
                 Order::RestartMidway => {
-                    assert_eq!(r_pull.pending_match, 6);
-                    assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 6);
+                    assert_eq!(r_pull.pending_match, 7);
+                    assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 7);
 
                     // 中途重启 B（关闭并重新打开 SQLite）
                     drop(lib_b);
                     lib_b = open_lib(&dir_b);
-                    assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 6);
+                    assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 7);
 
                     let _ =
                         seed_movie_with_tmdb(&lib_b, "Interstellar (2014).mkv", Some(157336)).await;

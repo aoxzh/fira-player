@@ -562,6 +562,10 @@ impl Library {
             report.source_deleted = deleted_sources > 0;
             report.removed_files = removed_files as u64;
 
+            let fp_key = format!("scanner.nfo_fingerprints.{}", id.0);
+            tx.execute("DELETE FROM setting WHERE key = ?1", params![fp_key])
+                .db()?;
+
             if let Some(cred_ref) = credential_ref
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
@@ -1264,7 +1268,7 @@ impl Library {
                         now,
                     )?;
                     if let Some(ref snfo) = video.series_nfo {
-                        seed_nfo_credits_and_genres(&tx, series_id, snfo, now)?;
+                        seed_nfo_credits_and_genres(&tx, series_id, snfo, &resolved_artwork, now)?;
                     }
                     if source_is_nsfw {
                         apply_ingested_nsfw_fields(&tx, series_id, video.series_nfo.as_ref(), now)?;
@@ -1284,7 +1288,7 @@ impl Library {
                     let ep_uid = if let Some(tid) = series_tmdb {
                         MediaUid::from_tmdb_episode(tid, season_no, episode_no)
                     } else if let Some(bid) = series_bgm {
-                        MediaUid::from_bangumi(bid, Some(episode_no))
+                        MediaUid::from_bangumi_episode(bid, season_no, episode_no)
                     } else {
                         let existing_ep_uid: Option<String> = tx
                             .query_row(
@@ -1383,7 +1387,7 @@ impl Library {
                         now,
                     )?;
                     if let Some(ref enfo) = video.nfo {
-                        seed_nfo_credits_and_genres(&tx, ep_id, enfo, now)?;
+                        seed_nfo_credits_and_genres(&tx, ep_id, enfo, &resolved_artwork, now)?;
                     }
 
                     link_item_file(&tx, ep_id, file_id, res_badge.as_deref().unwrap_or(""))?;
@@ -1476,7 +1480,7 @@ impl Library {
                     link_item_file(&tx, movie_id, file_id, res_badge.as_deref().unwrap_or(""))?;
                     reclassify_stale_links_for_file_tx(&tx, file_id, movie_id, &prev_item_ids)?;
                     if let Some(ref mnfo) = video.nfo {
-                        seed_nfo_credits_and_genres(&tx, movie_id, mnfo, now)?;
+                        seed_nfo_credits_and_genres(&tx, movie_id, mnfo, &resolved_artwork, now)?;
                     }
                     if source_is_nsfw {
                         apply_ingested_nsfw_fields(&tx, movie_id, video.nfo.as_ref(), now)?;
@@ -1675,7 +1679,7 @@ impl Library {
         .await
     }
 
-    /// 获取「继续观看」列表（有进度且未看完，按最近播放倒序）。
+    /// 获取「继续观看」列表（有进度且未看完，按最近播放倒序；分集缺失剧照时回退父剧集海报/背景图）。
     pub async fn list_continue_watching(&self, limit: u32) -> Result<Vec<MediaItemSummary>> {
         self.read(move |conn| {
             let mut stmt = conn
@@ -1684,10 +1688,13 @@ impl Library {
                             m.title, m.original_title, m.year,
                             CASE WHEN LENGTH(m.overview) > 240 THEN SUBSTR(m.overview, 1, 240) ELSE m.overview END,
                             m.rating, m.duration_ms,
-                            m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
+                            COALESCE(NULLIF(TRIM(m.poster_path), ''), p.poster_path),
+                            COALESCE(NULLIF(TRIM(m.backdrop_path), ''), p.backdrop_path),
+                            m.resolution_badge, m.hdr_badge, m.video_codec,
                             COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
                             0
                      FROM media_item m
+                     LEFT JOIN media_item p ON p.id = m.parent_id
                      INNER JOIN watch_progress w ON w.item_uid = m.uid
                      WHERE w.position_ms > 0 AND w.is_watched = 0
                        AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
@@ -3267,13 +3274,38 @@ pub(crate) fn upsert_media_item_with_sort(
     let (item_id, fts_title, fts_orig) = if let Some((id, overlay_raw, ex_title, ex_orig)) =
         existing
     {
-        let manual_overwrite = serde_json::from_str::<serde_json::Value>(&overlay_raw)
-            .ok()
+        let overlay_parsed = serde_json::from_str::<serde_json::Value>(&overlay_raw).ok();
+        let manual_overwrite = overlay_parsed
+            .as_ref()
             .and_then(|v| v.get("manual_overwrite").and_then(|b| b.as_bool()))
             .unwrap_or(false);
 
         if manual_overwrite {
-            // 用户已显式手动覆写过该条目：重扫仅更新技术轨道与严格空缺字段，绝不静默回退用户选择。
+            // 用户已显式手动覆写过该条目：重扫仅更新技术轨道与严格空缺且未被用户显式编辑/清空的字段，绝不静默回退用户选择。
+            let manual_fields: HashSet<&str> = overlay_parsed
+                .as_ref()
+                .and_then(|v| v.get("manual_fields").and_then(|a| a.as_array()))
+                .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect())
+                .unwrap_or_default();
+            let fill_original = (!manual_fields.contains("original_title"))
+                .then_some(original_title)
+                .flatten();
+            let fill_year = (!manual_fields.contains("year")).then_some(year).flatten();
+            let fill_overview = (!manual_fields.contains("overview"))
+                .then_some(overview)
+                .flatten();
+            let fill_rating = (!manual_fields.contains("rating"))
+                .then_some(rating)
+                .flatten();
+            let fill_tmdb = (!manual_fields.contains("tmdb_id"))
+                .then_some(tmdb_id)
+                .flatten();
+            let fill_imdb = (!manual_fields.contains("imdb_id"))
+                .then_some(imdb_id)
+                .flatten();
+            let fill_bangumi = (!manual_fields.contains("bangumi_id"))
+                .then_some(bangumi_id)
+                .flatten();
             tx.execute(
                 "UPDATE media_item SET
                     title = CASE WHEN title IS NULL OR TRIM(title) = '' THEN ?1 ELSE title END,
@@ -3295,15 +3327,15 @@ pub(crate) fn upsert_media_item_with_sort(
                  WHERE id = ?17",
                 params![
                     title,
-                    original_title,
+                    fill_original,
                     sort,
-                    year,
-                    overview,
-                    rating.map(f64::from),
+                    fill_year,
+                    fill_overview,
+                    fill_rating.map(f64::from),
                     duration_ms as i64,
-                    tmdb_id,
-                    imdb_id,
-                    bangumi_id,
+                    fill_tmdb,
+                    fill_imdb,
+                    fill_bangumi,
                     poster_path,
                     backdrop_path,
                     resolution_badge,
@@ -3321,7 +3353,7 @@ pub(crate) fn upsert_media_item_with_sort(
             };
             let kept_orig = ex_orig
                 .filter(|s| !s.trim().is_empty())
-                .or_else(|| original_title.map(str::to_string));
+                .or_else(|| fill_original.map(str::to_string));
             (id, kept_title, kept_orig)
         } else {
             tx.execute(
@@ -3678,10 +3710,32 @@ fn merge_local_nfo_provenance_tx(
     Ok(())
 }
 
+fn resolve_nfo_actor_thumb(
+    actor_name: &str,
+    raw_thumb: Option<&str>,
+    resolved_artwork: &HashMap<String, String>,
+) -> Option<String> {
+    if let Some(raw) = raw_thumb.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(mapped) = resolved_artwork.get(raw) {
+            return Some(mapped.clone());
+        }
+        if raw.starts_with("http://") || raw.starts_with("https://") {
+            return Some(raw.to_string());
+        }
+        let path = std::path::Path::new(raw);
+        if path.is_absolute() && path.is_file() {
+            return Some(raw.to_string());
+        }
+    }
+    let actor_key = format!("__actor_thumb__:{}", actor_name.trim().to_ascii_lowercase());
+    resolved_artwork.get(&actor_key).cloned()
+}
+
 fn seed_nfo_credits_and_genres(
     tx: &rusqlite::Transaction<'_>,
     item_id: i64,
     nfo: &fira_scanner::ParsedNfo,
+    resolved_artwork: &HashMap<String, String>,
     now: i64,
 ) -> Result<()> {
     let manual_overwrite = tx
@@ -3749,12 +3803,17 @@ fn seed_nfo_credits_and_genres(
             }
             if !nfo.actor_details.is_empty() {
                 for actor in &nfo.actor_details {
+                    let profile_image_path = resolve_nfo_actor_thumb(
+                        &actor.name,
+                        actor.thumb.as_deref(),
+                        resolved_artwork,
+                    );
                     inputs.push(CreditInput {
                         name: actor.name.clone(),
                         original_name: None,
                         tmdb_id: None,
                         biography: None,
-                        profile_image_path: actor.thumb.clone(),
+                        profile_image_path,
                         role: CreditRole::Actor,
                         character_name: actor.role.clone(),
                         position: pos,
@@ -3763,12 +3822,13 @@ fn seed_nfo_credits_and_genres(
                 }
             } else {
                 for actor in &nfo.actors {
+                    let profile_image_path = resolve_nfo_actor_thumb(actor, None, resolved_artwork);
                     inputs.push(CreditInput {
                         name: actor.clone(),
                         original_name: None,
                         tmdb_id: None,
                         biography: None,
-                        profile_image_path: None,
+                        profile_image_path,
                         role: CreditRole::Actor,
                         character_name: None,
                         position: pos,
@@ -7025,6 +7085,176 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(missing.code, ErrorCode::NotFound);
+
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_file(db_path.with_extension("sqlite-wal"));
+        let _ = std::fs::remove_file(db_path.with_extension("sqlite-shm"));
+    }
+
+    #[tokio::test]
+    async fn bangumi_multi_season_and_special_episodes_keep_distinct_uids_and_cw_inherits_parent_art(
+    ) {
+        let db_path = std::env::temp_dir().join(format!(
+            "fira_bgm_cw_art_{}_{}.sqlite",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_file(&db_path);
+        let lib = Library::open(&db_path).expect("open db");
+        let sid = lib
+            .add_source(SourceConfig {
+                id: None,
+                name: "Anime".into(),
+                kind: SourceKind::Local,
+                addresses: vec!["/anime".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .expect("add source");
+
+        let series_nfo = fira_scanner::ParsedNfo {
+            kind: Some(fira_scanner::NfoKind::TvShow),
+            title: Some("Starlight".into()),
+            bangumi_id: Some(400602),
+            ..Default::default()
+        };
+        let make_ep = |rel: &str, season: u32, ep: u32, title: &str| {
+            let p = VfsPath::parse(rel).unwrap();
+            let mut parsed = fira_scanner::parse_path_smart(&p, None);
+            parsed.kind = MediaKind::Episode;
+            parsed.season = Some(season);
+            parsed.episode = Some(ep);
+            ScannedVideo {
+                path: p,
+                size: 1_000,
+                mtime_ms: 100,
+                parsed,
+                nfo: Some(fira_scanner::ParsedNfo {
+                    kind: Some(fira_scanner::NfoKind::Episode),
+                    title: Some(title.into()),
+                    season: Some(season),
+                    episode: Some(ep),
+                    ..Default::default()
+                }),
+                series_nfo: Some(series_nfo.clone()),
+                season_nfo: None,
+                probe: None,
+                external_subtitles: vec![],
+                sidecar_poster: Some(VfsPath::parse("Starlight/poster.jpg").unwrap()),
+                sidecar_backdrop: Some(VfsPath::parse("Starlight/fanart.jpg").unwrap()),
+                sidecar_clearlogo: None,
+                sidecar_season_poster: None,
+                sidecar_episode_thumb: None,
+            }
+        };
+
+        let mut resolved = HashMap::new();
+        resolved.insert(
+            "Starlight/poster.jpg".into(),
+            "/anime/Starlight/poster.jpg".into(),
+        );
+        resolved.insert(
+            "Starlight/fanart.jpg".into(),
+            "/anime/Starlight/fanart.jpg".into(),
+        );
+
+        lib.ingest_scanned_videos_with_artwork(
+            sid,
+            vec![
+                make_ep("Starlight/Season 01/Starlight.S01E01.mkv", 1, 1, "Pilot"),
+                make_ep("Starlight/Specials/Starlight.S00E01.mkv", 0, 1, "OVA 1"),
+                make_ep("Starlight/Season 02/Starlight.S02E01.mkv", 2, 1, "Return"),
+            ],
+            resolved,
+        )
+        .await
+        .expect("ingest bangumi episodes");
+
+        let series = lib
+            .list_media(Some(MediaKind::Series), 10, 0)
+            .await
+            .expect("list series")
+            .into_iter()
+            .next()
+            .expect("series exists");
+        let detail = lib.get_media_detail(series.id).await.expect("detail");
+        assert_eq!(
+            detail.episodes.len(),
+            3,
+            "S00E01, S01E01, and S02E01 with bangumi_id MUST NOT collide"
+        );
+        let uids: Vec<&str> = detail.episodes.iter().map(|e| e.uid.0.as_str()).collect();
+        assert!(uids.contains(&"bangumi:400602:e1"));
+        assert!(uids.contains(&"bangumi:400602:s0:e1"));
+        assert!(uids.contains(&"bangumi:400602:s2:e1"));
+
+        // Episode without sidecar thumb gets NULL own artwork; Continue Watching MUST fall back to parent series artwork!
+        let ep1 = detail
+            .episodes
+            .iter()
+            .find(|e| e.season_no == Some(1) && e.episode_no == Some(1))
+            .expect("s01e01");
+        assert!(ep1.poster_path.is_none());
+        assert!(ep1.backdrop_path.is_none());
+        lib.save_watch_progress(WatchProgress {
+            item_uid: ep1.uid.0.clone(),
+            position_ms: 120_000,
+            duration_ms: 1_440_000,
+            is_watched: false,
+            play_count: 1,
+            last_played_at: now_ms(),
+            ..Default::default()
+        })
+        .await
+        .expect("save progress");
+
+        let cw = lib.list_continue_watching(10).await.expect("cw");
+        assert_eq!(cw.len(), 1);
+        assert_eq!(
+            cw[0].poster_path.as_deref(),
+            Some("/anime/Starlight/poster.jpg")
+        );
+        assert_eq!(
+            cw[0].backdrop_path.as_deref(),
+            Some("/anime/Starlight/fanart.jpg")
+        );
+
+        let owner = lib
+            .resolve_profile(DEFAULT_OWNER_PROFILE_UID)
+            .await
+            .unwrap();
+        let cw_prof = lib
+            .list_continue_watching_for_profile(owner.id, 10)
+            .await
+            .expect("cw for profile");
+        assert_eq!(cw_prof.len(), 1);
+        assert_eq!(
+            cw_prof[0].poster_path.as_deref(),
+            Some("/anime/Starlight/poster.jpg")
+        );
+        assert_eq!(
+            cw_prof[0].backdrop_path.as_deref(),
+            Some("/anime/Starlight/fanart.jpg")
+        );
+
+        // Verify scanner.nfo_fingerprints.<sid> is local-only (not enqueued to sync_outbox) and cleaned on delete_source.
+        let fp_key = format!("scanner.nfo_fingerprints.{}", sid.0);
+        lib.set_setting(fp_key.clone(), "{\"a\":1}".into())
+            .await
+            .unwrap();
+        let pending = lib.list_pending_sync_ops(100).await.unwrap();
+        assert!(
+            pending
+                .iter()
+                .all(|op| !op.entity_id.starts_with("scanner.")),
+            "scanner.* settings MUST NOT enter sync_outbox"
+        );
+        lib.delete_source(sid).await.unwrap();
+        assert_eq!(lib.get_setting(fp_key).await.unwrap(), None);
 
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_file(db_path.with_extension("sqlite-wal"));

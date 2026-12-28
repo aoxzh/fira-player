@@ -15,9 +15,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// 仅保留在本机的设置键前缀（设备 ID、同步通道配置、临时 Fix Match 覆写与官方 NSFW 插件配置等不参与跨设备同步）。
+/// 仅保留在本机的设置键前缀（设备 ID、同步通道配置、扫描器指纹缓存、临时 Fix Match 覆写与官方 NSFW 插件配置等不参与跨设备同步）。
 const LOCAL_SETTING_PREFIXES: &[&str] = &[
     "sync.",
+    "scanner.",
     "connect.",
     "cast.",
     "enrich.manual_",
@@ -784,9 +785,36 @@ fn resolve_media_item_id_by_uid_tx(conn: &Connection, target_uid: &str) -> Resul
                              JOIN media_item s ON s.id = ep.parent_id
                              WHERE ep.kind = 'episode'
                                AND s.bangumi_id = ?1
+                               AND COALESCE(ep.season_no, 1) = 1
                                AND ep.episode_no = ?2
                              LIMIT 1",
                             params![bid, episode_no],
+                            |r| r.get(0),
+                        )
+                        .optional()
+                        .db();
+                }
+            }
+        } else if parts.len() == 3 {
+            if let (Ok(bid), Some(s_str), Some(e_str)) = (
+                parts[0].parse::<i64>(),
+                parts[1].strip_prefix('s'),
+                parts[2].strip_prefix('e'),
+            ) {
+                if let (Ok(season_no), Ok(episode_no)) =
+                    (s_str.parse::<i64>(), e_str.parse::<i64>())
+                {
+                    return conn
+                        .query_row(
+                            "SELECT ep.id
+                             FROM media_item ep
+                             JOIN media_item s ON s.id = ep.parent_id
+                             WHERE ep.kind = 'episode'
+                               AND s.bangumi_id = ?1
+                               AND ep.season_no = ?2
+                               AND ep.episode_no = ?3
+                             LIMIT 1",
+                            params![bid, season_no, episode_no],
                             |r| r.get(0),
                         )
                         .optional()
@@ -883,7 +911,8 @@ fn candidate_uids_for_media_id_tx(conn: &Connection, item_id: i64) -> Result<Vec
                     }
                     if let (Some(bid), Some(e)) = (p_bgm, episode_no) {
                         if e >= 0 {
-                            out.push(MediaUid::from_bangumi(bid, Some(e as u32)).0);
+                            let s_u32 = season_no.filter(|&s| s >= 0).map_or(1, |s| s as u32);
+                            out.push(MediaUid::from_bangumi_episode(bid, s_u32, e as u32).0);
                         }
                     }
                 }
@@ -2135,20 +2164,20 @@ mod tests {
         assert_eq!(summary.received, ops.len() as u64);
         assert_eq!(summary.favorites, 0);
         assert_eq!(summary.metadata_overrides, 0);
-        // 1 favorite + 3 collection_item fields + 2 media_overlay fields = 6 pending
-        assert_eq!(summary.pending_match, 6);
+        // 1 favorite + 3 collection_item fields + 3 media_overlay fields (title, overview, overlay_json) = 7 pending
+        assert_eq!(summary.pending_match, 7);
         assert_eq!(summary.applied + summary.pending_match, summary.received);
-        assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 6);
+        assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 7);
 
         // 模拟应用重启：关闭再重新打开 B 的 SQLite
         drop(lib_b);
         let lib_b = Library::open(&path_b).unwrap();
-        assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 6);
+        assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 7);
 
-        // 显式重放一次（仍在扫库前）：应幂等保留 6 条待匹配
+        // 显式重放一次（仍在扫库前）：应幂等保留 7 条待匹配
         let pre_replay = lib_b.replay_pending_sync_ops().await.unwrap();
         assert_eq!(pre_replay.applied, 0);
-        assert_eq!(pre_replay.pending_match, 6);
+        assert_eq!(pre_replay.pending_match, 7);
 
         // B 执行扫库：upsert 自动触发幂等回放
         let movie_b = seed_movie_with_nfo(&lib_b, "Dune (2021).mkv", Some(438631)).await;

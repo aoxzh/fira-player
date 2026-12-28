@@ -101,7 +101,7 @@ impl Library {
                             m.title, m.original_title, m.year,
                             CASE WHEN LENGTH(m.overview) > 240 THEN SUBSTR(m.overview, 1, 240) ELSE m.overview END,
                             m.rating, m.duration_ms,
-                            m.poster_path,
+                            COALESCE(NULLIF(TRIM(m.poster_path), ''), p.poster_path),
                             COALESCE(NULLIF(TRIM(m.backdrop_path), ''), p.backdrop_path),
                             m.resolution_badge, m.hdr_badge, m.video_codec,
                             COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
@@ -126,6 +126,58 @@ impl Library {
                         .to_string(),
                     vec![Value::Integer(pid)],
                 )
+            } else if let Some(ref owner) = profile {
+                (
+                    "WITH owner_eff AS (
+                         SELECT media_uid AS item_uid, position_ms, duration_ms, is_watched, last_played_at
+                         FROM profile_watch_progress
+                         WHERE profile_id = ?1
+                         UNION ALL
+                         SELECT w.item_uid, w.position_ms, w.duration_ms, w.is_watched, w.last_played_at
+                         FROM watch_progress w
+                         WHERE NOT EXISTS (
+                           SELECT 1 FROM profile_watch_progress p
+                           WHERE p.profile_id = ?1 AND p.media_uid = w.item_uid
+                         )
+                     ),
+                     watched_series AS (
+                         SELECT DISTINCT ep.parent_id AS series_id
+                         FROM owner_eff w
+                         CROSS JOIN media_item ep ON ep.uid = w.item_uid
+                         WHERE ep.kind = 'episode'
+                           AND ep.parent_id IS NOT NULL
+                           AND COALESCE(ep.season_no, 0) > 0
+                           AND ep.is_nsfw = 0
+                           AND (w.is_watched != 0 OR w.position_ms > 0)
+                     )
+                     SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
+                            m.title, m.original_title, m.year,
+                            CASE WHEN LENGTH(m.overview) > 240 THEN SUBSTR(m.overview, 1, 240) ELSE m.overview END,
+                            m.rating, m.duration_ms,
+                            COALESCE(NULLIF(TRIM(m.poster_path), ''), p.poster_path),
+                            COALESCE(NULLIF(TRIM(m.backdrop_path), ''), p.backdrop_path),
+                            m.resolution_badge, m.hdr_badge, m.video_codec,
+                            COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
+                            0,
+                            COALESCE(w.duration_ms, 0),
+                            COALESCE(w.last_played_at, 0),
+                            COALESCE(p.overlay_json, '')
+                     FROM watched_series ws
+                     CROSS JOIN media_item p ON p.id = ws.series_id AND p.is_nsfw = 0
+                     CROSS JOIN media_item m ON m.parent_id = ws.series_id
+                     LEFT JOIN owner_eff w ON w.item_uid = m.uid
+                     WHERE m.kind = 'episode'
+                       AND m.parent_id IS NOT NULL
+                       AND COALESCE(m.season_no, 0) > 0
+                       AND m.is_nsfw = 0
+                     ORDER BY m.parent_id ASC,
+                              COALESCE(m.season_no, 0) ASC,
+                              COALESCE(m.episode_no, 0) ASC,
+                              m.sort_title ASC,
+                              m.id ASC"
+                        .to_string(),
+                    vec![Value::Integer(owner.id)],
+                )
             } else {
                 (
                     "WITH watched_series AS (
@@ -142,7 +194,7 @@ impl Library {
                             m.title, m.original_title, m.year,
                             CASE WHEN LENGTH(m.overview) > 240 THEN SUBSTR(m.overview, 1, 240) ELSE m.overview END,
                             m.rating, m.duration_ms,
-                            m.poster_path,
+                            COALESCE(NULLIF(TRIM(m.poster_path), ''), p.poster_path),
                             COALESCE(NULLIF(TRIM(m.backdrop_path), ''), p.backdrop_path),
                             m.resolution_badge, m.hdr_badge, m.video_codec,
                             COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
@@ -1188,6 +1240,69 @@ mod tests {
         assert!(
             sim_joined.contains("idx_media_genre_genre"),
             "expected similar_genres to use idx_media_genre_genre, got: {sim_joined}"
+        );
+
+        let _ = std::fs::remove_file(&db);
+    }
+
+    #[tokio::test]
+    async fn next_up_inherits_parent_poster_and_merges_owner_profile_progress() {
+        let (lib, db, sid) = setup_lib("next_up_art_owner").await;
+        let mut ep1 = scanned_video("Show/Season 01/Show.S01E01.mkv", None, None);
+        ep1.sidecar_poster = Some(VfsPath::parse("Show/poster.jpg").unwrap());
+        ep1.sidecar_backdrop = Some(VfsPath::parse("Show/fanart.jpg").unwrap());
+        let mut ep2 = scanned_video("Show/Season 01/Show.S01E02.mkv", None, None);
+        ep2.sidecar_poster = Some(VfsPath::parse("Show/poster.jpg").unwrap());
+        ep2.sidecar_backdrop = Some(VfsPath::parse("Show/fanart.jpg").unwrap());
+
+        let mut resolved = HashMap::new();
+        resolved.insert("Show/poster.jpg".into(), "/media/Show/poster.jpg".into());
+        resolved.insert("Show/fanart.jpg".into(), "/media/Show/fanart.jpg".into());
+        lib.ingest_scanned_videos_with_artwork(sid, vec![ep1, ep2], resolved)
+            .await
+            .expect("ingest");
+
+        let series = lib
+            .list_media(Some(MediaKind::Series), 10, 0)
+            .await
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap();
+        let detail = lib.get_media_detail(series.id).await.unwrap();
+        let s01e01 = &detail.episodes[0];
+        let owner = lib
+            .resolve_profile(DEFAULT_OWNER_PROFILE_UID)
+            .await
+            .unwrap();
+
+        // Save owner progress via profile_watch_progress -> Next Up for owner profile MUST pick up S01E02 with parent poster & backdrop.
+        lib.save_profile_progress(
+            owner.id,
+            crate::SaveProfileProgressInput {
+                media_uid: s01e01.uid.0.clone(),
+                position_ms: 2_600_000,
+                duration_ms: 2_700_000,
+                is_watched: Some(true),
+                last_played_at: Some(now_ms()),
+            },
+        )
+        .await
+        .expect("save owner profile progress");
+
+        let next_up = lib
+            .list_next_up_episodes_for_profile(Some(owner.id), 10)
+            .await
+            .expect("next_up");
+        assert_eq!(next_up.len(), 1);
+        assert_eq!(next_up[0].episode_no, Some(2));
+        assert_eq!(
+            next_up[0].poster_path.as_deref(),
+            Some("/media/Show/poster.jpg")
+        );
+        assert_eq!(
+            next_up[0].backdrop_path.as_deref(),
+            Some("/media/Show/fanart.jpg")
         );
 
         let _ = std::fs::remove_file(&db);
