@@ -16,6 +16,11 @@ void main() {
     final compact = analyzeEpisodeTitleStrings(['E01', 'E02', '第3集', '4']);
     expect(compact.mode, EpisodeAdaptiveLayoutMode.compactNumberGrid);
     expect(compact.hasLongTitles, isFalse);
+    expect(compact.recommendedColumns(1200), 12);
+    // Card fallback must never crush 16:9 thumbnail cards into 12 columns.
+    expect(compact.recommendedCardColumns(1200), 3);
+    expect(compact.recommendedCardColumns(720), 2);
+    expect(compact.recommendedCardColumns(380), 1);
 
     final standard = analyzeEpisodeTitleStrings([
       'Pilot',

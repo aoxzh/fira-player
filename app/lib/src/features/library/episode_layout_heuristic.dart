@@ -53,6 +53,16 @@ class EpisodeLayoutPlan {
         (maxWidth / (isTv ? 96.0 : 76.0)).floor().clamp(3, 12),
     };
   }
+
+  /// Computes responsive column count specifically for full 16:9 episode cards
+  /// so [EpisodeAdaptiveLayoutMode.compactNumberGrid] seasons never crush
+  /// thumbnail cards into >3 columns.
+  int recommendedCardColumns(double maxWidth, {bool isTv = false}) {
+    if (mode == EpisodeAdaptiveLayoutMode.wideTitleCards) {
+      return maxWidth >= (isTv ? 760 : 680) ? 2 : 1;
+    }
+    return maxWidth >= 1080 ? 3 : (maxWidth >= 600 ? 2 : 1);
+  }
 }
 
 /// Threshold above which the 75th-percentile title triggers wide multi-line cards.

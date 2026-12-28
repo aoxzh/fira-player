@@ -449,6 +449,7 @@ pub async fn probe_dlna(target: &str, timeout: Duration) -> Result<CastDevice> {
     let validated = validate_probe_target(target)?;
     let per_request_timeout = timeout.clamp(Duration::from_millis(250), Duration::from_secs(5));
     let client = reqwest::Client::builder()
+        .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(per_request_timeout)
         .user_agent("FiraPlayer-DLNA-Probe/1.0")
@@ -491,6 +492,34 @@ pub async fn probe_dlna(target: &str, timeout: Duration) -> Result<CastDevice> {
     )))
 }
 
+async fn read_body_limited(
+    mut resp: reqwest::Response,
+    url: &str,
+    max_bytes: usize,
+) -> Result<Vec<u8>> {
+    if let Some(len) = resp.content_length() {
+        if len > max_bytes as u64 {
+            return Err(FiraError::invalid(
+                "UPnP device description exceeded size limit",
+            ));
+        }
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| FiraError::new(ErrorCode::Network, format!("probe read {url}: {e}")))?
+    {
+        if body.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(FiraError::invalid(
+                "UPnP device description exceeded size limit",
+            ));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
 async fn fetch_and_parse_device(client: &reqwest::Client, url: &str) -> Result<CastDevice> {
     let resp = client
         .get(url)
@@ -503,22 +532,7 @@ async fn fetch_and_parse_device(client: &reqwest::Client, url: &str) -> Result<C
             resp.status().as_u16()
         )));
     }
-    if let Some(len) = resp.content_length() {
-        if len as usize > MAX_DEVICE_XML_BYTES {
-            return Err(FiraError::invalid(
-                "UPnP device description exceeded size limit",
-            ));
-        }
-    }
-    let body = resp
-        .bytes()
-        .await
-        .map_err(|e| FiraError::new(ErrorCode::Network, format!("probe read {url}: {e}")))?;
-    if body.len() > MAX_DEVICE_XML_BYTES {
-        return Err(FiraError::invalid(
-            "UPnP device description exceeded size limit",
-        ));
-    }
+    let body = read_body_limited(resp, url, MAX_DEVICE_XML_BYTES).await?;
     let xml = String::from_utf8_lossy(&body);
     parse_upnp_device_description(&xml, url)
 }
@@ -569,8 +583,18 @@ mod tests {
 
     #[test]
     fn ssrf_guard_accepts_only_rfc1918_private_ipv4() {
-        for ok in ["10.0.0.1", "10.255.255.254", "172.16.0.5", "172.31.255.1", "192.168.0.1", "192.168.1.88"] {
-            assert!(is_private_lan_ipv4(ok.parse().unwrap()), "expected private: {ok}");
+        for ok in [
+            "10.0.0.1",
+            "10.255.255.254",
+            "172.16.0.5",
+            "172.31.255.1",
+            "192.168.0.1",
+            "192.168.1.88",
+        ] {
+            assert!(
+                is_private_lan_ipv4(ok.parse().unwrap()),
+                "expected private: {ok}"
+            );
         }
         for bad in [
             "127.0.0.1",
@@ -588,7 +612,10 @@ mod tests {
             "1.1.1.1",
             "93.184.216.34",
         ] {
-            assert!(!is_private_lan_ipv4(bad.parse().unwrap()), "expected rejected: {bad}");
+            assert!(
+                !is_private_lan_ipv4(bad.parse().unwrap()),
+                "expected rejected: {bad}"
+            );
         }
     }
 
@@ -615,7 +642,10 @@ mod tests {
             "192.168.1.88:99999",
         ];
         for raw in rejected {
-            assert!(validate_probe_target(raw).is_err(), "expected SSRF reject for: {raw}");
+            assert!(
+                validate_probe_target(raw).is_err(),
+                "expected SSRF reject for: {raw}"
+            );
         }
     }
 
@@ -638,7 +668,10 @@ mod tests {
         assert!(with_port.candidate_urls[0].starts_with("http://10.0.0.25:8200/"));
 
         let full = validate_probe_target("http://172.16.5.9:49152/custom/dmr.xml").unwrap();
-        assert_eq!(full.candidate_urls[0], "http://172.16.5.9:49152/custom/dmr.xml");
+        assert_eq!(
+            full.candidate_urls[0],
+            "http://172.16.5.9:49152/custom/dmr.xml"
+        );
     }
 
     #[test]
@@ -739,13 +772,96 @@ mod tests {
           </service></serviceList>
         </device></root>"#;
 
-        assert!(
-            parse_upnp_device_description(media_server_xml, "http://192.168.1.10:8200/root.xml")
-                .is_err()
-        );
-        assert!(
-            parse_upnp_device_description("<root><unclosed>", "http://192.168.1.10:8200/root.xml")
-                .is_err()
-        );
+        assert!(parse_upnp_device_description(
+            media_server_xml,
+            "http://192.168.1.10:8200/root.xml"
+        )
+        .is_err());
+        assert!(parse_upnp_device_description(
+            "<root><unclosed>",
+            "http://192.168.1.10:8200/root.xml"
+        )
+        .is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn read_body_limited_rejects_oversized_chunked_response_without_content_length() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut req_buf = [0u8; 1024];
+            let _ = sock.read(&mut req_buf).await;
+            let header =
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+            let _ = sock.write_all(header.as_bytes()).await;
+            let chunk = vec![b'A'; 4096];
+            for _ in 0..8 {
+                let frame = format!("{:x}\r\n", chunk.len());
+                if sock.write_all(frame.as_bytes()).await.is_err() {
+                    break;
+                }
+                if sock.write_all(&chunk).await.is_err() {
+                    break;
+                }
+                if sock.write_all(b"\r\n").await.is_err() {
+                    break;
+                }
+            }
+            let _ = sock.write_all(b"0\r\n\r\n").await;
+        });
+
+        let url = format!("http://{addr}/desc.xml");
+        let resp = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(&url)
+            .send()
+            .await
+            .unwrap();
+        assert!(resp.content_length().is_none());
+        let err = read_body_limited(resp, &url, 8192).await.unwrap_err();
+        assert!(err.to_string().contains("size limit"));
+        let _ = server.await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn read_body_limited_accepts_small_chunked_response() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut req_buf = [0u8; 1024];
+            let _ = sock.read(&mut req_buf).await;
+            let body = b"<root>ok</root>";
+            let frame = format!(
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{:x}\r\n",
+                body.len()
+            );
+            let _ = sock.write_all(frame.as_bytes()).await;
+            let _ = sock.write_all(body).await;
+            let _ = sock.write_all(b"\r\n0\r\n\r\n").await;
+        });
+
+        let url = format!("http://{addr}/desc.xml");
+        let resp = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(&url)
+            .send()
+            .await
+            .unwrap();
+        assert!(resp.content_length().is_none());
+        let body = read_body_limited(resp, &url, 8192).await.unwrap();
+        assert_eq!(&body, b"<root>ok</root>");
+        server.await.unwrap();
     }
 }

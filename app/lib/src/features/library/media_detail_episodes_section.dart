@@ -612,7 +612,7 @@ class _MediaDetailEpisodesSectionState
                       );
                     }
 
-                    final cols = layoutPlan.recommendedColumns(
+                    final cols = layoutPlan.recommendedCardColumns(
                       constraints.maxWidth,
                       isTv: isTv,
                     );
