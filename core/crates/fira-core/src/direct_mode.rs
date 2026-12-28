@@ -1926,7 +1926,8 @@ impl FiraCore {
         let item: JfDirectItem = serde_json::from_str(&body)
             .map_err(|e| FiraError::internal(format!("jellyfin playback item invalid: {e}")))?;
 
-        let (container, file_size, _, _, _, streams) = extract_jf_video_specs(&item);
+        let (container, file_size, res_badge, hdr_badge, video_codec, streams) =
+            extract_jf_video_specs(&item);
         let runtime_ms = item.run_time_ticks.unwrap_or(0) / 10_000;
         let resume_position_ms = item
             .user_data
@@ -1975,85 +1976,154 @@ impl FiraCore {
         )
         .await;
 
-        let (uri, eff_container, delivery_mode, size_bytes, play_session_id, media_source_id) =
-            match negotiated {
-                Ok(neg) => {
-                    let is_hls = neg.mode == media_server::StreamDeliveryMode::HlsTranscode;
-                    let eff_c = if neg.container.trim().is_empty() {
-                        if is_hls {
-                            "m3u8".to_string()
-                        } else if container.trim().is_empty() {
-                            "mkv".to_string()
-                        } else {
-                            container.clone()
-                        }
-                    } else {
-                        neg.container.clone()
-                    };
-                    let stream_url = if is_hls {
-                        self.proxy
-                            .register_remote_http_stream_with_tls(
-                                neg.url,
-                                neg.headers,
-                                insecure_tls,
-                            )
-                            .await?
-                    } else {
-                        self.proxy
-                            .register_upstream_video_with_tls(
-                                neg.url,
-                                neg.headers,
-                                (file_size > 0).then_some(file_size),
-                                Some(format!("video.{eff_c}")),
-                                insecure_tls,
-                            )
-                            .await?
-                    };
-                    (
-                        stream_url,
-                        eff_c,
-                        if is_hls {
-                            "hls_transcode".to_string()
-                        } else {
-                            "direct_play".to_string()
-                        },
-                        if is_hls { 0 } else { file_size },
-                        neg.play_session_id,
-                        neg.media_source_id,
-                    )
-                }
-                Err(_) => {
-                    let (u, h) = media_server::jellyfin_stream_source(
-                        config.kind,
-                        base_url,
-                        token,
-                        remote_id,
-                    )?;
-                    let eff_c = if container.trim().is_empty() {
+        let (
+            uri,
+            eff_container,
+            delivery_mode,
+            size_bytes,
+            play_session_id,
+            media_source_id,
+            negotiated_bitrate_bps,
+        ) = match negotiated {
+            Ok(neg) => {
+                let is_hls = neg.mode == media_server::StreamDeliveryMode::HlsTranscode;
+                let eff_c = if neg.container.trim().is_empty() {
+                    if is_hls {
+                        "m3u8".to_string()
+                    } else if container.trim().is_empty() {
                         "mkv".to_string()
                     } else {
                         container.clone()
-                    };
-                    let stream_url = self
-                        .proxy
+                    }
+                } else {
+                    neg.container.clone()
+                };
+                let stream_url = if is_hls {
+                    self.proxy
+                        .register_upstream_hls_with_tls(neg.url, neg.headers, insecure_tls)
+                        .await?
+                } else {
+                    self.proxy
                         .register_upstream_video_with_tls(
-                            u,
-                            h,
+                            neg.url,
+                            neg.headers,
                             (file_size > 0).then_some(file_size),
                             Some(format!("video.{eff_c}")),
                             insecure_tls,
                         )
-                        .await?;
-                    (
-                        stream_url,
-                        eff_c,
-                        "direct_play".to_string(),
-                        file_size,
-                        None,
-                        None,
+                        .await?
+                };
+                (
+                    stream_url,
+                    eff_c,
+                    if is_hls {
+                        "hls_transcode".to_string()
+                    } else {
+                        "direct_play".to_string()
+                    },
+                    if is_hls { 0 } else { file_size },
+                    neg.play_session_id,
+                    neg.media_source_id,
+                    neg.bitrate_bps,
+                )
+            }
+            Err(_) => {
+                let (u, h) = media_server::jellyfin_stream_source(
+                    config.kind,
+                    base_url,
+                    token,
+                    remote_id,
+                )?;
+                let eff_c = if container.trim().is_empty() {
+                    "mkv".to_string()
+                } else {
+                    container.clone()
+                };
+                let stream_url = self
+                    .proxy
+                    .register_upstream_video_with_tls(
+                        u,
+                        h,
+                        (file_size > 0).then_some(file_size),
+                        Some(format!("video.{eff_c}")),
+                        insecure_tls,
                     )
+                    .await?;
+                (
+                    stream_url,
+                    eff_c,
+                    "direct_play".to_string(),
+                    file_size,
+                    None,
+                    None,
+                    None,
+                )
+            }
+        };
+
+        let estimated_source_bitrate = if file_size > 0 && runtime_ms > 0 {
+            Some(file_size.saturating_mul(8).saturating_mul(1000) / runtime_ms)
+        } else {
+            None
+        };
+        let source_bitrate_bps = if delivery_mode == "direct_play" {
+            negotiated_bitrate_bps.or(estimated_source_bitrate)
+        } else {
+            estimated_source_bitrate
+        };
+        let actual_bitrate_bps = negotiated_bitrate_bps.or(source_bitrate_bps);
+        let version_label = {
+            let mut parts: Vec<String> = Vec::new();
+            if let Some(ref res) = res_badge {
+                if !res.trim().is_empty() {
+                    parts.push(res.trim().to_string());
                 }
-            };
+            }
+            if let Some(ref hdr) = hdr_badge {
+                if !hdr.trim().is_empty() {
+                    parts.push(hdr.trim().to_string());
+                }
+            }
+            if let Some(ref codec) = video_codec {
+                if !codec.trim().is_empty() {
+                    parts.push(codec.trim().to_ascii_uppercase());
+                }
+            }
+            if !container.trim().is_empty() {
+                parts.push(container.trim().to_ascii_uppercase());
+            } else if !eff_container.trim().is_empty() {
+                parts.push(eff_container.trim().to_ascii_uppercase());
+            }
+            if !parts.is_empty() {
+                Some(parts.join(" · "))
+            } else {
+                Some(item.name.clone())
+            }
+        };
+        self.record_playback_stream(
+            crate::PlaybackStreamInfo {
+                uri: uri.clone(),
+                transcodable: true,
+                delivery_mode: delivery_mode.clone(),
+                source_kind: config.kind.as_str().to_string(),
+                container: eff_container.clone(),
+                version_label: version_label.clone(),
+                source_bitrate_bps,
+                requested_bitrate_bps: max_bitrate_bps,
+                actual_bitrate_bps,
+                requested_max_height: None,
+                play_session_id: play_session_id.clone(),
+                media_source_id: media_source_id.clone(),
+            },
+            Some(crate::TranscodeOrigin {
+                source_id,
+                remote_id: remote_id.to_string(),
+                file_size,
+                original_container: container.clone(),
+                version_label,
+                source_bitrate_bps,
+            }),
+        );
 
         let mut external_subtitles = Vec::new();
         for s in streams.iter().filter(|s| s.is_external) {
@@ -3501,6 +3571,29 @@ impl FiraCore {
         let resume_position_ms = el.attr_parse::<u64>("viewOffset").unwrap_or(0);
         let chapters = plex_extract_chapters(el);
         let segments = plex_extract_markers(el);
+
+        let estimated_bitrate = if size_bytes > 0 && duration_ms > 0 {
+            Some(size_bytes.saturating_mul(8).saturating_mul(1000) / duration_ms)
+        } else {
+            None
+        };
+        self.record_playback_stream(
+            crate::PlaybackStreamInfo {
+                uri: uri.clone(),
+                transcodable: false,
+                delivery_mode: "direct_play".to_string(),
+                source_kind: "plex".to_string(),
+                container: eff_container.clone(),
+                version_label: Some(format!("{} ({})", title, eff_container.to_ascii_uppercase())),
+                source_bitrate_bps: estimated_bitrate,
+                requested_bitrate_bps: None,
+                actual_bitrate_bps: estimated_bitrate,
+                requested_max_height: None,
+                play_session_id: None,
+                media_source_id: None,
+            },
+            None,
+        );
 
         Ok(DirectPlaybackSession {
             source_id,

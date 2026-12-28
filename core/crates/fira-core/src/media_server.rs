@@ -1025,6 +1025,32 @@ pub async fn jellyfin_negotiate_playback_stream_with_options_and_tls(
     allow_direct_play: bool,
     allow_insecure_tls: bool,
 ) -> Result<NegotiatedPlaybackStream> {
+    jellyfin_negotiate_playback_stream_with_quality_and_tls(
+        kind,
+        base_url,
+        token,
+        item_id,
+        max_bitrate_bps,
+        None,
+        allow_direct_play,
+        allow_insecure_tls,
+    )
+    .await
+}
+
+/// 调用 Jellyfin / Emby `POST /Items/{id}/PlaybackInfo`，支持显式指定最大码率、最大高度、
+/// DirectPlay 开关与自签名 HTTPS 证书放行（用于初始播放协商与播放器内画质切换重新协商）。
+#[allow(clippy::too_many_arguments)]
+pub async fn jellyfin_negotiate_playback_stream_with_quality_and_tls(
+    kind: SourceKind,
+    base_url: &str,
+    token: &str,
+    item_id: &str,
+    max_bitrate_bps: Option<u64>,
+    max_height: Option<u32>,
+    allow_direct_play: bool,
+    allow_insecure_tls: bool,
+) -> Result<NegotiatedPlaybackStream> {
     #[derive(Deserialize)]
     #[serde(rename_all = "PascalCase")]
     struct PlaybackInfoResponse {
@@ -1054,26 +1080,60 @@ pub async fn jellyfin_negotiate_playback_stream_with_options_and_tls(
     let encoded_id = encode_segment(item_id);
     let url = format!("{}/Items/{encoded_id}/PlaybackInfo", client.base_url);
     let max_br = max_bitrate_bps.unwrap_or(120_000_000);
-    let body = serde_json::json!({
+    let direct_play_profiles = if allow_direct_play {
+        serde_json::json!([
+            { "Type": "Video", "Container": "mkv,mp4,webm,mov,ts" }
+        ])
+    } else {
+        serde_json::json!([])
+    };
+    let mut device_profile = serde_json::json!({
+        "Name": APP_NAME,
         "MaxStreamingBitrate": max_br,
-        "AutoOpenLiveStream": true,
-        "DeviceProfile": {
-            "Name": APP_NAME,
-            "MaxStreamingBitrate": max_br,
-            "DirectPlayProfiles": [
-                { "Type": "Video", "Container": "mkv,mp4,webm,mov,ts" }
-            ],
-            "TranscodingProfiles": [
-                {
-                    "Type": "Video",
-                    "Container": "ts",
-                    "Protocol": "hls",
-                    "VideoCodec": "h264,hevc",
-                    "AudioCodec": "aac,mp3"
-                }
-            ]
-        }
+        "DirectPlayProfiles": direct_play_profiles,
+        "TranscodingProfiles": [
+            {
+                "Type": "Video",
+                "Container": "ts",
+                "Protocol": "hls",
+                "VideoCodec": "h264,hevc",
+                "AudioCodec": "aac,mp3"
+            }
+        ]
     });
+    if let Some(h) = max_height.filter(|&h| h > 0) {
+        if let Some(obj) = device_profile.as_object_mut() {
+            obj.insert(
+                "CodecProfiles".to_string(),
+                serde_json::json!([
+                    {
+                        "Type": "Video",
+                        "Conditions": [
+                            {
+                                "Condition": "LessThanEqual",
+                                "Property": "Height",
+                                "Value": h.to_string(),
+                                "IsRequired": false
+                            }
+                        ]
+                    }
+                ]),
+            );
+        }
+    }
+    let mut body = serde_json::json!({
+        "MaxStreamingBitrate": max_br,
+        "EnableDirectPlay": allow_direct_play,
+        "EnableDirectStream": allow_direct_play,
+        "EnableTranscoding": true,
+        "AutoOpenLiveStream": true,
+        "DeviceProfile": device_profile
+    });
+    if let Some(h) = max_height.filter(|&h| h > 0) {
+        if let Some(obj) = body.as_object_mut() {
+            obj.insert("MaxHeight".to_string(), serde_json::json!(h));
+        }
+    }
 
     let resp = client
         .client
@@ -1101,7 +1161,11 @@ pub async fn jellyfin_negotiate_playback_stream_with_options_and_tls(
             (Some(cap), Some(br)) => br <= cap,
             _ => true,
         };
-        if allow_direct_play && src.supports_direct_play && within_bitrate {
+        if allow_direct_play
+            && max_height.is_none()
+            && src.supports_direct_play
+            && within_bitrate
+        {
             let mut stream_url = client.stream_url(item_id)?;
             if let Some(ref msid) = src.id {
                 stream_url.push_str("&mediaSourceId=");

@@ -174,6 +174,86 @@ pub const SETTING_PROGRESS_SCAN: &str = "__fira_cmd_result__:progress_scan";
 /// 实时元数据刮削进度快照只读键（以 `__fira_cmd_result__:` 开头，自动排除跨设备同步与配置备份）。
 pub const SETTING_PROGRESS_ENRICH: &str = "__fira_cmd_result__:progress_enrich";
 
+/// 经 `get_setting` 路由的播放流信息只读查询前缀（零 FRB 变更，返回 [`PlaybackStreamInfo`] JSON）。
+pub const QUERY_PLAYBACK_INFO_PREFIX: &str = "__fira_query__:playback:info:";
+/// 经 `get_setting` 路由的画质/转码重新协商查询前缀（零 FRB 变更，入参 [`PlaybackQualityRequest`] JSON，返回 [`PlaybackStreamInfo`] JSON）。
+pub const QUERY_PLAYBACK_RENEGOTIATE_PREFIX: &str = "__fira_query__:playback:renegotiate:";
+
+/// 播放流运行时元数据与转码能力信息（供播放器画质抽屉与播放信息面板展示）。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PlaybackStreamInfo {
+    /// 当前生效的播放地址（本地路径或 `127.0.0.1` 回环代理 URL）。
+    pub uri: String,
+    /// 当前源是否支持服务端转码/画质切换（仅 Jellyfin / Emby 为 `true`）。
+    pub transcodable: bool,
+    /// 传输方式：`direct_play` / `hls_transcode` / `local_file` / `proxy_stream`。
+    pub delivery_mode: String,
+    /// 媒体源类型标识（如 `jellyfin` / `emby` / `plex` / `local` / `smb` / `webdav`）。
+    pub source_kind: String,
+    /// 当前容器或流格式（如 `mkv` / `m3u8` / `mp4`）。
+    pub container: String,
+    /// 当前播放版本/文件标签（可选）。
+    pub version_label: Option<String>,
+    /// 原始片源码率（bps，可选）。
+    pub source_bitrate_bps: Option<u64>,
+    /// 请求的目标最大码率上限（bps；`None` 表示原画/不限码率）。
+    pub requested_bitrate_bps: Option<u64>,
+    /// 实际协商或估算的流码率（bps，可选）。
+    pub actual_bitrate_bps: Option<u64>,
+    /// 请求的目标最大分辨率高度（像素；`None` 表示原画）。
+    pub requested_max_height: Option<u32>,
+    /// 媒体服务器播放会话 ID（可选）。
+    pub play_session_id: Option<String>,
+    /// 媒体服务器源 ID（可选）。
+    pub media_source_id: Option<String>,
+}
+
+/// 播放器画质/转码重新协商请求载荷。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PlaybackQualityRequest {
+    /// 当前或初始播放地址（`PlaybackTarget.uri` 或上次重新协商返回的 `uri`）。
+    pub uri: String,
+    /// 目标最大码率（bps；`None` 表示恢复原画）。
+    #[serde(default)]
+    pub max_bitrate_bps: Option<u64>,
+    /// 目标最大高度（像素，如 `720`；`None` 表示不限高度）。
+    #[serde(default)]
+    pub max_height: Option<u32>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct TranscodeOrigin {
+    pub(crate) source_id: SourceId,
+    pub(crate) remote_id: String,
+    pub(crate) file_size: u64,
+    pub(crate) original_container: String,
+    pub(crate) version_label: Option<String>,
+    pub(crate) source_bitrate_bps: Option<u64>,
+}
+
+#[derive(Debug, Clone)]
+struct PlaybackStreamRecord {
+    info: PlaybackStreamInfo,
+    origin: Option<TranscodeOrigin>,
+    recorded_at_ms: i64,
+}
+
+const MAX_PLAYBACK_STREAM_RECORDS: usize = 64;
+
+fn normalize_playback_stream_key(uri: &str) -> String {
+    let trimmed = uri.trim();
+    if let Ok(mut parsed) = reqwest::Url::parse(trimmed) {
+        if matches!(parsed.scheme(), "http" | "https")
+            && matches!(parsed.host_str(), Some("127.0.0.1" | "localhost"))
+        {
+            parsed.set_query(None);
+            parsed.set_fragment(None);
+            return parsed.to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
 /// 实时片源扫描进度快照（写入 `SETTING_PROGRESS_SCAN` 供 UI 在任意时刻无损读取）。
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ScanProgressSnapshot {
@@ -310,6 +390,7 @@ pub struct FiraCore {
     pub(crate) manual_overwrite_next: Arc<std::sync::Mutex<std::collections::HashSet<i64>>>,
     pub(crate) manual_overwrite_next_any: Arc<AtomicBool>,
     active_scans: Arc<RwLock<HashMap<SourceId, Arc<AtomicBool>>>>,
+    playback_streams: Arc<RwLock<HashMap<String, PlaybackStreamRecord>>>,
 }
 
 /// 扫描取消令牌 RAII 守卫：确保扫描正常结束、失败或中途被删除取消时自动从 `active_scans` 摘除。
@@ -442,6 +523,7 @@ impl FiraCore {
             ),
             manual_overwrite_next_any: Arc::new(AtomicBool::new(false)),
             active_scans: Arc::new(RwLock::new(HashMap::new())),
+            playback_streams: Arc::new(RwLock::new(HashMap::new())),
         };
         // 启动自愈移至后台 post-boot 任务执行，避免冷启动被全库 FTS5 孤立扫描阻塞（P0-7）。
         let bg_core = core.clone();
@@ -555,6 +637,9 @@ impl FiraCore {
 
     /// 读取应用设置，并透明分发 `__fira_query__:*` / `__fira_cmd_result__:*` 内部通道。
     pub async fn get_setting(&self, key: String) -> Result<Option<String>> {
+        if key.starts_with("__fira_query__:playback:") {
+            return self.handle_playback_setting_query(&key).await;
+        }
         if key.starts_with("__fira_query__:")
             || key.starts_with(custom_libraries::CMD_RESULT_CUSTOM_LIBS_PREFIX)
             || key.starts_with(subtitles_danmaku::CMD_RESULT_SUBTITLE_PREFIX)
@@ -563,6 +648,217 @@ impl FiraCore {
             return self.try_handle_setting_query(&key).await;
         }
         self.library.get_setting(key).await
+    }
+
+    pub(crate) fn record_playback_stream(
+        &self,
+        info: PlaybackStreamInfo,
+        origin: Option<TranscodeOrigin>,
+    ) {
+        let key = normalize_playback_stream_key(&info.uri);
+        if let Ok(mut map) = self.playback_streams.write() {
+            if map.len() >= MAX_PLAYBACK_STREAM_RECORDS && !map.contains_key(&key) {
+                if let Some(oldest_key) = map
+                    .iter()
+                    .min_by_key(|(_, rec)| rec.recorded_at_ms)
+                    .map(|(k, _)| k.clone())
+                {
+                    map.remove(&oldest_key);
+                }
+            }
+            map.insert(
+                key,
+                PlaybackStreamRecord {
+                    info,
+                    origin,
+                    recorded_at_ms: current_unix_ms(),
+                },
+            );
+        }
+    }
+
+    /// 查询指定播放 URI 的传输模式、转码能力与码率元数据。
+    pub fn get_playback_stream_info(&self, uri: &str) -> PlaybackStreamInfo {
+        let key = normalize_playback_stream_key(uri);
+        if let Ok(map) = self.playback_streams.read() {
+            if let Some(rec) = map.get(&key) {
+                return rec.info.clone();
+            }
+        }
+        let trimmed = uri.trim();
+        let is_http = trimmed.starts_with("http://") || trimmed.starts_with("https://");
+        let is_loopback = reqwest::Url::parse(trimmed)
+            .ok()
+            .is_some_and(|u| matches!(u.host_str(), Some("127.0.0.1" | "localhost")));
+        let delivery_mode = if is_loopback {
+            "proxy_stream"
+        } else if is_http {
+            "direct_play"
+        } else {
+            "local_file"
+        };
+        let container = trimmed
+            .split('?')
+            .next()
+            .unwrap_or(trimmed)
+            .rsplit(['/', '\\'])
+            .next()
+            .and_then(|name| name.rsplit_once('.'))
+            .map(|(_, ext)| ext.to_ascii_lowercase())
+            .unwrap_or_default();
+        let version_label = trimmed
+            .split('?')
+            .next()
+            .unwrap_or(trimmed)
+            .rsplit(['/', '\\'])
+            .next()
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        PlaybackStreamInfo {
+            uri: trimmed.to_string(),
+            transcodable: false,
+            delivery_mode: delivery_mode.to_string(),
+            source_kind: if is_http { "unknown" } else { "local" }.to_string(),
+            container,
+            version_label,
+            source_bitrate_bps: None,
+            requested_bitrate_bps: None,
+            actual_bitrate_bps: None,
+            requested_max_height: None,
+            play_session_id: None,
+            media_source_id: None,
+        }
+    }
+
+    /// 为支持服务端转码的媒体服务器流（Jellyfin / Emby）重新协商画质与码率并签发新回环代理地址。
+    pub async fn renegotiate_playback_quality(
+        &self,
+        req: PlaybackQualityRequest,
+    ) -> Result<PlaybackStreamInfo> {
+        let key = normalize_playback_stream_key(&req.uri);
+        let record = self
+            .playback_streams
+            .read()
+            .ok()
+            .and_then(|map| map.get(&key).cloned())
+            .ok_or_else(|| {
+                FiraError::unsupported("playback stream does not support server-side transcoding")
+            })?;
+        let origin = record.origin.filter(|_| record.info.transcodable).ok_or_else(|| {
+            FiraError::unsupported("playback stream does not support server-side transcoding")
+        })?;
+
+        let source = self.library.get_source(origin.source_id).await?;
+        if !matches!(source.config.kind, SourceKind::Jellyfin | SourceKind::Emby) {
+            return Err(FiraError::unsupported(
+                "only Jellyfin and Emby sources support server-side transcode re-negotiation",
+            ));
+        }
+
+        let base_url =
+            media_server::server_base_url_for_network(&source.config, self.is_network_away())?;
+        let token = self
+            .resolve_password(&source.config, None)
+            .filter(|t| !t.trim().is_empty())
+            .ok_or_else(|| FiraError::new(ErrorCode::Auth, "missing media server credential"))?;
+        let insecure_tls = source.config.allow_insecure_tls();
+
+        let requested_bitrate = req.max_bitrate_bps.filter(|&b| b > 0);
+        let requested_height = req.max_height.filter(|&h| h > 0);
+        let want_transcode = requested_bitrate.is_some() || requested_height.is_some();
+
+        let negotiated = media_server::jellyfin_negotiate_playback_stream_with_quality_and_tls(
+            source.config.kind,
+            &base_url,
+            &token,
+            &origin.remote_id,
+            requested_bitrate,
+            requested_height,
+            !want_transcode,
+            insecure_tls,
+        )
+        .await?;
+
+        let is_hls = negotiated.mode == media_server::StreamDeliveryMode::HlsTranscode;
+        if want_transcode && !is_hls {
+            return Err(FiraError::unsupported(
+                "media server did not return a transcode stream for the requested quality",
+            ));
+        }
+
+        let eff_container = if negotiated.container.trim().is_empty() {
+            if is_hls {
+                "m3u8".to_string()
+            } else if origin.original_container.trim().is_empty() {
+                "mkv".to_string()
+            } else {
+                origin.original_container.clone()
+            }
+        } else {
+            negotiated.container.clone()
+        };
+
+        let new_uri = if is_hls {
+            self.proxy
+                .register_upstream_hls_with_tls(negotiated.url, negotiated.headers, insecure_tls)
+                .await?
+        } else {
+            self.proxy
+                .register_upstream_video_with_tls(
+                    negotiated.url,
+                    negotiated.headers,
+                    (origin.file_size > 0).then_some(origin.file_size),
+                    Some(format!("video.{eff_container}")),
+                    insecure_tls,
+                )
+                .await?
+        };
+
+        let source_bitrate_bps = if !is_hls {
+            negotiated.bitrate_bps.or(origin.source_bitrate_bps)
+        } else {
+            origin.source_bitrate_bps
+        };
+        let actual_bitrate_bps = negotiated.bitrate_bps.or(source_bitrate_bps);
+        let info = PlaybackStreamInfo {
+            uri: new_uri,
+            transcodable: true,
+            delivery_mode: if is_hls {
+                "hls_transcode".to_string()
+            } else {
+                "direct_play".to_string()
+            },
+            source_kind: source.config.kind.as_str().to_string(),
+            container: eff_container,
+            version_label: origin.version_label.clone(),
+            source_bitrate_bps,
+            requested_bitrate_bps: requested_bitrate,
+            actual_bitrate_bps,
+            requested_max_height: requested_height,
+            play_session_id: negotiated.play_session_id,
+            media_source_id: negotiated.media_source_id,
+        };
+        self.record_playback_stream(info.clone(), Some(origin));
+        Ok(info)
+    }
+
+    async fn handle_playback_setting_query(&self, key: &str) -> Result<Option<String>> {
+        if let Some(uri) = key.strip_prefix(QUERY_PLAYBACK_INFO_PREFIX) {
+            let info = self.get_playback_stream_info(uri);
+            let json = serde_json::to_string(&info)
+                .map_err(|e| FiraError::internal(format!("encode playback info: {e}")))?;
+            return Ok(Some(json));
+        }
+        if let Some(json_arg) = key.strip_prefix(QUERY_PLAYBACK_RENEGOTIATE_PREFIX) {
+            let req: PlaybackQualityRequest = serde_json::from_str(json_arg).map_err(|e| {
+                FiraError::invalid(format!("invalid playback renegotiate request json: {e}"))
+            })?;
+            let info = self.renegotiate_playback_quality(req).await?;
+            let json = serde_json::to_string(&info)
+                .map_err(|e| FiraError::internal(format!("encode renegotiated playback info: {e}")))?;
+            return Ok(Some(json));
+        }
+        Ok(None)
     }
 
     /// 写入应用设置，并透明路由 `__fira_cmd__:` 保留维护命令（孤立清理 / 全量重扫 / 清除应用数据 / 自定义媒体库 / 字幕侧车 / 刮削覆写）。
@@ -3126,7 +3422,46 @@ impl FiraCore {
             }
         }
 
-        let (uri, via_proxy, external_subtitles) = if is_media_server(source.config.kind) {
+        let version_label = if is_media_server(source.config.kind) {
+            let mut parts: Vec<String> = Vec::new();
+            if let Some(ref res) = detail.summary.resolution_badge {
+                if !res.trim().is_empty() {
+                    parts.push(res.trim().to_string());
+                }
+            }
+            if let Some(ref hdr) = detail.summary.hdr_badge {
+                if !hdr.trim().is_empty() {
+                    parts.push(hdr.trim().to_string());
+                }
+            }
+            if let Some(ref codec) = detail.summary.video_codec {
+                if !codec.trim().is_empty() {
+                    parts.push(codec.trim().to_ascii_uppercase());
+                }
+            }
+            if !container.trim().is_empty() {
+                parts.push(container.trim().to_ascii_uppercase());
+            }
+            if !parts.is_empty() {
+                Some(parts.join(" · "))
+            } else {
+                Some(detail.summary.title.clone())
+            }
+        } else {
+            rel_path
+                .rsplit(['/', '\\'])
+                .next()
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string)
+                .or_else(|| Some(detail.summary.title.clone()))
+        };
+        let estimated_source_bitrate = if file_size > 0 && detail.summary.duration_ms > 0 {
+            Some(file_size.saturating_mul(8).saturating_mul(1000) / detail.summary.duration_ms)
+        } else {
+            None
+        };
+
+        let (uri, via_proxy, external_subtitles, eff_container, eff_size_bytes) = if is_media_server(source.config.kind) {
             let base_url =
                 media_server::server_base_url_for_network(&source.config, self.is_network_away())?;
             let token = self
@@ -3159,9 +3494,16 @@ impl FiraCore {
                         .and_then(|v| v.trim().parse::<u64>().ok())
                         .filter(|&b| b > 0);
 
-                    let (url, headers, eff_container, size_hint) = if !direct_play
-                        || max_bitrate_bps.is_some()
-                    {
+                    let (
+                        url,
+                        headers,
+                        eff_container,
+                        size_hint,
+                        is_hls,
+                        play_session_id,
+                        media_source_id,
+                        negotiated_bitrate_bps,
+                    ) = if !direct_play || max_bitrate_bps.is_some() {
                         match media_server::jellyfin_negotiate_playback_stream_with_options_and_tls(
                             source.config.kind,
                             &base_url,
@@ -3192,7 +3534,16 @@ impl FiraCore {
                                 } else {
                                     (file_size > 0).then_some(file_size)
                                 };
-                                (negotiated.url, negotiated.headers, c, hint)
+                                (
+                                    negotiated.url,
+                                    negotiated.headers,
+                                    c,
+                                    hint,
+                                    is_hls,
+                                    negotiated.play_session_id,
+                                    negotiated.media_source_id,
+                                    negotiated.bitrate_bps,
+                                )
                             }
                             Err(_) => {
                                 let (u, h) = media_server::jellyfin_stream_source(
@@ -3206,7 +3557,16 @@ impl FiraCore {
                                 } else {
                                     container.clone()
                                 };
-                                (u, h, c, (file_size > 0).then_some(file_size))
+                                (
+                                    u,
+                                    h,
+                                    c,
+                                    (file_size > 0).then_some(file_size),
+                                    false,
+                                    None,
+                                    None,
+                                    None,
+                                )
                             }
                         }
                     } else {
@@ -3221,18 +3581,65 @@ impl FiraCore {
                         } else {
                             container.clone()
                         };
-                        (u, h, c, (file_size > 0).then_some(file_size))
-                    };
-                    let stream_url = self
-                        .proxy
-                        .register_upstream_video_with_tls(
-                            url,
-                            headers,
-                            size_hint,
-                            Some(format!("video.{eff_container}")),
-                            insecure_tls,
+                        (
+                            u,
+                            h,
+                            c,
+                            (file_size > 0).then_some(file_size),
+                            false,
+                            None,
+                            None,
+                            None,
                         )
-                        .await?;
+                    };
+                    let stream_url = if is_hls {
+                        self.proxy
+                            .register_upstream_hls_with_tls(url, headers, insecure_tls)
+                            .await?
+                    } else {
+                        self.proxy
+                            .register_upstream_video_with_tls(
+                                url,
+                                headers,
+                                size_hint,
+                                Some(format!("video.{eff_container}")),
+                                insecure_tls,
+                            )
+                            .await?
+                    };
+                    let source_bitrate_bps = if !is_hls {
+                        negotiated_bitrate_bps.or(estimated_source_bitrate)
+                    } else {
+                        estimated_source_bitrate
+                    };
+                    self.record_playback_stream(
+                        PlaybackStreamInfo {
+                            uri: stream_url.clone(),
+                            transcodable: true,
+                            delivery_mode: if is_hls {
+                                "hls_transcode".to_string()
+                            } else {
+                                "direct_play".to_string()
+                            },
+                            source_kind: source.config.kind.as_str().to_string(),
+                            container: eff_container.clone(),
+                            version_label: version_label.clone(),
+                            source_bitrate_bps,
+                            requested_bitrate_bps: max_bitrate_bps,
+                            actual_bitrate_bps: negotiated_bitrate_bps.or(source_bitrate_bps),
+                            requested_max_height: None,
+                            play_session_id,
+                            media_source_id,
+                        },
+                        Some(TranscodeOrigin {
+                            source_id,
+                            remote_id: rel_path.clone(),
+                            file_size,
+                            original_container: container.clone(),
+                            version_label: version_label.clone(),
+                            source_bitrate_bps,
+                        }),
+                    );
                     for s in streams.iter().filter(|s| s.is_external) {
                         if let Some(ref delivery) = s.external_path {
                             if let Ok((surl, sh)) = media_server::jellyfin_subtitle_source(
@@ -3261,7 +3668,13 @@ impl FiraCore {
                             }
                         }
                     }
-                    (stream_url, true, subs)
+                    (
+                        stream_url,
+                        true,
+                        subs,
+                        eff_container,
+                        if is_hls { 0 } else { file_size },
+                    )
                 }
                 SourceKind::Plex => {
                     let (url, headers, plex_container, size) =
@@ -3297,7 +3710,25 @@ impl FiraCore {
                             insecure_tls,
                         )
                         .await?;
-                    (stream_url, true, subs)
+                    let eff_size = size_hint.unwrap_or(file_size);
+                    self.record_playback_stream(
+                        PlaybackStreamInfo {
+                            uri: stream_url.clone(),
+                            transcodable: false,
+                            delivery_mode: "direct_play".to_string(),
+                            source_kind: "plex".to_string(),
+                            container: eff_container.to_string(),
+                            version_label: version_label.clone(),
+                            source_bitrate_bps: estimated_source_bitrate,
+                            requested_bitrate_bps: None,
+                            actual_bitrate_bps: estimated_source_bitrate,
+                            requested_max_height: None,
+                            play_session_id: None,
+                            media_source_id: None,
+                        },
+                        None,
+                    );
+                    (stream_url, true, subs, eff_container.to_string(), eff_size)
                 }
                 _ => return Err(FiraError::unsupported("unsupported media server kind")),
             }
@@ -3325,7 +3756,7 @@ impl FiraCore {
                 .discover_live_sidecar_subtitles(&source.config, None, &rel_path, &seen)
                 .await;
             subs.extend(live_subs);
-            if is_strm_path(&rel_path) {
+            let (local_uri, local_via_proxy) = if is_strm_path(&rel_path) {
                 if let Ok(raw) = std::fs::read_to_string(&full) {
                     if let Some(target_url) = parse_strm_target(&raw) {
                         if target_url.starts_with("http://") || target_url.starts_with("https://") {
@@ -3338,19 +3769,41 @@ impl FiraCore {
                                     Some(strm_proxy_filename(&rel_path)),
                                 )
                                 .await?;
-                            (proxied, true, subs)
+                            (proxied, true)
                         } else {
-                            (target_url, false, subs)
+                            (target_url, false)
                         }
                     } else {
-                        (full, false, subs)
+                        (full, false)
                     }
                 } else {
-                    (full, false, subs)
+                    (full, false)
                 }
             } else {
-                (full, false, subs)
-            }
+                (full, false)
+            };
+            self.record_playback_stream(
+                PlaybackStreamInfo {
+                    uri: local_uri.clone(),
+                    transcodable: false,
+                    delivery_mode: if local_via_proxy {
+                        "proxy_stream".to_string()
+                    } else {
+                        "local_file".to_string()
+                    },
+                    source_kind: "local".to_string(),
+                    container: container.clone(),
+                    version_label: version_label.clone(),
+                    source_bitrate_bps: estimated_source_bitrate,
+                    requested_bitrate_bps: None,
+                    actual_bitrate_bps: estimated_source_bitrate,
+                    requested_max_height: None,
+                    play_session_id: None,
+                    media_source_id: None,
+                },
+                None,
+            );
+            (local_uri, local_via_proxy, subs, container.clone(), file_size)
         } else {
             let vfs = self.vfs_for_source(&source.config)?;
             let vpath = VfsPath::parse(&rel_path)
@@ -3404,7 +3857,24 @@ impl FiraCore {
                 .discover_live_sidecar_subtitles(&source.config, Some(vfs), &rel_path, &seen)
                 .await;
             subs.extend(live_subs);
-            (stream_url, true, subs)
+            self.record_playback_stream(
+                PlaybackStreamInfo {
+                    uri: stream_url.clone(),
+                    transcodable: false,
+                    delivery_mode: "proxy_stream".to_string(),
+                    source_kind: source.config.kind.as_str().to_string(),
+                    container: container.clone(),
+                    version_label: version_label.clone(),
+                    source_bitrate_bps: estimated_source_bitrate,
+                    requested_bitrate_bps: None,
+                    actual_bitrate_bps: estimated_source_bitrate,
+                    requested_max_height: None,
+                    play_session_id: None,
+                    media_source_id: None,
+                },
+                None,
+            );
+            (stream_url, true, subs, container.clone(), file_size)
         };
 
         let subtitle = match (detail.summary.season_no, detail.summary.episode_no) {
@@ -3419,8 +3889,8 @@ impl FiraCore {
             subtitle,
             uri,
             via_proxy,
-            container,
-            size_bytes: file_size,
+            container: eff_container,
+            size_bytes: eff_size_bytes,
             resume_position_ms: if detail.summary.is_watched {
                 0
             } else {
@@ -6426,6 +6896,511 @@ mod tests {
         reopened.reset_all_data().await.unwrap();
         assert!(reopened.kazumi_list_rules().is_empty());
         assert!(reopened.iptv_list_playlists().is_empty());
+
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[tokio::test]
+    async fn jellyfin_and_emby_library_transcode_serves_ts_segment_not_m3u8() {
+        use axum::extract::Path as AxumPath;
+        use axum::http::{HeaderMap, StatusCode};
+        use axum::response::IntoResponse;
+        use axum::routing::{get, post};
+        use axum::Router;
+        use std::sync::Mutex;
+
+        struct MemCreds(Mutex<HashMap<String, String>>);
+        impl CredentialStore for MemCreds {
+            fn get(&self, key: &str) -> Option<String> {
+                self.0.lock().ok()?.get(key).cloned()
+            }
+            fn set(&self, key: &str, secret: &str) -> Result<()> {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .insert(key.to_string(), secret.to_string());
+                Ok(())
+            }
+            fn delete(&self, key: &str) -> Result<()> {
+                self.0.lock().unwrap().remove(key);
+                Ok(())
+            }
+        }
+
+        let ts_bytes: &'static [u8] = b"\x47\x40\x00\x10ORIGIN_JELLYFIN_TS_SEGMENT_0";
+
+        let app = Router::new()
+            .route(
+                "/Items/{id}/PlaybackInfo",
+                post(
+                    |AxumPath(id): AxumPath<String>, headers: HeaderMap| async move {
+                        if headers.get("x-emby-token").and_then(|v| v.to_str().ok())
+                            != Some("secret-jf-token")
+                        {
+                            return (StatusCode::UNAUTHORIZED, "").into_response();
+                        }
+                        let resp = serde_json::json!({
+                            "PlaySessionId": "ps-issue-7",
+                            "MediaSources": [{
+                                "Id": format!("ms-{id}"),
+                                "Container": "mkv",
+                                "Bitrate": 24_000_000u64,
+                                "SupportsDirectPlay": true,
+                                "TranscodingUrl": format!("/videos/{id}/main.m3u8?PlaySessionId=ps-issue-7")
+                            }]
+                        });
+                        (StatusCode::OK, axum::Json(resp)).into_response()
+                    },
+                ),
+            )
+            .route(
+                "/videos/{id}/main.m3u8",
+                get(|headers: HeaderMap| async move {
+                    if headers.get("x-emby-token").and_then(|v| v.to_str().ok())
+                        != Some("secret-jf-token")
+                    {
+                        return (StatusCode::UNAUTHORIZED, "").into_response();
+                    }
+                    let m3u8 = concat!(
+                        "#EXTM3U\n",
+                        "#EXT-X-VERSION:3\n",
+                        "#EXT-X-TARGETDURATION:4\n",
+                        "#EXTINF:4.0,\n",
+                        "seg0.ts\n",
+                        "#EXT-X-ENDLIST\n",
+                    );
+                    (
+                        StatusCode::OK,
+                        [(axum::http::header::CONTENT_TYPE, "application/vnd.apple.mpegurl")],
+                        m3u8,
+                    )
+                        .into_response()
+                }),
+            )
+            .route(
+                "/videos/{id}/seg0.ts",
+                get(move |headers: HeaderMap| async move {
+                    if headers.get("x-emby-token").and_then(|v| v.to_str().ok())
+                        != Some("secret-jf-token")
+                    {
+                        return (StatusCode::UNAUTHORIZED, axum::body::Body::empty())
+                            .into_response();
+                    }
+                    (StatusCode::OK, ts_bytes).into_response()
+                }),
+            );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        for kind in [SourceKind::Jellyfin, SourceKind::Emby] {
+            let data_dir = std::env::temp_dir().join(format!(
+                "fira_issue7_{}_{}_{}",
+                kind.as_str(),
+                std::process::id(),
+                now_ms()
+            ));
+            let _ = std::fs::remove_dir_all(&data_dir);
+            let creds = Arc::new(MemCreds(Mutex::new(HashMap::new())));
+            creds.set("cred-jf-7", "secret-jf-token").unwrap();
+            let core = FiraCore::open(&data_dir, Some(creds)).await.unwrap();
+
+            let src_id = core
+                .add_source(SourceConfig {
+                    id: None,
+                    name: format!("Mock {}", kind.as_str()),
+                    kind,
+                    addresses: vec![format!("http://{addr}")],
+                    root_path: "/".to_string(),
+                    credential_ref: Some("cred-jf-7".to_string()),
+                    options: std::collections::BTreeMap::new(),
+                    enabled: true,
+                    allow_insecure_tls: false,
+                })
+                .await
+                .unwrap();
+
+            core.library()
+                .ingest_server_entries(
+                    src_id,
+                    vec![fira_library::ServerMediaEntry {
+                        uid: format!("tmdb:movie:7001:{}", kind.as_str()),
+                        kind: MediaKind::Movie,
+                        parent_uid: None,
+                        parent_title: None,
+                        parent_year: None,
+                        season_no: None,
+                        episode_no: None,
+                        title: "Transcode Test Movie".to_string(),
+                        original_title: None,
+                        year: Some(2024),
+                        overview: None,
+                        rating: None,
+                        duration_ms: 120_000,
+                        poster_path: None,
+                        backdrop_path: None,
+                        resolution_badge: Some("4K".to_string()),
+                        hdr_badge: None,
+                        video_codec: Some("HEVC".to_string()),
+                        external_id: "item-7".to_string(),
+                        container: "mkv".to_string(),
+                        size_bytes: 500_000_000,
+                        streams: Vec::new(),
+                        played: None,
+                        playback_position_ms: None,
+                        last_played_at_ms: None,
+                        is_favorite: None,
+                    }],
+                )
+                .await
+                .unwrap();
+
+            core.set_setting("playback.direct_play".to_string(), "false".to_string())
+                .await
+                .unwrap();
+
+            let movies = core
+                .library()
+                .list_media(Some(MediaKind::Movie), 10, 0)
+                .await
+                .unwrap();
+            assert_eq!(movies.len(), 1);
+            let target = core.resolve_playback(movies[0].id).await.unwrap();
+            assert!(target.via_proxy);
+            assert_eq!(target.container, "m3u8");
+            assert_eq!(target.size_bytes, 0);
+
+            let manifest_resp = reqwest::get(&target.uri).await.unwrap();
+            assert_eq!(manifest_resp.status(), StatusCode::OK);
+            let manifest_text = manifest_resp.text().await.unwrap();
+            assert!(manifest_text.starts_with("#EXTM3U"));
+            let first_seg_rel = manifest_text
+                .lines()
+                .find(|l| !l.trim().is_empty() && !l.trim().starts_with('#'))
+                .expect("first segment url");
+            assert!(
+                first_seg_rel.starts_with("/hls/"),
+                "HLS segment must be rewritten through /hls/ proxy path, got: {first_seg_rel}"
+            );
+
+            let seg_url = reqwest::Url::parse(&target.uri)
+                .unwrap()
+                .join(first_seg_rel)
+                .unwrap();
+            let seg_resp = reqwest::get(seg_url).await.unwrap();
+            assert_eq!(seg_resp.status(), StatusCode::OK);
+            let seg_bytes = seg_resp.bytes().await.unwrap();
+            assert_eq!(seg_bytes.as_ref(), ts_bytes);
+            assert!(!seg_bytes.starts_with(b"#EXTM3U"));
+
+            let _ = std::fs::remove_dir_all(&data_dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn jellyfin_quality_renegotiation_sends_new_transcode_params_and_updates_playback_info() {
+        use axum::extract::{Path as AxumPath, RawQuery};
+        use axum::http::{HeaderMap, StatusCode};
+        use axum::response::IntoResponse;
+        use axum::routing::{get, post};
+        use axum::Router;
+        use std::sync::Mutex;
+
+        struct MemCreds(Mutex<HashMap<String, String>>);
+        impl CredentialStore for MemCreds {
+            fn get(&self, key: &str) -> Option<String> {
+                self.0.lock().ok()?.get(key).cloned()
+            }
+            fn set(&self, key: &str, secret: &str) -> Result<()> {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .insert(key.to_string(), secret.to_string());
+                Ok(())
+            }
+            fn delete(&self, key: &str) -> Result<()> {
+                self.0.lock().unwrap().remove(key);
+                Ok(())
+            }
+        }
+
+        let recorded_playback_infos: Arc<Mutex<Vec<serde_json::Value>>> =
+            Arc::new(Mutex::new(Vec::new()));
+        let recorded_manifest_queries: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+
+        let pb_store = Arc::clone(&recorded_playback_infos);
+        let mq_store = Arc::clone(&recorded_manifest_queries);
+
+        let app = Router::new()
+            .route(
+                "/Items/{id}/PlaybackInfo",
+                post(
+                    move |AxumPath(id): AxumPath<String>,
+                          headers: HeaderMap,
+                          axum::Json(payload): axum::Json<serde_json::Value>| {
+                        let pb_store = Arc::clone(&pb_store);
+                        async move {
+                            if headers.get("x-emby-token").and_then(|v| v.to_str().ok())
+                                != Some("secret-q-token")
+                            {
+                                return (StatusCode::UNAUTHORIZED, "").into_response();
+                            }
+                            let max_br = payload
+                                .get("MaxStreamingBitrate")
+                                .and_then(|v| v.as_u64())
+                                .unwrap_or(120_000_000);
+                            let max_h = payload.get("MaxHeight").and_then(|v| v.as_u64());
+                            pb_store.lock().unwrap().push(payload);
+
+                            let mut transcoding_url =
+                                format!("/videos/{id}/master.m3u8?PlaySessionId=ps-q&VideoBitRate={max_br}");
+                            if let Some(h) = max_h {
+                                transcoding_url.push_str(&format!("&MaxHeight={h}"));
+                            }
+                            let resp = serde_json::json!({
+                                "PlaySessionId": "ps-q",
+                                "MediaSources": [{
+                                    "Id": format!("ms-{id}"),
+                                    "Container": "mkv",
+                                    "Bitrate": 24_000_000u64,
+                                    "SupportsDirectPlay": true,
+                                    "TranscodingUrl": transcoding_url
+                                }]
+                            });
+                            (StatusCode::OK, axum::Json(resp)).into_response()
+                        }
+                    },
+                ),
+            )
+            .route(
+                "/videos/{id}/master.m3u8",
+                get(move |headers: HeaderMap, RawQuery(q): RawQuery| {
+                    let mq_store = Arc::clone(&mq_store);
+                    async move {
+                        if headers.get("x-emby-token").and_then(|v| v.to_str().ok())
+                            != Some("secret-q-token")
+                        {
+                            return (StatusCode::UNAUTHORIZED, "").into_response();
+                        }
+                        let query = q.unwrap_or_default();
+                        mq_store.lock().unwrap().push(query);
+                        let m3u8 = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4.0,\nseg720_0.ts\n#EXT-X-ENDLIST\n";
+                        (
+                            StatusCode::OK,
+                            [(axum::http::header::CONTENT_TYPE, "application/vnd.apple.mpegurl")],
+                            m3u8,
+                        )
+                            .into_response()
+                    }
+                }),
+            )
+            .route(
+                "/videos/{id}/seg720_0.ts",
+                get(|| async { (StatusCode::OK, b"TRANSCODED_720P_4MBPS_BYTES".as_slice()) }),
+            )
+            .route(
+                "/Videos/{id}/stream",
+                get(|| async { (StatusCode::OK, b"ORIGINAL_DIRECT_PLAY_MKV".as_slice()) })
+                    .head(|| async {
+                        let mut resp = (StatusCode::OK, axum::body::Body::empty()).into_response();
+                        resp.headers_mut().insert(
+                            axum::http::header::CONTENT_LENGTH,
+                            axum::http::HeaderValue::from_static("24"),
+                        );
+                        resp
+                    }),
+            );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let data_dir = std::env::temp_dir().join(format!(
+            "fira_issue9_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&data_dir);
+        let creds = Arc::new(MemCreds(Mutex::new(HashMap::new())));
+        creds.set("cred-jf-9", "secret-q-token").unwrap();
+        let core = FiraCore::open(&data_dir, Some(creds)).await.unwrap();
+
+        let src_id = core
+            .add_source(SourceConfig {
+                id: None,
+                name: "Mock Jellyfin Quality".to_string(),
+                kind: SourceKind::Jellyfin,
+                addresses: vec![format!("http://{addr}")],
+                root_path: "/".to_string(),
+                credential_ref: Some("cred-jf-9".to_string()),
+                options: std::collections::BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+
+        core.library()
+            .ingest_server_entries(
+                src_id,
+                vec![fira_library::ServerMediaEntry {
+                    uid: "tmdb:movie:9001".to_string(),
+                    kind: MediaKind::Movie,
+                    parent_uid: None,
+                    parent_title: None,
+                    parent_year: None,
+                    season_no: None,
+                    episode_no: None,
+                    title: "Quality Switch Movie".to_string(),
+                    original_title: None,
+                    year: Some(2024),
+                    overview: None,
+                    rating: None,
+                    duration_ms: 100_000,
+                    poster_path: None,
+                    backdrop_path: None,
+                    resolution_badge: Some("4K".to_string()),
+                    hdr_badge: None,
+                    video_codec: Some("HEVC".to_string()),
+                    external_id: "item-9".to_string(),
+                    container: "mkv".to_string(),
+                    size_bytes: 300_000_000,
+                    streams: Vec::new(),
+                    played: None,
+                    playback_position_ms: None,
+                    last_played_at_ms: None,
+                    is_favorite: None,
+                }],
+            )
+            .await
+            .unwrap();
+
+        let movies = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 10, 0)
+            .await
+            .unwrap();
+        let target = core.resolve_playback(movies[0].id).await.unwrap();
+
+        // 1. Query initial playback info via frozen get_setting channel
+        let raw_info = core
+            .get_setting(format!("{QUERY_PLAYBACK_INFO_PREFIX}{}", target.uri))
+            .await
+            .unwrap()
+            .expect("playback info json");
+        let initial_info: PlaybackStreamInfo = serde_json::from_str(&raw_info).unwrap();
+        assert!(initial_info.transcodable);
+        assert_eq!(initial_info.delivery_mode, "direct_play");
+        assert_eq!(initial_info.version_label.as_deref(), Some("4K · HEVC · MKV"));
+        assert_eq!(initial_info.requested_bitrate_bps, None);
+        assert_eq!(initial_info.requested_max_height, None);
+
+        // 2. Switch to 720p · 4 Mbps via frozen get_setting renegotiate channel
+        let req_json = serde_json::to_string(&PlaybackQualityRequest {
+            uri: target.uri.clone(),
+            max_bitrate_bps: Some(4_000_000),
+            max_height: Some(720),
+        })
+        .unwrap();
+        let raw_720 = core
+            .get_setting(format!("{QUERY_PLAYBACK_RENEGOTIATE_PREFIX}{req_json}"))
+            .await
+            .unwrap()
+            .expect("renegotiated json");
+        let info_720: PlaybackStreamInfo = serde_json::from_str(&raw_720).unwrap();
+        assert_ne!(info_720.uri, target.uri);
+        assert!(info_720.transcodable);
+        assert_eq!(info_720.delivery_mode, "hls_transcode");
+        assert_eq!(info_720.container, "m3u8");
+        assert_eq!(info_720.requested_bitrate_bps, Some(4_000_000));
+        assert_eq!(info_720.actual_bitrate_bps, Some(4_000_000));
+        assert_eq!(info_720.requested_max_height, Some(720));
+
+        // Verify upstream received the new PlaybackInfo transcode parameters
+        {
+            let calls = recorded_playback_infos.lock().unwrap();
+            assert_eq!(calls.len(), 1);
+            assert_eq!(calls[0]["MaxStreamingBitrate"], 4_000_000);
+            assert_eq!(calls[0]["MaxHeight"], 720);
+            assert_eq!(calls[0]["EnableDirectPlay"], false);
+        }
+
+        // Fetch manifest & first segment from the new loopback URI
+        let m3u8 = reqwest::get(&info_720.uri)
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        let seg_rel = m3u8
+            .lines()
+            .find(|l| !l.trim().is_empty() && !l.trim().starts_with('#'))
+            .expect("seg rel");
+        let seg_bytes = reqwest::get(reqwest::Url::parse(&info_720.uri).unwrap().join(seg_rel).unwrap())
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        assert_eq!(seg_bytes.as_ref(), b"TRANSCODED_720P_4MBPS_BYTES");
+        {
+            let queries = recorded_manifest_queries.lock().unwrap();
+            assert_eq!(queries.len(), 1);
+            assert!(
+                queries[0].contains("VideoBitRate=4000000") && queries[0].contains("MaxHeight=720"),
+                "unexpected upstream manifest query: {}",
+                queries[0]
+            );
+        }
+
+        // 3. Switch back to Original (null bitrate & height) using the newly issued URI
+        let orig_req_json = serde_json::to_string(&PlaybackQualityRequest {
+            uri: info_720.uri.clone(),
+            max_bitrate_bps: None,
+            max_height: None,
+        })
+        .unwrap();
+        let raw_orig = core
+            .get_setting(format!("{QUERY_PLAYBACK_RENEGOTIATE_PREFIX}{orig_req_json}"))
+            .await
+            .unwrap()
+            .expect("original json");
+        let info_orig: PlaybackStreamInfo = serde_json::from_str(&raw_orig).unwrap();
+        assert_eq!(info_orig.delivery_mode, "direct_play");
+        assert_eq!(info_orig.requested_bitrate_bps, None);
+        assert_eq!(info_orig.requested_max_height, None);
+
+        // 4. Local non-transcodable path reports transcodable=false and rejects renegotiation
+        let local_info_raw = core
+            .get_setting(format!("{QUERY_PLAYBACK_INFO_PREFIX}/movies/local_4k.mkv"))
+            .await
+            .unwrap()
+            .expect("local info");
+        let local_info: PlaybackStreamInfo = serde_json::from_str(&local_info_raw).unwrap();
+        assert!(!local_info.transcodable);
+        assert_eq!(local_info.delivery_mode, "local_file");
+
+        let bad_req = serde_json::to_string(&PlaybackQualityRequest {
+            uri: "/movies/local_4k.mkv".to_string(),
+            max_bitrate_bps: Some(4_000_000),
+            max_height: Some(720),
+        })
+        .unwrap();
+        assert!(
+            core.get_setting(format!("{QUERY_PLAYBACK_RENEGOTIATE_PREFIX}{bad_req}"))
+                .await
+                .is_err(),
+            "non-transcodable local file must reject quality renegotiation"
+        );
 
         let _ = std::fs::remove_dir_all(&data_dir);
     }
