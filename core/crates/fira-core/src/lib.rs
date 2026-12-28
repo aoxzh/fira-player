@@ -19,6 +19,7 @@ pub mod media_server;
 pub mod network;
 pub mod nsfw_plugin;
 pub mod offline;
+pub mod playback_diagnostics;
 pub mod plugins;
 pub mod scrobbler;
 pub mod source_browse;
@@ -671,7 +672,9 @@ impl FiraCore {
         if key.starts_with(bookmarks::QUERY_BOOKMARKS_PREFIX) {
             return self.try_handle_bookmarks_query(&key).await;
         }
-        if key.starts_with(video_playlist::QUERY_PLAYLIST_PARSE_PREFIX) {
+        if key.starts_with(video_playlist::QUERY_PLAYLIST_PARSE_PREFIX)
+            || key.starts_with(video_playlist::QUERY_PLAYLIST_EXPORT_PREFIX)
+        {
             return video_playlist::handle_playlist_query(&key);
         }
         if key.starts_with(cast::QUERY_CAST_DIRECT_PREFIX) {
@@ -890,6 +893,9 @@ impl FiraCore {
     }
 
     async fn handle_playback_setting_query(&self, key: &str) -> Result<Option<String>> {
+        if let Some(json) = self.try_handle_proxy_diagnostics_query(key)? {
+            return Ok(Some(json));
+        }
         if let Some(uri) = key.strip_prefix(QUERY_PLAYBACK_INFO_PREFIX) {
             let info = self.get_playback_stream_info(uri);
             let json = serde_json::to_string(&info)
@@ -911,6 +917,9 @@ impl FiraCore {
 
     /// 写入应用设置，并透明路由 `__fira_cmd__:` 保留维护命令（孤立清理 / 全量重扫 / 清除应用数据 / 自定义媒体库 / 字幕侧车 / 刮削覆写 / 同步待匹配重放）。
     pub async fn set_setting(&self, key: String, value: String) -> Result<()> {
+        if self.try_handle_playback_maintenance_cmd(&key, &value)? {
+            return Ok(());
+        }
         if key.starts_with("__fira_cmd__:sync:") {
             return self.handle_sync_cmd(&key, &value).await;
         }

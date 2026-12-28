@@ -116,6 +116,12 @@ pub trait Vfs: Send + Sync {
     async fn delete_file(&self, _path: &VfsPath) -> Result<()> {
         Err(FiraError::unsupported("当前音源不支持直接删除源文件"))
     }
+
+    /// 若当前 VFS 为多地址故障转移封装（[`failover::FailoverVfs`]）或其包装层，
+    /// 返回当前生效的后端地址索引（从 `0` 开始），供回环代理诊断面板展示。
+    fn active_failover_index(&self) -> Option<usize> {
+        None
+    }
 }
 
 /// 根据音源配置创建对应的文件系统实现。

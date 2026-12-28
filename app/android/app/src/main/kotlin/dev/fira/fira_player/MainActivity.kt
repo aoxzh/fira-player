@@ -42,6 +42,7 @@ import kotlin.math.roundToInt
 class MainActivity : FlutterActivity() {
     companion object {
         private const val UPDATER_CHANNEL = "dev.fira.player/updater"
+        private const val FILE_DROP_CHANNEL = "dev.fira.player/file_drop"
         private const val SNIFFER_CHANNEL = "dev.fira.player/sniffer"
         private const val STORAGE_CHANNEL = "dev.fira.player/storage"
         private const val PLATFORM_CHANNEL = "dev.fira.player/platform"
@@ -74,6 +75,9 @@ class MainActivity : FlutterActivity() {
     private var pendingNotificationPermissionResult: MethodChannel.Result? = null
     private var notificationPermissionRequested: Boolean = false
     private var platformChannel: MethodChannel? = null
+    private var fileDropChannel: MethodChannel? = null
+    private val pendingOpenedFiles = ArrayList<String>()
+    private var fileDropReady: Boolean = false
     private var networkEventChannel: EventChannel? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var deviceControlsChannel: MethodChannel? = null
@@ -107,6 +111,153 @@ class MainActivity : FlutterActivity() {
             videoSurfaceProvider = { media3Controller?.activeVideoSurfaceView },
         ).also { frameRateController = it }
         afr.enableHighRefreshRate()
+        captureIncomingViewIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureIncomingViewIntent(intent)
+    }
+
+    private fun captureIncomingViewIntent(intent: Intent?) {
+        if (intent == null) return
+        val action = intent.action ?: return
+        if (action != Intent.ACTION_VIEW && action != Intent.ACTION_SEND) return
+
+        val uris = LinkedHashSet<Uri>()
+        intent.data?.let { uris.add(it) }
+        intent.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { uris.add(it) }
+            }
+        }
+        if (action == Intent.ACTION_SEND) {
+            val extraUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            }
+            extraUri?.let { uris.add(it) }
+        }
+        if (uris.isEmpty()) return
+
+        val resolvedPaths = ArrayList<String>(uris.size)
+        for (uri in uris) {
+            val resolved = resolveIncomingUri(uri, intent.type)
+            if (!resolved.isNullOrBlank()) {
+                resolvedPaths.add(resolved)
+            }
+        }
+        if (resolvedPaths.isEmpty()) return
+
+        val channel = fileDropChannel
+        if (fileDropReady && channel != null) {
+            runOnUiThread {
+                try {
+                    if (fileDropChannel === channel) {
+                        channel.invokeMethod("onFilesDropped", resolvedPaths)
+                    }
+                } catch (_: Throwable) {
+                    synchronized(pendingOpenedFiles) {
+                        pendingOpenedFiles.addAll(resolvedPaths)
+                    }
+                }
+            }
+        } else {
+            synchronized(pendingOpenedFiles) {
+                pendingOpenedFiles.addAll(resolvedPaths)
+            }
+        }
+    }
+
+    private fun resolveIncomingUri(uri: Uri, intentMimeType: String?): String? {
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        return when (scheme) {
+            "file" -> uri.path?.takeIf { it.isNotBlank() } ?: uri.toString()
+            "http", "https", "rtsp", "rtmp", "rtmps", "rtp", "udp" -> uri.toString()
+            "content" -> {
+                try {
+                    contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                } catch (_: Throwable) {
+                    // Temporary read grants from external file managers are still valid for this Activity.
+                }
+                val displayName = queryContentDisplayName(uri)
+                val ext = displayName
+                    ?.substringAfterLast('.', missingDelimiterValue = "")
+                    ?.lowercase()
+                    .orEmpty()
+                val isSmallSidecar = ext in setOf(
+                    "srt", "ass", "ssa", "vtt", "sup", "sub", "idx",
+                    "m3u", "m3u8", "xspf", "pls",
+                )
+                if (isSmallSidecar) {
+                    copySmallContentUriToCache(uri, displayName ?: "opened.$ext") ?: uri.toString()
+                } else {
+                    // Keep large video content:// URIs zero-copy so Media3 / ContentResolver streams directly.
+                    val mime = (intentMimeType ?: contentResolver.getType(uri)).orEmpty().lowercase()
+                    if (mime.startsWith("audio/") && ext == "cue") {
+                        null
+                    } else {
+                        uri.toString()
+                    }
+                }
+            }
+            else -> null
+        }
+    }
+
+    private fun queryContentDisplayName(uri: Uri): String? {
+        return try {
+            contentResolver.query(
+                uri,
+                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    cursor.getString(0)?.trim()?.takeIf { it.isNotEmpty() }
+                } else {
+                    null
+                }
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun copySmallContentUriToCache(uri: Uri, displayName: String): String? {
+        return try {
+            val safeName = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .ifBlank { "opened_sidecar" }
+            val dir = File(cacheDir, "opened_external").apply { mkdirs() }
+            val outFile = File(dir, "${System.currentTimeMillis()}_$safeName")
+            val maxBytes = 16L * 1024L * 1024L
+            var written = 0L
+            contentResolver.openInputStream(uri)?.use { input ->
+                outFile.outputStream().use { output ->
+                    val buf = ByteArray(16 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        written += n
+                        if (written > maxBytes) {
+                            outFile.delete()
+                            return null
+                        }
+                        output.write(buf, 0, n)
+                    }
+                }
+            } ?: return null
+            outFile.absolutePath
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun configureEdgeToEdgeAndCutout() {
@@ -169,6 +320,25 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             FiraDisplayCapabilityProbe.METHOD_CHANNEL,
         ).also { it.setMethodCallHandler(capProbe) }
+        fileDropChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            FILE_DROP_CHANNEL,
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getInitialFiles" -> {
+                        fileDropReady = true
+                        val drained = synchronized(pendingOpenedFiles) {
+                            val copy = ArrayList(pendingOpenedFiles)
+                            pendingOpenedFiles.clear()
+                            copy
+                        }
+                        result.success(drained)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             UPDATER_CHANNEL,
@@ -1293,6 +1463,9 @@ class MainActivity : FlutterActivity() {
         networkEventChannel = null
         platformChannel?.setMethodCallHandler(null)
         platformChannel = null
+        fileDropChannel?.setMethodCallHandler(null)
+        fileDropChannel = null
+        fileDropReady = false
         webViewSniffer?.cancel()
         webViewSniffer = null
         super.onDestroy()

@@ -116,16 +116,15 @@ pub async fn init_app_with_mode(
         .await?;
 
     let transcoder = if dry_run_transcoder {
-        Arc::new(TranscodeManager::new_dry_run(
-            &config.data_dir,
-            &hwaccel_caps,
-        )?)
+        Arc::new(
+            TranscodeManager::new_dry_run(&config.data_dir, &hwaccel_caps)?
+                .with_max_concurrent_sessions(config.transcode_max_sessions),
+        )
     } else {
-        Arc::new(TranscodeManager::new(
-            &config.data_dir,
-            &config.ffmpeg_path,
-            &hwaccel_caps,
-        )?)
+        Arc::new(
+            TranscodeManager::new(&config.data_dir, &config.ffmpeg_path, &hwaccel_caps)?
+                .with_max_concurrent_sessions(config.transcode_max_sessions),
+        )
     };
 
     let syncplay = Arc::new(SyncPlayHub::new());

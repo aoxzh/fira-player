@@ -80,8 +80,16 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   }
 
   void _resetVideoZoom() {
-    _update(() => _videoZoom = 1.0);
+    _update(() {
+      _videoZoom = 1.0;
+      _v042.videoPan = const FiraVideoPanState();
+    });
     unawaited(_backendSetZoom(1.0));
+    if (_isMedia3Active) {
+      unawaited(_androidMedia3?.setVideoPan(panX: 0.0, panY: 0.0) ?? Future<void>.value());
+    } else {
+      unawaited(MpvEngineConfigurator.setVideoPan(_player, const FiraVideoPanState()));
+    }
   }
 
   void _toggleFitCrop() {
@@ -91,9 +99,15 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     _update(() {
       _videoFit = nextFit;
       _videoZoom = 1.0;
+      _v042.videoPan = const FiraVideoPanState();
     });
     _backendSyncBoxFit(nextFit);
     unawaited(_backendSetZoom(1.0));
+    if (_isMedia3Active) {
+      unawaited(_androidMedia3?.setVideoPan(panX: 0.0, panY: 0.0) ?? Future<void>.value());
+    } else {
+      unawaited(MpvEngineConfigurator.setVideoPan(_player, const FiraVideoPanState()));
+    }
     _persistEngineSettings((s) => s.copyWith(defaultVideoFit: nextFit));
     final l10n = AppLocalizations.of(context);
     _showTransient(FiraTransientFeedback(
@@ -164,7 +178,8 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
           onResolveQueueEpisode: widget.onResolveQueueEpisode,
           onRequestTrickplayFrame: widget.onRequestTrickplayFrame,
           onPreviousChannel: widget.onPreviousChannel, onNextChannel: widget.onNextChannel,
-          fullscreenController: _fullscreen, androidPipController: _androidPip,
+          fullscreenController: _fullscreen, alwaysOnTopController: _v042.alwaysOnTop,
+          androidPipController: _androidPip,
         ),
       ));
     } catch (_) {
@@ -251,8 +266,12 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       if (_isMedia3Active) {
         unawaited(_backendSetVolume(_volume));
       } else {
+        final engine = ref.read(playerEngineSettingsProvider);
         unawaited(MpvProControls.applyAudioEnhance(
-          _player, next, includeLoudnorm: ref.read(playerEngineSettingsProvider).audioLoudnorm,
+          _player,
+          next,
+          includeLoudnorm: engine.audioLoudnorm,
+          channelMode: engine.audioChannelMode,
         ));
       }
     },
@@ -270,7 +289,9 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   }
 
   Future<void> _refreshTelemetry() async {
-    if (!mounted || !_showStatsHud || _isMedia3Active) return;
+    if (!mounted || !_showStatsHud) return;
+    unawaited(_refreshProxyDiagnosticsV042());
+    if (_isMedia3Active) return;
     final snapshot = await MpvEngineConfigurator.queryTelemetry(_player);
     if (mounted && _showStatsHud && !_isMedia3Active) _telemetryVN.value = snapshot;
   }
@@ -333,7 +354,9 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
             await Navigator.of(context).pushReplacement(
               MaterialPageRoute<void>(builder: (_) => VideoPlayerPage(
                 target: next, autoPlay: autoPlay,
-                fullscreenController: _fullscreen, androidPipController: _androidPip,
+                fullscreenController: _fullscreen,
+                alwaysOnTopController: _v042.alwaysOnTop,
+                androidPipController: _androidPip,
               )),
             );
           },
@@ -648,8 +671,12 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
         unawaited(_applyShaderPreset(customPath: _customShaderPath));
       }
       if (_audioEnhance.hasFilters || _audioEnhance.clampedGain > 100.5) {
+        final engine = ref.read(playerEngineSettingsProvider);
         unawaited(MpvProControls.applyAudioEnhance(
-          _player, _audioEnhance, includeLoudnorm: ref.read(playerEngineSettingsProvider).audioLoudnorm,
+          _player,
+          _audioEnhance,
+          includeLoudnorm: engine.audioLoudnorm,
+          channelMode: engine.audioChannelMode,
         ));
       }
       unawaited(_refreshLiveTelemetryOnce());
@@ -699,6 +726,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
           onResolveBlurayPlaylist: widget.onResolveBlurayPlaylist,
           httpHeaders: widget.httpHeaders,
           fullscreenController: _fullscreen,
+          alwaysOnTopController: _v042.alwaysOnTop,
         ),
       ));
     } catch (e) {
@@ -730,6 +758,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
           onRequestTrickplayFrame: widget.onRequestTrickplayFrame,
           onPreviousChannel: widget.onPreviousChannel, onNextChannel: widget.onNextChannel,
           fullscreenController: _fullscreen,
+          alwaysOnTopController: _v042.alwaysOnTop,
         ),
       ));
     } catch (_) {

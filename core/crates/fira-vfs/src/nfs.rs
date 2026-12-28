@@ -46,6 +46,9 @@ use tokio::sync::Mutex;
 /// portmapper 的默认端口（RFC 1057 里写死的 111）。
 const PMAP_PORT: u16 = 111;
 
+/// NFSv3 挂载与握手超时（8 秒），防止黑洞内网地址拖死 `FailoverVfs` 快速切换。
+pub const NFS_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+
 /// `VfsPath -> nfs_fh3` 句柄缓存上限（覆盖活跃媒体文件及中间目录层级，消除每块 N 级 `LOOKUP` RPC）。
 const FH_CACHE_MAX_ENTRIES: u64 = 512;
 
@@ -172,37 +175,52 @@ impl NfsVfs {
         res
     }
 
-    /// 真正去 mountd 那里挂载导出目录，并记下根文件句柄。
+    /// 真正去 mountd 那里挂载导出目录，并记下根文件句柄（受 [`NFS_CONNECT_TIMEOUT`] 保护）。
     async fn mount(&self) -> Result<NfsSession> {
-        let host = resolve_host(&self.target.host, self.target.pmap_port).await?;
+        let mount_fut = async {
+            let host = resolve_host(&self.target.host, self.target.pmap_port).await?;
 
-        let mut builder =
-            Nfs3ConnectionBuilder::new(TokioConnector, host.as_str(), &self.target.export)
-                .portmapper_port(self.target.pmap_port)
-                .connect_from_privileged_port(self.target.privileged);
-        if let Some(port) = self.target.mount_port {
-            builder = builder.mount_port(port);
-        }
-        if let Some(port) = self.target.nfs_port {
-            builder = builder.nfs3_port(port);
-        }
+            let mut builder =
+                Nfs3ConnectionBuilder::new(TokioConnector, host.as_str(), &self.target.export)
+                    .portmapper_port(self.target.pmap_port)
+                    .connect_from_privileged_port(self.target.privileged);
+            if let Some(port) = self.target.mount_port {
+                builder = builder.mount_port(port);
+            }
+            if let Some(port) = self.target.nfs_port {
+                builder = builder.nfs3_port(port);
+            }
 
-        let mut conn = builder.mount().await.map_err(connect_err)?;
-        let mut root = conn.root_nfs_fh3();
-        if !self.target.subdir.is_empty() {
-            // 子目录不是独立的导出：先挂导出根，再逐级 LOOKUP 到子目录。
-            let sub = VfsPath::parse(&self.target.subdir)
-                .ok_or_else(|| FiraError::invalid("NFS 子目录不合法"))?;
-            root = resolve_fh(&mut conn, &root, &sub).await?;
-        }
-        tracing::debug!(
-            target: "vfs::nfs",
-            host = %self.target.host,
-            export = %self.target.export,
-            nfs_port = conn.nfs3_port,
-            "NFS 导出挂载成功"
-        );
-        Ok(NfsSession { conn, root })
+            let mut conn = builder.mount().await.map_err(connect_err)?;
+            let mut root = conn.root_nfs_fh3();
+            if !self.target.subdir.is_empty() {
+                // 子目录不是独立的导出：先挂导出根，再逐级 LOOKUP 到子目录。
+                let sub = VfsPath::parse(&self.target.subdir)
+                    .ok_or_else(|| FiraError::invalid("NFS 子目录不合法"))?;
+                root = resolve_fh(&mut conn, &root, &sub).await?;
+            }
+            tracing::debug!(
+                target: "vfs::nfs",
+                host = %self.target.host,
+                export = %self.target.export,
+                nfs_port = conn.nfs3_port,
+                "NFS 导出挂载成功"
+            );
+            Ok::<_, FiraError>(NfsSession { conn, root })
+        };
+        tokio::time::timeout(NFS_CONNECT_TIMEOUT, mount_fut)
+            .await
+            .map_err(|_| {
+                FiraError::new(
+                    ErrorCode::Network,
+                    format!(
+                        "NFS: 挂载 {}:{} 超时（>{}s）",
+                        self.target.host,
+                        self.target.export,
+                        NFS_CONNECT_TIMEOUT.as_secs()
+                    ),
+                )
+            })?
     }
 }
 

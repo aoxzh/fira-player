@@ -60,6 +60,16 @@ impl FailoverVfs {
         self.current.load(Ordering::Relaxed) % self.backends.len()
     }
 
+    /// Returns the zero-based index of the currently active backend address.
+    pub fn active_backend_index(&self) -> usize {
+        self.current()
+    }
+
+    /// Returns the total number of configured failover backend addresses.
+    pub fn backend_count(&self) -> usize {
+        self.backends.len()
+    }
+
     /// Try every backend, starting at the last known-good one.
     async fn try_read<T, F, Fut>(&self, mut f: F) -> Result<T>
     where
@@ -108,6 +118,10 @@ impl FailoverVfs {
 impl Vfs for FailoverVfs {
     fn kind(&self) -> SourceKind {
         self.backends[self.current()].kind()
+    }
+
+    fn active_failover_index(&self) -> Option<usize> {
+        Some(self.current())
     }
 
     fn capabilities(&self) -> VfsCapabilities {
@@ -234,5 +248,77 @@ mod tests {
     #[test]
     fn rejects_empty_backend_list() {
         assert!(FailoverVfs::new(Vec::new()).is_err());
+    }
+
+    struct TimeoutErrorVfs;
+
+    #[async_trait]
+    impl Vfs for TimeoutErrorVfs {
+        fn kind(&self) -> SourceKind {
+            SourceKind::Smb
+        }
+
+        fn capabilities(&self) -> VfsCapabilities {
+            VfsCapabilities {
+                writable: false,
+                watch: false,
+                reliable_dir_mtime: false,
+                suggested_concurrency: 2,
+            }
+        }
+
+        async fn list_dir(&self, _dir: &VfsPath) -> Result<Vec<DirEntry>> {
+            Err(FiraError::new(
+                ErrorCode::Network,
+                "smb connect timed out after 8s",
+            ))
+        }
+
+        async fn stat(&self, _path: &VfsPath) -> Result<FileMeta> {
+            Err(FiraError::new(
+                ErrorCode::Network,
+                "smb connect timed out after 8s",
+            ))
+        }
+
+        async fn read_range(&self, _path: &VfsPath, _range: Range<u64>) -> Result<Bytes> {
+            Err(FiraError::new(
+                ErrorCode::Network,
+                "smb connect timed out after 8s",
+            ))
+        }
+
+        async fn write_atomic(&self, _path: &VfsPath, _data: Bytes) -> Result<()> {
+            Err(FiraError::unsupported("read-only"))
+        }
+
+        async fn create_dir_all(&self, _path: &VfsPath) -> Result<()> {
+            Err(FiraError::unsupported("read-only"))
+        }
+    }
+
+    #[tokio::test]
+    async fn network_timeout_fails_over_and_exposes_active_failover_index() {
+        let backup = temp_dir("timeout-backup");
+        std::fs::write(backup.join("movie.mkv"), b"hello-4k").unwrap();
+
+        let vfs = FailoverVfs::new(vec![
+            Arc::new(TimeoutErrorVfs) as Arc<dyn Vfs>,
+            Arc::new(LocalVfs::new(&backup).unwrap()) as Arc<dyn Vfs>,
+        ])
+        .unwrap();
+
+        assert_eq!(vfs.backend_count(), 2);
+        assert_eq!(vfs.active_failover_index(), Some(0));
+
+        let data = vfs
+            .read_range(&VfsPath::parse("movie.mkv").unwrap(), 0..8)
+            .await
+            .unwrap();
+        assert_eq!(&data[..], b"hello-4k");
+        assert_eq!(vfs.active_backend_index(), 1);
+        assert_eq!(vfs.active_failover_index(), Some(1));
+
+        let _ = std::fs::remove_dir_all(&backup);
     }
 }

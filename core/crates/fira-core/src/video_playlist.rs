@@ -23,6 +23,14 @@ use std::path::{Component, Path, PathBuf};
 /// `{"content":...,"format":"xspf","base_dir":...}`).
 pub const QUERY_PLAYLIST_PARSE_PREFIX: &str = "__fira_query__:playlist:parse:";
 
+/// Zero-FRB `get_setting` query prefix for serializing/exporting a video queue as `.m3u8`.
+///
+/// Accepts either a JSON array of playlist entries (`[{"uri":...,"title":...,"duration_ms":...}]`)
+/// or a JSON object (`{"entries":[...],"output_path":"/optional/path/queue.m3u8"}`).
+/// When `output_path` is omitted, returns the UTF-8 `#EXTM3U` string directly; when provided,
+/// writes the `.m3u`/`.m3u8` file and returns `{"path":...,"entries":N,"content":...}`.
+pub const QUERY_PLAYLIST_EXPORT_PREFIX: &str = "__fira_query__:playlist:export:";
+
 /// Maximum playlist file or inline payload size (8 MiB).
 pub const MAX_PLAYLIST_BYTES: usize = 8 * 1024 * 1024;
 
@@ -61,6 +69,35 @@ struct PlaylistParseQuery {
     content: Option<String>,
     format: Option<String>,
     base_dir: Option<String>,
+}
+
+/// Flexible entry shape accepted by `__fira_query__:playlist:export:{...}`.
+#[derive(Debug, Clone, Deserialize)]
+struct PlaylistExportEntryInput {
+    uri: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default, alias = "durationMs")]
+    duration_ms: Option<u64>,
+    #[serde(default, alias = "isRemote")]
+    is_remote: bool,
+}
+
+/// JSON object request accepted by `__fira_query__:playlist:export:{...}`.
+#[derive(Debug, Clone, Deserialize)]
+struct PlaylistExportQuery {
+    #[serde(default, alias = "items")]
+    entries: Vec<PlaylistExportEntryInput>,
+    #[serde(default, alias = "outputPath", alias = "path")]
+    output_path: Option<String>,
+}
+
+/// JSON response returned by `__fira_query__:playlist:export:` when `output_path` is written.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PlaylistExportFileResult {
+    path: String,
+    entries: usize,
+    content: String,
 }
 
 /// Video container and streaming extensions permitted for local playlist entries.
@@ -128,9 +165,96 @@ pub fn detect_playlist_format(content: &str) -> VideoPlaylistFormat {
     VideoPlaylistFormat::M3u
 }
 
+/// Returns `true` if `content` contains HLS manifest tags (`#EXT-X-TARGETDURATION`,
+/// `#EXT-X-STREAM-INF`, `#EXT-X-MEDIA-SEQUENCE`, `#EXT-X-PLAYLIST-TYPE`, etc.) rather than
+/// a plain M3U/M3U8 video playlist.
+pub fn is_hls_manifest(content: &str) -> bool {
+    let clean = strip_utf8_bom(content);
+    for raw_line in clean.lines().take(128) {
+        let line = raw_line.trim();
+        if line.is_empty() || !line.starts_with('#') {
+            continue;
+        }
+        if strip_ascii_prefix_ignore_case(line, "#EXT-X-TARGETDURATION:").is_some()
+            || strip_ascii_prefix_ignore_case(line, "#EXT-X-STREAM-INF:").is_some()
+            || strip_ascii_prefix_ignore_case(line, "#EXT-X-MEDIA-SEQUENCE:").is_some()
+            || strip_ascii_prefix_ignore_case(line, "#EXT-X-PLAYLIST-TYPE:").is_some()
+            || strip_ascii_prefix_ignore_case(line, "#EXT-X-VERSION:").is_some()
+            || strip_ascii_prefix_ignore_case(line, "#EXT-X-MAP:").is_some()
+            || strip_ascii_prefix_ignore_case(line, "#EXT-X-KEY:").is_some()
+            || strip_ascii_prefix_ignore_case(line, "#EXT-X-MEDIA:").is_some()
+            || line.eq_ignore_ascii_case("#EXT-X-ENDLIST")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Estimates total duration (in milliseconds) for a VOD HLS media playlist by summing `#EXTINF` tags.
+fn estimate_hls_duration_ms(content: &str) -> Option<u64> {
+    let clean = strip_utf8_bom(content);
+    let mut total_secs = 0.0_f64;
+    for raw_line in clean.lines() {
+        let line = raw_line.trim();
+        if let Some(rest) = strip_ascii_prefix_ignore_case(line, "#EXTINF:") {
+            let head = rest.split(',').next().unwrap_or_default().trim();
+            if let Ok(secs) = head.parse::<f64>() {
+                if secs.is_finite() && secs > 0.0 {
+                    total_secs += secs;
+                }
+            }
+        }
+    }
+    if total_secs > 0.0 && total_secs.is_finite() {
+        let ms = (total_secs * 1000.0).round();
+        if ms <= u64::MAX as f64 {
+            return Some(ms as u64);
+        }
+    }
+    None
+}
+
+/// Serializes video playlist entries into an Extended M3U8 (`#EXTM3U`) string.
+///
+/// Entries with empty URIs or embedded control characters (`\r`, `\n`, `\0`) are skipped to
+/// prevent line injection; titles have control characters normalized to spaces.
+pub fn serialize_m3u8_playlist(entries: &[VideoPlaylistEntry]) -> String {
+    let mut out = String::from("#EXTM3U\n");
+    for entry in entries {
+        let uri = entry.uri.trim();
+        if uri.is_empty() || has_control_chars(uri) {
+            continue;
+        }
+        let duration_secs: i64 = match entry.duration_ms {
+            Some(ms) if ms > 0 => ((ms as f64) / 1000.0).round().max(1.0) as i64,
+            _ => -1,
+        };
+        let raw_title = if entry.title.trim().is_empty() {
+            infer_title_from_uri(uri, entry.is_remote)
+        } else {
+            entry.title.clone()
+        };
+        let clean_title: String = raw_title
+            .chars()
+            .map(|c| match c {
+                '\r' | '\n' | '\0' => ' ',
+                other => other,
+            })
+            .collect();
+        let clean_title = clean_title.trim();
+        out.push_str(&format!("#EXTINF:{duration_secs},{clean_title}\n"));
+        out.push_str(uri);
+        out.push('\n');
+    }
+    out
+}
+
 /// Reads and parses a local video playlist file (`.m3u`, `.m3u8`, `.xspf`, `.pls`).
 ///
 /// Explicitly rejects `.cue` audio CD sheets and files exceeding [`MAX_PLAYLIST_BYTES`].
+/// Local HLS manifests (`#EXT-X-TARGETDURATION`, `#EXT-X-STREAM-INF`, `#EXT-X-MEDIA-SEQUENCE`,
+/// etc.) are returned as a single playable HLS stream entry rather than shattering into `.ts` chunks.
 pub fn parse_video_playlist_file(path: &Path) -> Result<Vec<VideoPlaylistEntry>> {
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         if ext.eq_ignore_ascii_case("cue") {
@@ -160,6 +284,17 @@ pub fn parse_video_playlist_file(path: &Path) -> Result<Vec<VideoPlaylistEntry>>
         .extension()
         .and_then(|e| e.to_str())
         .and_then(format_from_hint);
+    let effective_format = hint.unwrap_or_else(|| detect_playlist_format(&content));
+    if effective_format == VideoPlaylistFormat::M3u && is_hls_manifest(&content) {
+        let uri = path.to_string_lossy().into_owned();
+        let title = infer_title_from_uri(&uri, false);
+        return Ok(vec![VideoPlaylistEntry {
+            uri,
+            title,
+            duration_ms: estimate_hls_duration_ms(&content),
+            is_remote: false,
+        }]);
+    }
     let base_dir = path.parent();
     parse_video_playlist(&content, hint, base_dir)
 }
@@ -390,8 +525,12 @@ pub fn parse_pls_playlist(content: &str, base_dir: Option<&Path>) -> Vec<VideoPl
     entries
 }
 
-/// Zero-FRB `get_setting` query dispatcher for `__fira_query__:playlist:parse:<path_or_json>`.
+/// Zero-FRB `get_setting` query dispatcher for `__fira_query__:playlist:parse:*`
+/// and `__fira_query__:playlist:export:*`.
 pub(crate) fn handle_playlist_query(key: &str) -> Result<Option<String>> {
+    if let Some(arg) = key.strip_prefix(QUERY_PLAYLIST_EXPORT_PREFIX) {
+        return handle_playlist_export_query(arg);
+    }
     let Some(arg) = key.strip_prefix(QUERY_PLAYLIST_PARSE_PREFIX) else {
         return Ok(None);
     };
@@ -416,8 +555,25 @@ pub(crate) fn handle_playlist_query(key: &str) -> Result<Option<String>> {
                 }
             }
             let format_hint = req.format.as_deref().and_then(format_from_hint);
-            let base = req.base_dir.as_deref().map(Path::new);
-            parse_video_playlist(&content, format_hint, base)?
+            let effective_format = format_hint.unwrap_or_else(|| detect_playlist_format(&content));
+            if effective_format == VideoPlaylistFormat::M3u && is_hls_manifest(&content) {
+                if let Some(raw_path) = req.path.as_deref().map(str::trim).filter(|s| !s.is_empty())
+                {
+                    let is_remote = detect_uri_scheme(raw_path)
+                        .is_some_and(|s| ALLOWED_REMOTE_SCHEMES.contains(&s.as_str()));
+                    vec![VideoPlaylistEntry {
+                        uri: raw_path.to_string(),
+                        title: infer_title_from_uri(raw_path, is_remote),
+                        duration_ms: estimate_hls_duration_ms(&content),
+                        is_remote,
+                    }]
+                } else {
+                    Vec::new()
+                }
+            } else {
+                let base = req.base_dir.as_deref().map(Path::new);
+                parse_video_playlist(&content, format_hint, base)?
+            }
         } else if let Some(path) = req.path {
             parse_video_playlist_file(Path::new(path.trim()))?
         } else {
@@ -432,6 +588,92 @@ pub(crate) fn handle_playlist_query(key: &str) -> Result<Option<String>> {
     let json = serde_json::to_string(&entries)
         .map_err(|e| FiraError::internal(format!("encode video playlist: {e}")))?;
     Ok(Some(json))
+}
+
+fn validate_export_output_path(raw: &str) -> Result<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || has_control_chars(trimmed)
+        || is_unc_path(trimmed)
+        || contains_parent_dir_segment(trimmed)
+    {
+        return Err(FiraError::invalid("invalid playlist export output path"));
+    }
+    let ext = extract_extension(trimmed).ok_or_else(|| {
+        FiraError::invalid("playlist export output path must end with .m3u or .m3u8")
+    })?;
+    if ext != "m3u" && ext != "m3u8" {
+        return Err(FiraError::unsupported(format!(
+            "unsupported playlist export extension: .{ext}"
+        )));
+    }
+    Ok(PathBuf::from(trimmed))
+}
+
+fn handle_playlist_export_query(arg: &str) -> Result<Option<String>> {
+    let trimmed = arg.trim();
+    if trimmed.is_empty() {
+        return Err(FiraError::invalid("playlist export query argument is empty"));
+    }
+    if trimmed.len() > MAX_PLAYLIST_BYTES {
+        return Err(FiraError::invalid(format!(
+            "playlist export payload exceeds {MAX_PLAYLIST_BYTES} bytes limit"
+        )));
+    }
+
+    let (raw_entries, output_path) = if trimmed.starts_with('[') {
+        let entries: Vec<PlaylistExportEntryInput> = serde_json::from_str(trimmed)
+            .map_err(|e| FiraError::invalid(format!("invalid playlist export entries json: {e}")))?;
+        (entries, None)
+    } else if trimmed.starts_with('{') {
+        let req: PlaylistExportQuery = serde_json::from_str(trimmed)
+            .map_err(|e| FiraError::invalid(format!("invalid playlist export json: {e}")))?;
+        (req.entries, req.output_path)
+    } else {
+        return Err(FiraError::invalid(
+            "playlist export argument must be a JSON array or object",
+        ));
+    };
+
+    let entries: Vec<VideoPlaylistEntry> = raw_entries
+        .into_iter()
+        .take(MAX_PLAYLIST_ENTRIES)
+        .map(|item| {
+            let inferred_remote = item.is_remote
+                || detect_uri_scheme(item.uri.trim())
+                    .is_some_and(|s| ALLOWED_REMOTE_SCHEMES.contains(&s.as_str()));
+            VideoPlaylistEntry {
+                uri: item.uri,
+                title: item.title,
+                duration_ms: item.duration_ms,
+                is_remote: inferred_remote,
+            }
+        })
+        .collect();
+
+    let m3u8 = serialize_m3u8_playlist(&entries);
+
+    if let Some(raw_out) = output_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let out_path = validate_export_output_path(raw_out)?;
+        if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&out_path, m3u8.as_bytes())?;
+        let exported_count = m3u8
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .count();
+        let payload = PlaylistExportFileResult {
+            path: out_path.to_string_lossy().into_owned(),
+            entries: exported_count,
+            content: m3u8,
+        };
+        let json = serde_json::to_string(&payload)
+            .map_err(|e| FiraError::internal(format!("encode playlist export result: {e}")))?;
+        return Ok(Some(json));
+    }
+
+    Ok(Some(m3u8))
 }
 
 fn local_tag_name(name: &str) -> String {
@@ -890,6 +1132,122 @@ mod tests {
         let inline_parsed: Vec<VideoPlaylistEntry> = serde_json::from_str(&inline_raw).unwrap();
         assert_eq!(inline_parsed.len(), 1);
         assert_eq!(inline_parsed[0].title, "Inline Video");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn local_hls_media_and_master_manifests_return_single_hls_entry() {
+        let dir = std::env::temp_dir().join(format!("fira-hls-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let media_m3u8 = dir.join("episode_4k.m3u8");
+        std::fs::write(
+            &media_m3u8,
+            "#EXTM3U\n\
+             #EXT-X-VERSION:3\n\
+             #EXT-X-TARGETDURATION:6\n\
+             #EXT-X-MEDIA-SEQUENCE:0\n\
+             #EXTINF:6.000,\n\
+             seg_0001.ts\n\
+             #EXTINF:5.500,\n\
+             seg_0002.ts\n\
+             #EXT-X-ENDLIST\n",
+        )
+        .unwrap();
+
+        let media_entries = parse_video_playlist_file(&media_m3u8).unwrap();
+        assert_eq!(media_entries.len(), 1);
+        assert_eq!(media_entries[0].uri, media_m3u8.to_string_lossy());
+        assert_eq!(media_entries[0].title, "episode_4k");
+        assert_eq!(media_entries[0].duration_ms, Some(11_500));
+        assert!(!media_entries[0].is_remote);
+
+        let master_m3u8 = dir.join("master.m3u8");
+        std::fs::write(
+            &master_m3u8,
+            "#EXTM3U\n\
+             #EXT-X-STREAM-INF:BANDWIDTH=12000000,RESOLUTION=3840x2160\n\
+             2160p/index.m3u8\n\
+             #EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\n\
+             1080p/index.m3u8\n",
+        )
+        .unwrap();
+
+        let master_entries = parse_video_playlist_file(&master_m3u8).unwrap();
+        assert_eq!(master_entries.len(), 1);
+        assert_eq!(master_entries[0].uri, master_m3u8.to_string_lossy());
+        assert_eq!(master_entries[0].title, "master");
+        assert_eq!(master_entries[0].duration_ms, None);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn serializes_m3u8_and_handles_export_query_rpc() {
+        let entries = vec![
+            VideoPlaylistEntry {
+                uri: "/media/movies/Arrival.mkv".to_string(),
+                title: "Arrival\r\n4K".to_string(),
+                duration_ms: Some(6_960_000),
+                is_remote: false,
+            },
+            VideoPlaylistEntry {
+                uri: "https://cdn.example.com/live/ch1.m3u8".to_string(),
+                title: "Live Cinema".to_string(),
+                duration_ms: None,
+                is_remote: true,
+            },
+            VideoPlaylistEntry {
+                uri: "bad\nuri.mkv".to_string(),
+                title: "Injected".to_string(),
+                duration_ms: Some(1_000),
+                is_remote: false,
+            },
+        ];
+
+        let m3u8 = serialize_m3u8_playlist(&entries);
+        assert!(m3u8.starts_with("#EXTM3U\n"));
+        assert!(m3u8.contains("#EXTINF:6960,Arrival  4K\n/media/movies/Arrival.mkv\n"));
+        assert!(m3u8.contains("#EXTINF:-1,Live Cinema\nhttps://cdn.example.com/live/ch1.m3u8\n"));
+        assert!(!m3u8.contains("Injected"));
+
+        // Round-trip array query (returns raw M3U8 string)
+        let array_req = serde_json::json!([
+            {"uri": "/media/ep01.mkv", "title": "Ep 01", "durationMs": 1440000},
+            {"uri": "https://cdn.example.com/ep02.mp4", "title": "Ep 02"}
+        ]);
+        let key = format!("{QUERY_PLAYLIST_EXPORT_PREFIX}{array_req}");
+        let raw = handle_playlist_query(&key).unwrap().unwrap();
+        assert!(raw.starts_with("#EXTM3U\n"));
+        assert!(raw.contains("#EXTINF:1440,Ep 01\n/media/ep01.mkv\n"));
+        assert!(raw.contains("#EXTINF:-1,Ep 02\nhttps://cdn.example.com/ep02.mp4\n"));
+
+        // Object query with output_path writes file to disk
+        let dir = std::env::temp_dir().join(format!("fira-export-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out_file = dir.join("queue_export.m3u8");
+        let obj_req = serde_json::json!({
+            "entries": [
+                {"uri": "/media/ep01.mkv", "title": "Ep 01", "duration_ms": 60000}
+            ],
+            "output_path": out_file.to_string_lossy()
+        });
+        let obj_key = format!("{QUERY_PLAYLIST_EXPORT_PREFIX}{obj_req}");
+        let obj_res_raw = handle_playlist_query(&obj_key).unwrap().unwrap();
+        let obj_res: PlaylistExportFileResult = serde_json::from_str(&obj_res_raw).unwrap();
+        assert_eq!(obj_res.entries, 1);
+        assert!(out_file.is_file());
+        let disk = std::fs::read_to_string(&out_file).unwrap();
+        assert_eq!(disk, obj_res.content);
+        assert!(disk.contains("#EXTINF:60,Ep 01\n/media/ep01.mkv\n"));
+
+        // Reject path traversal & non-playlist extension on export
+        let bad_req = serde_json::json!({
+            "entries": [{"uri": "/media/ep01.mkv", "title": "Ep 01"}],
+            "output_path": dir.join("../evil.txt").to_string_lossy()
+        });
+        assert!(handle_playlist_query(&format!("{QUERY_PLAYLIST_EXPORT_PREFIX}{bad_req}")).is_err());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

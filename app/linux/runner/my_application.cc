@@ -9,6 +9,7 @@ struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
   DesktopPlatformLinux* desktop_platform;
+  FlMethodChannel* hdr_channel;
   FlMethodChannel* file_drop_channel;
 };
 
@@ -120,12 +121,17 @@ static void my_application_activate(GApplication* application) {
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
 
+  if (self->hdr_channel != nullptr) {
+    fl_method_channel_set_method_call_handler(self->hdr_channel, nullptr,
+                                              nullptr, nullptr);
+    g_clear_object(&self->hdr_channel);
+  }
   g_autoptr(FlStandardMethodCodec) hdr_codec = fl_standard_method_codec_new();
-  FlMethodChannel* hdr_channel = fl_method_channel_new(
+  self->hdr_channel = fl_method_channel_new(
       fl_engine_get_binary_messenger(fl_view_get_engine(view)),
       "dev.fira.player/native_hdr_surface", FL_METHOD_CODEC(hdr_codec));
   fl_method_channel_set_method_call_handler(
-      hdr_channel, hdr_surface_method_call_cb, nullptr, nullptr);
+      self->hdr_channel, hdr_surface_method_call_cb, nullptr, nullptr);
 
   g_clear_object(&self->file_drop_channel);
   g_autoptr(FlStandardMethodCodec) drop_codec = fl_standard_method_codec_new();
@@ -203,6 +209,11 @@ static void my_application_startup(GApplication* application) {
 // Implements GApplication::shutdown.
 static void my_application_shutdown(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
+  if (self->hdr_channel != nullptr) {
+    fl_method_channel_set_method_call_handler(self->hdr_channel, nullptr,
+                                              nullptr, nullptr);
+    g_clear_object(&self->hdr_channel);
+  }
   g_clear_object(&self->file_drop_channel);
   if (self->desktop_platform != nullptr) {
     self->desktop_platform->Shutdown();
@@ -216,6 +227,11 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  if (self->hdr_channel != nullptr) {
+    fl_method_channel_set_method_call_handler(self->hdr_channel, nullptr,
+                                              nullptr, nullptr);
+    g_clear_object(&self->hdr_channel);
+  }
   g_clear_object(&self->file_drop_channel);
   if (self->desktop_platform != nullptr) {
     self->desktop_platform->Shutdown();
