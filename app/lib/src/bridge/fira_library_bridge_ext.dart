@@ -5,6 +5,7 @@
 // providers and pure-Dart test hooks (`FiraLibraryBridgeHooks`).
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -38,6 +39,11 @@ class FiraGenreCount {
   );
 }
 
+/// Zero-FRB JSON RPC query prefix for standard filtered library items with
+/// extended SQL-pushed facets (`video_codecs`, `resolutions`, `dynamic_ranges`, `min_rating`).
+const String kFiraQueryLibraryItemsFilteredPrefix =
+    '__fira_query__:library:items_filtered:';
+
 /// Multi-dimensional library filter query (LIB-06).
 @immutable
 class FiraLibraryFilter {
@@ -48,6 +54,10 @@ class FiraLibraryFilter {
     this.yearMax,
     this.hdrOnly = false,
     this.minResolutionHeight,
+    this.videoCodecs = const <String>[],
+    this.resolutions = const <String>[],
+    this.dynamicRanges = const <String>[],
+    this.minRating,
     this.watchedState = 'all',
     this.favoritesOnly = false,
     this.sortBy = 'added_desc',
@@ -62,15 +72,44 @@ class FiraLibraryFilter {
   final int? yearMax;
   final bool hdrOnly;
   final int? minResolutionHeight;
+  final List<String> videoCodecs;
+  final List<String> resolutions;
+  final List<String> dynamicRanges;
+  final double? minRating;
 
   /// `"all"` | `"unwatched"` | `"in_progress"` | `"watched"`.
   final String watchedState;
   final bool favoritesOnly;
 
-  /// `"added_desc"` | `"title_asc"` | `"title_desc"` | `"year_desc"` | `"year_asc"` | `"rating_desc"`.
+  /// `"added_desc"` | `"added_asc"` | `"title_asc"` | `"title_desc"` |
+  /// `"year_desc"` | `"year_asc"` | `"rating_desc"` | `"rating_asc"`.
   final String sortBy;
   final int limit;
   final int offset;
+
+  bool get hasExtendedSqlFilters =>
+      videoCodecs.isNotEmpty ||
+      resolutions.isNotEmpty ||
+      dynamicRanges.isNotEmpty ||
+      minRating != null;
+
+  Map<String, dynamic> toRpcJson() => <String, dynamic>{
+    'kind': kind,
+    'genre': genre,
+    'year_min': yearMin,
+    'year_max': yearMax,
+    'hdr_only': hdrOnly,
+    'min_resolution_height': minResolutionHeight,
+    if (videoCodecs.isNotEmpty) 'video_codecs': videoCodecs,
+    if (resolutions.isNotEmpty) 'resolutions': resolutions,
+    if (dynamicRanges.isNotEmpty) 'dynamic_ranges': dynamicRanges,
+    if (minRating != null) 'min_rating': minRating,
+    'watched_state': watchedState,
+    'favorites_only': favoritesOnly,
+    'sort_by': sortBy,
+    'limit': limit,
+    'offset': offset,
+  };
 
   rust_api.LibraryFilterDto toDto() => rust_api.LibraryFilterDto(
     kind: kind,
@@ -96,6 +135,10 @@ class FiraLibraryFilter {
           yearMax == other.yearMax &&
           hdrOnly == other.hdrOnly &&
           minResolutionHeight == other.minResolutionHeight &&
+          listEquals(videoCodecs, other.videoCodecs) &&
+          listEquals(resolutions, other.resolutions) &&
+          listEquals(dynamicRanges, other.dynamicRanges) &&
+          minRating == other.minRating &&
           watchedState == other.watchedState &&
           favoritesOnly == other.favoritesOnly &&
           sortBy == other.sortBy &&
@@ -110,6 +153,10 @@ class FiraLibraryFilter {
     yearMax,
     hdrOnly,
     minResolutionHeight,
+    Object.hashAll(videoCodecs),
+    Object.hashAll(resolutions),
+    Object.hashAll(dynamicRanges),
+    minRating,
     watchedState,
     favoritesOnly,
     sortBy,
@@ -1497,11 +1544,125 @@ String? _normalizeOptionalSecret(String? raw) {
   return (trimmed == null || trimmed.isEmpty) ? null : trimmed;
 }
 
+String? _normalizeClientVideoCodec(String? raw) {
+  final norm = raw?.trim().toLowerCase() ?? '';
+  if (norm.isEmpty) return null;
+  if (norm.contains('hevc') ||
+      norm.contains('h265') ||
+      norm.contains('h.265') ||
+      norm.contains('x265') ||
+      norm.contains('hvc1') ||
+      norm.contains('hev1')) {
+    return 'hevc';
+  }
+  if (norm.contains('av1') || norm.contains('av01')) return 'av1';
+  if (norm.contains('h264') ||
+      norm.contains('h.264') ||
+      norm.contains('avc') ||
+      norm.contains('x264')) {
+    return 'h264';
+  }
+  if (norm.contains('vp9') || norm.contains('vp09')) return 'vp9';
+  return norm;
+}
+
+String? _normalizeClientResolution(String? raw) {
+  final norm = raw?.trim().toLowerCase() ?? '';
+  if (norm.isEmpty) return null;
+  if (norm.contains('4k') ||
+      norm.contains('2160') ||
+      norm.contains('uhd') ||
+      norm.contains('8k') ||
+      norm.contains('4320')) {
+    return '4k';
+  }
+  if (norm.contains('1080') || norm.contains('fhd')) return '1080p';
+  if (norm.contains('720') || norm == 'hd') return '720p';
+  if (norm.contains('480') ||
+      norm.contains('576') ||
+      norm.contains('360') ||
+      norm == 'sd' ||
+      norm.contains('dvd')) {
+    return 'sd';
+  }
+  return null;
+}
+
+String _normalizeClientDynamicRange(String? raw) {
+  final norm = raw?.trim().toLowerCase() ?? '';
+  if (norm.isEmpty || norm == 'sdr') return 'sdr';
+  if (norm == 'dv' ||
+      norm.contains('dolby') ||
+      norm.contains('dovi') ||
+      norm.contains('dv/')) {
+    return 'dv';
+  }
+  if (norm.contains('hdr10+') ||
+      norm.contains('hdr10plus') ||
+      norm.contains('hdr10 plus')) {
+    return 'hdr10plus';
+  }
+  if (norm.contains('hlg')) return 'hlg';
+  if (norm.contains('hdr')) return 'hdr10';
+  return 'sdr';
+}
+
+FiraMediaItem _mediaItemFromRpcJson(Map<String, dynamic> json) {
+  int? asInt(Object? v) => v is int
+      ? v
+      : (v is num ? v.toInt() : int.tryParse(v?.toString() ?? ''));
+  double? asDouble(Object? v) => v is double
+      ? v
+      : (v is num ? v.toDouble() : double.tryParse(v?.toString() ?? ''));
+  String? asNonEmpty(Object? v) {
+    final s = v?.toString().trim();
+    return (s == null || s.isEmpty) ? null : s;
+  }
+  bool asBool(Object? v) =>
+      v is bool ? v : (v is num ? v != 0 : v?.toString().toLowerCase() == 'true');
+  return FiraMediaItem(
+    id: asInt(json['id']) ?? 0,
+    uid: json['uid']?.toString() ?? '',
+    kind: json['kind']?.toString() ?? 'movie',
+    parentId: asInt(json['parent_id']),
+    seasonNo: asInt(json['season_no']),
+    episodeNo: asInt(json['episode_no']),
+    title: json['title']?.toString() ?? '',
+    originalTitle: asNonEmpty(json['original_title']),
+    year: asInt(json['year']),
+    overview: asNonEmpty(json['overview']),
+    rating: asDouble(json['rating']),
+    durationMs: asInt(json['duration_ms']) ?? 0,
+    posterPath: asNonEmpty(json['poster_path']),
+    backdropPath: asNonEmpty(json['backdrop_path']),
+    resolutionBadge: asNonEmpty(json['resolution_badge']),
+    hdrBadge: asNonEmpty(json['hdr_badge']),
+    videoCodec: asNonEmpty(json['video_codec']),
+    positionMs: asInt(json['position_ms']) ?? 0,
+    isWatched: asBool(json['is_watched']),
+    isFavorite: asBool(json['is_favorite']),
+    childCount: asInt(json['child_count']) ?? 0,
+  );
+}
+
 /// Applies [FiraLibraryFilter] client-side when running in fallback/stub mode.
 List<FiraMediaItem> applyClientLibraryFilter(
   List<FiraMediaItem> source,
   FiraLibraryFilter filter,
 ) {
+  final wantedCodecs = filter.videoCodecs
+      .map((e) => e.trim().toLowerCase())
+      .where((e) => e.isNotEmpty)
+      .toSet();
+  final wantedResolutions = filter.resolutions
+      .map((e) => e.trim().toLowerCase())
+      .where((e) => e.isNotEmpty)
+      .toSet();
+  final wantedDynamicRanges = filter.dynamicRanges
+      .map((e) => e.trim().toLowerCase())
+      .where((e) => e.isNotEmpty)
+      .toSet();
+
   final filtered = source.where((item) {
     if (filter.kind != 'all') {
       if (filter.kind == 'anime') {
@@ -1518,6 +1679,22 @@ List<FiraMediaItem> applyClientLibraryFilter(
     if (filter.hdrOnly &&
         (item.hdrBadge == null || item.hdrBadge!.trim().isEmpty)) {
       return false;
+    }
+    if (wantedCodecs.isNotEmpty) {
+      final norm = _normalizeClientVideoCodec(item.videoCodec);
+      if (norm == null || !wantedCodecs.contains(norm)) return false;
+    }
+    if (wantedResolutions.isNotEmpty) {
+      final norm = _normalizeClientResolution(item.resolutionBadge);
+      if (norm == null || !wantedResolutions.contains(norm)) return false;
+    }
+    if (wantedDynamicRanges.isNotEmpty) {
+      final norm = _normalizeClientDynamicRange(item.hdrBadge);
+      if (!wantedDynamicRanges.contains(norm)) return false;
+    }
+    if (filter.minRating != null) {
+      final r = item.rating;
+      if (r == null || r < filter.minRating!) return false;
     }
     if (filter.yearMin != null &&
         (item.year == null || item.year! < filter.yearMin!)) {
@@ -1541,15 +1718,48 @@ List<FiraMediaItem> applyClientLibraryFilter(
 
   switch (filter.sortBy) {
     case 'rating_desc':
-      filtered.sort((a, b) => (b.rating ?? 0).compareTo(a.rating ?? 0));
+      filtered.sort((a, b) {
+        final cmp = (b.rating ?? 0).compareTo(a.rating ?? 0);
+        if (cmp != 0) return cmp;
+        final tCmp = a.title.compareTo(b.title);
+        return tCmp != 0 ? tCmp : b.id.compareTo(a.id);
+      });
+    case 'rating_asc':
+      filtered.sort((a, b) {
+        final aNull = a.rating == null ? 1 : 0;
+        final bNull = b.rating == null ? 1 : 0;
+        if (aNull != bNull) return aNull.compareTo(bNull);
+        final cmp = (a.rating ?? 0).compareTo(b.rating ?? 0);
+        if (cmp != 0) return cmp;
+        final tCmp = a.title.compareTo(b.title);
+        return tCmp != 0 ? tCmp : a.id.compareTo(b.id);
+      });
     case 'year_desc':
-      filtered.sort((a, b) => (b.year ?? 0).compareTo(a.year ?? 0));
+      filtered.sort((a, b) {
+        final cmp = (b.year ?? 0).compareTo(a.year ?? 0);
+        if (cmp != 0) return cmp;
+        final tCmp = a.title.compareTo(b.title);
+        return tCmp != 0 ? tCmp : b.id.compareTo(a.id);
+      });
     case 'year_asc':
-      filtered.sort((a, b) => (a.year ?? 0).compareTo(b.year ?? 0));
+      filtered.sort((a, b) {
+        final cmp = (a.year ?? 9999).compareTo(b.year ?? 9999);
+        if (cmp != 0) return cmp;
+        final tCmp = a.title.compareTo(b.title);
+        return tCmp != 0 ? tCmp : a.id.compareTo(b.id);
+      });
     case 'title_asc':
-      filtered.sort((a, b) => a.title.compareTo(b.title));
+      filtered.sort((a, b) {
+        final cmp = a.title.compareTo(b.title);
+        return cmp != 0 ? cmp : a.id.compareTo(b.id);
+      });
     case 'title_desc':
-      filtered.sort((a, b) => b.title.compareTo(a.title));
+      filtered.sort((a, b) {
+        final cmp = b.title.compareTo(a.title);
+        return cmp != 0 ? cmp : b.id.compareTo(a.id);
+      });
+    case 'added_asc':
+      filtered.sort((a, b) => a.id.compareTo(b.id));
     case 'added_desc':
     default:
       break;
@@ -1599,6 +1809,21 @@ extension FiraLibraryBridgeExt on FiraCoreService {
         offset: filter.offset,
       );
       return applyClientLibraryFilter(raw, filter);
+    }
+    if (filter.hasExtendedSqlFilters) {
+      final raw = await getSetting(
+        '$kFiraQueryLibraryItemsFilteredPrefix${jsonEncode(filter.toRpcJson())}',
+      );
+      if (raw != null && raw.trim().isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          return [
+            for (final entry in decoded)
+              if (entry is Map)
+                _mediaItemFromRpcJson(Map<String, dynamic>.from(entry)),
+          ];
+        }
+      }
     }
     final dtos = await rust_api.listItemsFiltered(filter: filter.toDto());
     return dtos.map(FiraMediaItem.fromDto).toList(growable: false);

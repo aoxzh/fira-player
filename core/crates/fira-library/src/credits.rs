@@ -180,6 +180,8 @@ pub enum LibrarySortBy {
     /// 最近添加优先。
     #[default]
     AddedDesc,
+    /// 最早添加优先。
+    AddedAsc,
     /// 标题升序（按 `sort_title`）。
     TitleAsc,
     /// 标题降序。
@@ -190,6 +192,8 @@ pub enum LibrarySortBy {
     YearAsc,
     /// 评分降序。
     RatingDesc,
+    /// 评分升序（未评分项排在末尾）。
+    RatingAsc,
 }
 
 /// 多维资料库筛选条件（PRD `LIB-06`）。
@@ -213,6 +217,18 @@ pub struct LibraryFilter {
     /// 最低分辨率高度（如 `2160` 表示 4K、`1080` 表示 1080p、`720` 表示 720p）。
     #[serde(default)]
     pub min_resolution_height: Option<u32>,
+    /// 视频编码筛选（如 `"hevc"`, `"av1"`, `"h264"`, `"vp9"`；为空表示不限）。
+    #[serde(default)]
+    pub video_codecs: Vec<String>,
+    /// 分辨率档位筛选（如 `"4k"`, `"1080p"`, `"720p"`, `"sd"`；为空表示不限）。
+    #[serde(default)]
+    pub resolutions: Vec<String>,
+    /// 动态范围档位筛选（如 `"dv"`, `"hdr10plus"`, `"hdr10"`, `"hlg"`, `"sdr"`；为空表示不限）。
+    #[serde(default)]
+    pub dynamic_ranges: Vec<String>,
+    /// 最低评分筛选（含）。
+    #[serde(default)]
+    pub min_rating: Option<f32>,
     /// 观看状态过滤。
     #[serde(default)]
     pub watched_state: WatchedStateFilter,
@@ -243,12 +259,225 @@ impl Default for LibraryFilter {
             year_max: None,
             hdr_only: false,
             min_resolution_height: None,
+            video_codecs: Vec::new(),
+            resolutions: Vec::new(),
+            dynamic_ranges: Vec::new(),
+            min_rating: None,
             watched_state: WatchedStateFilter::All,
             favorites_only: false,
             sort_by: LibrarySortBy::AddedDesc,
             limit: default_filter_limit(),
             offset: 0,
         }
+    }
+}
+
+/// 统一的 SQL 排序子句（带确定性 `mi.id` 打破平局，用于标准资料库与自定义媒体库，在 `LIMIT`/`OFFSET` 之前生效）。
+pub(crate) fn library_sort_order_clause(sort_by: LibrarySortBy) -> &'static str {
+    match sort_by {
+        LibrarySortBy::AddedDesc => " ORDER BY mi.added_at DESC, mi.sort_title ASC, mi.id DESC",
+        LibrarySortBy::AddedAsc => " ORDER BY mi.added_at ASC, mi.id ASC",
+        LibrarySortBy::TitleAsc => " ORDER BY mi.sort_title ASC, mi.id ASC",
+        LibrarySortBy::TitleDesc => " ORDER BY mi.sort_title DESC, mi.id DESC",
+        LibrarySortBy::YearDesc => {
+            " ORDER BY COALESCE(mi.year, 0) DESC, mi.sort_title ASC, mi.id DESC"
+        }
+        LibrarySortBy::YearAsc => {
+            " ORDER BY COALESCE(mi.year, 9999) ASC, mi.sort_title ASC, mi.id ASC"
+        }
+        LibrarySortBy::RatingDesc => {
+            " ORDER BY COALESCE(mi.rating, 0.0) DESC, mi.sort_title ASC, mi.id DESC"
+        }
+        LibrarySortBy::RatingAsc => {
+            " ORDER BY CASE WHEN mi.rating IS NULL THEN 1 ELSE 0 END ASC, mi.rating ASC, mi.sort_title ASC, mi.id ASC"
+        }
+    }
+}
+
+fn video_codec_sql_patterns(raw: &str) -> Vec<String> {
+    let norm = raw.trim().to_ascii_lowercase();
+    match norm.as_str() {
+        "hevc" | "h265" | "h.265" | "x265" | "hvc1" | "hev1" => vec![
+            "%hevc%".into(),
+            "%h265%".into(),
+            "%h.265%".into(),
+            "%x265%".into(),
+            "%hvc1%".into(),
+            "%hev1%".into(),
+        ],
+        "av1" | "av01" => vec!["%av1%".into(), "%av01%".into()],
+        "h264" | "h.264" | "avc" | "x264" => vec![
+            "%h264%".into(),
+            "%h.264%".into(),
+            "%avc%".into(),
+            "%x264%".into(),
+        ],
+        "vp9" | "vp09" => vec!["%vp9%".into(), "%vp09%".into()],
+        "" => Vec::new(),
+        other => vec![format!("%{other}%")],
+    }
+}
+
+fn append_codec_column_match(
+    sql: &mut String,
+    values: &mut Vec<Value>,
+    col_expr: &str,
+    patterns: &[String],
+) {
+    sql.push('(');
+    for (idx, pat) in patterns.iter().enumerate() {
+        if idx > 0 {
+            sql.push_str(" OR ");
+        }
+        values.push(Value::Text(pat.clone()));
+        sql.push_str(&format!("LOWER(COALESCE({col_expr}, '')) LIKE ?{}", values.len()));
+    }
+    sql.push(')');
+}
+
+/// 将可下推的扩展筛选条件（视频编码、分辨率档位、动态范围档位、最低评分）拼接到 SQL `WHERE` 中，
+/// 确保筛选在 `ORDER BY` 与 `LIMIT`/`OFFSET` 分页之前执行。
+pub(crate) fn append_extended_library_filters_sql(
+    sql: &mut String,
+    values: &mut Vec<Value>,
+    filter: &LibraryFilter,
+) {
+    // 1. Video codecs (OR across selected codecs)
+    let mut codec_patterns: Vec<String> = Vec::new();
+    for c in &filter.video_codecs {
+        for pat in video_codec_sql_patterns(c) {
+            if !codec_patterns.contains(&pat) {
+                codec_patterns.push(pat);
+            }
+        }
+    }
+    if !codec_patterns.is_empty() {
+        sql.push_str(" AND (");
+        append_codec_column_match(sql, values, "mi.video_codec", &codec_patterns);
+        sql.push_str(
+            " OR EXISTS (
+                SELECT 1 FROM media_item_file mif
+                INNER JOIN media_file mf ON mf.id = mif.file_id
+                WHERE mif.item_id = mi.id AND ",
+        );
+        append_codec_column_match(sql, values, "mf.video_codec", &codec_patterns);
+        sql.push_str(
+            ") OR EXISTS (
+                SELECT 1 FROM media_item ep
+                INNER JOIN media_item_file mif ON mif.item_id = ep.id
+                INNER JOIN media_file mf ON mf.id = mif.file_id
+                WHERE ep.parent_id = mi.id AND ",
+        );
+        append_codec_column_match(sql, values, "mf.video_codec", &codec_patterns);
+        sql.push_str("))");
+    }
+
+    // 2. Resolution tiers (OR across selected tiers: "4k", "1080p", "720p", "sd")
+    let res_tiers: Vec<String> = filter
+        .resolutions
+        .iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| matches!(s.as_str(), "4k" | "1080p" | "720p" | "sd"))
+        .collect();
+    if !res_tiers.is_empty() {
+        sql.push_str(" AND (");
+        for (idx, tier) in res_tiers.iter().enumerate() {
+            if idx > 0 {
+                sql.push_str(" OR ");
+            }
+            let clause = match tier.as_str() {
+                "4k" => "(LOWER(COALESCE(mi.resolution_badge, '')) LIKE '%4k%'
+                          OR LOWER(COALESCE(mi.resolution_badge, '')) LIKE '%2160%'
+                          OR LOWER(COALESCE(mi.resolution_badge, '')) LIKE '%uhd%'
+                          OR LOWER(COALESCE(mi.resolution_badge, '')) LIKE '%8k%'
+                          OR LOWER(COALESCE(mi.resolution_badge, '')) LIKE '%4320%'
+                          OR (TRIM(COALESCE(mi.resolution_badge, '')) = '' AND (
+                              EXISTS (SELECT 1 FROM media_item_file mif INNER JOIN media_file mf ON mf.id = mif.file_id WHERE mif.item_id = mi.id AND (COALESCE(mf.height, 0) >= 2160 OR COALESCE(mf.width, 0) >= 3840))
+                              OR EXISTS (SELECT 1 FROM media_item ep INNER JOIN media_item_file mif ON mif.item_id = ep.id INNER JOIN media_file mf ON mf.id = mif.file_id WHERE ep.parent_id = mi.id AND (COALESCE(mf.height, 0) >= 2160 OR COALESCE(mf.width, 0) >= 3840))
+                          )))",
+                "1080p" => "(LOWER(COALESCE(mi.resolution_badge, '')) LIKE '%1080%'
+                             OR LOWER(COALESCE(mi.resolution_badge, '')) LIKE '%fhd%'
+                             OR (TRIM(COALESCE(mi.resolution_badge, '')) = '' AND (
+                                 EXISTS (SELECT 1 FROM media_item_file mif INNER JOIN media_file mf ON mf.id = mif.file_id WHERE mif.item_id = mi.id AND COALESCE(mf.height, 0) >= 1080 AND COALESCE(mf.height, 0) < 2160)
+                                 OR EXISTS (SELECT 1 FROM media_item ep INNER JOIN media_item_file mif ON mif.item_id = ep.id INNER JOIN media_file mf ON mf.id = mif.file_id WHERE ep.parent_id = mi.id AND COALESCE(mf.height, 0) >= 1080 AND COALESCE(mf.height, 0) < 2160)
+                             )))",
+                "720p" => "(LOWER(COALESCE(mi.resolution_badge, '')) LIKE '%720%'
+                            OR LOWER(TRIM(COALESCE(mi.resolution_badge, ''))) = 'hd'
+                            OR (TRIM(COALESCE(mi.resolution_badge, '')) = '' AND (
+                                EXISTS (SELECT 1 FROM media_item_file mif INNER JOIN media_file mf ON mf.id = mif.file_id WHERE mif.item_id = mi.id AND COALESCE(mf.height, 0) >= 720 AND COALESCE(mf.height, 0) < 1080)
+                                OR EXISTS (SELECT 1 FROM media_item ep INNER JOIN media_item_file mif ON mif.item_id = ep.id INNER JOIN media_file mf ON mf.id = mif.file_id WHERE ep.parent_id = mi.id AND COALESCE(mf.height, 0) >= 720 AND COALESCE(mf.height, 0) < 1080)
+                            )))",
+                _ => "(LOWER(COALESCE(mi.resolution_badge, '')) LIKE '%480%'
+                       OR LOWER(COALESCE(mi.resolution_badge, '')) LIKE '%576%'
+                       OR LOWER(COALESCE(mi.resolution_badge, '')) LIKE '%360%'
+                       OR LOWER(COALESCE(mi.resolution_badge, '')) LIKE '%dvd%'
+                       OR LOWER(TRIM(COALESCE(mi.resolution_badge, ''))) = 'sd'
+                       OR (TRIM(COALESCE(mi.resolution_badge, '')) = '' AND (
+                           EXISTS (SELECT 1 FROM media_item_file mif INNER JOIN media_file mf ON mf.id = mif.file_id WHERE mif.item_id = mi.id AND COALESCE(mf.height, 0) > 0 AND COALESCE(mf.height, 0) < 720)
+                           OR EXISTS (SELECT 1 FROM media_item ep INNER JOIN media_item_file mif ON mif.item_id = ep.id INNER JOIN media_file mf ON mf.id = mif.file_id WHERE ep.parent_id = mi.id AND COALESCE(mf.height, 0) > 0 AND COALESCE(mf.height, 0) < 720)
+                       )))",
+            };
+            sql.push_str(clause);
+        }
+        sql.push(')');
+    }
+
+    // 3. Dynamic ranges (OR across selected tiers: "dv", "hdr10plus", "hdr10", "hlg", "sdr")
+    let dr_tiers: Vec<String> = filter
+        .dynamic_ranges
+        .iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| matches!(s.as_str(), "dv" | "hdr10plus" | "hdr10" | "hlg" | "sdr"))
+        .collect();
+    if !dr_tiers.is_empty() {
+        sql.push_str(" AND (");
+        for (idx, dr) in dr_tiers.iter().enumerate() {
+            if idx > 0 {
+                sql.push_str(" OR ");
+            }
+            let clause = match dr.as_str() {
+                "dv" => "(LOWER(TRIM(COALESCE(mi.hdr_badge, ''))) = 'dv'
+                          OR LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%dolby%'
+                          OR LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%dovi%'
+                          OR LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%dv/%')",
+                "hdr10plus" => "(LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%hdr10+%'
+                                 OR LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%hdr10plus%'
+                                 OR LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%hdr10 plus%')",
+                "hlg" => "(LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%hlg%')",
+                "hdr10" => "(LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%hdr%'
+                             AND NOT (
+                                 LOWER(TRIM(COALESCE(mi.hdr_badge, ''))) = 'dv'
+                                 OR LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%dolby%'
+                                 OR LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%dovi%'
+                                 OR LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%dv/%'
+                                 OR LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%hdr10+%'
+                                 OR LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%hdr10plus%'
+                                 OR LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%hdr10 plus%'
+                                 OR LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%hlg%'
+                             ))",
+                _ => "(TRIM(COALESCE(mi.hdr_badge, '')) = ''
+                       OR LOWER(TRIM(COALESCE(mi.hdr_badge, ''))) = 'sdr'
+                       OR (
+                           LOWER(TRIM(COALESCE(mi.hdr_badge, ''))) != 'dv'
+                           AND LOWER(COALESCE(mi.hdr_badge, '')) NOT LIKE '%dolby%'
+                           AND LOWER(COALESCE(mi.hdr_badge, '')) NOT LIKE '%dovi%'
+                           AND LOWER(COALESCE(mi.hdr_badge, '')) NOT LIKE '%dv/%'
+                           AND LOWER(COALESCE(mi.hdr_badge, '')) NOT LIKE '%hlg%'
+                           AND LOWER(COALESCE(mi.hdr_badge, '')) NOT LIKE '%hdr%'
+                       ))",
+            };
+            sql.push_str(clause);
+        }
+        sql.push(')');
+    }
+
+    // 4. Minimum rating
+    if let Some(min_rating) = filter.min_rating {
+        values.push(Value::Real(f64::from(min_rating)));
+        sql.push_str(&format!(
+            " AND mi.rating IS NOT NULL AND mi.rating >= ?{}",
+            values.len()
+        ));
     }
 }
 
@@ -981,17 +1210,8 @@ impl Library {
                 sql.push_str(" AND mi.is_favorite = 1");
             }
 
-            let order_clause = match filter.sort_by {
-                LibrarySortBy::AddedDesc => " ORDER BY mi.added_at DESC, mi.sort_title ASC",
-                LibrarySortBy::TitleAsc => " ORDER BY mi.sort_title ASC, mi.id ASC",
-                LibrarySortBy::TitleDesc => " ORDER BY mi.sort_title DESC, mi.id DESC",
-                LibrarySortBy::YearDesc => " ORDER BY COALESCE(mi.year, 0) DESC, mi.sort_title ASC",
-                LibrarySortBy::YearAsc => " ORDER BY COALESCE(mi.year, 9999) ASC, mi.sort_title ASC",
-                LibrarySortBy::RatingDesc => {
-                    " ORDER BY COALESCE(mi.rating, 0.0) DESC, mi.sort_title ASC"
-                }
-            };
-            sql.push_str(order_clause);
+            append_extended_library_filters_sql(&mut sql, &mut values, &filter);
+            sql.push_str(library_sort_order_clause(filter.sort_by));
 
             let limit = if filter.limit == 0 { 120 } else { filter.limit };
             values.push(Value::Integer(i64::from(limit)));
@@ -1352,6 +1572,174 @@ mod tests {
         assert!(unwatched_ids.contains(&frieren));
         assert!(unwatched_ids.contains(&inception));
         assert!(!unwatched_ids.contains(&interstellar));
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[tokio::test]
+    async fn sql_filter_pushdown_201_items_sole_av1_on_page_1_and_asc_sorts_stable() {
+        let db_path = temp_db("pagination_201_av1_and_asc");
+        let lib = Library::open(&db_path).expect("open db");
+        let src = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Bulk".into(),
+                addresses: vec!["/bulk".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .expect("add source");
+
+        // Ingest 201 movies:
+        // - Item #1: earliest added, rating 1.0, H.264 1080p SDR
+        // - Items #2..#200: newer, rating 8.0, H.264 1080p SDR
+        // - Item #201: newest, rating 8.0, AV1 4K Dolby Vision (sole AV1 movie, would be on page 2 unfiltered!)
+        let mut batch = Vec::with_capacity(201);
+        for i in 1..=201u32 {
+            let is_av1 = i == 201;
+            let is_lowest = i == 1;
+            let file_name = format!("Movie_{i:03}.2024.mkv");
+            batch.push(ScannedVideo {
+                path: VfsPath::parse(&format!("Movies/{file_name}")).unwrap(),
+                size: 1000 + u64::from(i),
+                mtime_ms: 1_700_000_000 + i64::from(i),
+                parsed: parse_video_filename(&file_name, Some("Movies")),
+                nfo: Some(ParsedNfo {
+                    kind: Some(NfoKind::Movie),
+                    title: Some(format!("Movie {i:03}")),
+                    year: Some(2024),
+                    rating: Some(if is_lowest { 1.0 } else { 8.0 }),
+                    tmdb_id: Some(10_000 + i64::from(i)),
+                    ..Default::default()
+                }),
+                series_nfo: None,
+                season_nfo: None,
+                probe: Some(VideoProbeInfo {
+                    container: "mkv".into(),
+                    duration_ms: 5_400_000,
+                    video_codec: Some(if is_av1 { "av1".into() } else { "h264".into() }),
+                    width: Some(if is_av1 { 3840 } else { 1920 }),
+                    height: Some(if is_av1 { 2160 } else { 1080 }),
+                    hdr: if is_av1 {
+                        HdrFormat::DolbyVision
+                    } else {
+                        HdrFormat::Sdr
+                    },
+                    ..Default::default()
+                }),
+                external_subtitles: vec![],
+                sidecar_poster: None,
+                sidecar_backdrop: None,
+                sidecar_clearlogo: None,
+                sidecar_season_poster: None,
+                sidecar_episode_thumb: None,
+            });
+        }
+        lib.ingest_scanned_videos(src, batch).await.expect("ingest 201");
+
+        // Ensure strictly increasing `added_at` so item #1 is earliest and item #201 is newest.
+        lib.write(|conn| {
+            for i in 1..=201i64 {
+                let uid = format!("tmdb:movie:{}", 10_000 + i);
+                conn.execute(
+                    "UPDATE media_item SET added_at = ?1 WHERE uid = ?2",
+                    rusqlite::params![1_700_000_000_000i64 + i * 1000, uid],
+                )
+                .db()?;
+            }
+            Ok(())
+        })
+        .await
+        .expect("set added_at");
+
+        // Issue #13: Sole AV1 movie (#201) MUST appear immediately on page 1 (limit=200, offset=0)
+        // even under TitleAsc where Movie 201 would otherwise sit on page 2!
+        let av1_page1 = lib
+            .list_items_filtered(LibraryFilter {
+                video_codecs: vec!["av1".into()],
+                sort_by: LibrarySortBy::TitleAsc,
+                limit: 200,
+                offset: 0,
+                ..Default::default()
+            })
+            .await
+            .expect("av1 page1");
+        assert_eq!(av1_page1.len(), 1);
+        assert_eq!(av1_page1[0].title, "Movie 201");
+
+        // Also verify resolution + dynamic range + min_rating SQL pushdown before LIMIT
+        let dv_4k = lib
+            .list_items_filtered(LibraryFilter {
+                resolutions: vec!["4k".into()],
+                dynamic_ranges: vec!["dv".into()],
+                min_rating: Some(7.5),
+                limit: 200,
+                offset: 0,
+                ..Default::default()
+            })
+            .await
+            .expect("dv 4k");
+        assert_eq!(dv_4k.len(), 1);
+        assert_eq!(dv_4k[0].title, "Movie 201");
+
+        // Issue #14: RatingAsc sorts globally in SQL before LIMIT (earliest item #1 rated 1.0 MUST be first on page 1)
+        let rating_p1 = lib
+            .list_items_filtered(LibraryFilter {
+                sort_by: LibrarySortBy::RatingAsc,
+                limit: 200,
+                offset: 0,
+                ..Default::default()
+            })
+            .await
+            .expect("rating asc p1");
+        let rating_p2 = lib
+            .list_items_filtered(LibraryFilter {
+                sort_by: LibrarySortBy::RatingAsc,
+                limit: 200,
+                offset: 200,
+                ..Default::default()
+            })
+            .await
+            .expect("rating asc p2");
+        assert_eq!(rating_p1.len(), 200);
+        assert_eq!(rating_p2.len(), 1);
+        assert_eq!(rating_p1[0].title, "Movie 001");
+        assert_eq!(rating_p1[0].rating, Some(1.0));
+        let mut combined_rating = rating_p1.clone();
+        combined_rating.extend(rating_p2);
+        assert_eq!(combined_rating[0].id, rating_p1[0].id);
+
+        // Issue #14: AddedAsc sorts globally in SQL before LIMIT (earliest item #1 MUST be first on page 1)
+        let added_p1 = lib
+            .list_items_filtered(LibraryFilter {
+                sort_by: LibrarySortBy::AddedAsc,
+                limit: 200,
+                offset: 0,
+                ..Default::default()
+            })
+            .await
+            .expect("added asc p1");
+        let added_p2 = lib
+            .list_items_filtered(LibraryFilter {
+                sort_by: LibrarySortBy::AddedAsc,
+                limit: 200,
+                offset: 200,
+                ..Default::default()
+            })
+            .await
+            .expect("added asc p2");
+        assert_eq!(added_p1.len(), 200);
+        assert_eq!(added_p2.len(), 1);
+        assert_eq!(added_p1[0].title, "Movie 001");
+        assert_eq!(added_p2[0].title, "Movie 201");
+        let mut combined_added = added_p1.clone();
+        combined_added.extend(added_p2);
+        assert_eq!(combined_added[0].id, added_p1[0].id);
 
         let _ = std::fs::remove_file(&db_path);
     }

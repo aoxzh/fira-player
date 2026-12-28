@@ -501,19 +501,7 @@ FiraGenreCount firaGenreCountFromJson(Map<String, dynamic> json) =>
 
 /// Encodes a [FiraLibraryFilter] into the frozen snake_case RPC filter object.
 Map<String, dynamic> firaLibraryFilterToRpcJson(FiraLibraryFilter filter) =>
-    <String, dynamic>{
-      'kind': filter.kind,
-      'genre': filter.genre,
-      'year_min': filter.yearMin,
-      'year_max': filter.yearMax,
-      'hdr_only': filter.hdrOnly,
-      'min_resolution_height': filter.minResolutionHeight,
-      'watched_state': filter.watchedState,
-      'favorites_only': filter.favoritesOnly,
-      'sort_by': filter.sortBy,
-      'limit': filter.limit,
-      'offset': filter.offset,
-    };
+    filter.toRpcJson();
 
 /// Pure-Dart test hooks for stubbing custom library bridge operations without
 /// loading the native Rust library.

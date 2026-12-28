@@ -133,6 +133,15 @@ class _PhaseBFakeCore extends FiraCoreService
   }
 
   @override
+  Future<(int, int)> rescanSource(
+    int sourceId, {
+    bool force = true,
+  }) async {
+    calls.add('rescanSource:$sourceId:$force');
+    return (0, 1);
+  }
+
+  @override
   Future<List<FiraSource>> listSources() async => sources;
 
   @override
@@ -460,8 +469,10 @@ void main() {
       expect(find.byKey(const Key('sources_menu_force_rescan_all')), findsOneWidget);
       await tester.tap(find.byKey(const Key('sources_menu_force_rescan_all')));
       await tester.pumpAndSettle();
-      expect(core.calls, contains('scanSource:2'));
-      expect(core.calls, contains('scanSource:3'));
+      expect(core.calls, contains('rescanSource:2:true'));
+      expect(core.calls, contains('rescanSource:3:true'));
+      expect(core.calls, isNot(contains('scanSource:2')));
+      expect(core.calls, isNot(contains('scanSource:3')));
     });
 
     testWidgets('LibraryPage 2-row declutter + GAP-04 Folder View browsing (indexed & live source)', (

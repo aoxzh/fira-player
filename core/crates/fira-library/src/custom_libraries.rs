@@ -7,7 +7,7 @@
 
 use crate::credits::{
     map_summary_row, matching_badges_for_height, min_width_for_height, GenreCount, LibraryFilter,
-    LibraryKindFilter, LibrarySortBy, WatchedStateFilter, ANIME_GENRE_KEYS,
+    LibraryKindFilter, WatchedStateFilter, ANIME_GENRE_KEYS,
 };
 use crate::db::{DbResultExt, Library};
 use crate::normalize::norm_key;
@@ -1267,17 +1267,8 @@ impl Library {
                 sql.push_str(" AND mi.is_favorite = 1");
             }
 
-            let order_clause = match filter.sort_by {
-                LibrarySortBy::AddedDesc => " ORDER BY mi.added_at DESC, mi.sort_title ASC",
-                LibrarySortBy::TitleAsc => " ORDER BY mi.sort_title ASC, mi.id ASC",
-                LibrarySortBy::TitleDesc => " ORDER BY mi.sort_title DESC, mi.id DESC",
-                LibrarySortBy::YearDesc => " ORDER BY COALESCE(mi.year, 0) DESC, mi.sort_title ASC",
-                LibrarySortBy::YearAsc => " ORDER BY COALESCE(mi.year, 9999) ASC, mi.sort_title ASC",
-                LibrarySortBy::RatingDesc => {
-                    " ORDER BY COALESCE(mi.rating, 0.0) DESC, mi.sort_title ASC"
-                }
-            };
-            sql.push_str(order_clause);
+            crate::credits::append_extended_library_filters_sql(&mut sql, &mut values, &filter);
+            sql.push_str(crate::credits::library_sort_order_clause(filter.sort_by));
 
             let limit = if filter.limit == 0 { 120 } else { filter.limit };
             if !needs_profile_item_filter {
@@ -1938,6 +1929,181 @@ mod tests {
         assert!(titles.iter().any(|t| t.contains("Keep")));
         assert!(titles.iter().any(|t| t.contains("Untouched")));
         assert!(!titles.iter().any(|t| t.contains("Removed")));
+
+        let _ = std::fs::remove_file(&db);
+    }
+
+    #[tokio::test]
+    async fn custom_library_201_items_av1_filter_and_asc_sorts_before_limit() {
+        use crate::credits::LibrarySortBy;
+        use fira_scanner::filename::parse_video_filename;
+        use fira_scanner::{NfoKind, ParsedNfo, ScannedVideo};
+        use fira_types::{HdrFormat, VideoProbeInfo};
+        use fira_vfs::VfsPath;
+
+        let db = temp_db("custom_lib_201_av1_asc");
+        let lib = Library::open(&db).expect("open");
+        let src = add_local_source(&lib, "NAS", "/nas").await;
+
+        let custom = lib
+            .create_custom_library(CustomLibraryInput {
+                name: "Cinema 201".into(),
+                content_type: "movie".into(),
+                icon: "movie".into(),
+                accent_color: None,
+                cover_mode: "auto_collage".into(),
+                custom_cover_path: None,
+                default_view_mode: None,
+                show_on_home: true,
+                strict_kind: false,
+                hide_for_kids: false,
+                allowed_profile_ids: vec![],
+                folders: vec![CustomLibraryFolderInput {
+                    source_id: src.0,
+                    folder_path: "Cinema".into(),
+                }],
+            })
+            .await
+            .unwrap();
+
+        let mut batch = Vec::with_capacity(201);
+        for i in 1..=201u32 {
+            let is_av1 = i == 201;
+            let is_lowest = i == 1;
+            let file_name = format!("Film_{i:03}.2024.mkv");
+            batch.push(ScannedVideo {
+                path: VfsPath::parse(&format!("Cinema/{file_name}")).unwrap(),
+                size: 2000 + u64::from(i),
+                mtime_ms: 1_700_000_000 + i64::from(i),
+                parsed: parse_video_filename(&file_name, Some("Cinema")),
+                nfo: Some(ParsedNfo {
+                    kind: Some(NfoKind::Movie),
+                    title: Some(format!("Film {i:03}")),
+                    year: Some(2024),
+                    rating: Some(if is_lowest { 1.0 } else { 8.0 }),
+                    tmdb_id: Some(20_000 + i64::from(i)),
+                    ..Default::default()
+                }),
+                series_nfo: None,
+                season_nfo: None,
+                probe: Some(VideoProbeInfo {
+                    container: "mkv".into(),
+                    duration_ms: 5_400_000,
+                    video_codec: Some(if is_av1 { "av1".into() } else { "h264".into() }),
+                    width: Some(if is_av1 { 3840 } else { 1920 }),
+                    height: Some(if is_av1 { 2160 } else { 1080 }),
+                    hdr: if is_av1 {
+                        HdrFormat::Hdr10
+                    } else {
+                        HdrFormat::Sdr
+                    },
+                    ..Default::default()
+                }),
+                external_subtitles: vec![],
+                sidecar_poster: None,
+                sidecar_backdrop: None,
+                sidecar_clearlogo: None,
+                sidecar_season_poster: None,
+                sidecar_episode_thumb: None,
+            });
+        }
+        lib.ingest_scanned_videos(src, batch).await.unwrap();
+
+        lib.write(|conn| {
+            for i in 1..=201i64 {
+                let uid = format!("tmdb:movie:{}", 20_000 + i);
+                conn.execute(
+                    "UPDATE media_item SET added_at = ?1 WHERE uid = ?2",
+                    params![1_700_000_000_000i64 + i * 1000, uid],
+                )
+                .db()?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        // Issue #13: Custom library AV1 filter returns sole AV1 item (#201) on page 1
+        let av1_p1 = lib
+            .list_custom_library_items(
+                custom.id,
+                None,
+                LibraryFilter {
+                    video_codecs: vec!["av1".into()],
+                    sort_by: LibrarySortBy::TitleAsc,
+                    limit: 200,
+                    offset: 0,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(av1_p1.len(), 1);
+        assert_eq!(av1_p1[0].title, "Film 201");
+
+        // Issue #14: Custom library RatingAsc page 1 first item == Film 001 (1.0), stable after page 2
+        let r_p1 = lib
+            .list_custom_library_items(
+                custom.id,
+                None,
+                LibraryFilter {
+                    sort_by: LibrarySortBy::RatingAsc,
+                    limit: 200,
+                    offset: 0,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let r_p2 = lib
+            .list_custom_library_items(
+                custom.id,
+                None,
+                LibraryFilter {
+                    sort_by: LibrarySortBy::RatingAsc,
+                    limit: 200,
+                    offset: 200,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_p1.len(), 200);
+        assert_eq!(r_p2.len(), 1);
+        assert_eq!(r_p1[0].title, "Film 001");
+        assert_eq!(r_p1[0].rating, Some(1.0));
+
+        // Issue #14: Custom library AddedAsc page 1 first item == Film 001 (earliest), page 2 == Film 201
+        let a_p1 = lib
+            .list_custom_library_items(
+                custom.id,
+                None,
+                LibraryFilter {
+                    sort_by: LibrarySortBy::AddedAsc,
+                    limit: 200,
+                    offset: 0,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let a_p2 = lib
+            .list_custom_library_items(
+                custom.id,
+                None,
+                LibraryFilter {
+                    sort_by: LibrarySortBy::AddedAsc,
+                    limit: 200,
+                    offset: 200,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(a_p1.len(), 200);
+        assert_eq!(a_p2.len(), 1);
+        assert_eq!(a_p1[0].title, "Film 001");
+        assert_eq!(a_p2[0].title, "Film 201");
 
         let _ = std::fs::remove_file(&db);
     }
