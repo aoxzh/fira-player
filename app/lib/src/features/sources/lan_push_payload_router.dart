@@ -12,25 +12,71 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_library_bridge_ext.dart' show FiraUserProfile;
 import '../../l10n/generated/app_localizations.dart';
-import '../anime/community_sources_consent.dart' show kFiraIsAppStoreBuild;
+import '../anime/community_sources_consent.dart'
+    show communityAppStoreChannelProvider, kFiraIsAppStoreBuild;
 import '../iptv/iptv_service.dart' show iptvStateProvider;
 import '../player/video_player_page.dart';
+import '../plugins/plugin_l10n.dart' show pluginText;
 import '../settings/settings_card_primitives.dart';
 import 'lan_push_qr_dialog.dart';
 
+String _sanitizeRouterError(Object error) {
+  final raw = '$error'.trim();
+  final firstLine = raw.split('\n').first.trim();
+  final stripped = firstLine.replaceFirst(
+    RegExp(r'^(?:StateError|Bad state|FormatException|Exception):\s*'),
+    '',
+  );
+  return stripped.length > 140 ? '${stripped.substring(0, 140)}…' : stripped;
+}
+
 /// Routes a validated [LanPushPayload] received from a phone browser.
 ///
-/// Enforces strict URL scheme validation and gates `iptv_url` / `iptv_text`
-/// behind `!kFiraIsAppStoreBuild`.
+/// Enforces Kids Mode isolation, App Store channel gating (both compile-time
+/// [kFiraIsAppStoreBuild] and [communityAppStoreChannelProvider]), strict URL
+/// scheme validation, and closes the ephemeral QR dialog before pushing
+/// [VideoPlayerPage] on `stream_url`.
 Future<void> routeLanPushPayload(
   BuildContext context,
   WidgetRef ref,
-  LanPushPayload payload,
-) async {
+  LanPushPayload payload, {
+  VoidCallback? onCloseDialog,
+}) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
   final value = payload.value.trim();
   if (value.isEmpty) return;
+
+  FiraUserProfile? activeProfile;
+  try {
+    activeProfile = await ref.read(activeFamilyProfileProvider.future);
+  } catch (_) {
+    activeProfile = ref.read(activeFamilyProfileProvider).asData?.value;
+  }
+  final isKids = activeProfile?.isKids ?? false;
+  if (isKids) {
+    if (context.mounted) {
+      // TODO(l10n-051): migrate lanPushKidsBlocked to ARB
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(
+            pluginText(
+              context,
+              en: 'LAN phone push is disabled in Kids Mode.',
+              zhHans: '儿童模式下已禁用局域网手机推送。',
+              zhHant: '兒童模式下已停用區域網路手機推送。',
+              ja: 'キッズモードでは LAN スマホ送信は無効です。',
+            ),
+          ),
+        ),
+      );
+    }
+    return;
+  }
+
+  final isAppStore =
+      kFiraIsAppStoreBuild || ref.read(communityAppStoreChannelProvider);
 
   switch (payload.kind) {
     case 'stream_url':
@@ -38,10 +84,32 @@ Future<void> routeLanPushPayload(
       final scheme = uri?.scheme.toLowerCase() ?? '';
       const allowed = {'http', 'https', 'rtsp', 'rtmp', 'rtmps', 'rtp', 'udp'};
       if (uri == null || !allowed.contains(scheme)) {
-        messenger?.showSnackBar(
-          const SnackBar(content: Text('Rejected invalid stream URL scheme.')),
-        );
+        if (context.mounted) {
+          // TODO(l10n-051): migrate lanPushInvalidStreamScheme to ARB
+          messenger?.showSnackBar(
+            SnackBar(
+              content: Text(
+                pluginText(
+                  context,
+                  en: 'Rejected invalid stream URL scheme.',
+                  zhHans: '已拒绝不支持的流媒体协议链接。',
+                  zhHant: '已拒絕不支援的串流協定連結。',
+                  ja: '無効なストリーム URL スキームのため拒否されました。',
+                ),
+              ),
+            ),
+          );
+        }
         return;
+      }
+      if (!context.mounted) return;
+      // Pop the QR dialog first so the ephemeral LAN HTTP server shuts down
+      // immediately before launching video playback.
+      if (onCloseDialog != null) {
+        onCloseDialog();
+      } else if (ModalRoute.of(context) is DialogRoute &&
+          Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
       }
       if (!context.mounted) return;
       final label = (payload.fileName?.trim().isNotEmpty ?? false)
@@ -67,7 +135,7 @@ Future<void> routeLanPushPayload(
       );
 
     case 'iptv_url':
-      if (kFiraIsAppStoreBuild) return;
+      if (isAppStore) return;
       try {
         await ref
             .read(iptvStateProvider.notifier)
@@ -77,17 +145,43 @@ Future<void> routeLanPushPayload(
                   : 'LAN IPTV',
               url: value,
             );
-        messenger?.showSnackBar(
-          const SnackBar(content: Text('IPTV playlist imported from phone.')),
-        );
+        if (context.mounted) {
+          // TODO(l10n-051): migrate lanPushIptvImported to ARB
+          messenger?.showSnackBar(
+            SnackBar(
+              content: Text(
+                pluginText(
+                  context,
+                  en: 'IPTV playlist imported from phone.',
+                  zhHans: '已从手机导入 IPTV 播放列表。',
+                  zhHant: '已從手機匯入 IPTV 播放清單。',
+                  ja: 'スマホから IPTV プレイリストをインポートしました。',
+                ),
+              ),
+            ),
+          );
+        }
       } catch (e) {
-        messenger?.showSnackBar(
-          SnackBar(content: Text('IPTV import failed: $e')),
-        );
+        if (context.mounted) {
+          // TODO(l10n-051): migrate lanPushIptvFailed to ARB
+          messenger?.showSnackBar(
+            SnackBar(
+              content: Text(
+                pluginText(
+                  context,
+                  en: 'IPTV import failed: ${_sanitizeRouterError(e)}',
+                  zhHans: 'IPTV 导入失败：${_sanitizeRouterError(e)}',
+                  zhHant: 'IPTV 匯入失敗：${_sanitizeRouterError(e)}',
+                  ja: 'IPTV のインポートに失敗しました: ${_sanitizeRouterError(e)}',
+                ),
+              ),
+            ),
+          );
+        }
       }
 
     case 'iptv_text':
-      if (kFiraIsAppStoreBuild) return;
+      if (isAppStore) return;
       try {
         await ref
             .read(iptvStateProvider.notifier)
@@ -97,13 +191,37 @@ Future<void> routeLanPushPayload(
                   : 'LAN IPTV',
               content: value,
             );
-        messenger?.showSnackBar(
-          const SnackBar(content: Text('IPTV playlist imported from phone.')),
-        );
+        if (context.mounted) {
+          messenger?.showSnackBar(
+            SnackBar(
+              content: Text(
+                pluginText(
+                  context,
+                  en: 'IPTV playlist imported from phone.',
+                  zhHans: '已从手机导入 IPTV 播放列表。',
+                  zhHant: '已從手機匯入 IPTV 播放清單。',
+                  ja: 'スマホから IPTV プレイリストをインポートしました。',
+                ),
+              ),
+            ),
+          );
+        }
       } catch (e) {
-        messenger?.showSnackBar(
-          SnackBar(content: Text('IPTV import failed: $e')),
-        );
+        if (context.mounted) {
+          messenger?.showSnackBar(
+            SnackBar(
+              content: Text(
+                pluginText(
+                  context,
+                  en: 'IPTV import failed: ${_sanitizeRouterError(e)}',
+                  zhHans: 'IPTV 导入失败：${_sanitizeRouterError(e)}',
+                  zhHant: 'IPTV 匯入失敗：${_sanitizeRouterError(e)}',
+                  ja: 'IPTV のインポートに失敗しました: ${_sanitizeRouterError(e)}',
+                ),
+              ),
+            ),
+          );
+        }
       }
 
     case 'subtitle_file':
@@ -124,43 +242,115 @@ Future<void> routeLanPushPayload(
         );
         await outFile.writeAsString(value, flush: true);
         await Clipboard.setData(ClipboardData(text: outFile.path));
-        messenger?.showSnackBar(
-          SnackBar(content: Text('Subtitle saved: $safeName')),
-        );
+        if (context.mounted) {
+          // TODO(l10n-051): migrate lanPushSubtitleSaved to ARB
+          messenger?.showSnackBar(
+            SnackBar(
+              content: Text(
+                pluginText(
+                  context,
+                  en: 'Subtitle saved: $safeName',
+                  zhHans: '字幕已保存：$safeName',
+                  zhHant: '字幕已儲存：$safeName',
+                  ja: '字幕を保存しました: $safeName',
+                ),
+              ),
+            ),
+          );
+        }
       } catch (e) {
-        messenger?.showSnackBar(
-          SnackBar(content: Text('Subtitle save failed: $e')),
-        );
+        if (context.mounted) {
+          // TODO(l10n-051): migrate lanPushSubtitleFailed to ARB
+          messenger?.showSnackBar(
+            SnackBar(
+              content: Text(
+                pluginText(
+                  context,
+                  en: 'Subtitle save failed: ${_sanitizeRouterError(e)}',
+                  zhHans: '字幕保存失败：${_sanitizeRouterError(e)}',
+                  zhHant: '字幕儲存失敗：${_sanitizeRouterError(e)}',
+                  ja: '字幕の保存に失敗しました: ${_sanitizeRouterError(e)}',
+                ),
+              ),
+            ),
+          );
+        }
       }
 
     case 'server_url':
       await Clipboard.setData(ClipboardData(text: value));
-      messenger?.showSnackBar(
-        const SnackBar(
-          content: Text('Server URL copied. Paste it in Sources to connect.'),
-        ),
-      );
+      if (context.mounted) {
+        // TODO(l10n-051): migrate lanPushServerUrlCopied to ARB
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text(
+              pluginText(
+                context,
+                en: 'Server URL copied. Paste it in Sources to connect.',
+                zhHans: '服务器地址已复制，请在片源页面粘贴连接。',
+                zhHant: '伺服器位址已複製，請在片源頁面貼上連線。',
+                ja: 'サーバーアドレスをコピーしました。ソース画面に貼り付けて接続してください。',
+              ),
+            ),
+          ),
+        );
+      }
 
     case 'tmdb_key':
       try {
         await ref.read(firaCoreProvider).setTmdbApiKey(value);
-        messenger?.showSnackBar(
-          const SnackBar(content: Text('TMDB API key saved.')),
-        );
+        if (context.mounted) {
+          // TODO(l10n-051): migrate lanPushTmdbSaved to ARB
+          messenger?.showSnackBar(
+            SnackBar(
+              content: Text(
+                pluginText(
+                  context,
+                  en: 'TMDB API key saved.',
+                  zhHans: 'TMDB API 密钥已保存。',
+                  zhHant: 'TMDB API 金鑰已儲存。',
+                  ja: 'TMDB API キーを保存しました。',
+                ),
+              ),
+            ),
+          );
+        }
       } catch (e) {
-        messenger?.showSnackBar(
-          SnackBar(content: Text('Failed to save TMDB key: $e')),
-        );
+        if (context.mounted) {
+          // TODO(l10n-051): migrate lanPushTmdbFailed to ARB
+          messenger?.showSnackBar(
+            SnackBar(
+              content: Text(
+                pluginText(
+                  context,
+                  en: 'Failed to save TMDB key: ${_sanitizeRouterError(e)}',
+                  zhHans: '保存 TMDB 密钥失败：${_sanitizeRouterError(e)}',
+                  zhHant: '儲存 TMDB 金鑰失敗：${_sanitizeRouterError(e)}',
+                  ja: 'TMDB キーの保存に失敗しました: ${_sanitizeRouterError(e)}',
+                ),
+              ),
+            ),
+          );
+        }
       }
   }
 }
 
-/// Compact Settings entry card launching [showLanPushQrDialog].
+/// Compact Settings entry card launching [LanPushQrDialog].
+///
+/// Hidden while Kids Mode is active; passes `allowIptv` gated by both
+/// [kFiraIsAppStoreBuild] and [communityAppStoreChannelProvider].
 class LanPushSettingsEntryCard extends ConsumerWidget {
   const LanPushSettingsEntryCard({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final activeProfile = ref.watch(activeFamilyProfileProvider).asData?.value;
+    final isKids = activeProfile?.isKids ?? false;
+    if (isKids) return const SizedBox.shrink();
+
+    final isAppStore =
+        kFiraIsAppStoreBuild || ref.watch(communityAppStoreChannelProvider);
     final l10n = Localizations.of<AppLocalizations>(context, AppLocalizations);
     return SettingsCardSurface(
       key: const Key('settings_lan_push_card'),
@@ -173,11 +363,26 @@ class LanPushSettingsEntryCard extends ConsumerWidget {
             l10n?.lanPushSubtitle ??
             'Scan with your phone camera on the same Wi-Fi to send URLs, subtitles, server addresses, or a TMDB key.',
         onTap: () => unawaited(
-          showLanPushQrDialog(
-            context,
-            core: ref.read(firaCoreProvider),
-            onPayloadReceived: (payload) =>
-                unawaited(routeLanPushPayload(context, ref, payload)),
+          showDialog<void>(
+            context: context,
+            barrierDismissible: true,
+            builder: (dialogCtx) => LanPushQrDialog(
+              core: ref.read(firaCoreProvider),
+              allowIptv: !isAppStore && !isKids,
+              onPayloadReceived: (payload) => unawaited(
+                routeLanPushPayload(
+                  context,
+                  ref,
+                  payload,
+                  onCloseDialog: () {
+                    if (dialogCtx.mounted &&
+                        Navigator.of(dialogCtx).canPop()) {
+                      Navigator.of(dialogCtx).pop();
+                    }
+                  },
+                ),
+              ),
+            ),
           ),
         ),
       ),

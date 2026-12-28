@@ -17,6 +17,7 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../anime/community_sources_consent.dart' show kFiraIsAppStoreBuild;
 import '../library/media_share_sheet.dart' show FiraQrCodeView;
+import '../plugins/plugin_l10n.dart' show pluginText;
 import '../settings/settings_card_primitives.dart' show SettingsIconBadge;
 
 /// Zero-FRB RPC constants matching `core/crates/fira-core/src/lan_push.rs`.
@@ -62,18 +63,21 @@ class LanPushSession {
     required this.expiresAtMs,
     this.port,
     this.allowIptv = false,
+    this.allowCommunitySource = false,
   });
 
   final String url;
   final int expiresAtMs;
   final int? port;
   final bool allowIptv;
+  final bool allowCommunitySource;
 
   factory LanPushSession.fromJson(Map<String, dynamic> json) => LanPushSession(
     url: (json['url'] ?? '').toString(),
     expiresAtMs: (json['expires_at_ms'] as num?)?.toInt() ?? 0,
     port: (json['port'] as num?)?.toInt(),
     allowIptv: json['allow_iptv'] == true,
+    allowCommunitySource: json['allow_community_source'] == true,
   );
 }
 
@@ -84,6 +88,7 @@ Future<void> showLanPushQrDialog(
   LanPushDialogMode mode = LanPushDialogMode.push,
   String? diagnosticsMarkdown,
   bool? allowIptv,
+  bool allowCommunitySource = false,
   ValueChanged<LanPushPayload>? onPayloadReceived,
 }) async {
   await showDialog<void>(
@@ -94,6 +99,7 @@ Future<void> showLanPushQrDialog(
       mode: mode,
       diagnosticsMarkdown: diagnosticsMarkdown,
       allowIptv: allowIptv ?? !kFiraIsAppStoreBuild,
+      allowCommunitySource: allowCommunitySource,
       onPayloadReceived: onPayloadReceived,
     ),
   );
@@ -107,16 +113,20 @@ class LanPushQrDialog extends StatefulWidget {
     this.mode = LanPushDialogMode.push,
     this.diagnosticsMarkdown,
     this.allowIptv = !kFiraIsAppStoreBuild,
+    this.allowCommunitySource = false,
     this.onPayloadReceived,
     this.pollInterval = const Duration(milliseconds: 1200),
+    this.nowProvider,
   });
 
   final FiraCoreService core;
   final LanPushDialogMode mode;
   final String? diagnosticsMarkdown;
   final bool allowIptv;
+  final bool allowCommunitySource;
   final ValueChanged<LanPushPayload>? onPayloadReceived;
   final Duration pollInterval;
+  final DateTime Function()? nowProvider;
 
   @override
   State<LanPushQrDialog> createState() => _LanPushQrDialogState();
@@ -126,10 +136,15 @@ class _LanPushQrDialogState extends State<LanPushQrDialog> {
   LanPushSession? _session;
   String? _errorText;
   bool _loading = true;
+  bool _expired = false;
+  int _remainingSeconds = 0;
   bool _polling = false;
   bool _stopped = false;
   Timer? _pollTimer;
+  Timer? _expiryTimer;
   final List<LanPushPayload> _received = <LanPushPayload>[];
+
+  DateTime _now() => (widget.nowProvider ?? DateTime.now)();
 
   @override
   void initState() {
@@ -141,6 +156,8 @@ class _LanPushQrDialogState extends State<LanPushQrDialog> {
   void dispose() {
     _pollTimer?.cancel();
     _pollTimer = null;
+    _expiryTimer?.cancel();
+    _expiryTimer = null;
     if (!_stopped) {
       _stopped = true;
       unawaited(_stopSessionSilently());
@@ -156,10 +173,65 @@ class _LanPushQrDialogState extends State<LanPushQrDialog> {
     }
   }
 
+  String _sanitizeStartError(Object e) {
+    final raw = '$e'.trim();
+    final firstLine = raw.split('\n').first.trim();
+    final stripped = firstLine.replaceFirst(
+      RegExp(r'^(?:StateError|Bad state|FormatException|Exception):\s*'),
+      '',
+    );
+    return stripped.length > 160 ? '${stripped.substring(0, 160)}…' : stripped;
+  }
+
+  void _updateCountdown(LanPushSession session) {
+    if (session.expiresAtMs <= 0) {
+      _remainingSeconds = 0;
+      return;
+    }
+    final remainingMs = session.expiresAtMs - _now().millisecondsSinceEpoch;
+    if (remainingMs <= 0) {
+      _handleExpired();
+      return;
+    }
+    final nextSec = (remainingMs / 1000).ceil();
+    if (mounted && nextSec != _remainingSeconds) {
+      setState(() => _remainingSeconds = nextSec);
+    }
+  }
+
+  void _handleExpired() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    _expiryTimer?.cancel();
+    _expiryTimer = null;
+    if (!_stopped) {
+      _stopped = true;
+      unawaited(_stopSessionSilently());
+    }
+    if (mounted) {
+      setState(() {
+        _expired = true;
+        _remainingSeconds = 0;
+      });
+    }
+  }
+
+  String _formatCountdown(int seconds) {
+    final mins = seconds ~/ 60;
+    final secs = seconds % 60;
+    return '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
+  }
+
   Future<void> _startSession() async {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    _expiryTimer?.cancel();
+    _expiryTimer = null;
     setState(() {
       _loading = true;
       _errorText = null;
+      _expired = false;
+      _remainingSeconds = 0;
       _session = null;
     });
     _stopped = false;
@@ -169,6 +241,9 @@ class _LanPushQrDialogState extends State<LanPushQrDialog> {
             ? 'diagnostics'
             : 'push',
         'allow_iptv': widget.mode == LanPushDialogMode.push && widget.allowIptv,
+        'allow_community_source':
+            widget.mode == LanPushDialogMode.push &&
+            widget.allowCommunitySource,
         if (widget.diagnosticsMarkdown != null)
           'diagnostics_markdown': widget.diagnosticsMarkdown,
       });
@@ -189,12 +264,31 @@ class _LanPushQrDialogState extends State<LanPushQrDialog> {
       if (session.url.trim().isEmpty) {
         throw StateError('Empty LAN push session URL');
       }
+      final initialRemMs = session.expiresAtMs > 0
+          ? session.expiresAtMs - _now().millisecondsSinceEpoch
+          : 0;
+      if (session.expiresAtMs > 0 && initialRemMs <= 0) {
+        setState(() {
+          _session = session;
+          _loading = false;
+        });
+        _handleExpired();
+        return;
+      }
       setState(() {
         _session = session;
         _loading = false;
+        _remainingSeconds = session.expiresAtMs > 0
+            ? (initialRemMs / 1000).ceil()
+            : 0;
       });
+      if (session.expiresAtMs > 0) {
+        _expiryTimer = Timer.periodic(
+          const Duration(seconds: 1),
+          (_) => _updateCountdown(session),
+        );
+      }
       if (widget.mode == LanPushDialogMode.push) {
-        _pollTimer?.cancel();
         _pollTimer = Timer.periodic(
           widget.pollInterval,
           (_) => unawaited(_pollOnce()),
@@ -204,13 +298,13 @@ class _LanPushQrDialogState extends State<LanPushQrDialog> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _errorText = e.toString();
+        _errorText = _sanitizeStartError(e);
       });
     }
   }
 
   Future<void> _pollOnce() async {
-    if (_polling || _stopped || !mounted) return;
+    if (_polling || _stopped || _expired || !mounted) return;
     _polling = true;
     try {
       final raw = await widget.core.getSetting(kFiraQueryLanPushPoll);
@@ -229,7 +323,7 @@ class _LanPushQrDialogState extends State<LanPushQrDialog> {
         widget.onPayloadReceived?.call(item);
       }
       if (mounted) {
-        final firstKind = _kindLabel(incoming.last.kind);
+        final firstKind = _kindLabel(context, incoming.last.kind);
         final optL10n = Localizations.of<AppLocalizations>(
           context,
           AppLocalizations,
@@ -250,13 +344,57 @@ class _LanPushQrDialogState extends State<LanPushQrDialog> {
     }
   }
 
-  String _kindLabel(String kind) => switch (kind) {
-    'stream_url' => 'Stream URL',
-    'iptv_url' => 'IPTV URL',
-    'iptv_text' => 'IPTV Playlist',
-    'subtitle_file' => 'Subtitle',
-    'server_url' => 'Server URL',
-    'tmdb_key' => 'TMDB Key',
+  String _kindLabel(BuildContext context, String kind) => switch (kind) {
+    // TODO(l10n-051): migrate lanPushKind* labels to ARB
+    'stream_url' => pluginText(
+      context,
+      en: 'Stream URL',
+      zhHans: '流媒体链接',
+      zhHant: '串流連結',
+      ja: 'ストリーム URL',
+    ),
+    'iptv_url' => pluginText(
+      context,
+      en: 'IPTV URL',
+      zhHans: 'IPTV 链接',
+      zhHant: 'IPTV 連結',
+      ja: 'IPTV URL',
+    ),
+    'iptv_text' => pluginText(
+      context,
+      en: 'IPTV Playlist',
+      zhHans: 'IPTV 播放列表',
+      zhHant: 'IPTV 播放清單',
+      ja: 'IPTV プレイリスト',
+    ),
+    'community_source' => pluginText(
+      context,
+      en: 'Community Source',
+      zhHans: '社区源',
+      zhHant: '社群來源',
+      ja: 'コミュニティソース',
+    ),
+    'subtitle_file' => pluginText(
+      context,
+      en: 'Subtitle',
+      zhHans: '字幕文件',
+      zhHant: '字幕檔案',
+      ja: '字幕',
+    ),
+    'server_url' => pluginText(
+      context,
+      en: 'Server URL',
+      zhHans: '服务器地址',
+      zhHant: '伺服器位址',
+      ja: 'サーバー URL',
+    ),
+    'tmdb_key' => pluginText(
+      context,
+      en: 'TMDB Key',
+      zhHans: 'TMDB 密钥',
+      zhHant: 'TMDB 金鑰',
+      ja: 'TMDB キー',
+    ),
     _ => kind,
   };
 
@@ -371,6 +509,67 @@ class _LanPushQrDialogState extends State<LanPushQrDialog> {
                                   ],
                                 ),
                               )
+                            : _expired
+                            ? Container(
+                                key: const Key('lan_push_expired_box'),
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(FiraSpacing.md),
+                                decoration: BoxDecoration(
+                                  color: colors.surfaceVariant,
+                                  borderRadius: BorderRadius.circular(
+                                    FiraRadius.control,
+                                  ),
+                                  border: Border.all(
+                                    color: colors.warning,
+                                    width: 0.75,
+                                  ),
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.timer_off_outlined,
+                                      size: 28,
+                                      color: colors.warning,
+                                    ),
+                                    const SizedBox(height: FiraSpacing.xs),
+                                    Text(
+                                      // TODO(l10n-051): migrate lanPushSessionExpired to ARB
+                                      pluginText(
+                                        context,
+                                        en: 'QR session expired for security.',
+                                        zhHans: '安全起见，二维码会话已过期。',
+                                        zhHant: '基於安全考量，QR Code 工作階段已過期。',
+                                        ja: 'セキュリティのため QR セッションの有効期限が切れました。',
+                                      ),
+                                      style: textTheme.bodySmall?.copyWith(
+                                        color: colors.onSurface,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                      textAlign: TextAlign.center,
+                                    ),
+                                    const SizedBox(height: FiraSpacing.sm),
+                                    FilledButton.icon(
+                                      key: const Key('lan_push_regenerate_btn'),
+                                      onPressed: _startSession,
+                                      icon: const Icon(
+                                        Icons.refresh_rounded,
+                                        size: 16,
+                                      ),
+                                      label: Text(
+                                        // TODO(l10n-051): migrate lanPushRegenerateBtn to ARB
+                                        pluginText(
+                                          context,
+                                          en: 'Regenerate QR',
+                                          zhHans: '重新生成二维码',
+                                          zhHant: '重新產生 QR Code',
+                                          ja: 'QR を再生成',
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
                             : Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
@@ -379,7 +578,42 @@ class _LanPushQrDialogState extends State<LanPushQrDialog> {
                                     data: _session!.url,
                                     dimension: 204,
                                   ),
-                                  const SizedBox(height: FiraSpacing.md),
+                                  if (_remainingSeconds > 0) ...[
+                                    const SizedBox(height: FiraSpacing.xs),
+                                    Row(
+                                      key: const Key('lan_push_expiry_countdown'),
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.schedule_rounded,
+                                          size: 14,
+                                          color: _remainingSeconds <= 60
+                                              ? colors.warning
+                                              : colors.onSurfaceVariant,
+                                        ),
+                                        const SizedBox(width: FiraSpacing.xxs),
+                                        Text(
+                                          // TODO(l10n-051): migrate lanPushExpiresIn to ARB
+                                          pluginText(
+                                            context,
+                                            en: 'Expires in ${_formatCountdown(_remainingSeconds)}',
+                                            zhHans: '剩余有效时间 ${_formatCountdown(_remainingSeconds)}',
+                                            zhHant: '剩餘有效時間 ${_formatCountdown(_remainingSeconds)}',
+                                            ja: '有効期限まで ${_formatCountdown(_remainingSeconds)}',
+                                          ),
+                                          style: textTheme.labelSmall?.copyWith(
+                                            color: _remainingSeconds <= 60
+                                                ? colors.warning
+                                                : colors.onSurfaceVariant,
+                                            fontFeatures: const [
+                                              FontFeature.tabularFigures(),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                  const SizedBox(height: FiraSpacing.sm),
                                   Container(
                                     width: double.infinity,
                                     padding: const EdgeInsets.symmetric(
@@ -432,8 +666,8 @@ class _LanPushQrDialogState extends State<LanPushQrDialog> {
                                 ),
                                 child: Text(
                                   item.fileName != null
-                                      ? '${_kindLabel(item.kind)}: ${item.fileName}'
-                                      : _kindLabel(item.kind),
+                                      ? '${_kindLabel(context, item.kind)}: ${item.fileName}'
+                                      : _kindLabel(context, item.kind),
                                   style: textTheme.labelSmall?.copyWith(
                                     color: colors.success,
                                   ),
@@ -458,7 +692,7 @@ class _LanPushQrDialogState extends State<LanPushQrDialog> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  if (_session != null)
+                  if (_session != null && !_expired)
                     TextButton.icon(
                       key: const Key('lan_push_copy_url_btn'),
                       onPressed: () async {

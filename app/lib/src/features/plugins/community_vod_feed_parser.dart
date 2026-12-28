@@ -8,6 +8,8 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'community_source_http.dart';
+
 /// Maximum number of sources accepted from a single subscription manifest.
 const int kCommunityMaxManifestSources = 200;
 
@@ -233,6 +235,12 @@ abstract final class CommunityVodFeedParser {
     return uri.hasAuthority && uri.host.trim().isNotEmpty;
   }
 
+  /// Validates that [raw] is a well-formed `http`/`https` URL that also passes
+  /// static SSRF checks (no embedded credentials, no zone IDs, no obfuscated IP
+  /// literals, no loopback/LAN/metadata/reserved addresses or `.local`/`.internal`).
+  static bool isSafePublicHttpUrl(String? raw) =>
+      CommunitySsrfGuard.isStaticSafePublicUrl(raw);
+
   /// Derives a stable, filesystem-safe identifier from [name] and [apiUrl].
   static String deriveSourceId(String name, String apiUrl) {
     final seed = '${name.trim()}|${apiUrl.trim()}';
@@ -321,7 +329,7 @@ abstract final class CommunityVodFeedParser {
         if (id.isEmpty || title.isEmpty) continue;
 
         final rawPic = (entry['vod_pic'] ?? entry['pic'])?.toString().trim();
-        final posterUrl = isValidHttpUrl(rawPic) ? rawPic : null;
+        final posterUrl = isSafePublicHttpUrl(rawPic) ? rawPic : null;
         final remarks = _nonEmptyOrNull(
           (entry['vod_remarks'] ?? entry['note'] ?? entry['remarks'])
               ?.toString(),
@@ -429,7 +437,7 @@ abstract final class CommunityVodFeedParser {
       if (id.isEmpty || title.isEmpty) continue;
 
       final rawPic = _firstChildText(body, 'pic');
-      final posterUrl = isValidHttpUrl(rawPic) ? rawPic : null;
+      final posterUrl = isSafePublicHttpUrl(rawPic) ? rawPic : null;
       final remarks = _nonEmptyOrNull(_firstChildText(body, 'note'));
       final description = _sanitizeDescription(_firstChildText(body, 'des'));
       final year = _nonEmptyOrNull(_firstChildText(body, 'year'));
@@ -599,9 +607,16 @@ abstract final class CommunityVodFeedParser {
     final trimmed = rawRoutePayload.trim();
     if (trimmed.isEmpty) return const [];
 
-    final tokens = trimmed.contains('#')
-        ? trimmed.split('#')
-        : trimmed.split(RegExp(r'\r?\n'));
+    // Split on newlines FIRST so multiline playlists with '#' in episode titles
+    // (e.g. "Ep #1$https://...") are not corrupted by '#' splitting.
+    final nonEmptyLines = trimmed
+        .split(RegExp(r'\r?\n'))
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .toList(growable: false);
+    final tokens = nonEmptyLines.length > 1
+        ? nonEmptyLines
+        : trimmed.split('#');
 
     final episodes = <CommunityVodEpisode>[];
     for (final rawToken in tokens) {
@@ -625,7 +640,7 @@ abstract final class CommunityVodFeedParser {
         url = token;
       }
 
-      if (!isValidHttpUrl(url)) continue;
+      if (!isSafePublicHttpUrl(url)) continue;
       final effectiveTitle = title.isNotEmpty
           ? title
           : 'Episode ${episodes.length + 1}';
@@ -703,7 +718,12 @@ abstract final class CommunityVodFeedParser {
     final len = xml.length;
     while (pos < len) {
       if (limit != null && matches.length >= limit) break;
-      final openIdx = lowerXml.indexOf(openNeedle, pos);
+      final openIdx = _findOpeningTagSkippingCdata(
+        xml,
+        lowerXml,
+        pos,
+        openNeedle,
+      );
       if (openIdx < 0) break;
 
       final afterNameIdx = openIdx + openNeedle.length;
@@ -756,6 +776,37 @@ abstract final class CommunityVodFeedParser {
       pos = closeIdx + closeNeedle.length;
     }
     return matches;
+  }
+
+  static int _findOpeningTagSkippingCdata(
+    String xml,
+    String lowerXml,
+    int start,
+    String openNeedle,
+  ) {
+    var i = start;
+    final len = xml.length;
+    while (i < len) {
+      final lt = xml.indexOf('<', i);
+      if (lt < 0) return -1;
+      if (xml.startsWith('<![CDATA[', lt)) {
+        final endCdata = xml.indexOf(']]>', lt + 9);
+        if (endCdata < 0) return -1;
+        i = endCdata + 3;
+        continue;
+      }
+      if (xml.startsWith('<!--', lt)) {
+        final endComment = xml.indexOf('-->', lt + 4);
+        if (endComment < 0) return -1;
+        i = endComment + 3;
+        continue;
+      }
+      if (lowerXml.startsWith(openNeedle, lt)) {
+        return lt;
+      }
+      i = lt + 1;
+    }
+    return -1;
   }
 
   static int _findTagCloseOutsideQuotes(String xml, int start) {

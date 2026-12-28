@@ -45,6 +45,18 @@ class CommunitySourceException implements Exception {
 /// DNS lookup signature injectable for deterministic SSRF tests.
 typedef CommunityDnsLookup = Future<List<InternetAddress>> Function(String host);
 
+/// Validated URI paired with the pre-resolved, SSRF-checked IP addresses to pin
+/// during TCP/TLS connection establishment (eliminating DNS-rebinding TOCTOU).
+class CommunityValidatedEndpoint {
+  const CommunityValidatedEndpoint({
+    required this.uri,
+    required this.resolvedAddresses,
+  });
+
+  final Uri uri;
+  final List<InternetAddress> resolvedAddresses;
+}
+
 /// Hardened SSRF & URL policy guard.
 class CommunitySsrfGuard {
   CommunitySsrfGuard({
@@ -57,9 +69,33 @@ class CommunitySsrfGuard {
   /// Test-only escape hatch allowing loopback targets for local fixture servers.
   final bool allowLoopbackForTest;
 
+  /// Synchronous syntactic & literal-IP SSRF check (no DNS lookup).
+  ///
+  /// Rejects non-http(s) schemes, embedded credentials (`user:pass@`), IPv6
+  /// zone IDs (`%`), reserved/local hostnames (`localhost`, `.local`,
+  /// `.internal`, cloud metadata), obfuscated IP literals (decimal/hex/octal),
+  /// and any non-public IPv4/IPv6 literal.
+  static bool isStaticSafePublicUrl(String? rawUrl) {
+    if (rawUrl == null) return false;
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return false;
+    if (authorityContainsZoneId(trimmed)) return false;
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null) return false;
+    const staticGuard = _StaticPublicSsrfChecker();
+    return staticGuard.checkSyntaxAndLiteral(uri) == null;
+  }
+
   /// Parses and validates [rawUrl] against all SSRF rules (scheme, host, zone
   /// IDs, IP literals, and DNS resolution).
-  Future<Uri> validateUrlString(String rawUrl) async {
+  Future<Uri> validateUrlString(String rawUrl) async =>
+      (await validateAndResolveUrlString(rawUrl)).uri;
+
+  /// Parses, validates, and resolves [rawUrl], returning the validated [Uri]
+  /// alongside the pinned [InternetAddress] list for connection establishment.
+  Future<CommunityValidatedEndpoint> validateAndResolveUrlString(
+    String rawUrl,
+  ) async {
     final trimmed = rawUrl.trim();
     if (trimmed.isEmpty) {
       throw const CommunitySourceException(
@@ -67,7 +103,7 @@ class CommunitySsrfGuard {
         'URL cannot be empty.',
       );
     }
-    if (_authorityContainsZoneId(trimmed)) {
+    if (authorityContainsZoneId(trimmed)) {
       throw const CommunitySourceException(
         CommunitySourceErrorCode.ssrfBlocked,
         'IPv6 zone identifiers (%) are not permitted.',
@@ -80,11 +116,16 @@ class CommunitySsrfGuard {
         'Malformed URL.',
       );
     }
-    return validateUri(uri);
+    return validateAndResolveUri(uri);
   }
 
   /// Validates [uri] against all SSRF rules and resolves its hostname.
-  Future<Uri> validateUri(Uri uri) async {
+  Future<Uri> validateUri(Uri uri) async =>
+      (await validateAndResolveUri(uri)).uri;
+
+  /// Validates [uri] against all SSRF rules and returns the pinned
+  /// [InternetAddress] list so the caller can connect without re-resolving DNS.
+  Future<CommunityValidatedEndpoint> validateAndResolveUri(Uri uri) async {
     final scheme = uri.scheme.toLowerCase();
     if (scheme != 'http' && scheme != 'https') {
       throw CommunitySourceException(
@@ -134,7 +175,7 @@ class CommunitySsrfGuard {
       );
     }
 
-    if (_looksLikeObfuscatedIpLiteral(host)) {
+    if (looksLikeObfuscatedIpLiteral(host)) {
       throw CommunitySourceException(
         CommunitySourceErrorCode.ssrfBlocked,
         'Obfuscated IP literal "$host" is blocked by SSRF policy.',
@@ -149,7 +190,10 @@ class CommunitySsrfGuard {
           'IP address "${literalIp.address}" is blocked by SSRF policy.',
         );
       }
-      return uri;
+      return CommunityValidatedEndpoint(
+        uri: uri,
+        resolvedAddresses: List<InternetAddress>.unmodifiable([literalIp]),
+      );
     }
 
     List<InternetAddress> resolved;
@@ -175,7 +219,10 @@ class CommunitySsrfGuard {
         );
       }
     }
-    return uri;
+    return CommunityValidatedEndpoint(
+      uri: uri,
+      resolvedAddresses: List<InternetAddress>.unmodifiable(resolved),
+    );
   }
 
   /// Checks whether [address] falls into any blocked loopback, private,
@@ -197,7 +244,10 @@ class CommunitySsrfGuard {
     }
     if (host.endsWith('.local') ||
         host.endsWith('.internal') ||
+        host == 'metadata' ||
+        host == 'metadata.goog' ||
         host == 'metadata.google.internal' ||
+        host.endsWith('.metadata.google.internal') ||
         host == 'instance-data') {
       return true;
     }
@@ -271,7 +321,9 @@ class CommunitySsrfGuard {
     return false;
   }
 
-  static bool _authorityContainsZoneId(String rawUrl) {
+  /// Returns `true` if the authority section of [rawUrl] contains a `%`
+  /// (IPv6 zone identifier or percent-encoded zone ID).
+  static bool authorityContainsZoneId(String rawUrl) {
     final schemeIdx = rawUrl.indexOf('://');
     if (schemeIdx < 0) return false;
     final rest = rawUrl.substring(schemeIdx + 3);
@@ -280,7 +332,9 @@ class CommunitySsrfGuard {
     return authority.contains('%');
   }
 
-  static bool _looksLikeObfuscatedIpLiteral(String host) {
+  /// Returns `true` if [host] is an obfuscated IPv4 literal (integer, hex,
+  /// short dotted form, or octal/hex octet).
+  static bool looksLikeObfuscatedIpLiteral(String host) {
     if (RegExp(r'^\d+$').hasMatch(host)) return true;
     if (RegExp(r'^0x[0-9a-f]+$').hasMatch(host)) return true;
     final parts = host.split('.');
@@ -296,6 +350,100 @@ class CommunitySsrfGuard {
     }
     return false;
   }
+}
+
+class _StaticPublicSsrfChecker {
+  const _StaticPublicSsrfChecker();
+
+  String? checkSyntaxAndLiteral(Uri uri) {
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme != 'http' && scheme != 'https') return 'scheme';
+    if (uri.userInfo.isNotEmpty) return 'userinfo';
+    if (!uri.hasAuthority || uri.host.trim().isEmpty) return 'host';
+    if (uri.host.contains('%') ||
+        uri.authority.contains('%') ||
+        uri.host.toLowerCase().contains('%25')) {
+      return 'zone';
+    }
+    var host = uri.host.trim().toLowerCase();
+    if (host.startsWith('[') && host.endsWith(']')) {
+      host = host.substring(1, host.length - 1);
+    }
+    while (host.endsWith('.')) {
+      host = host.substring(0, host.length - 1);
+    }
+    if (host.isEmpty) return 'host';
+    final guard = CommunitySsrfGuard();
+    if (guard._isBlockedHostname(host)) return 'hostname';
+    if (CommunitySsrfGuard.looksLikeObfuscatedIpLiteral(host)) {
+      return 'obfuscated_ip';
+    }
+    final literalIp = InternetAddress.tryParse(host);
+    if (literalIp != null && guard.isBlockedAddress(literalIp)) {
+      return 'ip';
+    }
+    return null;
+  }
+}
+
+/// Creates a [ConnectionTask] pinned directly to [pinnedAddresses] without any
+/// secondary DNS lookup, preserving the original [targetUri.host] for HTTP
+/// `Host` header and TLS SNI / X.509 certificate validation.
+Future<ConnectionTask<Socket>> createPinnedConnectionTask({
+  required Uri targetUri,
+  required List<InternetAddress> pinnedAddresses,
+  required Duration timeout,
+}) async {
+  if (pinnedAddresses.isEmpty) {
+    throw const SocketException('No validated IP addresses available.');
+  }
+  final isHttps = targetUri.scheme.toLowerCase() == 'https';
+  final port = targetUri.hasPort ? targetUri.port : (isHttps ? 443 : 80);
+  var cancelled = false;
+  ConnectionTask<Socket>? activeTcpTask;
+
+  Future<Socket> connect() async {
+    Object? lastError;
+    for (final addr in pinnedAddresses) {
+      if (cancelled) {
+        throw const SocketException('Connection attempt cancelled.');
+      }
+      try {
+        final tcpTask = await Socket.startConnect(addr, port);
+        activeTcpTask = tcpTask;
+        if (cancelled) {
+          tcpTask.cancel();
+          throw const SocketException('Connection attempt cancelled.');
+        }
+        final rawSocket = await tcpTask.socket.timeout(timeout);
+        if (cancelled) {
+          rawSocket.destroy();
+          throw const SocketException('Connection attempt cancelled.');
+        }
+        if (!isHttps) {
+          return rawSocket;
+        }
+        try {
+          return await SecureSocket.secure(
+            rawSocket,
+            host: targetUri.host,
+          ).timeout(timeout);
+        } catch (e) {
+          rawSocket.destroy();
+          rethrow;
+        }
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    throw lastError ??
+        const SocketException('Failed to connect to pinned address.');
+  }
+
+  return ConnectionTask.fromSocket<Socket>(connect(), () {
+    cancelled = true;
+    activeTcpTask?.cancel();
+  });
 }
 
 /// Low-level HTTP response stream returned by [CommunityHttpTransport].
@@ -322,21 +470,24 @@ typedef CommunityHttpTransport = Future<CommunityHttpRawResponse> Function(
   required Duration timeout,
 });
 
-/// Hardened HTTP client enforcing SSRF validation on every redirect hop,
-/// strict 10s timeout, streaming 4 MiB body cap, and zero credential/cookie
-/// forwarding.
+/// Hardened HTTP client enforcing SSRF validation + IP-pinned TCP/TLS sockets
+/// on every redirect hop, strict 10s timeout, streaming 4 MiB body cap, and
+/// zero credential/cookie forwarding.
 class CommunityHardenedHttpClient {
   CommunityHardenedHttpClient({
     CommunitySsrfGuard? ssrfGuard,
     CommunityHttpTransport? transport,
+    bool? requireRemoteAddress,
     this.timeout = kCommunityHttpTimeout,
     this.maxResponseBytes = kCommunityMaxResponseBytes,
     this.maxRedirects = kCommunityMaxRedirects,
   }) : ssrfGuard = ssrfGuard ?? CommunitySsrfGuard(),
-       _transport = transport ?? _defaultIoTransport;
+       _customTransport = transport,
+       _requireRemoteAddress = requireRemoteAddress ?? (transport == null);
 
   final CommunitySsrfGuard ssrfGuard;
-  final CommunityHttpTransport _transport;
+  final CommunityHttpTransport? _customTransport;
+  final bool _requireRemoteAddress;
   final Duration timeout;
   final int maxResponseBytes;
   final int maxRedirects;
@@ -346,9 +497,43 @@ class CommunityHardenedHttpClient {
     'Accept': 'application/json, application/xml, text/xml;q=0.9, */*;q=0.5',
   };
 
+  static const Map<String, String> _safeImageHeaders = {
+    'User-Agent': 'FiraPlayer-CommunityBridge/1.0',
+    'Accept': 'image/webp, image/png, image/jpeg, image/*;q=0.8',
+  };
+
   /// Performs a hardened GET request returning the UTF-8 decoded body string.
   Future<String> getText(String rawUrl) async {
-    var currentUri = await ssrfGuard.validateUrlString(rawUrl);
+    final bytes = await _getRawBytes(
+      rawUrl,
+      baseHeaders: _safeHeaders,
+      byteLimit: maxResponseBytes,
+    );
+    return utf8.decode(bytes, allowMalformed: true);
+  }
+
+  /// Performs a hardened GET request returning raw response bytes (used for
+  /// SSRF-safe community poster images with pinned IP & per-hop redirect guard).
+  Future<Uint8List> getBytes(
+    String rawUrl, {
+    int? maxBytes,
+  }) {
+    final limit = maxBytes != null && maxBytes > 0 && maxBytes < maxResponseBytes
+        ? maxBytes
+        : maxResponseBytes;
+    return _getRawBytes(
+      rawUrl,
+      baseHeaders: _safeImageHeaders,
+      byteLimit: limit,
+    );
+  }
+
+  Future<Uint8List> _getRawBytes(
+    String rawUrl, {
+    required Map<String, String> baseHeaders,
+    required int byteLimit,
+  }) async {
+    var currentEndpoint = await ssrfGuard.validateAndResolveUrlString(rawUrl);
     final deadline = DateTime.now().add(timeout);
 
     for (var hop = 0; hop <= maxRedirects; hop++) {
@@ -362,11 +547,19 @@ class CommunityHardenedHttpClient {
 
       // Isolated neutral headers on every hop: never forward Cookie or
       // Authorization headers or any FirePlayer NAS/server tokens.
-      final response = await _transport(
-        currentUri,
-        headers: Map<String, String>.unmodifiable(_safeHeaders),
-        timeout: remaining,
-      ).timeout(
+      final headers = Map<String, String>.unmodifiable(baseHeaders);
+      final responseFuture = _customTransport != null
+          ? _customTransport(
+              currentEndpoint.uri,
+              headers: headers,
+              timeout: remaining,
+            )
+          : _pinnedIoTransport(
+              currentEndpoint,
+              headers: headers,
+              timeout: remaining,
+            );
+      final response = await responseFuture.timeout(
         remaining,
         onTimeout: () => throw const CommunitySourceException(
           CommunitySourceErrorCode.timeout,
@@ -374,12 +567,20 @@ class CommunityHardenedHttpClient {
         ),
       );
 
-      if (response.remoteAddress != null &&
-          ssrfGuard.isBlockedAddress(response.remoteAddress!)) {
+      final remoteAddr = response.remoteAddress;
+      if (remoteAddr == null) {
+        if (_requireRemoteAddress) {
+          await _drainSafely(response.byteStream);
+          throw const CommunitySourceException(
+            CommunitySourceErrorCode.ssrfBlocked,
+            'Unable to verify connected peer address (failed closed).',
+          );
+        }
+      } else if (ssrfGuard.isBlockedAddress(remoteAddr)) {
         await _drainSafely(response.byteStream);
         throw CommunitySourceException(
           CommunitySourceErrorCode.ssrfBlocked,
-          'Connected peer "${response.remoteAddress!.address}" is blocked by SSRF policy.',
+          'Connected peer "${remoteAddr.address}" is blocked by SSRF policy.',
         );
       }
 
@@ -398,9 +599,11 @@ class CommunityHardenedHttpClient {
             'Redirect response (${response.statusCode}) missing Location header.',
           );
         }
-        currentUri = location.contains('://')
-            ? await ssrfGuard.validateUrlString(location)
-            : await ssrfGuard.validateUri(currentUri.resolve(location));
+        currentEndpoint = location.contains('://')
+            ? await ssrfGuard.validateAndResolveUrlString(location)
+            : await ssrfGuard.validateAndResolveUri(
+                currentEndpoint.uri.resolve(location),
+              );
         continue;
       }
 
@@ -412,19 +615,19 @@ class CommunityHardenedHttpClient {
         );
       }
 
-      if (response.contentLength > maxResponseBytes) {
+      if (response.contentLength > byteLimit) {
         await _drainSafely(response.byteStream);
         throw CommunitySourceException(
           CommunitySourceErrorCode.responseTooLarge,
-          'Response Content-Length (${response.contentLength} bytes) exceeds $maxResponseBytes byte limit.',
+          'Response Content-Length (${response.contentLength} bytes) exceeds $byteLimit byte limit.',
         );
       }
 
-      final bytes = await _readBoundedBytes(
+      return _readBoundedBytes(
         response.byteStream,
         deadline: deadline,
+        byteLimit: byteLimit,
       );
-      return utf8.decode(bytes, allowMalformed: true);
     }
 
     throw CommunitySourceException(
@@ -436,6 +639,7 @@ class CommunityHardenedHttpClient {
   Future<Uint8List> _readBoundedBytes(
     Stream<List<int>> byteStream, {
     required DateTime deadline,
+    required int byteLimit,
   }) async {
     final builder = BytesBuilder(copy: false);
     var totalBytes = 0;
@@ -465,14 +669,14 @@ class CommunityHardenedHttpClient {
     sub = byteStream.listen(
       (chunk) {
         totalBytes += chunk.length;
-        if (totalBytes > maxResponseBytes) {
+        if (totalBytes > byteLimit) {
           timer.cancel();
           unawaited(sub.cancel());
           if (!completer.isCompleted) {
             completer.completeError(
               CommunitySourceException(
                 CommunitySourceErrorCode.responseTooLarge,
-                'Streaming response exceeded $maxResponseBytes byte limit.',
+                'Streaming response exceeded $byteLimit byte limit.',
               ),
             );
           }
@@ -518,12 +722,12 @@ class CommunityHardenedHttpClient {
   static Future<void> _drainSafely(Stream<List<int>> stream) async {
     try {
       final sub = stream.listen((_) {}, onError: (_, _) {});
-      await sub.cancel();
+      unawaited(sub.cancel().catchError((Object _) {}));
     } catch (_) {}
   }
 
-  static Future<CommunityHttpRawResponse> _defaultIoTransport(
-    Uri uri, {
+  static Future<CommunityHttpRawResponse> _pinnedIoTransport(
+    CommunityValidatedEndpoint endpoint, {
     required Map<String, String> headers,
     required Duration timeout,
   }) async {
@@ -531,8 +735,17 @@ class CommunityHardenedHttpClient {
       ..connectionTimeout = timeout
       ..idleTimeout = const Duration(seconds: 2)
       ..autoUncompress = true;
+    client.findProxy = (_) => 'DIRECT';
+    client.connectionFactory =
+        (Uri targetUri, String? proxyHost, int? proxyPort) {
+          return createPinnedConnectionTask(
+            targetUri: targetUri,
+            pinnedAddresses: endpoint.resolvedAddresses,
+            timeout: timeout,
+          );
+        };
     try {
-      final request = await client.getUrl(uri).timeout(timeout);
+      final request = await client.getUrl(endpoint.uri).timeout(timeout);
       request.followRedirects = false;
       request.persistentConnection = false;
       headers.forEach(request.headers.set);
@@ -559,8 +772,8 @@ class CommunityHardenedHttpClient {
         },
       );
       controller.onCancel = () async {
-        await sub.cancel();
         client.close(force: true);
+        await sub.cancel();
       };
 
       return CommunityHttpRawResponse(

@@ -9,7 +9,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_library_bridge_ext.dart';
 import '../../bridge/fira_plugin_rpc_ext.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 import '../../widgets/fira_motion.dart';
@@ -80,6 +82,52 @@ class _DiscoverDetailSheetBodyState
   Future<void> _openInLibrary() async {
     final itemId = widget.card.inLibraryItemId;
     if (itemId == null || itemId <= 0) return;
+
+    // Enforce active family profile / Kids Mode content rating restrictions
+    // before opening any local library item.
+    FiraUserProfile? activeProfile;
+    try {
+      activeProfile = await ref.read(activeFamilyProfileProvider.future);
+    } catch (_) {
+      activeProfile = ref.read(activeFamilyProfileProvider).asData?.value;
+    }
+    final hasRatingRestriction =
+        activeProfile != null &&
+        (activeProfile.isKids || activeProfile.maxRating != null);
+    if (hasRatingRestriction) {
+      var allowed = false;
+      try {
+        final scoped = await ref
+            .read(firaCoreProvider)
+            .listMediaForProfile(profileId: activeProfile.id, limit: 500);
+        allowed = scoped.any((m) => m.id == itemId);
+      } catch (_) {
+        allowed = false;
+      }
+      if (!allowed) {
+        if (!mounted) return;
+        final l10n = Localizations.of<AppLocalizations>(
+          context,
+          AppLocalizations,
+        );
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(
+              l10n?.mediaProfileRestrictedBody ??
+                  pluginText(
+                    context,
+                    en: 'This title is restricted by the active family profile content rating.',
+                    zhHans: '该影片受当前家庭档案内容分级限制，无法打开。',
+                    zhHant: '此影片受目前家庭檔案內容分級限制，無法開啟。',
+                    ja: 'このタイトルは現在のファミリープロフィールの年齢制限により制限されています。',
+                  ),
+            ),
+          ),
+        );
+        return;
+      }
+    }
+
     if (widget.onOpenLibraryItem != null) {
       widget.onOpenLibraryItem!(itemId);
       return;

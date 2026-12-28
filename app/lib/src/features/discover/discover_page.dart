@@ -22,30 +22,46 @@ import 'discover_detail_sheet.dart';
 
 const String kDiscoverWatchlistSettingKey = 'plugins.discover.watchlist_json';
 
-/// Persisted local "Want to Watch" watchlist for Cinema Discovery Hub.
+/// Returns the profile-scoped setting key for Discover Watchlist so Kids Mode
+/// and family profiles never share or leak watchlist entries across profiles.
+String discoverWatchlistSettingKeyForProfile(int? profileId) {
+  if (profileId == null || profileId <= 1) {
+    return kDiscoverWatchlistSettingKey;
+  }
+  return '$kDiscoverWatchlistSettingKey.p$profileId';
+}
+
+/// Persisted local "Want to Watch" watchlist for Cinema Discovery Hub,
+/// strictly scoped to the active family profile.
 final discoverWatchlistProvider =
     NotifierProvider<DiscoverWatchlistNotifier, List<FiraDiscoverMediaCard>>(
       DiscoverWatchlistNotifier.new,
     );
 
 class DiscoverWatchlistNotifier extends Notifier<List<FiraDiscoverMediaCard>> {
-  bool _loaded = false;
+  int _hydrateGen = 0;
+  int? _activeProfileId;
 
   @override
   List<FiraDiscoverMediaCard> build() {
-    if (!_loaded) {
-      _loaded = true;
-      unawaited(_hydrate());
-    }
+    final profileId = ref.watch(
+      activeFamilyProfileProvider.select((a) => a.asData?.value.id),
+    );
+    _activeProfileId = profileId;
+    final gen = ++_hydrateGen;
+    unawaited(_hydrate(profileId, gen));
     return const [];
   }
 
-  Future<void> _hydrate() async {
+  Future<void> _hydrate(int? profileId, int gen) async {
     try {
-      final raw = await ref
-          .read(firaCoreProvider)
-          .getSetting(kDiscoverWatchlistSettingKey);
-      if (raw == null || raw.trim().isEmpty || !ref.mounted) return;
+      final key = discoverWatchlistSettingKeyForProfile(profileId);
+      final raw = await ref.read(firaCoreProvider).getSetting(key);
+      if (!ref.mounted || gen != _hydrateGen) return;
+      if (raw == null || raw.trim().isEmpty) {
+        state = const [];
+        return;
+      }
       final decoded = jsonDecode(raw);
       if (decoded is! List) return;
       state = [
@@ -68,10 +84,11 @@ class DiscoverWatchlistNotifier extends Notifier<List<FiraDiscoverMediaCard>> {
         : [card, ...state];
     state = next;
     try {
+      final key = discoverWatchlistSettingKeyForProfile(_activeProfileId);
       await ref
           .read(firaCoreProvider)
           .setSetting(
-            kDiscoverWatchlistSettingKey,
+            key,
             jsonEncode([for (final c in next) c.toJson()]),
           );
     } catch (_) {}

@@ -58,6 +58,28 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     );
   }
 
+  String _sanitizePluginError(Object error) {
+    final raw = '$error'.trim();
+    final firstLine = raw.split('\n').first.trim();
+    final stripped = firstLine.replaceFirst(
+      RegExp(
+        r'^(?:StateError|Bad state|FormatException|Exception|PlatformException|AnyhowException):\s*',
+      ),
+      '',
+    );
+    if (stripped.isEmpty) {
+      // TODO(l10n-051): migrate pluginsGenericActionFailed to ARB
+      return pluginText(
+        context,
+        en: 'Operation failed. Please try again.',
+        zhHans: '操作失败，请稍后重试。',
+        zhHant: '操作失敗，請稍後重試。',
+        ja: '操作に失敗しました。しばらくしてから再試行してください。',
+      );
+    }
+    return stripped.length > 160 ? '${stripped.substring(0, 160)}…' : stripped;
+  }
+
   Future<void> _installFromFolder() async {
     // ignore: deprecated_member_use
     final folder = await FilePicker.getDirectoryPath();
@@ -68,7 +90,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       _refresh();
       _snack('${info.name} v${info.version}');
     } catch (e) {
-      _snack('$e');
+      _snack(_sanitizePluginError(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -87,7 +109,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       _refresh();
       _snack('${l10n.pluginsImportRule}: ${list.length}');
     } catch (e) {
-      _snack('$e');
+      _snack(_sanitizePluginError(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -104,7 +126,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       _refresh();
       _snack(l10n.pluginsInstalledPdExampleSnack(imported.length));
     } catch (e) {
-      _snack('$e');
+      _snack(_sanitizePluginError(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -119,7 +141,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       await Clipboard.setData(ClipboardData(text: code));
       _snack(l10n.pluginsCopied);
     } catch (e) {
-      _snack('$e');
+      _snack(_sanitizePluginError(e));
     }
   }
 
@@ -147,7 +169,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: colors.danger,
-              foregroundColor: Colors.white,
+              foregroundColor: colors.onAccent,
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
             child: Text(l10n.pluginsUninstall),
@@ -161,7 +183,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       await ref.read(firaCoreProvider).pluginUninstall(plugin.id);
       _refresh();
     } catch (e) {
-      _snack('$e');
+      _snack(_sanitizePluginError(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -179,7 +201,6 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
 
     final isCompactBar = MediaQuery.sizeOf(context).width < 600;
     final canPop = Navigator.of(context).canPop();
-    final disableAnim = MediaQuery.disableAnimationsOf(context);
     final bottomPad = MediaQuery.paddingOf(context).bottom + FiraSpacing.xxl;
 
     final overflowMenu = PopupMenuButton<String>(
@@ -188,35 +209,13 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       enabled: !_busy,
       icon: Icon(Icons.more_horiz_rounded, color: colors.onSurfaceVariant),
       onSelected: (action) {
-        if (action == 'gallery') {
-          unawaited(showPluginGallerySheet(context, channel: effectiveChannel));
-        } else if (action == 'kazumi') {
+        if (action == 'kazumi') {
           showKazumiRulesSheet(context);
         } else if (action == 'folder') {
           _installFromFolder();
-        } else if (action == 'pd_example') {
-          _installPublicDomainExample();
         }
       },
       itemBuilder: (_) => [
-        PopupMenuItem(
-          value: 'gallery',
-          child: Row(
-            children: [
-              const Icon(Icons.storefront_rounded, size: 18),
-              const SizedBox(width: FiraSpacing.sm),
-              Text(
-                pluginText(
-                  context,
-                  en: 'Plugin Gallery',
-                  zhHans: '第一方插件画廊',
-                  zhHant: '第一方外掛畫廊',
-                  ja: 'プラグインギャラリー',
-                ),
-              ),
-            ],
-          ),
-        ),
         PopupMenuItem(
           value: 'folder',
           child: Row(
@@ -235,17 +234,6 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                 const Icon(Icons.live_tv_rounded, size: 18),
                 const SizedBox(width: FiraSpacing.sm),
                 Text(l10n.animeManageRules),
-              ],
-            ),
-          ),
-        if (effectiveChannel == 'open_source')
-          PopupMenuItem(
-            value: 'pd_example',
-            child: Row(
-              children: [
-                const Icon(Icons.public_rounded, size: 18),
-                const SizedBox(width: FiraSpacing.sm),
-                Text(l10n.pluginsInstallPdExampleBtn),
               ],
             ),
           ),
@@ -354,7 +342,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                               spacing: FiraSpacing.sm,
                               runSpacing: FiraSpacing.xs,
                               children: [
-                                FilledButton.tonalIcon(
+                                OutlinedButton.icon(
                                   key: const Key('plugins_gallery_btn'),
                                   onPressed: _busy
                                       ? null
@@ -407,13 +395,6 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                           ),
                         ),
                         const SizedBox(height: FiraSpacing.md),
-                        AnimatedSize(
-                          duration: disableAnim
-                              ? Duration.zero
-                              : FiraDurations.fast,
-                          curve: Curves.easeOutCubic,
-                          child: const SizedBox.shrink(),
-                        ),
           pluginsAsync.when(
             loading: () => const Padding(
               padding: EdgeInsets.symmetric(vertical: FiraSpacing.xl),
@@ -611,60 +592,103 @@ class _PluginItemCard extends StatelessWidget {
               ),
             ],
             const SizedBox(height: FiraSpacing.xs),
-            Wrap(
-              spacing: FiraSpacing.xs,
-              runSpacing: FiraSpacing.xs,
+            Row(
               children: [
-                if (p.enabled &&
-                    (p.capabilities.contains('browse') ||
-                        (p.capabilities.contains('search') &&
-                            p.capabilities.contains('stream'))))
-                  TextButton.icon(
-                    key: Key('plugin_item_browse_${p.id}'),
-                    onPressed: onBrowse,
-                    icon: const Icon(Icons.explore_rounded, size: 16),
-                    label: Text(
-                      pluginText(
-                        context,
-                        en: 'Browse',
-                        zhHans: '浏览播放',
-                        zhHant: '瀏覽播放',
-                        ja: '閲覧',
-                      ),
-                    ),
-                  ),
-                TextButton.icon(
-                  key: Key('plugin_item_settings_${p.id}'),
-                  onPressed: onSettings,
-                  icon: const Icon(Icons.tune_rounded, size: 16),
-                  label: Text(
-                    pluginText(
-                      context,
-                      en: 'Settings',
-                      zhHans: '设置与权限',
-                      zhHant: '設定與權限',
-                      ja: '設定と権限',
-                    ),
+                Expanded(
+                  child: Wrap(
+                    spacing: FiraSpacing.xs,
+                    runSpacing: FiraSpacing.xs,
+                    children: [
+                      if (p.enabled &&
+                          (p.capabilities.contains('browse') ||
+                              (p.capabilities.contains('search') &&
+                                  p.capabilities.contains('stream'))))
+                        TextButton.icon(
+                          key: Key('plugin_item_browse_${p.id}'),
+                          onPressed: onBrowse,
+                          icon: const Icon(Icons.explore_rounded, size: 16),
+                          label: Text(
+                            pluginText(
+                              context,
+                              en: 'Browse',
+                              zhHans: '浏览播放',
+                              zhHant: '瀏覽播放',
+                              ja: '閲覧',
+                            ),
+                          ),
+                        ),
+                      if (p.enabled && p.capabilities.isNotEmpty)
+                        TextButton.icon(
+                          onPressed: onTest,
+                          icon: const Icon(Icons.play_arrow_rounded, size: 16),
+                          label: Text(l10n.pluginsTestCall),
+                        ),
+                    ],
                   ),
                 ),
-                if (p.enabled && p.capabilities.isNotEmpty)
-                  TextButton.icon(
-                    onPressed: onTest,
-                    icon: const Icon(Icons.play_arrow_rounded, size: 16),
-                    label: Text(l10n.pluginsTestCall),
+                PopupMenuButton<String>(
+                  key: Key('plugin_item_more_${p.id}'),
+                  tooltip: l10n.mediaActionMore,
+                  icon: Icon(
+                    Icons.more_horiz_rounded,
+                    size: 18,
+                    color: colors.onSurfaceVariant,
                   ),
-                if (p.runtime == 'rule')
-                  TextButton.icon(
-                    onPressed: onExport,
-                    icon: const Icon(Icons.share_rounded, size: 16),
-                    label: Text(l10n.pluginsExportCode),
-                  ),
-                TextButton(
-                  onPressed: busy ? null : onUninstall,
-                  child: Text(
-                    l10n.pluginsUninstall,
-                    style: TextStyle(color: colors.danger),
-                  ),
+                  onSelected: (action) {
+                    if (action == 'settings') onSettings();
+                    if (action == 'export') onExport();
+                    if (action == 'uninstall' && !busy) onUninstall();
+                  },
+                  itemBuilder: (ctx) => [
+                    PopupMenuItem<String>(
+                      key: Key('plugin_item_settings_${p.id}'),
+                      value: 'settings',
+                      child: Row(
+                        children: [
+                          const Icon(Icons.tune_rounded, size: 17),
+                          const SizedBox(width: FiraSpacing.sm),
+                          Text(
+                            pluginText(
+                              ctx,
+                              en: 'Settings',
+                              zhHans: '设置与权限',
+                              zhHant: '設定與權限',
+                              ja: '設定と権限',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (p.runtime == 'rule')
+                      PopupMenuItem<String>(
+                        value: 'export',
+                        child: Row(
+                          children: [
+                            const Icon(Icons.share_rounded, size: 17),
+                            const SizedBox(width: FiraSpacing.sm),
+                            Text(l10n.pluginsExportCode),
+                          ],
+                        ),
+                      ),
+                    PopupMenuItem<String>(
+                      value: 'uninstall',
+                      enabled: !busy,
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.delete_outline_rounded,
+                            size: 17,
+                            color: colors.danger,
+                          ),
+                          const SizedBox(width: FiraSpacing.sm),
+                          Text(
+                            l10n.pluginsUninstall,
+                            style: TextStyle(color: colors.danger),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -783,7 +807,19 @@ class _PluginInvokeDialogState extends ConsumerState<_PluginInvokeDialog> {
           );
       if (mounted) setState(() => _output = res);
     } catch (e) {
-      if (mounted) setState(() => _output = '$e');
+      final firstLine = '$e'.trim().split('\n').first.trim().replaceFirst(
+        RegExp(
+          r'^(?:StateError|Bad state|FormatException|Exception|PlatformException|AnyhowException):\s*',
+        ),
+        '',
+      );
+      if (mounted) {
+        setState(
+          () => _output = firstLine.length > 200
+              ? '${firstLine.substring(0, 200)}…'
+              : firstLine,
+        );
+      }
     } finally {
       if (mounted) setState(() => _running = false);
     }
@@ -832,7 +868,7 @@ class _PluginInvokeDialogState extends ConsumerState<_PluginInvokeDialog> {
                 Container(
                   padding: const EdgeInsets.all(FiraSpacing.sm),
                   decoration: BoxDecoration(
-                    color: Colors.black26,
+                    color: context.firaColors.surfaceVariant,
                     borderRadius: BorderRadius.circular(FiraRadius.sm),
                   ),
                   child: SelectableText(

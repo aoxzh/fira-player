@@ -31,6 +31,34 @@ class _DeepLinkFakeCore extends FiraCoreService with FiraLibraryBridgeHooks {
     int offset = 0,
   }) async => items;
 
+  List<FiraMediaItem>? profileScopedItems;
+
+  @override
+  Future<List<FiraMediaItem>>? onListMediaForProfile({
+    required int profileId,
+    String? kind,
+    String? query,
+    int limit = 200,
+    int offset = 0,
+  }) async => profileScopedItems ?? const [];
+
+  @override
+  Future<List<FiraMediaItem>> searchMediaForProfile(
+    int profileId,
+    String query, {
+    int limit = 50,
+  }) async {
+    final source = profileScopedItems ?? const [];
+    final needle = query.trim().toLowerCase();
+    return source
+        .where(
+          (m) =>
+              m.title.toLowerCase().contains(needle) ||
+              m.uid.toLowerCase().contains(needle),
+        )
+        .toList(growable: false);
+  }
+
   @override
   Future<List<FiraMediaItem>> searchMedia(
     String query, {
@@ -286,7 +314,137 @@ void main() {
       final m2 = FiraQrEncoder.encode('fira://play?tmdb=693134&media=movie');
       expect(m2.version, greaterThanOrEqualTo(2));
       expect(m2.size, 17 + m2.version * 4);
+
+      // Extended capacity: Versions 7..10 without silent truncation.
+      final v7 = FiraQrEncoder.encode('https://lan.example.invalid/?t=${'a' * 115}'); // 146 bytes -> V7
+      expect(v7.version, 7);
+      expect(v7.size, 45);
+      final v10 = FiraQrEncoder.encode('https://lan.example.invalid/?t=${'b' * 240}'); // 271 bytes -> V10
+      expect(v10.version, 10);
+      expect(v10.size, 57);
+
+      // Exceeding 271 bytes throws FiraQrCapacityException (never silently truncates).
+      final tooLong = 'https://lan.example.invalid/?t=${'c' * 260}';
+      expect(
+        () => FiraQrEncoder.encode(tooLong),
+        throwsA(isA<FiraQrCapacityException>()),
+      );
+      expect(FiraQrEncoder.tryEncode(tooLong), isNull);
+      expect(FiraQrCodeView.quietZoneModules, 4);
     });
+
+    testWidgets('FiraQrCodeView shows explicit error fallback instead of truncating >271-byte URLs', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _wrapApp(
+          Scaffold(
+            body: FiraQrCodeView(
+              data: 'https://example.invalid/${'x' * 300}',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('fira_qr_overflow_error')), findsOneWidget);
+    });
+
+    testWidgets(
+      'dispatchFiraDeepLink enforces Kids Mode blocking (open/rule) and profile scoping (item/play/search)',
+      (tester) async {
+        final core = _DeepLinkFakeCore(items: const [_duneMovie])
+          ..profileScopedItems = const []; // Adult movie not allowed in Kids profile
+        const kidsProfile = FiraUserProfile(
+          id: 2,
+          uid: 'kids',
+          name: 'Kids',
+          avatarColor: '#34C759',
+          isKids: true,
+          maxRating: 'PG',
+          hasPin: false,
+        );
+
+        FiraPlaybackTarget? played;
+        FiraMediaDetail? openedDetail;
+        Uri? openedUrl;
+        FiraDeepLinkRuleImport? importedRule;
+
+        late BuildContext capturedCtx;
+        late WidgetRef capturedRef;
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              firaCoreProvider.overrideWithValue(core),
+              activeFamilyProfileProvider.overrideWith((_) async => kidsProfile),
+            ],
+            child: MaterialApp(
+              locale: const Locale('en'),
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: const [
+                AppLocalizations.delegate,
+                ...GlobalMaterialLocalizations.delegates,
+              ],
+              theme: firaDarkTheme(),
+              home: Consumer(
+                builder: (ctx, ref, _) {
+                  capturedCtx = ctx;
+                  capturedRef = ref;
+                  return const Scaffold(body: SizedBox.shrink());
+                },
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Blocked in Kids Mode: fira://open and fira://rule
+        expect(
+          await dispatchRawFiraDeepLink(
+            capturedCtx,
+            capturedRef,
+            'fira://open?url=https%3A%2F%2Fcdn.example.com%2Fmovie.m3u8',
+            onOpenUrlForTest: (u) => openedUrl = u,
+          ),
+          isFalse,
+        );
+        expect(openedUrl, isNull);
+
+        expect(
+          await dispatchFiraDeepLink(
+            capturedCtx,
+            capturedRef,
+            const FiraDeepLinkRuleImport(shareCode: 'fira://rule/e30='),
+            onImportRuleForTest: (r) => importedRule = r,
+          ),
+          isFalse,
+        );
+        expect(importedRule, isNull);
+
+        // Restricted item blocked for Kids profile via listMediaForProfile
+        expect(
+          await dispatchRawFiraDeepLink(
+            capturedCtx,
+            capturedRef,
+            'fira://item/101',
+            onOpenDetailForTest: (d) => openedDetail = d,
+          ),
+          isFalse,
+        );
+        expect(openedDetail, isNull);
+
+        // Restricted TMDB play blocked for Kids profile
+        expect(
+          await dispatchRawFiraDeepLink(
+            capturedCtx,
+            capturedRef,
+            'fira://play?tmdb=693134',
+            onPlayTargetForTest: (t) => played = t,
+          ),
+          isFalse,
+        );
+        expect(played, isNull);
+      },
+    );
   });
 
   group('GAP-10b Command Palette, Shell Dispatch & QR Share Sheet Widgets', () {

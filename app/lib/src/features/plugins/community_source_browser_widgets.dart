@@ -6,15 +6,190 @@
 // - Multi-route Episode Detail sheet
 
 import 'dart:async';
+import 'dart:collection';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/generated/app_localizations.dart';
+import '../../layout/tv_focus.dart';
 import '../../theme/theme.dart';
 import 'community_source_disclaimer_dialog.dart';
 import 'community_source_service.dart';
 import 'community_vod_feed_parser.dart';
 import 'plugin_l10n.dart';
+
+/// Maps raw exceptions from [CommunitySourceService] / network layers to clean,
+/// localized user-facing messages (never exposing raw Dart exception dumps).
+String sanitizeCommunitySourceError(BuildContext context, Object error) {
+  if (error is CommunitySourceException) {
+    // TODO(l10n-051): migrate communityErr* messages to ARB
+    return switch (error.code) {
+      CommunitySourceErrorCode.ssrfBlocked => pluginText(
+        context,
+        en: 'Blocked unsafe or private-network URL by security policy.',
+        zhHans: '安全策略已拦截不安全或内网地址。',
+        zhHant: '安全策略已攔截不安全或內網位址。',
+        ja: 'セキュリティポリシーにより安全でない、またはプライベートネットワークの URL をブロックしました。',
+      ),
+      CommunitySourceErrorCode.invalidUrl => pluginText(
+        context,
+        en: 'Invalid URL format. Please enter a valid http/https address.',
+        zhHans: '链接格式无效，请输入合法的 http/https 地址。',
+        zhHant: '連結格式無效，請輸入合法的 http/https 位址。',
+        ja: 'URL 形式が無効です。正しい http/https アドレスを入力してください。',
+      ),
+      CommunitySourceErrorCode.timeout => pluginText(
+        context,
+        en: 'Connection timed out. Please try again later.',
+        zhHans: '连接超时，请稍后重试。',
+        zhHant: '連線逾時，請稍後重試。',
+        ja: '接続がタイムアウトしました。しばらくしてから再試行してください。',
+      ),
+      CommunitySourceErrorCode.responseTooLarge => pluginText(
+        context,
+        en: 'Remote feed response exceeded the 4 MiB safety limit.',
+        zhHans: '远端源返回内容超出 4 MiB 安全上限。',
+        zhHant: '遠端來源回傳內容超出 4 MiB 安全上限。',
+        ja: 'リモートフィードの応答が 4 MiB の安全上限を超えました。',
+      ),
+      CommunitySourceErrorCode.redirectLimitExceeded => pluginText(
+        context,
+        en: 'Too many HTTP redirects from remote source.',
+        zhHans: '远端源重定向次数过多。',
+        zhHant: '遠端來源重新導向次數過多。',
+        ja: 'リモートソースのリダイレクト回数が多すぎます。',
+      ),
+      CommunitySourceErrorCode.parseError => pluginText(
+        context,
+        en: 'Unable to parse feed or manifest format.',
+        zhHans: '无法解析该点播源或订阅清单格式。',
+        zhHant: '無法解析此隨選來源或訂閱清單格式。',
+        ja: 'フィードまたはマニフェスト形式を解析できませんでした。',
+      ),
+      CommunitySourceErrorCode.disclaimerRequired => pluginText(
+        context,
+        en: 'Please review and accept the disclaimer first.',
+        zhHans: '请先阅读并同意免责声明。',
+        zhHant: '請先閱讀並同意免責聲明。',
+        ja: '最初に免責事項を確認して同意してください。',
+      ),
+      CommunitySourceErrorCode.unavailable => pluginText(
+        context,
+        en: 'Community Source Bridge is currently unavailable or disabled.',
+        zhHans: '通用社区源桥接当前不可用或已停用。',
+        zhHant: '通用社群來源橋接目前無法使用或已停用。',
+        ja: 'コミュニティソースブリッジは現在利用できないか無効になっています。',
+      ),
+      CommunitySourceErrorCode.httpError => pluginText(
+        context,
+        en: 'Unable to reach the remote community source.',
+        zhHans: '无法连接远端社区源，请检查网络或地址。',
+        zhHant: '無法連線至遠端社群來源，請檢查網路或位址。',
+        ja: 'リモートコミュニティソースに接続できませんでした。',
+      ),
+    };
+  }
+  return pluginText(
+    context,
+    en: 'Operation failed. Please check the source and try again.',
+    zhHans: '操作失败，请检查社区源配置后重试。',
+    zhHant: '操作失敗，請檢查社群來源設定後重試。',
+    ja: '操作に失敗しました。ソースを確認して再試行してください。',
+  );
+}
+
+/// Bounded in-memory LRU cache for SSRF-hardened community poster bytes.
+final LinkedHashMap<String, Uint8List> _communityPosterCache =
+    LinkedHashMap<String, Uint8List>();
+const int _kMaxCachedCommunityPosters = 64;
+const int _kMaxCommunityPosterBytes = 2 * 1024 * 1024;
+
+/// Renders a community poster exclusively through [CommunityHardenedHttpClient]
+/// (SSRF DNS check, IP pinning, per-hop redirect guard, streaming cap, zero
+/// cookies/credentials) — NEVER raw `Image.network`.
+class CommunityHardenedPosterImage extends StatefulWidget {
+  const CommunityHardenedPosterImage({
+    super.key,
+    required this.url,
+    required this.httpClient,
+    required this.placeholder,
+  });
+
+  final String url;
+  final CommunityHardenedHttpClient httpClient;
+  final Widget placeholder;
+
+  @override
+  State<CommunityHardenedPosterImage> createState() =>
+      _CommunityHardenedPosterImageState();
+}
+
+class _CommunityHardenedPosterImageState
+    extends State<CommunityHardenedPosterImage> {
+  Uint8List? _bytes;
+  int _loadGen = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant CommunityHardenedPosterImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url ||
+        oldWidget.httpClient != widget.httpClient) {
+      _bytes = null;
+      _load();
+    }
+  }
+
+  void _load() {
+    final url = widget.url.trim();
+    if (!CommunityVodFeedParser.isSafePublicHttpUrl(url)) {
+      _bytes = null;
+      return;
+    }
+    final cached = _communityPosterCache.remove(url);
+    if (cached != null) {
+      _communityPosterCache[url] = cached;
+      _bytes = cached;
+      return;
+    }
+    final gen = ++_loadGen;
+    unawaited(
+      widget.httpClient
+          .getBytes(url, maxBytes: _kMaxCommunityPosterBytes)
+          .then((data) {
+            if (data.isEmpty) return;
+            _communityPosterCache[url] = data;
+            while (_communityPosterCache.length > _kMaxCachedCommunityPosters) {
+              _communityPosterCache.remove(_communityPosterCache.keys.first);
+            }
+            if (mounted && gen == _loadGen) {
+              setState(() => _bytes = data);
+            }
+          })
+          .catchError((Object _) {
+            // SSRF-blocked or network errors silently fall back to placeholder.
+          }),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = _bytes;
+    if (data == null || data.isEmpty) return widget.placeholder;
+    return Image.memory(
+      data,
+      fit: BoxFit.cover,
+      gaplessPlayback: true,
+      errorBuilder: (_, _, _) => widget.placeholder,
+    );
+  }
+}
 
 /// Callback invoked when the user selects an episode to play.
 typedef CommunityPlayStreamCallback = void Function({
@@ -169,104 +344,125 @@ class CommunitySourcePill extends StatelessWidget {
 }
 
 /// Poster card used inside the responsive VOD browse/search grid.
+///
+/// Wrapped in [TvFocusableCard] for TV D-Pad & keyboard accessibility and loads
+/// community posters exclusively through [CommunityHardenedPosterImage].
 class CommunityVodPosterCard extends StatelessWidget {
   const CommunityVodPosterCard({
     super.key,
     required this.item,
     required this.onTap,
+    this.httpClient,
   });
 
   final CommunityVodItem item;
   final VoidCallback onTap;
+  final CommunityHardenedHttpClient? httpClient;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
-    return FiraSurfaceCard(
-      padding: EdgeInsets.zero,
-      onTap: onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                DecoratedBox(
-                  decoration: BoxDecoration(color: colors.surfaceVariant),
-                  child: item.posterUrl != null
-                      ? Image.network(
-                          item.posterUrl!,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => Icon(
-                            Icons.movie_outlined,
-                            size: 36,
-                            color: colors.onSurfaceVariant,
+    final placeholder = Center(
+      child: Icon(
+        Icons.movie_outlined,
+        size: 36,
+        color: colors.onSurfaceVariant,
+      ),
+    );
+    final posterUrl = item.posterUrl;
+    final hasSafePoster =
+        posterUrl != null &&
+        httpClient != null &&
+        CommunityVodFeedParser.isSafePublicHttpUrl(posterUrl);
+
+    return TvFocusableCard(
+      borderRadius: FiraRadius.card,
+      focusedScale: 1.04,
+      semanticLabel: item.title,
+      onActivate: onTap,
+      child: FiraSurfaceCard(
+        padding: EdgeInsets.zero,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  DecoratedBox(
+                    decoration: BoxDecoration(color: colors.surfaceVariant),
+                    child: hasSafePoster
+                        ? CommunityHardenedPosterImage(
+                            url: posterUrl,
+                            httpClient: httpClient!,
+                            placeholder: placeholder,
+                          )
+                        : placeholder,
+                  ),
+                  if (item.remarks != null)
+                    Positioned(
+                      top: FiraSpacing.xs,
+                      left: FiraSpacing.xs,
+                      right: FiraSpacing.xs,
+                      child: Align(
+                        alignment: Alignment.topRight,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: FiraSpacing.xs + 2,
+                            vertical: 2,
                           ),
-                        )
-                      : Icon(
-                          Icons.movie_outlined,
-                          size: 36,
-                          color: colors.onSurfaceVariant,
-                        ),
-                ),
-                if (item.remarks != null)
-                  Positioned(
-                    top: FiraSpacing.xs,
-                    right: FiraSpacing.xs,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: FiraSpacing.xs + 2,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: colors.scrim,
-                        borderRadius: BorderRadius.circular(FiraRadius.tag),
-                      ),
-                      child: Text(
-                        item.remarks!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: textTheme.labelSmall?.copyWith(
-                          color: colors.onAccent,
-                          fontWeight: FontWeight.w600,
+                          decoration: BoxDecoration(
+                            color: FiraPalette.darkBackground.withValues(
+                              alpha: 0.82,
+                            ),
+                            borderRadius: BorderRadius.circular(FiraRadius.tag),
+                          ),
+                          child: Text(
+                            item.remarks!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.labelSmall?.copyWith(
+                              color: FiraPalette.darkOnSurface,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(FiraSpacing.sm),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  item.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    height: 1.25,
-                  ),
-                ),
-                if (item.year != null || item.area != null) ...[
-                  const SizedBox(height: FiraSpacing.xxs),
-                  Text(
-                    [?item.year, ?item.area].join(' · '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: textTheme.labelSmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
                 ],
-              ],
+              ),
             ),
-          ),
-        ],
+            Padding(
+              padding: const EdgeInsets.all(FiraSpacing.sm),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      height: 1.25,
+                    ),
+                  ),
+                  if (item.year != null || item.area != null) ...[
+                    const SizedBox(height: FiraSpacing.xxs),
+                    Text(
+                      [?item.year, ?item.area].join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.labelSmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -344,7 +540,7 @@ class _CommunityAddSourceSheetState extends State<CommunityAddSourceSheet> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = '$e';
+        _error = sanitizeCommunitySourceError(context, e);
         _submitting = false;
       });
     }
@@ -369,7 +565,7 @@ class _CommunityAddSourceSheetState extends State<CommunityAddSourceSheet> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = '$e';
+        _error = sanitizeCommunitySourceError(context, e);
         _submitting = false;
       });
     }
@@ -433,10 +629,17 @@ class _CommunityAddSourceSheetState extends State<CommunityAddSourceSheet> {
             TextField(
               key: const Key('community_import_url_input'),
               controller: _urlCtrl,
-              decoration: const InputDecoration(
-                labelText: 'API URL (https://...)',
+              decoration: InputDecoration(
+                // TODO(l10n-051): migrate communityApiUrlLabel to ARB
+                labelText: pluginText(
+                  context,
+                  en: 'API URL (https://...)',
+                  zhHans: '接口地址（https://...）',
+                  zhHant: '介面網址（https://...）',
+                  ja: 'API URL (https://...)',
+                ),
                 hintText: 'https://feed.example.invalid/api/vod/',
-                border: OutlineInputBorder(),
+                border: const OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: FiraSpacing.sm),
@@ -455,10 +658,17 @@ class _CommunityAddSourceSheetState extends State<CommunityAddSourceSheet> {
             TextField(
               key: const Key('community_import_sub_url_input'),
               controller: _urlCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Subscription Manifest URL (https://...)',
+              decoration: InputDecoration(
+                // TODO(l10n-051): migrate communitySubManifestUrlLabel to ARB
+                labelText: pluginText(
+                  context,
+                  en: 'Subscription Manifest URL (https://...)',
+                  zhHans: '订阅清单地址（https://...）',
+                  zhHant: '訂閱清單網址（https://...）',
+                  ja: '購読マニフェスト URL (https://...)',
+                ),
                 hintText: 'https://manifest.example.invalid/sources.json',
-                border: OutlineInputBorder(),
+                border: const OutlineInputBorder(),
               ),
             ),
           ] else ...[
@@ -483,7 +693,11 @@ class _CommunityAddSourceSheetState extends State<CommunityAddSourceSheet> {
             ),
           ],
           const SizedBox(height: FiraSpacing.md),
-          Row(
+          Wrap(
+            spacing: FiraSpacing.sm,
+            runSpacing: FiraSpacing.sm,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               if (widget.onOpenQrImport != null)
                 OutlinedButton.icon(
@@ -497,7 +711,6 @@ class _CommunityAddSourceSheetState extends State<CommunityAddSourceSheet> {
                         pluginText(context, en: 'QR / Phone Push', zhHans: '扫码 / 手机推送', zhHant: '掃碼 / 手機推送', ja: 'QR / スマホ送信'),
                   ),
                 ),
-              const Spacer(),
               FilledButton(
                 key: const Key('community_import_submit_btn'),
                 onPressed: _submitting ? null : () => unawaited(_submit()),
@@ -539,10 +752,14 @@ class CommunityItemDetailSheet extends StatefulWidget {
 }
 
 class _CommunityItemDetailSheetState extends State<CommunityItemDetailSheet> {
+  static const int _kEpisodeChunkSize = 50;
+
   late CommunityVodItem _detail;
   bool _loading = false;
+  bool _validatingPlay = false;
   String? _error;
   int _selectedRouteIndex = 0;
+  int _selectedChunkIndex = 0;
 
   @override
   void initState() {
@@ -572,8 +789,33 @@ class _CommunityItemDetailSheetState extends State<CommunityItemDetailSheet> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = '$e';
+        _error = sanitizeCommunitySourceError(context, e);
         _loading = false;
+      });
+    }
+  }
+
+  Future<void> _playEpisode(CommunityVodEpisode ep) async {
+    if (_validatingPlay) return;
+    setState(() {
+      _validatingPlay = true;
+      _error = null;
+    });
+    try {
+      final validated = await widget.service.httpClient.ssrfGuard
+          .validateUrlString(ep.url);
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      widget.onPlayStream?.call(
+        title: '${_detail.title} · ${ep.title}',
+        url: validated.toString(),
+        sourceName: widget.source.name,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = sanitizeCommunitySourceError(context, e);
+        _validatingPlay = false;
       });
     }
   }
@@ -587,6 +829,17 @@ class _CommunityItemDetailSheetState extends State<CommunityItemDetailSheet> {
         ? 0
         : _selectedRouteIndex.clamp(0, routes.length - 1);
     final activeRoute = routes.isNotEmpty ? routes[safeRouteIdx] : null;
+    final allEpisodes = activeRoute?.episodes ?? const <CommunityVodEpisode>[];
+    final chunkCount = allEpisodes.isEmpty
+        ? 0
+        : (allEpisodes.length + _kEpisodeChunkSize - 1) ~/ _kEpisodeChunkSize;
+    final safeChunkIdx = chunkCount == 0
+        ? 0
+        : _selectedChunkIndex.clamp(0, chunkCount - 1);
+    final chunkStart = safeChunkIdx * _kEpisodeChunkSize;
+    final chunkEnd = (chunkStart + _kEpisodeChunkSize)
+        .clamp(0, allEpisodes.length);
+    final visibleCount = chunkEnd - chunkStart;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(FiraSpacing.lg),
@@ -621,12 +874,44 @@ class _CommunityItemDetailSheetState extends State<CommunityItemDetailSheet> {
             ),
           ],
           const SizedBox(height: FiraSpacing.md),
-          if (_loading) const LinearProgressIndicator(minHeight: 2),
-          if (_error != null)
-            Text(
-              _error!,
-              style: TextStyle(color: colors.danger, fontSize: 12.5),
+          if (_loading || _validatingPlay)
+            const LinearProgressIndicator(minHeight: 2),
+          if (_error != null) ...[
+            FiraSurfaceCard(
+              isError: true,
+              padding: const EdgeInsets.all(FiraSpacing.sm),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _error!,
+                      style: TextStyle(color: colors.danger, fontSize: 12.5),
+                    ),
+                  ),
+                  const SizedBox(width: FiraSpacing.sm),
+                  OutlinedButton.icon(
+                    key: const Key('community_detail_retry_btn'),
+                    onPressed: _loading ? null : () => unawaited(_loadDetail()),
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: Text(
+                      Localizations.of<AppLocalizations>(
+                            context,
+                            AppLocalizations,
+                          )?.lanPushRetry ??
+                          pluginText(
+                            context,
+                            en: 'Retry',
+                            zhHans: '重试',
+                            zhHant: '重試',
+                            ja: '再試行',
+                          ),
+                    ),
+                  ),
+                ],
+              ),
             ),
+            const SizedBox(height: FiraSpacing.sm),
+          ],
           if (routes.length > 1) ...[
             Wrap(
               spacing: FiraSpacing.xs,
@@ -637,34 +922,70 @@ class _CommunityItemDetailSheetState extends State<CommunityItemDetailSheet> {
                     key: Key('community_route_chip_$i'),
                     label: Text(routes[i].name),
                     selected: i == safeRouteIdx,
-                    onSelected: (_) => setState(() => _selectedRouteIndex = i),
+                    onSelected: (_) => setState(() {
+                      _selectedRouteIndex = i;
+                      _selectedChunkIndex = 0;
+                    }),
                   ),
               ],
             ),
             const SizedBox(height: FiraSpacing.md),
           ],
-          if (activeRoute != null && activeRoute.episodes.isNotEmpty)
-            Wrap(
-              spacing: FiraSpacing.xs,
-              runSpacing: FiraSpacing.xs,
-              children: [
-                for (var i = 0; i < activeRoute.episodes.length; i++)
-                  OutlinedButton(
-                    key: Key('community_episode_btn_${safeRouteIdx}_$i'),
-                    onPressed: () {
-                      final ep = activeRoute.episodes[i];
-                      Navigator.of(context).pop();
-                      widget.onPlayStream?.call(
-                        title: '${_detail.title} · ${ep.title}',
-                        url: ep.url,
-                        sourceName: widget.source.name,
-                      );
-                    },
-                    child: Text(activeRoute.episodes[i].title),
-                  ),
-              ],
+          if (chunkCount > 1) ...[
+            SizedBox(
+              height: 38,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: chunkCount,
+                separatorBuilder: (_, _) =>
+                    const SizedBox(width: FiraSpacing.xs),
+                itemBuilder: (_, cIdx) {
+                  final startNo = cIdx * _kEpisodeChunkSize + 1;
+                  final endNo = ((cIdx + 1) * _kEpisodeChunkSize)
+                      .clamp(startNo, allEpisodes.length);
+                  return ChoiceChip(
+                    key: Key('community_episode_chunk_$cIdx'),
+                    label: Text('$startNo–$endNo'),
+                    selected: cIdx == safeChunkIdx,
+                    onSelected: (_) =>
+                        setState(() => _selectedChunkIndex = cIdx),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: FiraSpacing.sm),
+          ],
+          if (visibleCount > 0)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 280),
+              child: GridView.builder(
+                key: const Key('community_episode_grid'),
+                shrinkWrap: true,
+                itemCount: visibleCount,
+                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                  maxCrossAxisExtent: 148,
+                  mainAxisExtent: 44,
+                  mainAxisSpacing: FiraSpacing.xs,
+                  crossAxisSpacing: FiraSpacing.xs,
+                ),
+                itemBuilder: (ctx, relIdx) {
+                  final epIdx = chunkStart + relIdx;
+                  final ep = allEpisodes[epIdx];
+                  return OutlinedButton(
+                    key: Key('community_episode_btn_${safeRouteIdx}_$epIdx'),
+                    onPressed: _validatingPlay
+                        ? null
+                        : () => unawaited(_playEpisode(ep)),
+                    child: Text(
+                      ep.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  );
+                },
+              ),
             )
-          else if (!_loading)
+          else if (!_loading && _error == null)
             Text(
               Localizations.of<AppLocalizations>(context, AppLocalizations)?.communityNoPlayableEpisodes ??
                   pluginText(context, en: 'No playable http/https episodes available for this item.', zhHans: '该条目暂无可用的 http/https 播放剧集。', zhHant: '此項目暫無可用的 http/https 播放劇集。', ja: '再生可能な http/https エピソードがありません。'),
