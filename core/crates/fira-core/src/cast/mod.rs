@@ -10,6 +10,7 @@
 
 pub mod chromecast;
 pub mod dlna;
+pub mod dlna_probe;
 pub mod dlna_receiver;
 
 pub use dlna_receiver::DlnaReceiverStatus;
@@ -31,6 +32,19 @@ use tokio::sync::Mutex;
 
 /// Zero-FRB `get_setting` query prefix for casting a direct HTTP(S) URL or unindexed local file.
 pub const QUERY_CAST_DIRECT_PREFIX: &str = "__fira_query__:cast:direct:";
+
+/// Zero-FRB `get_setting` query prefix for manually probing a private LAN DLNA renderer IP/URL.
+pub const QUERY_CAST_PROBE_DLNA_PREFIX: &str = "__fira_query__:cast:probe_dlna:";
+
+/// Returns `"direct"` when a cast stream passes through directly to the renderer,
+/// or `"lan_relay"` when proxied through FirePlayer's local LAN HTTP stream hub.
+pub fn delivery_mode_for_uid(uid: &str) -> &'static str {
+    if uid.starts_with("direct-url:") {
+        "direct"
+    } else {
+        "lan_relay"
+    }
+}
 
 /// 投放协议类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -361,6 +375,13 @@ impl CastHub {
 
 /// 探测本机用来访问目标设备的最佳局域网 IP（通过 OS 路由表，不发送任何数据包）。
 fn local_ip_for(remote_host: &str, remote_port: u16) -> Result<IpAddr> {
+    if let Ok(v4) = remote_host.trim().parse::<std::net::Ipv4Addr>() {
+        if dlna_probe::is_private_lan_ipv4(v4) {
+            if let Some(local_v4) = dlna_probe::select_lan_ipv4_for_target(v4) {
+                return Ok(IpAddr::V4(local_v4));
+            }
+        }
+    }
     let target: SocketAddr = format!("{remote_host}:{remote_port}")
         .parse()
         .or_else(|_| -> std::result::Result<SocketAddr, ()> {
@@ -844,6 +865,43 @@ struct DirectCastQuery {
     position_ms: u64,
 }
 
+#[derive(Debug, Deserialize)]
+struct ProbeDlnaQuery {
+    target: String,
+    #[serde(default)]
+    timeout_ms: Option<u32>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct CastDeviceJson {
+    id: String,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    kind: String,
+    host: String,
+    port: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    location_url: Option<String>,
+}
+
+impl From<CastDevice> for CastDeviceJson {
+    fn from(d: CastDevice) -> Self {
+        Self {
+            id: d.id,
+            name: d.name,
+            model: d.model,
+            kind: match d.kind {
+                CastKind::Chromecast => "chromecast".to_string(),
+                CastKind::Dlna => "dlna".to_string(),
+            },
+            host: d.host,
+            port: d.port,
+            location_url: d.location_url,
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 struct CastPlaybackStateJson {
     device_id: String,
@@ -857,10 +915,13 @@ struct CastPlaybackStateJson {
     item_uid: String,
     title: String,
     subtitle: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delivery_mode: Option<String>,
 }
 
 impl From<CastPlaybackState> for CastPlaybackStateJson {
     fn from(s: CastPlaybackState) -> Self {
+        let delivery_mode = Some(delivery_mode_for_uid(&s.item_uid).to_string());
         Self {
             device_id: s.device_id,
             device_name: s.device_name,
@@ -876,6 +937,7 @@ impl From<CastPlaybackState> for CastPlaybackStateJson {
             item_uid: s.item_uid,
             title: s.title,
             subtitle: s.subtitle,
+            delivery_mode,
         }
     }
 }
@@ -953,8 +1015,24 @@ impl FiraCore {
         self.start_cast_session(device, item, uid, None).await
     }
 
-    /// Zero-FRB `get_setting` query dispatcher for `__fira_query__:cast:direct:<json>`.
+    /// Zero-FRB `get_setting` query dispatcher for cast queries:
+    /// - `__fira_query__:cast:direct:<json>`
+    /// - `__fira_query__:cast:probe_dlna:<json>`
     pub(crate) async fn try_handle_cast_direct_query(&self, key: &str) -> Result<Option<String>> {
+        if let Some(raw_json) = key.strip_prefix(QUERY_CAST_PROBE_DLNA_PREFIX) {
+            let req: ProbeDlnaQuery = serde_json::from_str(raw_json.trim())
+                .map_err(|e| FiraError::invalid(format!("invalid cast:probe_dlna json: {e}")))?;
+            let timeout = Duration::from_millis(u64::from(
+                req.timeout_ms.unwrap_or(1_200).clamp(250, 5_000),
+            ));
+            let device = dlna_probe::probe_dlna(&req.target, timeout).await?;
+            self.cast_register_device(device.clone()).await;
+            let dto = CastDeviceJson::from(device);
+            let json = serde_json::to_string(&dto)
+                .map_err(|e| FiraError::internal(format!("encode probed device: {e}")))?;
+            return Ok(Some(json));
+        }
+
         let Some(raw_json) = key.strip_prefix(QUERY_CAST_DIRECT_PREFIX) else {
             return Ok(None);
         };
@@ -1270,6 +1348,26 @@ mod tests {
         assert_eq!(item.mime_type, "video/x-matroska");
         assert_eq!(item.start_position_ms, 12_000);
         assert!(uid.starts_with("direct-url:"));
+        assert_eq!(delivery_mode_for_uid(&uid), "direct");
+        assert_eq!(delivery_mode_for_uid("direct-proxy:abc"), "lan_relay");
+        assert_eq!(delivery_mode_for_uid("direct-file:abc"), "lan_relay");
+        assert_eq!(delivery_mode_for_uid("direct-loopback:abc"), "lan_relay");
+
+        let json = CastPlaybackStateJson::from(CastPlaybackState {
+            device_id: dev.id,
+            device_name: dev.name,
+            kind: dev.kind,
+            is_playing: true,
+            position_ms: 12_000,
+            duration_ms: 0,
+            volume: 0.8,
+            item_id: None,
+            item_uid: uid,
+            title: item.title,
+            subtitle: item.subtitle,
+        });
+        let encoded = serde_json::to_string(&json).unwrap();
+        assert!(encoded.contains("\"delivery_mode\":\"direct\""));
     }
 
     #[tokio::test(flavor = "multi_thread")]

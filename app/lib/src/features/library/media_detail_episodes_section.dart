@@ -8,6 +8,7 @@ import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/tv_focus.dart';
 import '../../theme/theme.dart';
+import 'episode_layout_heuristic.dart';
 import 'media_detail_episode_card.dart';
 import 'season_subtitle_batch_sheet.dart';
 
@@ -562,9 +563,59 @@ class _MediaDetailEpisodesSectionState
                   ),
                   builder: (context, constraints) {
                     const spacing = FiraSpacing.lg;
-                    final cols = constraints.maxWidth >= 1080
-                        ? 3
-                        : (constraints.maxWidth >= 600 ? 2 : 1);
+                    final layoutPlan = analyzeEpisodeTitleLayout(pagedEpisodes);
+                    if (layoutPlan.mode ==
+                        EpisodeAdaptiveLayoutMode.wideTitleCards) {
+                      final wideCols = layoutPlan.recommendedColumns(
+                        constraints.maxWidth,
+                        isTv: isTv,
+                      );
+                      return GridView.builder(
+                        key: const Key('episode_wide_title_grid_view'),
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: pagedEpisodes.length,
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: wideCols,
+                          crossAxisSpacing: spacing,
+                          mainAxisSpacing: FiraSpacing.md,
+                          mainAxisExtent: isTv ? 108.0 : 96.0,
+                        ),
+                        itemBuilder: (context, idx) {
+                          final ep = pagedEpisodes[idx];
+                          final fallbackIdx =
+                              fallbackIndexById[ep.id] ??
+                              ((rangeChunks.isEmpty
+                                      ? 0
+                                      : rangeChunks[safeRangeIndex].startIndex) +
+                                  idx +
+                                  1);
+                          return WideTitleEpisodeCard(
+                            episode: ep,
+                            fallbackIndex: fallbackIdx,
+                            maxTitleLines: layoutPlan.recommendedTitleMaxLines,
+                            isTv: isTv,
+                            onTap: () => widget.onPlayEpisode(ep, episodes),
+                            onToggleWatched: widget.onToggleEpisodeWatched != null
+                                ? () => widget.onToggleEpisodeWatched!(ep)
+                                : null,
+                            onSecondaryTapUp:
+                                widget.onEpisodeSecondaryTapUp != null
+                                ? (pos) =>
+                                      widget.onEpisodeSecondaryTapUp!(ep, pos)
+                                : null,
+                            onLongPress: widget.onEpisodeLongPress != null
+                                ? () => widget.onEpisodeLongPress!(ep)
+                                : null,
+                          );
+                        },
+                      );
+                    }
+
+                    final cols = layoutPlan.recommendedCardColumns(
+                      constraints.maxWidth,
+                      isTv: isTv,
+                    );
                     final cardWidth =
                         (constraints.maxWidth - spacing * (cols - 1)) / cols;
                     final mediaHeight = cardWidth * 9 / 16;
