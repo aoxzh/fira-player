@@ -2,6 +2,23 @@
 
 All notable changes to **Fira Player (焰狮影院)** are documented in this file.
 
+## [0.5.2] - 2026-12-28
+
+### Player OSD & UX
+- **Faster Auto-Hide & ~50% Translucent Glass OSD**: Shortened `FiraDurations.osdAutoHide` (`design/tokens.json` & `tokens.dart`) from `3000ms` to `1500ms` with crisp exit motion, 250ms desktop `MouseRegion.onExit` quick-hide, playback-resume auto-hide rescheduling, and popup/sheet active-route guards; introduced `FiraGlassTokens.osdOpacity = 0.50` without interior shadow darkening and lighter top/bottom edge scrims (`0.14` / `0.03`).
+- **Player Teardown Safety**: Fixed a `_teardown` `LateInitializationError` race in `video_player_page.dart` by ordering session initialization after teardown wiring.
+
+### NAS / SMB Reliability & Credential Reuse
+- **SMB Scan Hang Protection & Error Visibility**: Added `30s` operation timeouts (`SMB_OP_TIMEOUT`) around SMB VFS session operations and `read_at` calls in `fira-vfs/src/smb.rs` with automatic session reset & reader eviction on stall, tuned `suggested_concurrency` from `8` to `4`, and fixed `fira-core/src/lib.rs` so real missing-path `ErrorCode::NotFound` SMB errors are no longer silently swallowed as deleted sources.
+- **One-Tap Same-NAS Host & Keychain Credential Reuse**: Added `SavedNasHostChipsBar` (`saved_nas_preset_helper.dart`) inside `network_source_dialog.dart` and an **"Add another folder on this host"** menu action in `sources_page.dart` so users adding multiple folders from the same NAS reuse the saved host, share, username, and OS keychain `credentialRef` without re-entering IP or password; automatically clears reused credentials if the host or protocol is changed, and protects shared `credentialRef` entries in `FiraCoreService.updateSource` when editing sibling folder sources.
+
+### Optional SurfSave Downloader (Default-OFF Plugin)
+- **Encrypted & Protected HLS/MP4 Reliability**: Added pure-Dart FIPS-197 AES-128-CBC HLS segment decryption (`nsfw_hls_crypto.dart`) supporting `#EXT-X-KEY`, `#EXT-X-MAP`, `#EXT-X-BYTERANGE`, `#EXT-X-MEDIA-SEQUENCE`, and inline `data:` keys (still rejecting DRM), disguised image-header prefix stripping before MPEG-TS sync, 6-worker concurrent segment downloads with bounded in-order flush & retries (`nsfw_surfsave_hls.dart`), live WebView session cookie/User-Agent extraction, automatic HTTP 403 `Referer`/`Origin` header fallback, Range 416/403 recovery, HTML-interstitial rejection, and surfaced failure reasons on download cards.
+
+### Stability & Artwork Decode
+- **Desktop Startup & Multi-Tab Scrollbar Fixes**: Scoped the Android-only `dev.fira.player/network` `EventChannel` subscription in `network_environment_monitor.dart` so desktop hosts no longer log unhandled `MissingPluginException` on boot, and wrapped `FiraAppShell`'s `IndexedStack` with `PrimaryScrollController.none` (`app_shell.dart`) to eliminate desktop `Scrollbar` `Bad state: Too many elements` errors when switching tabs.
+- **High-Resolution Poster Decode Headroom**: Increased artwork decoder `max_alloc` in `fira-enrich/src/artwork.rs` from `64 MiB` to `128 MiB` (preserving the `8192×8192` dimension cap) so large high-resolution posters transcode cleanly without `Memory limit exceeded`.
+
 ## [0.5.1] - 2026-12-28
 
 ### Security & Privacy
