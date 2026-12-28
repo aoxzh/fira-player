@@ -191,6 +191,32 @@ void main() {
     expect(find.textContaining('Listening on local Wi-Fi'), findsOneWidget);
   });
 
+  testWidgets('renders long peer hostname and IPv6 cleanly at 360dp width without overflow', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final fakeCore = _FakeLanSyncCore(
+      enabled: true,
+      peers: [
+        {
+          'device_id': 'tv-ipv6',
+          'name': 'Living Room Cinema Ultra Wide OLED Television Box',
+          'platform': 'android_tv',
+          'host': 'fe80::1ff:fe23:4567:890a:bcde',
+          'last_seen_ms': 1735370000000,
+        },
+      ],
+    );
+    await tester.pumpWidget(_harness(fakeCore));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('lan_sync_peer_badge_tv-ipv6')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   test('scheduleSyncOnPlaybackExit debounces rapid playback exits into one sync', () async {
     final fakeCore = _FakeLanSyncCore(
       enabled: true,

@@ -93,7 +93,7 @@ class CinemaStageBackdrop extends StatelessWidget {
             CinemaStageBackdropMode.featheredLandscape =>
               _buildLandscapeLayer(context, backdropPath!.trim()),
             CinemaStageBackdropMode.ambientPosterFallback =>
-              _buildAmbientPosterFallback(context, posterPath!.trim(), baseBg),
+              _buildAmbientPosterBackground(context, posterPath!.trim(), baseBg),
             CinemaStageBackdropMode.empty => _buildEmptyStage(context, baseBg),
           },
           // 1) Left-to-right S-curve feather for crisp foreground typography.
@@ -124,6 +124,10 @@ class CinemaStageBackdrop extends StatelessWidget {
                 : const [0.46, 0.20, 0.05, 0.0],
             stops: const [0.0, 0.16, 0.34, 0.52],
           ),
+          // Mode B crisp 2:3 poster card sits ABOVE the 3-way background feathers
+          // so its artwork stays crisp and unobstructed in both Light & Dark themes.
+          if (mode == CinemaStageBackdropMode.ambientPosterFallback)
+            _buildModeBPosterOverlay(context, posterPath!.trim()),
           ?child,
         ],
       ),
@@ -152,82 +156,93 @@ class CinemaStageBackdrop extends StatelessWidget {
     );
   }
 
-  Widget _buildAmbientPosterFallback(
+  Widget _buildAmbientPosterBackground(
     BuildContext context,
     String path,
     Color baseBg,
   ) {
-    return LayoutBuilder(
+    return Stack(
       key: const Key('cinema_stage_mode_poster_fallback'),
+      fit: StackFit.expand,
+      children: [
+        // Ambient blurred poster background (anti-stretch).
+        Positioned.fill(
+          child: ImageFiltered(
+            imageFilter: ImageFilter.blur(
+              sigmaX: ambientBlurSigma,
+              sigmaY: ambientBlurSigma,
+              tileMode: TileMode.mirror,
+            ),
+            child: Opacity(
+              opacity: 0.55,
+              child: _buildImage(context, path, BoxFit.cover),
+            ),
+          ),
+        ),
+        // Soft ambient veil so the crisp poster pops cleanly.
+        Positioned.fill(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: baseBg.withValues(alpha: 0.38),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildModeBPosterOverlay(BuildContext context, String path) {
+    return LayoutBuilder(
       builder: (context, constraints) {
-        final width = constraints.maxWidth.isFinite ? constraints.maxWidth : 640.0;
-        final posterW = (width * posterCardWidthFactor).clamp(96.0, 220.0);
+        final width = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : 640.0;
+        final maxPosterWByHeight = constraints.maxHeight.isFinite
+            ? ((constraints.maxHeight - 32.0).clamp(48.0, double.infinity) *
+                  2 /
+                  3)
+            : 220.0;
+        final upperW = maxPosterWByHeight.clamp(48.0, 220.0);
+        final lowerW = upperW < 96.0 ? upperW : 96.0;
+        final posterW = (width * posterCardWidthFactor).clamp(lowerW, upperW);
         final colors = context.firaColors;
 
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            // Ambient blurred poster background (anti-stretch).
-            Positioned.fill(
-              child: ImageFiltered(
-                imageFilter: ImageFilter.blur(
-                  sigmaX: ambientBlurSigma,
-                  sigmaY: ambientBlurSigma,
-                  tileMode: TileMode.mirror,
-                ),
-                child: Opacity(
-                  opacity: 0.55,
-                  child: _buildImage(context, path, BoxFit.cover),
-                ),
-              ),
+        return Align(
+          alignment: Alignment.centerRight,
+          child: Padding(
+            padding: const EdgeInsets.only(
+              right: FiraSpacing.xl,
+              top: FiraSpacing.lg,
+              bottom: FiraSpacing.lg,
             ),
-            // Soft ambient veil so the crisp poster pops cleanly.
-            Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: baseBg.withValues(alpha: 0.38),
-                ),
-              ),
-            ),
-            // Crisp unstretched 2:3 poster card anchored on the trailing side.
-            Align(
-              alignment: Alignment.centerRight,
-              child: Padding(
-                padding: const EdgeInsets.only(
-                  right: FiraSpacing.xl,
-                  top: FiraSpacing.lg,
-                  bottom: FiraSpacing.lg,
-                ),
-                child: SizedBox(
-                  key: const Key('cinema_stage_poster_card'),
-                  width: posterW,
-                  child: AspectRatio(
-                    aspectRatio: 2 / 3,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(FiraRadius.card),
-                        border: Border.all(
-                          color: colors.hairlineBorder,
-                          width: 1.0,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: colors.glassShadow,
-                            blurRadius: 24,
-                            offset: const Offset(0, 10),
-                          ),
-                        ],
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(FiraRadius.card),
-                        child: _buildImage(context, path, BoxFit.cover),
-                      ),
+            child: SizedBox(
+              key: const Key('cinema_stage_poster_card'),
+              width: posterW,
+              child: AspectRatio(
+                aspectRatio: 2 / 3,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(FiraRadius.card),
+                    border: Border.all(
+                      color: colors.hairlineBorder,
+                      width: 1.0,
                     ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: colors.glassShadow,
+                        blurRadius: 24,
+                        offset: const Offset(0, 10),
+                      ),
+                    ],
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(FiraRadius.card),
+                    child: _buildImage(context, path, BoxFit.cover),
                   ),
                 ),
               ),
             ),
-          ],
+          ),
         );
       },
     );

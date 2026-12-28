@@ -316,19 +316,29 @@ class _PeerBadge extends StatelessWidget {
         children: [
           Icon(icon, size: 15, color: colors.cinemaCyan),
           const SizedBox(width: FiraSpacing.xs + 2),
-          Text(
-            name,
-            style: textTheme.labelMedium?.copyWith(
-              color: colors.onSurface,
-              fontWeight: FontWeight.w600,
+          Flexible(
+            flex: 3,
+            child: Text(
+              name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.labelMedium?.copyWith(
+                color: colors.onSurface,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
           const SizedBox(width: FiraSpacing.xs + 2),
-          Text(
-            host,
-            style: textTheme.labelSmall?.copyWith(
-              color: colors.onSurfaceVariant,
-              fontFamily: 'monospace',
+          Flexible(
+            flex: 2,
+            child: Text(
+              host,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.labelSmall?.copyWith(
+                color: colors.onSurfaceVariant,
+                fontFamily: 'monospace',
+              ),
             ),
           ),
         ],

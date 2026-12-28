@@ -109,9 +109,15 @@ List<String> formatPlaybackQualitySummaryParts(
   ];
 }
 
-/// 播放引擎与画质设置卡片（持久化至 SQLite `setting` 表，实时生效）。
+/// Playback engine & picture-quality tuning card (persisted to SQLite `setting`).
 class PlaybackEngineSettingsCard extends ConsumerStatefulWidget {
-  const PlaybackEngineSettingsCard({super.key});
+  const PlaybackEngineSettingsCard({
+    super.key,
+    this.initiallyExpandedAdvanced = false,
+  });
+
+  /// Whether the "Advanced Engine Tuning" section starts expanded.
+  final bool initiallyExpandedAdvanced;
 
   @override
   ConsumerState<PlaybackEngineSettingsCard> createState() =>
@@ -309,249 +315,113 @@ class _PlaybackEngineSettingsCardState
           ),
           const SizedBox(height: FiraSpacing.md),
 
-            Text(
-              l10n.engineHwdecLabel,
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: colors.onSurfaceVariant,
-                fontWeight: FontWeight.w600,
-              ),
+          // Primary playback settings (always visible): Render Profile, Language & Subtitles, Behavior
+          Text(
+            l10n.engineRenderProfileLabel,
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+              color: colors.onSurfaceVariant,
+              fontWeight: FontWeight.w600,
             ),
-            const SizedBox(height: FiraSpacing.xs),
-            Wrap(
-              spacing: FiraSpacing.xs,
-              runSpacing: FiraSpacing.xs,
-              children: [
-                for (final mode in FiraHwdecMode.values)
-                  ChoiceChip(
-                    label: Text(_hwdecLabel(mode, l10n)),
-                    selected: settings.hwdecMode == mode,
-                    onSelected: (_) =>
-                        notifier.update(settings.copyWith(hwdecMode: mode)),
+          ),
+          const SizedBox(height: FiraSpacing.xs),
+          Wrap(
+            spacing: FiraSpacing.xs,
+            runSpacing: FiraSpacing.xs,
+            children: [
+              for (final profile in FiraRenderProfile.values)
+                ChoiceChip(
+                  label: Text(_renderProfileLabel(profile, l10n)),
+                  selected: settings.renderProfile == profile,
+                  onSelected: (_) => notifier.update(
+                    settings.copyWith(renderProfile: profile),
                   ),
-              ],
-            ),
-            const SizedBox(height: FiraSpacing.md),
-
-            Text(
-              l10n.engineRenderProfileLabel,
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: colors.onSurfaceVariant,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: FiraSpacing.xs),
-            Wrap(
-              spacing: FiraSpacing.xs,
-              runSpacing: FiraSpacing.xs,
-              children: [
-                for (final profile in FiraRenderProfile.values)
-                  ChoiceChip(
-                    label: Text(_renderProfileLabel(profile, l10n)),
-                    selected: settings.renderProfile == profile,
-                    onSelected: (_) => notifier.update(
-                      settings.copyWith(renderProfile: profile),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: FiraSpacing.md),
-            Text(
-              l10n.enginePlaybackBackendLabel,
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: colors.onSurfaceVariant,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: FiraSpacing.xs),
-            Wrap(
-              spacing: FiraSpacing.xs,
-              runSpacing: FiraSpacing.xs,
-              children: [
-                for (final backend in FiraPlaybackBackendMode.values)
-                  ChoiceChip(
-                    label: Text(_playbackBackendLabel(backend, l10n)),
-                    selected: settings.playbackBackendMode == backend,
-                    onSelected: (_) => notifier.update(
-                      settings.copyWith(playbackBackendMode: backend),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: FiraSpacing.xs),
-            Text(
-              l10n.enginePlaybackBackendHint,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
-            ),
-            if (!kIsWeb && Platform.isAndroid) ...[
-              const SizedBox(height: FiraSpacing.md),
-              Text(
-                l10n.engineAndroidRendererLabel,
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  color: colors.onSurfaceVariant,
-                  fontWeight: FontWeight.w600,
                 ),
+            ],
+          ),
+          const SizedBox(height: FiraSpacing.md),
+
+          Text(
+            l10n.engineDemuxerCacheLabel,
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+              color: colors.onSurfaceVariant,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: FiraSpacing.xs),
+          Wrap(
+            spacing: FiraSpacing.xs,
+            runSpacing: FiraSpacing.xs,
+            children: [
+              for (final mb in PlayerEngineSettings.bufferOptionsMb)
+                ChoiceChip(
+                  label: Text('$mb MB'),
+                  selected: settings.bufferSizeMb == mb,
+                  onSelected: (_) =>
+                      notifier.update(settings.copyWith(bufferSizeMb: mb)),
+                ),
+            ],
+          ),
+          const SizedBox(height: FiraSpacing.sm),
+
+          SwitchListTile(
+            key: const Key('settings_dovi_p5_shader_switch'),
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              Localizations.of<AppLocalizations>(
+                    context,
+                    AppLocalizations,
+                  )?.playerDoviShaderFallback ??
+                  'Dolby Vision P5 Color Fix',
+            ),
+            subtitle: Text(
+              // TODO(l10n-051): Refresh playerDoviShaderFallbackDesc in ARBs to benefit copy.
+              _pickQualityLocale(
+                locale,
+                en: 'Fixes purple/green tint on Dolby Vision Profile 5 streams on devices without gpu-next.',
+                zhHans: '在不支持 gpu-next 的设备上修复杜比视界 Profile 5 紫绿偏色。',
+                zhHant: '在不支援 gpu-next 的裝置上修正杜比視界 Profile 5 紫綠偏色。',
+                ja: 'gpu-next 非対応端末で Dolby Vision Profile 5 の紫・緑かぶりを補正します。',
               ),
-              const SizedBox(height: FiraSpacing.xs),
-              Wrap(
-                spacing: FiraSpacing.xs,
-                runSpacing: FiraSpacing.xs,
-                children: [
-                  for (final renderer in FiraAndroidVideoRenderer.values)
-                    ChoiceChip(
-                      label: Text(_androidRendererLabel(renderer, l10n)),
-                      selected: settings.androidVideoRenderer == renderer,
-                      onSelected: (_) => notifier.update(
-                        settings.copyWith(androidVideoRenderer: renderer),
+            ),
+            value: settings.enableDoviP5ShaderFallback,
+            onChanged: (v) => notifier.update(
+              settings.copyWith(enableDoviP5ShaderFallback: v),
+            ),
+          ),
+          const SizedBox(height: FiraSpacing.md),
+
+          LayoutBuilder(
+            key: const Key('settings_lang_dropdowns_layout'),
+            builder: (context, constraints) {
+              final audioDropdown = DropdownButtonFormField<FiraAudioLanguagePref>(
+                key: const Key('settings_audio_lang_dropdown'),
+                initialValue: settings.preferredAudioLanguage,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: l10n.enginePreferredAudioLang,
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                ),
+                items: [
+                  for (final pref in FiraAudioLanguagePref.values)
+                    DropdownMenuItem(
+                      value: pref,
+                      child: Text(
+                        pref.localizedLabel(l10n),
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                 ],
-              ),
-            ],
-            const SizedBox(height: FiraSpacing.md),
-
-            Text(
-              l10n.engineHdrToneMappingLabel,
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: colors.onSurfaceVariant,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: FiraSpacing.xs),
-            Wrap(
-              spacing: FiraSpacing.xs,
-              runSpacing: FiraSpacing.xs,
-              children: [
-                for (final tm in FiraHdrToneMapping.values)
-                  ChoiceChip(
-                    label: Text(_hdrToneMappingLabel(tm, l10n)),
-                    selected: settings.hdrToneMapping == tm,
-                    onSelected: (_) => notifier.update(
-                      settings.copyWith(hdrToneMapping: tm),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: FiraSpacing.md),
-
-            Text(
-              l10n.engineHdrBrightnessLabel,
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: colors.onSurfaceVariant,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: FiraSpacing.xs),
-            Wrap(
-              spacing: FiraSpacing.xs,
-              runSpacing: FiraSpacing.xs,
-              children: [
-                for (final preset in FiraHdrBrightnessPreset.values)
-                  ChoiceChip(
-                    label: Text(_hdrBrightnessLabel(preset, l10n)),
-                    selected: settings.hdrBrightnessPreset == preset,
-                    onSelected: (_) => notifier.update(
-                      settings.copyWith(hdrBrightnessPreset: preset),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: FiraSpacing.xs),
-            SwitchListTile(
-              key: const Key('settings_dovi_p5_shader_switch'),
-              contentPadding: EdgeInsets.zero,
-              title: Text(
-                Localizations.of<AppLocalizations>(
-                      context,
-                      AppLocalizations,
-                    )?.playerDoviShaderFallback ??
-                    'Dolby Vision P5 Fallback Shader',
-              ),
-              subtitle: Text(
-                Localizations.of<AppLocalizations>(
-                      context,
-                      AppLocalizations,
-                    )?.playerDoviShaderFallbackDesc ??
-                    'Apply portable IPT-PQ-c2 color mapping on vo=gpu when gpu-next is unavailable (excludes HDR10, HLG, P7/P8, and 8-bit).',
-              ),
-              value: settings.enableDoviP5ShaderFallback,
-              onChanged: (v) => notifier.update(
-                settings.copyWith(enableDoviP5ShaderFallback: v),
-              ),
-            ),
-            const SizedBox(height: FiraSpacing.md),
-
-            Text(
-              l10n.engineDemuxerCacheLabel,
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: colors.onSurfaceVariant,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: FiraSpacing.xs),
-            Wrap(
-              spacing: FiraSpacing.xs,
-              runSpacing: FiraSpacing.xs,
-              children: [
-                for (final mb in PlayerEngineSettings.bufferOptionsMb)
-                  ChoiceChip(
-                    label: Text('$mb MB'),
-                    selected: settings.bufferSizeMb == mb,
-                    onSelected: (_) =>
-                        notifier.update(settings.copyWith(bufferSizeMb: mb)),
-                  ),
-              ],
-            ),
-            const SizedBox(height: FiraSpacing.sm),
-
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(l10n.engineLibassTitle),
-              subtitle: Text(
-                isAndroid
-                    ? '${l10n.engineLibassSubtitle} (${l10n.engineLibassAndroidHint})'
-                    : l10n.engineLibassSubtitle,
-              ),
-              value: settings.enableLibass,
-              onChanged: (v) =>
-                  notifier.update(settings.copyWith(enableLibass: v)),
-            ),
-            const SizedBox(height: FiraSpacing.sm),
-            Row(
-              children: [
-                Expanded(
-                  child: DropdownButtonFormField<FiraAudioLanguagePref>(
-                    key: const Key('settings_audio_lang_dropdown'),
-                    initialValue: settings.preferredAudioLanguage,
-                    isExpanded: true,
-                    decoration: InputDecoration(
-                      labelText: l10n.enginePreferredAudioLang,
-                      border: const OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                    items: [
-                      for (final pref in FiraAudioLanguagePref.values)
-                        DropdownMenuItem(
-                          value: pref,
-                          child: Text(
-                            pref.localizedLabel(l10n),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                    ],
-                    onChanged: (pref) {
-                      if (pref != null) {
-                        notifier.update(
-                          settings.copyWith(preferredAudioLanguage: pref),
-                        );
-                      }
-                    },
-                  ),
-                ),
-                const SizedBox(width: FiraSpacing.sm),
-                Expanded(
-                  child: DropdownButtonFormField<FiraSubtitleLanguagePref>(
+                onChanged: (pref) {
+                  if (pref != null) {
+                    notifier.update(
+                      settings.copyWith(preferredAudioLanguage: pref),
+                    );
+                  }
+                },
+              );
+              final subDropdown =
+                  DropdownButtonFormField<FiraSubtitleLanguagePref>(
                     key: const Key('settings_sub_lang_dropdown'),
                     initialValue: settings.preferredSubtitleLanguage,
                     isExpanded: true,
@@ -577,210 +447,415 @@ class _PlaybackEngineSettingsCardState
                         );
                       }
                     },
+                  );
+              if (constraints.maxWidth < 480) {
+                return Column(
+                  key: const Key('settings_lang_dropdowns_stacked'),
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    audioDropdown,
+                    const SizedBox(height: FiraSpacing.sm),
+                    subDropdown,
+                  ],
+                );
+              }
+              return Row(
+                key: const Key('settings_lang_dropdowns_row'),
+                children: [
+                  Expanded(child: audioDropdown),
+                  const SizedBox(width: FiraSpacing.sm),
+                  Expanded(child: subDropdown),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: FiraSpacing.xs),
+          SwitchListTile(
+            key: const Key('settings_auto_forced_sub_switch'),
+            contentPadding: EdgeInsets.zero,
+            title: Text(l10n.engineAutoForcedSubTitle),
+            subtitle: Text(l10n.engineAutoForcedSubSubtitle),
+            value: settings.autoSelectForcedSubtitles,
+            onChanged: (v) => notifier.update(
+              settings.copyWith(autoSelectForcedSubtitles: v),
+            ),
+          ),
+          SwitchListTile(
+            key: const Key('settings_prefer_sdh_sub_switch'),
+            contentPadding: EdgeInsets.zero,
+            title: Text(l10n.enginePreferSdhTitle),
+            subtitle: Text(l10n.enginePreferSdhSubtitle),
+            value: settings.preferSdhSubtitles,
+            onChanged: (v) =>
+                notifier.update(settings.copyWith(preferSdhSubtitles: v)),
+          ),
+          SwitchListTile(
+            key: const Key('settings_remember_speed_switch'),
+            contentPadding: EdgeInsets.zero,
+            title: Text(l10n.engineRememberSpeedTitle),
+            subtitle: Text(l10n.engineRememberSpeedSubtitle),
+            value: settings.rememberSpeed,
+            onChanged: (v) =>
+                notifier.update(settings.copyWith(rememberSpeed: v)),
+          ),
+          SwitchListTile(
+            key: const Key('settings_background_audio_switch'),
+            contentPadding: EdgeInsets.zero,
+            title: Text(l10n.engineBackgroundAudioTitle),
+            subtitle: Text(l10n.engineBackgroundAudioSubtitle),
+            value: settings.backgroundAudioPlayback,
+            onChanged: (v) => notifier.update(
+              settings.copyWith(backgroundAudioPlayback: v),
+            ),
+          ),
+          SwitchListTile(
+            key: const Key('settings_cellular_warn_switch'),
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              _pickQualityLocale(
+                locale,
+                en: 'Warn Before Streaming on Cellular Data',
+                zhHans: '移动蜂窝网络播放提醒',
+                zhHant: '行動網路播放提醒',
+                ja: 'モバイルデータ通信での再生前に確認',
+              ),
+            ),
+            subtitle: Text(
+              _pickQualityLocale(
+                locale,
+                en: 'Pause and confirm once per session before streaming remote media over mobile data.',
+                zhHans: '在移动数据网络下播放远端/NAS 视频前弹窗确认（每次会话仅提醒一次）。',
+                zhHant: '在行動數據網路下播放遠端/NAS 影片前彈窗確認（每次工作階段僅提醒一次）。',
+                ja: 'モバイル回線でリモート/NAS動画を再生する前に確認ダイアログを表示します。',
+              ),
+            ),
+            value: ref.watch(cellularWarnEnabledProvider),
+            onChanged: (v) => ref
+                .read(cellularWarnEnabledProvider.notifier)
+                .setEnabled(v),
+          ),
+          if (isAndroid) ...[
+            SwitchListTile(
+              key: const Key('settings_afr_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: Text(l10n.engineAfrTitle),
+              subtitle: Text(l10n.engineAfrSubtitle),
+              value: settings.autoFrameRateMatching,
+              onChanged: (v) => notifier.update(
+                settings.copyWith(autoFrameRateMatching: v),
+              ),
+            ),
+            if (settings.autoFrameRateMatching)
+              Padding(
+                padding: const EdgeInsets.only(left: FiraSpacing.lg),
+                child: SwitchListTile(
+                  key: const Key('settings_afr_non_seamless_switch'),
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(l10n.engineAfrAllowNonSeamlessTitle),
+                  subtitle: Text(l10n.engineAfrAllowNonSeamlessSubtitle),
+                  value: settings.afrAllowNonSeamless,
+                  onChanged: (v) => notifier.update(
+                    settings.copyWith(afrAllowNonSeamless: v),
                   ),
                 ),
-              ],
-            ),
-            const SizedBox(height: FiraSpacing.xs),
-            SwitchListTile(
-              key: const Key('settings_auto_forced_sub_switch'),
-              contentPadding: EdgeInsets.zero,
-              title: Text(l10n.engineAutoForcedSubTitle),
-              subtitle: Text(l10n.engineAutoForcedSubSubtitle),
-              value: settings.autoSelectForcedSubtitles,
-              onChanged: (v) => notifier.update(
-                settings.copyWith(autoSelectForcedSubtitles: v),
               ),
-            ),
-            SwitchListTile(
-              key: const Key('settings_prefer_sdh_sub_switch'),
-              contentPadding: EdgeInsets.zero,
-              title: Text(l10n.enginePreferSdhTitle),
-              subtitle: Text(l10n.enginePreferSdhSubtitle),
-              value: settings.preferSdhSubtitles,
-              onChanged: (v) =>
-                  notifier.update(settings.copyWith(preferSdhSubtitles: v)),
-            ),
-            SwitchListTile(
-              key: const Key('settings_remember_speed_switch'),
-              contentPadding: EdgeInsets.zero,
-              title: Text(l10n.engineRememberSpeedTitle),
-              subtitle: Text(l10n.engineRememberSpeedSubtitle),
-              value: settings.rememberSpeed,
-              onChanged: (v) =>
-                  notifier.update(settings.copyWith(rememberSpeed: v)),
-            ),
-            SwitchListTile(
-              key: const Key('settings_background_audio_switch'),
-              contentPadding: EdgeInsets.zero,
-              title: Text(l10n.engineBackgroundAudioTitle),
-              subtitle: Text(l10n.engineBackgroundAudioSubtitle),
-              value: settings.backgroundAudioPlayback,
-              onChanged: (v) => notifier.update(
-                settings.copyWith(backgroundAudioPlayback: v),
+          ],
+          const SizedBox(height: FiraSpacing.sm),
+
+          // Collapsible expert decoder / renderer / HDR / audio / mpv.conf tuning
+          // TODO(l10n-051): engineAdvancedTuningTitle / engineAdvancedTuningSubtitle
+          Theme(
+            data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+            child: ExpansionTile(
+              key: const Key('playback_engine_advanced_tile'),
+              initiallyExpanded: widget.initiallyExpandedAdvanced,
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(top: FiraSpacing.sm),
+              expandedCrossAxisAlignment: CrossAxisAlignment.start,
+              leading: Icon(
+                Icons.tune_rounded,
+                size: 19,
+                color: colors.onSurfaceVariant,
               ),
-            ),
-            SwitchListTile(
-              key: const Key('settings_cellular_warn_switch'),
-              contentPadding: EdgeInsets.zero,
               title: Text(
                 _pickQualityLocale(
                   locale,
-                  en: 'Warn Before Streaming on Cellular Data',
-                  zhHans: '移动蜂窝网络播放提醒',
-                  zhHant: '行動網路播放提醒',
-                  ja: 'モバイルデータ通信での再生前に確認',
+                  en: 'Advanced Engine Tuning',
+                  zhHans: '高级引擎调优',
+                  zhHant: '進階引擎調校',
+                  ja: '高度なエンジン調整',
+                ),
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
                 ),
               ),
               subtitle: Text(
                 _pickQualityLocale(
                   locale,
-                  en: 'Pause and confirm once per session before streaming remote media over mobile data.',
-                  zhHans: '在移动数据网络下播放远端/NAS 视频前弹窗确认（每次会话仅提醒一次）。',
-                  zhHant: '在行動數據網路下播放遠端/NAS 影片前彈窗確認（每次工作階段僅提醒一次）。',
-                  ja: 'モバイル回線でリモート/NAS動画を再生する前に確認ダイアログを表示します。',
+                  en: 'Hardware decoding, HDR tone mapping, passthrough, cache & mpv.conf',
+                  zhHans: '硬件解码、HDR 色调映射、源码直通、缓冲与 mpv.conf',
+                  zhHant: '硬體解碼、HDR 色調映射、音訊直通、快取與 mpv.conf',
+                  ja: 'ハードウェアデコード、HDRトーンマッピング、パススルー、キャッシュ、mpv.conf',
+                ),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
                 ),
               ),
-              value: ref.watch(cellularWarnEnabledProvider),
-              onChanged: (v) => ref
-                  .read(cellularWarnEnabledProvider.notifier)
-                  .setEnabled(v),
-            ),
-            if (isAndroid) ...[
-              SwitchListTile(
-                key: const Key('settings_afr_switch'),
-                contentPadding: EdgeInsets.zero,
-                title: Text(l10n.engineAfrTitle),
-                subtitle: Text(l10n.engineAfrSubtitle),
-                value: settings.autoFrameRateMatching,
-                onChanged: (v) => notifier.update(
-                  settings.copyWith(autoFrameRateMatching: v),
-                ),
-              ),
-              if (settings.autoFrameRateMatching)
-                Padding(
-                  padding: const EdgeInsets.only(left: FiraSpacing.lg),
-                  child: SwitchListTile(
-                    key: const Key('settings_afr_non_seamless_switch'),
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(l10n.engineAfrAllowNonSeamlessTitle),
-                    subtitle: Text(l10n.engineAfrAllowNonSeamlessSubtitle),
-                    value: settings.afrAllowNonSeamless,
-                    onChanged: (v) => notifier.update(
-                      settings.copyWith(afrAllowNonSeamless: v),
-                    ),
-                  ),
-                ),
-            ],
-            const SizedBox(height: FiraSpacing.sm),
-            Text(
-              l10n.enginePassthroughLabel,
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: colors.onSurfaceVariant,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: FiraSpacing.xs),
-            Wrap(
-              spacing: FiraSpacing.xs,
-              runSpacing: FiraSpacing.xs,
               children: [
-                for (final mode in FiraAudioPassthroughMode.values)
-                  ChoiceChip(
-                    label: Text(_audioPassthroughLabel(mode, l10n)),
-                    selected: settings.effectiveAudioPassthroughMode == mode,
-                    onSelected: (_) => notifier.update(
-                      settings.copyWith(audioPassthroughMode: mode),
+                Text(
+                  l10n.engineHwdecLabel,
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: FiraSpacing.xs),
+                Wrap(
+                  spacing: FiraSpacing.xs,
+                  runSpacing: FiraSpacing.xs,
+                  children: [
+                    for (final mode in FiraHwdecMode.values)
+                      ChoiceChip(
+                        label: Text(_hwdecLabel(mode, l10n)),
+                        selected: settings.hwdecMode == mode,
+                        onSelected: (_) =>
+                            notifier.update(settings.copyWith(hwdecMode: mode)),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: FiraSpacing.md),
+                Text(
+                  l10n.enginePlaybackBackendLabel,
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: FiraSpacing.xs),
+                Wrap(
+                  spacing: FiraSpacing.xs,
+                  runSpacing: FiraSpacing.xs,
+                  children: [
+                    for (final backend in FiraPlaybackBackendMode.values)
+                      ChoiceChip(
+                        label: Text(_playbackBackendLabel(backend, l10n)),
+                        selected: settings.playbackBackendMode == backend,
+                        onSelected: (_) => notifier.update(
+                          settings.copyWith(playbackBackendMode: backend),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: FiraSpacing.xs),
+                Text(
+                  l10n.enginePlaybackBackendHint,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+                if (!kIsWeb && Platform.isAndroid) ...[
+                  const SizedBox(height: FiraSpacing.md),
+                  Text(
+                    l10n.engineAndroidRendererLabel,
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: colors.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
+                  const SizedBox(height: FiraSpacing.xs),
+                  Wrap(
+                    spacing: FiraSpacing.xs,
+                    runSpacing: FiraSpacing.xs,
+                    children: [
+                      for (final renderer in FiraAndroidVideoRenderer.values)
+                        ChoiceChip(
+                          label: Text(_androidRendererLabel(renderer, l10n)),
+                          selected: settings.androidVideoRenderer == renderer,
+                          onSelected: (_) => notifier.update(
+                            settings.copyWith(androidVideoRenderer: renderer),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: FiraSpacing.md),
+                Text(
+                  l10n.engineHdrToneMappingLabel,
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: FiraSpacing.xs),
+                Wrap(
+                  spacing: FiraSpacing.xs,
+                  runSpacing: FiraSpacing.xs,
+                  children: [
+                    for (final tm in FiraHdrToneMapping.values)
+                      ChoiceChip(
+                        label: Text(_hdrToneMappingLabel(tm, l10n)),
+                        selected: settings.hdrToneMapping == tm,
+                        onSelected: (_) => notifier.update(
+                          settings.copyWith(hdrToneMapping: tm),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: FiraSpacing.md),
+                Text(
+                  l10n.engineHdrBrightnessLabel,
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: FiraSpacing.xs),
+                Wrap(
+                  spacing: FiraSpacing.xs,
+                  runSpacing: FiraSpacing.xs,
+                  children: [
+                    for (final preset in FiraHdrBrightnessPreset.values)
+                      ChoiceChip(
+                        label: Text(_hdrBrightnessLabel(preset, l10n)),
+                        selected: settings.hdrBrightnessPreset == preset,
+                        onSelected: (_) => notifier.update(
+                          settings.copyWith(hdrBrightnessPreset: preset),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: FiraSpacing.sm),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(l10n.engineLibassTitle),
+                  subtitle: Text(
+                    isAndroid
+                        ? '${l10n.engineLibassSubtitle} (${l10n.engineLibassAndroidHint})'
+                        : l10n.engineLibassSubtitle,
+                  ),
+                  value: settings.enableLibass,
+                  onChanged: (v) =>
+                      notifier.update(settings.copyWith(enableLibass: v)),
+                ),
+                const SizedBox(height: FiraSpacing.sm),
+                Text(
+                  l10n.enginePassthroughLabel,
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: FiraSpacing.xs),
+                Wrap(
+                  spacing: FiraSpacing.xs,
+                  runSpacing: FiraSpacing.xs,
+                  children: [
+                    for (final mode in FiraAudioPassthroughMode.values)
+                      ChoiceChip(
+                        label: Text(_audioPassthroughLabel(mode, l10n)),
+                        selected: settings.effectiveAudioPassthroughMode == mode,
+                        onSelected: (_) => notifier.update(
+                          settings.copyWith(audioPassthroughMode: mode),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: FiraSpacing.xs),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(l10n.engineDebandTitle),
+                  subtitle: Text(l10n.engineDebandSubtitle),
+                  value: settings.deband,
+                  onChanged: (v) =>
+                      notifier.update(settings.copyWith(deband: v)),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(l10n.engineLoudnormTitle),
+                  subtitle: Text(l10n.engineLoudnormSubtitle),
+                  value: settings.audioLoudnorm,
+                  onChanged: (v) =>
+                      notifier.update(settings.copyWith(audioLoudnorm: v)),
+                ),
+                const SizedBox(height: FiraSpacing.sm),
+                Text(
+                  l10n.engineDeinterlaceLabel,
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: FiraSpacing.xs),
+                Wrap(
+                  spacing: FiraSpacing.xs,
+                  runSpacing: FiraSpacing.xs,
+                  children: [
+                    for (final mode in FiraDeinterlaceMode.values)
+                      ChoiceChip(
+                        label: Text(_deinterlaceLabel(mode, l10n)),
+                        selected: settings.deinterlaceMode == mode,
+                        onSelected: (_) => notifier.update(
+                          settings.copyWith(deinterlaceMode: mode),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: FiraSpacing.md),
+                Text(
+                  l10n.engineCustomMpvLabel,
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: FiraSpacing.xs),
+                TextField(
+                  key: const Key('settings_custom_mpv_conf_input'),
+                  controller: _mpvConfCtrl,
+                  onChanged: (_) => _userEditedConf = true,
+                  maxLines: 4,
+                  minLines: 2,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 12.5,
+                  ),
+                  decoration: const InputDecoration(
+                    hintText: '# e.g.\nsub-auto=all\naudio-channels=stereo',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: FiraSpacing.xs),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: FilledButton.tonalIcon(
+                    key: const Key('settings_custom_mpv_conf_save_btn'),
+                    onPressed: () {
+                      final parsed = parseCustomMpvConf(_mpvConfCtrl.text);
+                      _userEditedConf = false;
+                      _lastSyncedConf = _mpvConfCtrl.text;
+                      notifier.update(
+                        settings.copyWith(customMpvConf: _mpvConfCtrl.text),
+                      );
+                      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            l10n.engineCustomMpvSaved(parsed.length),
+                          ),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.save_outlined, size: 16),
+                    label: Text(l10n.engineCustomMpvApplyBtn),
+                  ),
+                ),
               ],
             ),
-            const SizedBox(height: FiraSpacing.xs),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(l10n.engineDebandTitle),
-              subtitle: Text(l10n.engineDebandSubtitle),
-              value: settings.deband,
-              onChanged: (v) => notifier.update(settings.copyWith(deband: v)),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(l10n.engineLoudnormTitle),
-              subtitle: Text(l10n.engineLoudnormSubtitle),
-              value: settings.audioLoudnorm,
-              onChanged: (v) =>
-                  notifier.update(settings.copyWith(audioLoudnorm: v)),
-            ),
-            const SizedBox(height: FiraSpacing.sm),
-            Text(
-              l10n.engineDeinterlaceLabel,
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: colors.onSurfaceVariant,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: FiraSpacing.xs),
-            Wrap(
-              spacing: FiraSpacing.xs,
-              runSpacing: FiraSpacing.xs,
-              children: [
-                for (final mode in FiraDeinterlaceMode.values)
-                  ChoiceChip(
-                    label: Text(_deinterlaceLabel(mode, l10n)),
-                    selected: settings.deinterlaceMode == mode,
-                    onSelected: (_) => notifier.update(
-                      settings.copyWith(deinterlaceMode: mode),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: FiraSpacing.md),
-            Text(
-              l10n.engineCustomMpvLabel,
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: colors.onSurfaceVariant,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: FiraSpacing.xs),
-            TextField(
-              key: const Key('settings_custom_mpv_conf_input'),
-              controller: _mpvConfCtrl,
-              onChanged: (_) => _userEditedConf = true,
-              maxLines: 4,
-              minLines: 2,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5),
-              decoration: const InputDecoration(
-                hintText: '# e.g.\nsub-auto=all\naudio-channels=stereo',
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-            ),
-            const SizedBox(height: FiraSpacing.xs),
-            Align(
-              alignment: Alignment.centerRight,
-              child: FilledButton.tonalIcon(
-                key: const Key('settings_custom_mpv_conf_save_btn'),
-                onPressed: () {
-                  final parsed = parseCustomMpvConf(_mpvConfCtrl.text);
-                  _userEditedConf = false;
-                  _lastSyncedConf = _mpvConfCtrl.text;
-                  notifier.update(
-                    settings.copyWith(customMpvConf: _mpvConfCtrl.text),
-                  );
-                  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                    SnackBar(
-                      content: Text(l10n.engineCustomMpvSaved(parsed.length)),
-                    ),
-                  );
-                },
-                icon: const Icon(Icons.save_outlined, size: 16),
-                label: Text(l10n.engineCustomMpvApplyBtn),
-              ),
-            ),
-          ],
-        ),
-      );
+          ),
+        ],
+      ),
+    );
   }
 
   static String _hwdecLabel(FiraHwdecMode mode, AppLocalizations l10n) =>

@@ -19,7 +19,8 @@ enum CastDeliveryMode {
   /// Mode not reported (older core or non-direct cast session).
   unknown;
 
-  /// Parses the optional `delivery_mode` field returned by `__fira_query__:cast:direct:`.
+  /// Parses the optional `delivery_mode` field returned by Rust `CastPlaybackState`
+  /// or `__fira_query__:cast:direct:`.
   static CastDeliveryMode fromJsonValue(String? raw) {
     final normalized = raw?.trim().toLowerCase();
     return switch (normalized) {
@@ -29,13 +30,8 @@ enum CastDeliveryMode {
     };
   }
 
-  /// Classifies delivery mode from an explicit RPC field, falling back to `itemUid`.
-  static CastDeliveryMode classify({
-    String? deliveryMode,
-    String? itemUid,
-  }) {
-    final explicit = fromJsonValue(deliveryMode);
-    if (explicit != CastDeliveryMode.unknown) return explicit;
+  /// Legacy UID-prefix fallback used only when backend `delivery_mode` is absent.
+  static CastDeliveryMode deliveryModeForUid(String? itemUid) {
     final uid = itemUid?.trim() ?? '';
     if (uid.startsWith('direct-url:')) return CastDeliveryMode.direct;
     if (uid.startsWith('direct-loopback:') ||
@@ -45,6 +41,56 @@ enum CastDeliveryMode {
       return CastDeliveryMode.lanRelay;
     }
     return CastDeliveryMode.unknown;
+  }
+
+  /// Classifies delivery mode from an explicit backend `delivery_mode` field
+  /// (`"direct"` vs `"lan_relay"`), falling back to [deliveryModeForUid] only
+  /// when the explicit field is absent or unrecognized.
+  static CastDeliveryMode classify({
+    String? deliveryMode,
+    String? itemUid,
+  }) {
+    final explicit = fromJsonValue(deliveryMode);
+    if (explicit != CastDeliveryMode.unknown) return explicit;
+    return deliveryModeForUid(itemUid);
+  }
+
+  /// Extracts `delivery_mode` (or `deliveryMode`) from a decoded JSON state map,
+  /// falling back to `item_uid` / `itemUid` only when absent.
+  static CastDeliveryMode fromStateJson(Map<String, dynamic> json) {
+    final rawMode =
+        (json['delivery_mode'] as String?) ?? (json['deliveryMode'] as String?);
+    final rawUid =
+        (json['item_uid'] as String?) ?? (json['itemUid'] as String?);
+    return classify(deliveryMode: rawMode, itemUid: rawUid);
+  }
+
+  /// Resolves [CastDeliveryMode] from a `CastPlaybackState` instance (or JSON map),
+  /// preferring an explicit `deliveryMode` property / `delivery_mode` JSON key
+  /// when present and falling back to [deliveryModeForUid] otherwise.
+  static CastDeliveryMode fromPlaybackState(
+    Object? state, {
+    String? explicitDeliveryMode,
+  }) {
+    final directExplicit = fromJsonValue(explicitDeliveryMode);
+    if (directExplicit != CastDeliveryMode.unknown) return directExplicit;
+    if (state == null) return CastDeliveryMode.unknown;
+    if (state is Map<String, dynamic>) {
+      return fromStateJson(state);
+    }
+    String? stateMode;
+    String? stateUid;
+    try {
+      final dynamic dyn = state;
+      final dynamic m = dyn.deliveryMode;
+      if (m is String) stateMode = m;
+    } catch (_) {}
+    try {
+      final dynamic dyn = state;
+      final dynamic u = dyn.itemUid;
+      if (u is String) stateUid = u;
+    } catch (_) {}
+    return classify(deliveryMode: stateMode, itemUid: stateUid);
   }
 }
 
@@ -133,6 +179,7 @@ class CastManualProbeRow extends StatefulWidget {
     required this.onProbe,
     this.busy = false,
     this.errorText,
+    this.clearCounter = 0,
   });
 
   /// Invoked with the trimmed target string (e.g. `192.168.1.88` or full `http://...`).
@@ -140,12 +187,23 @@ class CastManualProbeRow extends StatefulWidget {
   final bool busy;
   final String? errorText;
 
+  /// Increment to clear the text input after a successful probe.
+  final int clearCounter;
+
   @override
   State<CastManualProbeRow> createState() => _CastManualProbeRowState();
 }
 
 class _CastManualProbeRowState extends State<CastManualProbeRow> {
   final TextEditingController _controller = TextEditingController();
+
+  @override
+  void didUpdateWidget(covariant CastManualProbeRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.clearCounter != oldWidget.clearCounter) {
+      _controller.clear();
+    }
+  }
 
   @override
   void dispose() {

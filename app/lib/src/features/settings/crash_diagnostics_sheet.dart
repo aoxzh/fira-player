@@ -17,6 +17,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import '../../widgets/fira_adaptive_sheet.dart';
 import '../../widgets/tech_badge.dart';
 import '../sources/lan_push_qr_dialog.dart'
     show LanPushDialogMode, showLanPushQrDialog;
@@ -93,8 +94,80 @@ class _CrashDiagnosticsSheetState extends State<CrashDiagnosticsSheet> {
     }
   }
 
+  // TODO(l10n-051): Migrate clear-log confirmation copy to ARB keys.
+  static String _pickLocale(
+    Locale locale, {
+    required String en,
+    required String zhHans,
+    required String zhHant,
+    required String ja,
+  }) => switch (locale.languageCode.toLowerCase()) {
+    'ja' => ja,
+    'zh' =>
+      (locale.scriptCode == 'Hant' ||
+              locale.countryCode == 'TW' ||
+              locale.countryCode == 'HK')
+          ? zhHant
+          : zhHans,
+    _ => en,
+  };
+
   Future<void> _handleClearLogs() async {
     if (_clearing) return;
+    final locale = Localizations.localeOf(context);
+    final colors = context.firaColors;
+    final l10n = Localizations.of<AppLocalizations>(context, AppLocalizations);
+    final clearLabel = l10n?.crashBlackboxClearLogs ?? 'Clear Logs';
+    // TODO(l10n-051): crashBlackboxClearConfirmTitle / crashBlackboxClearConfirmBody / commonCancel
+    final confirmed = await showFiraAdaptiveDialog<bool>(
+      context: context,
+      builder: (ctx) => FiraAdaptiveDialog(
+        key: const Key('crash_blackbox_clear_confirm_dialog'),
+        title: Text(
+          _pickLocale(
+            locale,
+            en: 'Clear Diagnostic Logs?',
+            zhHans: '清空诊断日志？',
+            zhHant: '清除診斷日誌？',
+            ja: '診断ログを消去しますか？',
+          ),
+        ),
+        content: Text(
+          _pickLocale(
+            locale,
+            en: 'This permanently deletes local crash breadcrumbs, render snapshots, and diagnostic logs.',
+            zhHans: '此操作将永久删除本地崩溃记录、渲染快照与诊断日志。',
+            zhHant: '此操作將永久刪除本機崩潰紀錄、渲染快照與診斷日誌。',
+            ja: 'ローカルのクラッシュ履歴、レンダリング情報、診断ログを完全に削除します。',
+          ),
+        ),
+        actions: [
+          TextButton(
+            key: const Key('crash_blackbox_clear_cancel_btn'),
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(
+              _pickLocale(
+                locale,
+                en: 'Cancel',
+                zhHans: '取消',
+                zhHant: '取消',
+                ja: 'キャンセル',
+              ),
+            ),
+          ),
+          FilledButton(
+            key: const Key('crash_blackbox_clear_confirm_btn'),
+            style: FilledButton.styleFrom(
+              backgroundColor: colors.danger,
+              foregroundColor: colors.onAccent,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(clearLabel),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     setState(() => _clearing = true);
     await _blackbox.clearAllLogs();
     final fresh = await _blackbox.collectReport(maxLogChars: 16000);
@@ -381,22 +454,27 @@ class _ExitHistorySection extends StatelessWidget {
           for (final rec in records.take(6))
             Padding(
               padding: const EdgeInsets.symmetric(vertical: FiraSpacing.xxs),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Expanded(
-                    child: Text(
-                      rec.reason,
-                      style: textTheme.bodySmall?.copyWith(
-                        color: rec.isAbnormal ? colors.danger : colors.onSurface,
-                        fontFamily: 'monospace',
-                      ),
+                  Text(
+                    rec.reason,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodySmall?.copyWith(
+                      color: rec.isAbnormal ? colors.danger : colors.onSurface,
+                      fontWeight: FontWeight.w600,
+                      fontFamily: 'monospace',
                     ),
                   ),
+                  const SizedBox(height: 2),
                   Text(
                     'PSS ${rec.pssMb.toStringAsFixed(0)} MB · RSS ${rec.rssMb.toStringAsFixed(0)} MB',
                     style: textTheme.bodySmall?.copyWith(
                       color: colors.onSurfaceVariant,
                       fontFamily: 'monospace',
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ],

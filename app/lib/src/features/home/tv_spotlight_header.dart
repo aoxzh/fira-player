@@ -93,14 +93,10 @@ class TvSpotlightHeader extends StatelessWidget {
     super.key,
     required this.item,
     this.trailingTopAction,
-    this.onPlay,
-    this.onOpenDetail,
   });
 
   final FiraMediaItem? item;
   final Widget? trailingTopAction;
-  final ValueChanged<FiraMediaItem>? onPlay;
-  final ValueChanged<FiraMediaItem>? onOpenDetail;
 
   @override
   Widget build(BuildContext context) {
@@ -108,8 +104,6 @@ class TvSpotlightHeader extends StatelessWidget {
     if (active == null) return const SizedBox.shrink();
 
     final colors = context.firaColors;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final scaffoldBg = Theme.of(context).scaffoldBackgroundColor;
     final textTheme = Theme.of(context).textTheme;
     final locale = Localizations.localeOf(context);
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
@@ -170,7 +164,8 @@ class TvSpotlightHeader extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          // Smooth backdrop crossfade
+          // Smooth backdrop crossfade (CinemaStageBackdrop already applies
+          // the 3-way S-curve readability feathers; do not stack duplicate scrims).
           AnimatedSwitcher(
             duration: disableAnimations ? Duration.zero : FiraDurations.slow,
             switchInCurve: FiraSprings.fastEffectsCurve,
@@ -178,45 +173,7 @@ class TvSpotlightHeader extends StatelessWidget {
               key: ValueKey(
                 'tv_spotlight_bg_${active.id}_${active.backdropPath ?? active.posterPath ?? active.title}',
               ),
-              child: _TvSpotlightBackdrop(item: active),
-            ),
-          ),
-          // Left-to-right readability scrim
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.centerLeft,
-                end: Alignment.centerRight,
-                stops: const [0.0, 0.48, 0.85, 1.0],
-                colors: isDark
-                    ? [
-                        scaffoldBg.withValues(alpha: 0.96),
-                        scaffoldBg.withValues(alpha: 0.78),
-                        scaffoldBg.withValues(alpha: 0.30),
-                        Colors.transparent,
-                      ]
-                    : [
-                        scaffoldBg.withValues(alpha: 0.96),
-                        scaffoldBg.withValues(alpha: 0.82),
-                        scaffoldBg.withValues(alpha: 0.32),
-                        Colors.transparent,
-                      ],
-              ),
-            ),
-          ),
-          // Bottom-to-top melt into canvas
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                stops: const [0.0, 0.55, 1.0],
-                colors: [
-                  scaffoldBg.withValues(alpha: 0.18),
-                  Colors.transparent,
-                  scaffoldBg,
-                ],
-              ),
+              child: _TvSpotlightBackdrop(item: active, maxHeight: stageHeight),
             ),
           ),
           // Foreground spotlight info stage
@@ -353,13 +310,15 @@ class TvSpotlightHeader extends StatelessWidget {
 }
 
 class _TvSpotlightBackdrop extends StatelessWidget {
-  const _TvSpotlightBackdrop({required this.item});
+  const _TvSpotlightBackdrop({required this.item, required this.maxHeight});
 
   final FiraMediaItem item;
+  final double maxHeight;
 
   @override
   Widget build(BuildContext context) => CinemaStageBackdrop(
     backdropPath: item.backdropPath,
     posterPath: item.posterPath,
+    maxHeight: maxHeight,
   );
 }

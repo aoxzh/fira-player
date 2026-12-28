@@ -20,6 +20,7 @@ class MediaDetailEpisodeCard extends StatefulWidget {
     this.onSecondaryTapUp,
     this.onLongPress,
     this.seriesBackdropPath,
+    this.maxTitleLines = 2,
   });
 
   final FiraMediaItem episode;
@@ -30,6 +31,7 @@ class MediaDetailEpisodeCard extends StatefulWidget {
   final ValueChanged<Offset>? onSecondaryTapUp;
   final VoidCallback? onLongPress;
   final String? seriesBackdropPath;
+  final int maxTitleLines;
 
   @override
   State<MediaDetailEpisodeCard> createState() => _MediaDetailEpisodeCardState();
@@ -44,9 +46,29 @@ class _MediaDetailEpisodeCardState extends State<MediaDetailEpisodeCard> {
     if (_pressed != v) setState(() => _pressed = v);
   }
 
+  String _pickLocale(
+    Locale locale, {
+    required String en,
+    required String zhHans,
+    required String zhHant,
+    required String ja,
+  }) {
+    final lang = locale.languageCode.toLowerCase();
+    if (lang == 'ja') return ja;
+    if (lang == 'zh') {
+      final isHant =
+          locale.scriptCode == 'Hant' ||
+          locale.countryCode == 'TW' ||
+          locale.countryCode == 'HK';
+      return isHant ? zhHant : zhHans;
+    }
+    return widget.zh ? zhHans : en;
+  }
+
   @override
   Widget build(BuildContext context) {
     final episode = widget.episode;
+    final locale = Localizations.localeOf(context);
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
@@ -251,7 +273,13 @@ class _MediaDetailEpisodeCardState extends State<MediaDetailEpisodeCard> {
                                 ),
                                 const SizedBox(width: 3),
                                 Text(
-                                  widget.zh ? '已看' : 'Watched',
+                                  _pickLocale(
+                                    locale,
+                                    en: 'Watched',
+                                    zhHans: '已看',
+                                    zhHant: '已看',
+                                    ja: '視聴済み',
+                                  ),
                                   style: const TextStyle(
                                     color: FiraPalette.cinemaWhiteButton,
                                     fontSize: 10,
@@ -280,9 +308,13 @@ class _MediaDetailEpisodeCardState extends State<MediaDetailEpisodeCard> {
                               borderRadius: BorderRadius.circular(FiraRadius.xs),
                             ),
                             child: Text(
-                              widget.zh
-                                  ? '剩余 ${formatMediaRuntime(episode.durationMs - episode.positionMs, zh: true)}'
-                                  : '${formatMediaRuntime(episode.durationMs - episode.positionMs, zh: false)} left',
+                              _pickLocale(
+                                locale,
+                                en: '${formatMediaRuntime(episode.durationMs - episode.positionMs, zh: false)} left',
+                                zhHans: '剩余 ${formatMediaRuntime(episode.durationMs - episode.positionMs, zh: true)}',
+                                zhHant: '剩餘 ${formatMediaRuntime(episode.durationMs - episode.positionMs, zh: true)}',
+                                ja: '残り ${formatMediaRuntime(episode.durationMs - episode.positionMs, zh: false)}',
+                              ),
                               style: const TextStyle(
                                 color: FiraPalette.cinemaWhiteButton,
                                 fontSize: 10,
@@ -377,11 +409,12 @@ class _MediaDetailEpisodeCardState extends State<MediaDetailEpisodeCard> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(
                             child: Text(
                               episode.title,
-                              maxLines: 1,
+                              maxLines: widget.maxTitleLines,
                               overflow: TextOverflow.ellipsis,
                               style: textTheme.bodyMedium?.copyWith(
                                 fontWeight: FontWeight.w600,
@@ -404,8 +437,20 @@ class _MediaDetailEpisodeCardState extends State<MediaDetailEpisodeCard> {
                             const SizedBox(width: FiraSpacing.xs),
                             Tooltip(
                               message: episode.isWatched
-                                  ? (widget.zh ? '标记为未看' : 'Mark Unwatched')
-                                  : (widget.zh ? '标记为已看' : 'Mark Watched'),
+                                  ? _pickLocale(
+                                      locale,
+                                      en: 'Mark Unwatched',
+                                      zhHans: '标记为未看',
+                                      zhHant: '標記為未看',
+                                      ja: '未視聴にする',
+                                    )
+                                  : _pickLocale(
+                                      locale,
+                                      en: 'Mark Watched',
+                                      zhHans: '标记为已看',
+                                      zhHant: '標記為已看',
+                                      ja: '視聴済みにする',
+                                    ),
                               child: InkResponse(
                                 key: Key('episode_toggle_watched_${episode.id}'),
                                 radius: 16,
