@@ -34,18 +34,23 @@ class OsdAnimatedChrome extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
-    final duration = disableAnimations ? Duration.zero : FiraDurations.normal;
+    final slideDuration = disableAnimations
+        ? Duration.zero
+        : (visible ? FiraDurations.normal : FiraDurations.fast);
+    final fadeDuration = disableAnimations
+        ? Duration.zero
+        : (visible ? FiraDurations.fast : FiraDurations.micro);
     return ExcludeFocus(
       excluding: !visible,
       child: IgnorePointer(
         ignoring: !visible,
         child: AnimatedSlide(
           offset: visible ? Offset.zero : hiddenOffset,
-          duration: duration,
+          duration: slideDuration,
           curve: FiraSprings.fastSpatialCurve,
           child: AnimatedOpacity(
             opacity: visible ? 1.0 : 0.0,
-            duration: disableAnimations ? Duration.zero : FiraDurations.fast,
+            duration: fadeDuration,
             curve: FiraSprings.fastEffectsCurve,
             child: child,
           ),
@@ -642,9 +647,9 @@ class OsdActiveSessionStatusPill extends StatelessWidget {
       tier: FiraGlassTier.pill,
       enableDesktopBlur: true,
       showSpecularRim: true,
-      showShadow: true,
+      showShadow: false,
       tintColor: FiraPalette.darkSurfaceElevated,
-      opacity: 0.78,
+      opacity: FiraGlassTokens.osdOpacity,
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -802,7 +807,7 @@ class OsdActiveChapterPill extends StatelessWidget {
     final pill = Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
       decoration: BoxDecoration(
-        color: FiraPalette.oledBackground.withValues(alpha: 0.64),
+        color: FiraPalette.oledBackground.withValues(alpha: 0.38),
         borderRadius: BorderRadius.circular(FiraRadius.pill),
         border: Border.all(
           color: Colors.white.withValues(alpha: 0.18),

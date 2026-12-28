@@ -9237,6 +9237,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Link is too long for a QR code. Use Copy instead.'**
   String get qrPayloadTooLongError;
+
+  /// No description provided for @networkReuseSavedHostHeading.
+  ///
+  /// In en, this message translates to:
+  /// **'Reuse saved NAS / server (skip IP & password)'**
+  String get networkReuseSavedHostHeading;
+
+  /// No description provided for @sourcesAddSiblingFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Add another folder on this host'**
+  String get sourcesAddSiblingFolder;
 }
 
 class _AppLocalizationsDelegate

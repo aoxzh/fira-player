@@ -3083,7 +3083,11 @@ impl FiraCore {
                     total_processed = seen_paths.len() as u64;
                     report.had_dir_errors
                 }
-                Err(err) if scan_guard.is_cancelled() || err.code == ErrorCode::NotFound => {
+                Err(err)
+                    if scan_guard.is_cancelled()
+                        || (err.code == ErrorCode::NotFound
+                            && self.library.get_source(source_id).await.is_err()) =>
+                {
                     tracing::info!(
                         target: "fira_core::scanner",
                         source_id = source_id.0,

@@ -184,5 +184,36 @@ void main() {
 
       monitor.dispose();
     });
+
+    test('does not attach Android-only native EventChannel on desktop hosts', () async {
+      var networkEventSubscribed = false;
+      const eventMethodChannel = MethodChannel('dev.fira.player/network');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(eventMethodChannel, (call) async {
+            networkEventSubscribed = true;
+            return null;
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(eventMethodChannel, null);
+      });
+
+      final core = _FakeNetworkCore();
+      final monitor = FiraNetworkEnvironmentMonitor(
+        probeOverride: () async => const FiraNetworkSnapshot(
+          connectionType: FiraNetworkConnectionType.ethernet,
+          metered: false,
+          away: false,
+        ),
+        pollInterval: Duration.zero,
+      );
+
+      await monitor.start(core);
+      expect(networkEventSubscribed, isFalse);
+      expect(core.calls, hasLength(1));
+      expect(core.calls.single.connectionType, 'ethernet');
+
+      monitor.dispose();
+    });
   });
 }

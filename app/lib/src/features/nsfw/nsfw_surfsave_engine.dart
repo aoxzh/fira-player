@@ -150,7 +150,11 @@ class SurfSaveDetectedMedia {
     final ref = (referer?.trim().isNotEmpty ?? false)
         ? referer!.trim()
         : pageUrl.trim();
-    if (ref.isNotEmpty) headers['Referer'] = ref;
+    if (ref.isNotEmpty) {
+      headers['Referer'] = ref;
+      final refOrigin = surfSaveOriginKey(Uri.tryParse(ref));
+      if (refOrigin != null) headers['Origin'] = refOrigin;
+    }
     if (userAgent != null && userAgent!.trim().isNotEmpty) {
       headers['User-Agent'] = userAgent!.trim();
     }

@@ -560,30 +560,30 @@ class _NsfwSurfSaveTabState extends ConsumerState<NsfwSurfSaveTab>
           ? (media.durationSeconds! * 1000).round()
           : 0,
     );
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => VideoPlayerPage(
-          target: target,
-          httpHeaders: media.buildPlaybackHeaders(),
-        ),
-      ),
+    final headers = await buildLiveSurfSaveMediaHeaders(
+      media: media, cookieJar: _cookieJar,
+      winWebView: _winWebViewReady ? _winWebView : null, mobileWebView: _mobileWebView,
     );
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+      builder: (_) => VideoPlayerPage(target: target, httpHeaders: headers),
+    ));
   }
 
   Future<void> _saveDetected(SurfSaveDetectedMedia media) async {
     final nl = NsfwL10n.of(context);
+    final headers = await buildLiveSurfSaveMediaHeaders(
+      media: media, cookieJar: _cookieJar,
+      winWebView: _winWebViewReady ? _winWebView : null, mobileWebView: _mobileWebView,
+    );
+    if (!mounted) return;
     final summary = NsfwVideoSummary(
-      sourceId: 'surfsave',
-      itemId: 'ss_${media.url.hashCode.abs()}',
-      title: media.title,
-      coverUrl: media.posterUrl,
-      detailUrl: media.pageUrl,
+      sourceId: 'surfsave', itemId: 'ss_${media.url.hashCode.abs()}',
+      title: media.title, coverUrl: media.posterUrl, detailUrl: media.pageUrl,
     );
     final stream = NsfwStreamOption(
       label: '${media.kind.badge}_${media.qualityLabel}',
-      url: media.url,
-      format: media.kind.defaultExt,
-      headers: media.buildPlaybackHeaders(),
+      url: media.url, format: media.kind.defaultExt, headers: headers,
     );
     try {
       await ref

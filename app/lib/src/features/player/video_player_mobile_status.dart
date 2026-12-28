@@ -167,9 +167,9 @@ class _OsdMobileSystemStatusPillState extends State<OsdMobileSystemStatusPill> {
       tier: FiraGlassTier.pill,
       enableDesktopBlur: true,
       showSpecularRim: true,
-      showShadow: true,
+      showShadow: false,
       tintColor: FiraPalette.darkSurfaceElevated,
-      opacity: 0.78,
+      opacity: FiraGlassTokens.osdOpacity,
       padding: EdgeInsets.only(
         left: FiraSpacing.md,
         right: widget.onToggleOrientationLock != null ? 2 : FiraSpacing.md,

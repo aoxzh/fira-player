@@ -32,6 +32,9 @@ const DEFAULT_PORT: u16 = 445;
 /// SMB TCP 握手与共享挂载超时（8 秒），防止黑洞内网 IP 在 `FailoverVfs` 切换前长时间卡死。
 pub const SMB_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 
+/// 单次 SMB 远端操作超时（30 秒），防止 Tailscale/WAN 半开连接或 NAS 卡顿时扫描永久挂起。
+pub const SMB_OP_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// 读文件句柄缓存上限（足够覆盖并发播放、双语外挂字幕与后台预检）。
 const READER_CACHE_MAX_ENTRIES: u64 = 32;
 
@@ -216,9 +219,11 @@ impl SmbVfs {
                 .as_mut()
                 .ok_or_else(|| FiraError::internal("smb: 会话初始化失败（内部状态异常）"))?;
             let generation = session.generation;
-            match f(&mut session.client, &mut session.tree).await {
-                Ok(v) => return Ok((v, generation)),
-                Err(err) if is_session_fatal(err.kind()) => {
+            match tokio::time::timeout(SMB_OP_TIMEOUT, f(&mut session.client, &mut session.tree))
+                .await
+            {
+                Ok(Ok(v)) => return Ok((v, generation)),
+                Ok(Err(err)) if is_session_fatal(err.kind()) => {
                     tracing::debug!(
                         target: "vfs::smb",
                         addr = %self.target.addr,
@@ -231,7 +236,27 @@ impl SmbVfs {
                         return Err(smb_err(err));
                     }
                 }
-                Err(err) => return Err(smb_err(err)),
+                Ok(Err(err)) => return Err(smb_err(err)),
+                Err(_) => {
+                    tracing::warn!(
+                        target: "vfs::smb",
+                        addr = %self.target.addr,
+                        timeout_secs = SMB_OP_TIMEOUT.as_secs(),
+                        "SMB 操作超时，丢弃会话并清理缓存读句柄"
+                    );
+                    *guard = None;
+                    self.evict_all_readers();
+                    if !(reused && attempt == 1) {
+                        return Err(FiraError::new(
+                            ErrorCode::Network,
+                            format!(
+                                "smb: 操作 {} 超时（>{}s）",
+                                self.target.addr,
+                                SMB_OP_TIMEOUT.as_secs()
+                            ),
+                        ));
+                    }
+                }
             }
         }
     }
@@ -264,7 +289,8 @@ impl Vfs for SmbVfs {
             watch: false,
             // NTFS / Samba 的目录 mtime 在增删条目时会更新，可以用于增量扫描剪枝。
             reliable_dir_mtime: true,
-            suggested_concurrency: 8,
+            // 4 路并发兼顾 LAN 吞吐与 Tailscale/Samba 信用窗口，避免 8 路并发导致会话卡死。
+            suggested_concurrency: 4,
         }
     }
 
@@ -330,9 +356,11 @@ impl Vfs for SmbVfs {
         // 1. 快速路径：命中当前活跃会话的缓存 `CachedSmbReader`，零锁且零 CREATE/CLOSE RTT。
         if let Some(cached) = self.reader_cache.get(&remote) {
             if cached.reader.is_current() {
-                match cached.reader.read_at(range.start, want).await {
-                    Ok(data) => return Ok(Bytes::from(data)),
-                    Err(err) => {
+                match tokio::time::timeout(SMB_OP_TIMEOUT, cached.reader.read_at(range.start, want))
+                    .await
+                {
+                    Ok(Ok(data)) => return Ok(Bytes::from(data)),
+                    Ok(Err(err)) => {
                         tracing::debug!(
                             target: "vfs::smb",
                             addr = %self.target.addr,
@@ -343,6 +371,16 @@ impl Vfs for SmbVfs {
                         if is_session_fatal(err.kind()) {
                             self.reset_session_if_generation(cached.session_gen).await;
                         }
+                    }
+                    Err(_) => {
+                        tracing::warn!(
+                            target: "vfs::smb",
+                            addr = %self.target.addr,
+                            timeout_secs = SMB_OP_TIMEOUT.as_secs(),
+                            "缓存 SMB 读句柄读取超时，失效句柄并重置会话后重试"
+                        );
+                        self.evict_reader_if_same(&remote, &cached.reader);
+                        self.reset_session_if_generation(cached.session_gen).await;
                     }
                 }
             } else {
@@ -366,14 +404,26 @@ impl Vfs for SmbVfs {
                 reader: Arc::clone(&reader),
             },
         );
-        match reader.read_at(range.start, want).await {
-            Ok(data) => Ok(Bytes::from(data)),
-            Err(err) => {
+        match tokio::time::timeout(SMB_OP_TIMEOUT, reader.read_at(range.start, want)).await {
+            Ok(Ok(data)) => Ok(Bytes::from(data)),
+            Ok(Err(err)) => {
                 self.evict_reader_if_same(&remote, &reader);
                 if is_session_fatal(err.kind()) {
                     self.reset_session_if_generation(session_gen).await;
                 }
                 Err(smb_err(err))
+            }
+            Err(_) => {
+                self.evict_reader_if_same(&remote, &reader);
+                self.reset_session_if_generation(session_gen).await;
+                Err(FiraError::new(
+                    ErrorCode::Network,
+                    format!(
+                        "smb: 读取 {} 超时（>{}s）",
+                        self.target.addr,
+                        SMB_OP_TIMEOUT.as_secs()
+                    ),
+                ))
             }
         }
     }

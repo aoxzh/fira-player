@@ -2603,5 +2603,7 @@
   "crashBlackboxRenderSnapshotTitle": "mpv Render Snapshot",
   "engineAdvancedTuningTitle": "Advanced Engine Tuning",
   "engineAdvancedTuningSubtitle": "Hardware decoding, HDR tone mapping, passthrough, cache & mpv.conf",
-  "qrPayloadTooLongError": "Link is too long for a QR code. Use Copy instead."
+  "qrPayloadTooLongError": "Link is too long for a QR code. Use Copy instead.",
+  "networkReuseSavedHostHeading": "Reuse saved NAS / server (skip IP & password)",
+  "sourcesAddSiblingFolder": "Add another folder on this host"
 }

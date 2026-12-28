@@ -10,9 +10,16 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show immutable, kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_windows/webview_windows.dart' show WebviewController;
 
+import 'nsfw_cf_challenge_sheet.dart'
+    show
+        decodeWebViewJsString,
+        formatMobileWebViewCookies,
+        mergeWebViewCookieHeaders;
 import 'nsfw_http_client.dart';
 import 'nsfw_surfsave_engine.dart';
+import 'nsfw_surfsave_session.dart' show SurfSaveOriginCookieJar, surfSaveOriginKey;
 import 'nsfw_surfsave_store.dart';
 
 /// Parsed payload posted by `SurfSaveMediaSniffer.buildWebViewSnifferJs()` from
@@ -297,4 +304,95 @@ class SurfSaveMobileWebViewBridge {
       unawaited(ctrl.loadRequest(Uri.parse('about:blank')).catchError((_) {}));
     }
   }
+
+  /// Captures native (including `HttpOnly`) cookies & live `navigator.userAgent`
+  /// strictly for [mediaUrl]'s origin from the active mobile WebView.
+  Future<({String? cookie, String? userAgent})> captureMediaSession(
+    String mediaUrl, {
+    String? pageUrl,
+  }) async {
+    final uri = Uri.tryParse(mediaUrl.trim());
+    if (!_ready || _controller == null || uri == null || !uri.hasScheme) {
+      return (cookie: null, userAgent: null);
+    }
+    String? jsCookie;
+    if (pageUrl != null &&
+        surfSaveOriginKey(Uri.tryParse(pageUrl.trim())) ==
+            surfSaveOriginKey(uri)) {
+      final raw = await _controller!
+          .runJavaScriptReturningResult('document.cookie')
+          .catchError((_) => '');
+      jsCookie = decodeWebViewJsString(raw);
+    }
+    final nativeList = await WebViewCookieManager()
+        .getCookies(domain: uri)
+        .catchError((_) => const <WebViewCookie>[]);
+    final rawUa = await _controller!
+        .runJavaScriptReturningResult('navigator.userAgent')
+        .catchError((_) => '');
+    return (
+      cookie: mergeWebViewCookieHeaders([
+        jsCookie,
+        formatMobileWebViewCookies(nativeList),
+      ]),
+      userAgent: decodeWebViewJsString(rawUa),
+    );
+  }
+}
+
+/// Captures live native (including `HttpOnly`) cookies and `navigator.userAgent`
+/// strictly for [media.url]'s origin from an active Windows WebView2 or mobile
+/// WebView, merging them into [media.buildPlaybackHeaders()] and [cookieJar].
+Future<Map<String, String>> buildLiveSurfSaveMediaHeaders({
+  required SurfSaveDetectedMedia media,
+  required SurfSaveOriginCookieJar cookieJar,
+  WebviewController? winWebView,
+  SurfSaveMobileWebViewBridge? mobileWebView,
+}) async {
+  final headers = media.buildPlaybackHeaders();
+  String? liveCookie;
+  String? liveUa;
+  try {
+    if (winWebView != null) {
+      final native = await winWebView
+          .getCookies(media.url)
+          .catchError((_) => null);
+      String? jsCookie;
+      if (surfSaveOriginKey(Uri.tryParse(media.pageUrl)) ==
+          surfSaveOriginKey(Uri.tryParse(media.url))) {
+        final rawJs = await winWebView
+            .executeScript('document.cookie')
+            .catchError((_) => null);
+        jsCookie = decodeWebViewJsString(rawJs);
+      }
+      liveCookie = mergeWebViewCookieHeaders([jsCookie, native]);
+      final rawUa = await winWebView
+          .executeScript('navigator.userAgent')
+          .catchError((_) => null);
+      liveUa = decodeWebViewJsString(rawUa);
+    } else if (mobileWebView != null && mobileWebView.isReady) {
+      final cap = await mobileWebView.captureMediaSession(
+        media.url,
+        pageUrl: media.pageUrl,
+      );
+      liveCookie = cap.cookie;
+      liveUa = cap.userAgent;
+    }
+  } catch (_) {}
+
+  final mergedCookie = mergeWebViewCookieHeaders([
+    cookieJar.cookieForUrl(media.url),
+    headers['Cookie'],
+    liveCookie,
+  ]);
+  if (mergedCookie != null && mergedCookie.isNotEmpty) {
+    cookieJar.mergeCookieForUrl(media.url, mergedCookie);
+    headers['Cookie'] = mergedCookie;
+  }
+  final effectiveUa = liveUa ?? cookieJar.userAgentForUrl(media.url);
+  if (effectiveUa != null && effectiveUa.isNotEmpty) {
+    cookieJar.setUserAgentForUrl(media.url, effectiveUa);
+    headers['User-Agent'] = effectiveUa;
+  }
+  return headers;
 }

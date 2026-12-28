@@ -1968,13 +1968,26 @@ class FiraCoreService {
   }) async {
     await _requireNative();
     String? credRef = existingCredentialRef;
+    Future<bool> isCredRefShared(String ref) async {
+      try {
+        final all = await listSources();
+        return all.any((s) => s.id != sourceId && s.credentialRef == ref);
+      } catch (_) {
+        return false;
+      }
+    }
+
     if (clearPassword) {
       if (credRef != null && credRef.isNotEmpty) {
-        await rust_api.deleteCredential(credentialRef: credRef);
+        if (!await isCredRefShared(credRef)) {
+          await rust_api.deleteCredential(credentialRef: credRef);
+        }
       }
       credRef = null;
     } else if (newPassword != null && newPassword.isNotEmpty) {
-      credRef = (credRef != null && credRef.isNotEmpty)
+      final shared =
+          credRef != null && credRef.isNotEmpty && await isCredRefShared(credRef);
+      credRef = (!shared && credRef != null && credRef.isNotEmpty)
           ? credRef
           : 'src_${DateTime.now().microsecondsSinceEpoch}';
       await rust_api.setCredential(credentialRef: credRef, secret: newPassword);

@@ -290,7 +290,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     _cellularGuard = widget.cellularGuard ?? PlayerCellularGuard();
     _directMediaRef = parseDirectModeItemUid(widget.target.itemUid);
     _resolvedArtworkUrl = _resolveInitialArtworkUrl();
-    _initAndroidPip(); _initAndroidBrightness(); _initMobileSystemControls(); _initV042Session();
+    _initAndroidPip(); _initAndroidBrightness(); _initMobileSystemControls();
     _sleepTimer = PlayerSleepTimerController(
       onTriggerPause: () {
         if (_teardown.isDisposed) return;
@@ -328,6 +328,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     ensureMediaKitInitialized();
     _player = Player(configuration: MpvEngineConfigurator.createPlayerConfiguration(engineSettings));
     _teardown = widget.teardownCoordinator ?? PlayerTeardownCoordinator(MediaKitPlayerControl(_player));
+    _initV042Session();
     _initControllerIfTextureKernel(engineSettings);
     _timelineListenable = Listenable.merge([_positionVN, _durationVN, _bufferVN]);
     final platform = _player.platform;
@@ -380,7 +381,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
 
     _subs.add(_player.stream.playing.listen((v) {
       if (_teardown.isDisposed || _isMedia3Active) return;
+      final wasPlaying = _playing;
       _playing = v; _playingVN.value = v; FiraWakelock.setKeepScreenOn(v); _syncAlwaysOnTopPlaybackV042(v);
+      if (v && !wasPlaying && _osdVisibleVN.value) _scheduleHideOsd();
       if (!_switchingKernel) _desiredPlaying = v;
       if (v && _playbackEndedVN.value) _playbackEndedVN.value = false;
       _syncAndroidAutoPip();
@@ -561,10 +564,16 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   Future<void> _applyShaderPreset({String? customPath}) =>
       _applyActiveShadersV042(customPath: customPath);
 
-  void _scheduleHideOsd() {
+  void _scheduleHideOsd() => _scheduleHideOsdAfter(FiraDurations.osdAutoHide);
+
+  void _scheduleHideOsdAfter(Duration delay) {
     _hideTimer?.cancel();
-    _hideTimer = Timer(FiraDurations.osdAutoHide, () {
-      if (mounted && _playing && _dragMode == FiraDragGestureMode.none && _sliderDragMsVN.value == null) {
+    _hideTimer = Timer(delay, () {
+      if (mounted &&
+          _playing &&
+          _dragMode == FiraDragGestureMode.none &&
+          _sliderDragMsVN.value == null &&
+          (ModalRoute.of(context)?.isCurrent ?? true)) {
         _osdVisibleVN.value = false;
       }
     });
@@ -724,6 +733,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
             ? _buildTabletopView(context, hasPrev: hasPrev, hasNext: hasNext)
             : MouseRegion(
           onHover: (_) { if (!_discMenuInteractive) _revealOsd(fromHover: true); },
+          onExit: (_) { if (_osdVisibleVN.value) _scheduleHideOsdAfter(const Duration(milliseconds: 250)); },
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -890,7 +900,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                           onPlayOrPause: () {
                             final willPlay = !_playing;
                             unawaited(_backendPlayOrPause());
-                            if (willPlay) { _syncPlay.sendPlay(_positionVN.value); } else { _syncPlay.sendPause(_positionVN.value); }
+                            if (willPlay) { _syncPlay.sendPlay(_positionVN.value); _scheduleHideOsd(); } else { _syncPlay.sendPause(_positionVN.value); }
                           },
                           onToggleMute: _toggleMute, onSelectSpeed: (v) => _setPlaybackSpeed(v),
                           onOpenAudioTracks: () => _openUnifiedCinemaDrawer(PlayerDrawerTab.audio),

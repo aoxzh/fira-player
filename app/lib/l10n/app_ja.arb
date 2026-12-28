@@ -1520,5 +1520,7 @@
   "crashBlackboxRenderSnapshotTitle": "mpv レンダリング情報",
   "engineAdvancedTuningTitle": "高度なエンジン調整",
   "engineAdvancedTuningSubtitle": "ハードウェアデコード、HDRトーンマッピング、パススルー、キャッシュ、mpv.conf",
-  "qrPayloadTooLongError": "リンクが長すぎて QR コードを生成できません。コピーを使用してください。"
+  "qrPayloadTooLongError": "リンクが長すぎて QR コードを生成できません。コピーを使用してください。",
+  "networkReuseSavedHostHeading": "保存済み NAS / サーバーを再利用（IP・パスワード再入力不要）",
+  "sourcesAddSiblingFolder": "同じホストの別フォルダを追加"
 }

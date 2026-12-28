@@ -177,10 +177,10 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     }
   }
 
-  Future<void> _openNetworkDialog({FiraDiscoveredService? prefill, FiraSource? existing}) async {
+  Future<void> _openNetworkDialog({FiraDiscoveredService? prefill, FiraSource? existing, FiraSource? template}) async {
     var shouldScan = true;
     final savedId = await showNetworkSourceDialog(
-      context, prefill: prefill, existing: existing, onScanImmediatelyChanged: (v) => shouldScan = v,
+      context, prefill: prefill, existing: existing, template: template, onScanImmediatelyChanged: (v) => shouldScan = v,
     );
     if (savedId == null || !mounted) return;
     ref.read(libraryRefreshTickProvider.notifier).bump();
@@ -624,6 +624,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
       onPickScanMode: () => _showScanModeDialog(src),
       onToggleNsfw: () => _toggleSourceNsfw(src),
       onEdit: () => isMediaServerKind(src.kind) ? _openServerDialog(existing: src) : _openNetworkDialog(existing: src),
+      onAddSiblingFolder: (src.kind != 'local' && !isMediaServerKind(src.kind)) ? () => _openNetworkDialog(template: src) : null,
       onScan: () => _scanSource(src.id, sourceName: src.name),
       onDelete: () => _confirmAndDeleteSource(src),
     );
@@ -793,6 +794,7 @@ class _SourceItemCard extends StatelessWidget {
     required this.onPickScanMode,
     required this.onToggleNsfw,
     required this.onEdit,
+    this.onAddSiblingFolder,
     required this.onScan,
     required this.onDelete,
   });
@@ -801,7 +803,7 @@ class _SourceItemCard extends StatelessWidget {
   final AppLocalizations l10n;
   final bool scanning, deleting, showNsfwToggle, isNsfwMarked;
   final FiraScanTaskProgress? scanProgress;
-  final VoidCallback? onBrowseDirect;
+  final VoidCallback? onBrowseDirect, onAddSiblingFolder;
   final VoidCallback onBrowse, onSpeedTest, onPickScanMode, onToggleNsfw, onEdit, onScan;
   final Future<void> Function() onDelete;
 
@@ -960,6 +962,7 @@ class _SourceItemCard extends StatelessWidget {
                       case 'rescan': onScan();
                       case 'scan_mode': onPickScanMode();
                       case 'speed_test': onSpeedTest();
+                      case 'add_folder': onAddSiblingFolder?.call();
                       case 'edit': onEdit();
                       case 'nsfw': onToggleNsfw();
                       case 'delete': unawaited(onDelete());
@@ -970,6 +973,8 @@ class _SourceItemCard extends StatelessWidget {
                     _sourceMenuItem('scan_mode', Icons.tune_rounded, '${l10n.sourcesChangeScanModeTooltip} (${sourceScanModeLabel(src.scanMode, l10n)})', key: Key('source_scan_mode_${src.id}')),
                     if (supportsSourceSpeedTest(src.kind))
                       _sourceMenuItem('speed_test', Icons.speed_rounded, l10n.sourcesSpeedTest, key: Key('source_speed_test_${src.id}')),
+                    if (onAddSiblingFolder != null)
+                      _sourceMenuItem('add_folder', Icons.create_new_folder_outlined, l10n.sourcesAddSiblingFolder, key: Key('source_add_folder_${src.id}')),
                     if (src.kind != 'local')
                       _sourceMenuItem('edit', Icons.edit_outlined, l10n.sourcesActionEdit, key: Key('source_edit_${src.id}')),
                     if (showNsfwToggle)

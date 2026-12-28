@@ -468,6 +468,20 @@ class _NsfwOnlineLibraryViewState extends ConsumerState<NsfwOnlineLibraryView> {
                         FiraMetaTag(label: statusLabel, tone: statusTone),
                       ],
                     ),
+                    if (task.status == NsfwDownloadStatus.failed &&
+                        task.errorMessage != null &&
+                        task.errorMessage!.trim().isNotEmpty) ...[
+                      const SizedBox(height: FiraSpacing.xs),
+                      Text(
+                        task.errorMessage!.trim(),
+                        key: Key('nsfw_download_error_${task.id}'),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.labelSmall?.copyWith(
+                          color: colors.danger,
+                        ),
+                      ),
+                    ],
                     if (isActive || task.status == NsfwDownloadStatus.paused) ...[
                       const SizedBox(height: FiraSpacing.xs),
                       LinearProgressIndicator(

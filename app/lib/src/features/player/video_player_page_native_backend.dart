@@ -452,8 +452,8 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       }),
       m3.playingStream.listen((v) {
         if (_teardown.isDisposed) return;
-        _playing = v;
-        _playingVN.value = v;
+        final wasPlaying = _playing; _playing = v; _playingVN.value = v;
+        if (v && !wasPlaying && _osdVisibleVN.value) _scheduleHideOsd();
         if (v && !_switchingKernel) _desiredPlaying = true;
         if (v && _playbackEndedVN.value) {
           _playbackEndedVN.value = false;

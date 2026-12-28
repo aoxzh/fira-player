@@ -771,9 +771,10 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
     final body = FiraDestinationStage(
       index: activeIndex,
       horizontal: isCompactMobile,
-      child: IndexedStack(
-        index: activeIndex,
-        children: [
+      child: PrimaryScrollController.none(
+        child: IndexedStack(
+          index: activeIndex,
+          children: [
           RepaintBoundary(
             child: HomePage(
               onOpenSources: () => _goTo(FiraNavDestination.sourcesIndex),
@@ -845,7 +846,8 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
                   _mountedTabs.contains(FiraNavDestination.discoverIndex))
               ? const RepaintBoundary(child: DiscoverPage())
               : const SizedBox.shrink(),
-        ],
+          ],
+        ),
       ),
     );
 

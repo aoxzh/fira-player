@@ -4945,6 +4945,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get qrPayloadTooLongError => '链接过长，无法生成二维码，请直接复制链接。';
+
+  @override
+  String get networkReuseSavedHostHeading => '复用已保存的 NAS / 服务器（免重复输入 IP 与密码）';
+
+  @override
+  String get sourcesAddSiblingFolder => '添加同主机其他文件夹';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -9892,6 +9898,12 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get qrPayloadTooLongError => '連結過長，無法產生 QR Code，請直接複製連結。';
+
+  @override
+  String get networkReuseSavedHostHeading => '複用已儲存的 NAS / 伺服器（免重複輸入 IP 與密碼）';
+
+  @override
+  String get sourcesAddSiblingFolder => '新增同主機其他資料夾';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -14838,4 +14850,10 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get qrPayloadTooLongError => '連結過長，無法產生 QR Code，請直接複製連結。';
+
+  @override
+  String get networkReuseSavedHostHeading => '複用已儲存的 NAS / 伺服器（免重複輸入 IP 與密碼）';
+
+  @override
+  String get sourcesAddSiblingFolder => '新增同主機其他資料夾';
 }

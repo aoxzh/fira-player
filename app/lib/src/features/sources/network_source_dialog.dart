@@ -8,118 +8,16 @@ import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import 'remote_folder_picker.dart';
+import 'saved_nas_preset_helper.dart';
 import 'tls_certificate_guard.dart';
 
-/// 解析用户在「主机」与「共享 / 导出」输入框中的各种写法（Windows UNC `\\nas\Movies\Sub`、
-/// `nas\Movies`、粘贴的 `smb://nas/Movies/Sub`、`//nas/Movies`、NFS `nas:/volume1/video` 等），
-/// 归一化为 `(base: 'smb://host', share: 'Movies', extraPath: 'Sub')`，避免生成 `smb://\\nas\...` 非法地址。
-({String base, String share, String extraPath}) parseNetworkHostInput(
-  String kind,
-  String rawHost,
-  String rawShare,
-) {
-  List<String> segs(String s) => s
-      .split(RegExp(r'[\\/]'))
-      .map((e) => e.trim())
-      .where((e) => e.isNotEmpty && e != '.')
-      .toList();
-
-  var host = rawHost.trim();
-  final scheme = switch (kind) {
-    'smb' => 'smb',
-    'nfs' => 'nfs',
-    _ => kind,
-  };
-  if (kind != 'smb' && kind != 'nfs') {
-    return (base: host, share: rawShare.trim(), extraPath: '');
-  }
-
-  // 粘贴的 nfs 经典写法 `host:/export/path`
-  if (kind == 'nfs' && !host.contains('://')) {
-    final m = RegExp(r'^([^/\\:]+(?::\d+)?):(/.*)$').firstMatch(host);
-    if (m != null) {
-      final export = rawShare.trim().isNotEmpty ? rawShare.trim() : m.group(2)!;
-      return (base: 'nfs://${m.group(1)}', share: export, extraPath: '');
-    }
-  }
-
-  var hostPart = host;
-  var pathPart = <String>[];
-  final schemeIdx = host.indexOf('://');
-  if (schemeIdx >= 0) {
-    final rest = host.substring(schemeIdx + 3).replaceAll('\\', '/');
-    final slash = rest.indexOf('/');
-    hostPart = slash >= 0 ? rest.substring(0, slash) : rest;
-    pathPart = slash >= 0 ? segs(rest.substring(slash)) : <String>[];
-  } else {
-    final parts = segs(host);
-    hostPart = parts.isNotEmpty ? parts.first : '';
-    pathPart = parts.length > 1 ? parts.sublist(1) : <String>[];
-  }
-
-  if (kind == 'nfs') {
-    final shareRaw = rawShare.trim();
-    final export = shareRaw.isNotEmpty
-        ? (shareRaw.startsWith('/') ? shareRaw : '/$shareRaw')
-        : (pathPart.isEmpty ? '' : '/${pathPart.join('/')}');
-    return (base: hostPart.isEmpty ? '' : '$scheme://$hostPart', share: export, extraPath: '');
-  }
-
-  final shareSegs = segs(rawShare);
-  final all = shareSegs.isNotEmpty ? shareSegs : pathPart;
-  final share = all.isNotEmpty ? all.first : '';
-  final extra = [
-    if (shareSegs.isNotEmpty) ...shareSegs.skip(1) else ...pathPart.skip(1),
-  ].join('/');
-  return (
-    base: hostPart.isEmpty ? '' : '$scheme://$hostPart',
-    share: share,
-    extraPath: extra,
-  );
-}
-
-String _safeDecodeComponent(String raw) {
-  try {
-    return Uri.decodeComponent(raw);
-  } catch (_) {
-    return raw;
-  }
-}
-
-/// Percent-encodes an SMB share name segment so spaces, `#`, `%`, `?`, and CJK
-/// characters are preserved safely when serialized as an `smb://host/share` URL.
-String buildEncodedSmbAddress(String base, String share) {
-  final cleanBase = base.trim().replaceFirst(RegExp(r'/+$'), '');
-  if (cleanBase.isEmpty) return '';
-  final cleanShare = share.trim();
-  if (cleanShare.isEmpty) return cleanBase;
-  return '$cleanBase/${Uri.encodeComponent(cleanShare)}';
-}
-
-/// Parses an existing saved SMB/NFS/WebDAV address back into `(hostOrUrl, decodedShareOrExport)`.
-(String, String) parseExistingNetworkAddress(String kind, String addr) {
-  final trimmed = addr.trim();
-  if (kind == 'smb') {
-    if (trimmed.toLowerCase().startsWith('smb://')) {
-      final rest = trimmed.substring(6);
-      final slashIdx = rest.indexOf('/');
-      if (slashIdx < 0) return (rest, '');
-      final host = rest.substring(0, slashIdx);
-      final afterSlash = rest.substring(slashIdx + 1);
-      final nextSlash = afterSlash.indexOf('/');
-      final rawShare =
-          nextSlash < 0 ? afterSlash : afterSlash.substring(0, nextSlash);
-      return (host, _safeDecodeComponent(rawShare));
-    }
-  } else if (kind == 'nfs') {
-    final uri = Uri.tryParse(trimmed);
-    if (uri != null && uri.scheme == 'nfs') {
-      final host = uri.hasPort ? '${uri.host}:${uri.port}' : uri.host;
-      return (host, _safeDecodeComponent(uri.path));
-    }
-  }
-  return (trimmed, '');
-}
+export 'saved_nas_preset_helper.dart'
+    show
+        buildEncodedSmbAddress,
+        dedupeSavedNetworkHostTemplates,
+        parseExistingNetworkAddress,
+        parseNetworkHostInput,
+        suggestFolderSourceName;
 
 /// 弹窗结果：保存成功返回源 ID，取消返回 `null`。
 ///
@@ -128,6 +26,7 @@ Future<int?> showNetworkSourceDialog(
   BuildContext context, {
   FiraDiscoveredService? prefill,
   FiraSource? existing,
+  FiraSource? template,
   ValueChanged<bool>? onScanImmediatelyChanged,
 }) {
   return showDialog<int>(
@@ -135,6 +34,7 @@ Future<int?> showNetworkSourceDialog(
     builder: (_) => _NetworkSourceDialog(
       prefill: prefill,
       existing: existing,
+      template: template,
       onScanImmediatelyChanged: onScanImmediatelyChanged,
     ),
   );
@@ -144,11 +44,13 @@ class _NetworkSourceDialog extends ConsumerStatefulWidget {
   const _NetworkSourceDialog({
     this.prefill,
     this.existing,
+    this.template,
     this.onScanImmediatelyChanged,
   });
 
   final FiraDiscoveredService? prefill;
   final FiraSource? existing;
+  final FiraSource? template;
   final ValueChanged<bool>? onScanImmediatelyChanged;
 
   @override
@@ -170,6 +72,9 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
   bool _replacePassword = false;
   bool _scanImmediately = true;
   bool _allowInsecureTls = false;
+  String? _reusedCredRef;
+  int? _reusedTemplateId;
+  String? _reusedTemplateHostBase;
   String _scanMode = 'all';
   bool _listingShares = false;
   bool _discoveringLan = false;
@@ -181,7 +86,52 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
   bool _statusOk = false;
 
   bool get _isEdit => widget.existing != null;
-  bool get _hasSavedCred => widget.existing?.hasSavedCredential ?? false;
+  bool get _hasSavedCred =>
+      (widget.existing?.hasSavedCredential ?? false) ||
+      (_reusedCredRef != null && _reusedCredRef!.trim().isNotEmpty);
+
+  void _clearReusedTemplate() {
+    _reusedCredRef = null;
+    _reusedTemplateId = null;
+    _reusedTemplateHostBase = null;
+  }
+
+  void _applySavedTemplate(FiraSource tpl, {bool fromInit = false}) {
+    final parsed = _parseExistingAddress(
+      tpl.kind,
+      tpl.addresses.isNotEmpty ? tpl.addresses.first : '',
+    );
+    final hostBase = parseNetworkHostInput(tpl.kind, parsed.$1, '').base.toLowerCase();
+    final guest =
+        tpl.kind == 'smb' &&
+        (tpl.username == null || tpl.username!.isEmpty) &&
+        !tpl.hasSavedCredential;
+    final backups = tpl.addresses.length > 1
+        ? tpl.addresses.skip(1).join('\n')
+        : '';
+    void assign() {
+      _kind = tpl.kind;
+      _allowInsecureTls = tpl.allowInsecureTls;
+      _reusedCredRef = tpl.credentialRef;
+      _reusedTemplateId = tpl.id;
+      _reusedTemplateHostBase = hostBase;
+      _replacePassword = false;
+      _guest = guest;
+      _shares = const [];
+      _statusMessage = null;
+      _hostCtrl.text = parsed.$1;
+      _shareCtrl.text = parsed.$2;
+      _userCtrl.text = tpl.username ?? '';
+      _passCtrl.clear();
+      _backupAddrCtrl.text = backups;
+    }
+
+    if (fromInit) {
+      assign();
+    } else {
+      setState(assign);
+    }
+  }
 
   @override
   void initState() {
@@ -240,6 +190,9 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
       _userCtrl = TextEditingController();
       _passCtrl = TextEditingController();
       _backupAddrCtrl = TextEditingController();
+      if (widget.template != null) {
+        _applySavedTemplate(widget.template!, fromInit: true);
+      }
     }
   }
 
@@ -321,7 +274,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
   String? get _effectiveCredRef {
     if (_kind == 'smb' && _guest) return null;
     if (_hasSavedCred && !_replacePassword) {
-      return widget.existing?.credentialRef;
+      return widget.existing?.credentialRef ?? _reusedCredRef;
     }
     return null;
   }
@@ -397,7 +350,12 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
           ),
     );
     if (picked != null && mounted) {
-      setState(() => _rootPathCtrl.text = picked);
+      setState(() {
+        _rootPathCtrl.text = picked;
+        if (_nameCtrl.text.trim().isEmpty && picked.trim().isNotEmpty) {
+          _nameCtrl.text = suggestFolderSourceName(picked);
+        }
+      });
     }
   }
 
@@ -474,12 +432,16 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
     setState(() => _saving = true);
     try {
       final core = ref.read(firaCoreProvider);
-      final name = _nameCtrl.text.trim().isEmpty
-          ? (_effectiveShare.isNotEmpty
-                ? '${Uri.tryParse(_hostOnlyUrl())?.host ?? _hostCtrl.text.trim()} / $_effectiveShare'
-                : addr)
-          : _nameCtrl.text.trim();
       final rootPath = _effectiveRootPath;
+      final name = _nameCtrl.text.trim().isEmpty
+          ? suggestFolderSourceName(
+              rootPath,
+              share: _effectiveShare.isNotEmpty
+                  ? '${Uri.tryParse(_hostOnlyUrl())?.host ?? _hostCtrl.text.trim()} / $_effectiveShare'
+                  : '',
+              fallback: addr,
+            )
+          : _nameCtrl.text.trim();
       final backups = _backupAddrCtrl.text
           .split('\n')
           .map((e) => e.trim())
@@ -511,6 +473,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
           rootPath: rootPath,
           username: _effectiveUsername,
           password: _effectivePassword,
+          credentialRef: _effectiveCredRef,
           allowInsecureTls: _allowInsecureTls,
         );
       }
@@ -553,6 +516,14 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (!_isEdit) ...[
+                SavedNasHostChipsBar(
+                  templates: dedupeSavedNetworkHostTemplates(
+                    ref.watch(sourcesProvider).asData?.value ?? const [],
+                  ),
+                  busy: busy,
+                  selectedSourceId: _reusedTemplateId,
+                  onSelectTemplate: _applySavedTemplate,
+                ),
                 Row(
                   children: [
                     OutlinedButton.icon(
@@ -615,6 +586,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                                       ? 'webdav'
                                       : 'smb';
                                   setState(() {
+                                    _clearReusedTemplate();
                                     _kind = nextKind;
                                     _nameCtrl.text = svc.name;
                                     if (nextKind == 'webdav') {
@@ -657,6 +629,9 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                       : (v) {
                           if (v != null) {
                             setState(() {
+                              if (v != _kind) {
+                                _clearReusedTemplate();
+                              }
                               _kind = v;
                               _shares = const [];
                               _statusMessage = null;
@@ -676,6 +651,17 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                 key: const Key('network_source_host_field'),
                 controller: _hostCtrl,
                 enabled: !busy,
+                onChanged: (value) {
+                  if (_reusedTemplateHostBase == null) return;
+                  final currentBase = parseNetworkHostInput(
+                    _kind,
+                    value,
+                    '',
+                  ).base.toLowerCase();
+                  if (currentBase != _reusedTemplateHostBase) {
+                    setState(_clearReusedTemplate);
+                  }
+                },
                 decoration: InputDecoration(
                   labelText: _kind == 'smb' || _kind == 'nfs'
                       ? l10n.networkServerHostLabel

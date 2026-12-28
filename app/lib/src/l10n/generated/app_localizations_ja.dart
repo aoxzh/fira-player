@@ -5011,4 +5011,11 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get qrPayloadTooLongError => 'リンクが長すぎて QR コードを生成できません。コピーを使用してください。';
+
+  @override
+  String get networkReuseSavedHostHeading =>
+      '保存済み NAS / サーバーを再利用（IP・パスワード再入力不要）';
+
+  @override
+  String get sourcesAddSiblingFolder => '同じホストの別フォルダを追加';
 }

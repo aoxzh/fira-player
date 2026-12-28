@@ -319,7 +319,7 @@ pub fn crop_right_half_to_webp(
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(8192);
     limits.max_image_height = Some(8192);
-    limits.max_alloc = Some(64 * 1024 * 1024);
+    limits.max_alloc = Some(128 * 1024 * 1024);
     reader.limits(limits);
 
     let decoded = reader
@@ -379,7 +379,7 @@ pub fn transcode_to_webp(raw_bytes: &[u8], max_width: u32) -> Result<Vec<u8>> {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(8192);
     limits.max_image_height = Some(8192);
-    limits.max_alloc = Some(64 * 1024 * 1024);
+    limits.max_alloc = Some(128 * 1024 * 1024);
     reader.limits(limits);
 
     let decoded = reader

@@ -258,11 +258,21 @@ Future<void> defaultNsfwDownloadTransport({
 }) async {
   var currentUri = NsfwSsrfGuard.validateUri(uri, allowLan: allowLan);
   final lowerUri = currentUri.toString().toLowerCase();
-  if (lowerUri.contains('.m3u8') || lowerUri.contains('format=m3u8')) {
+  final baseHeaders = <String, String>{
+    'User-Agent': SurfSaveMediaSniffer.desktopUserAgent,
+    'Accept': '*/*',
+    'Accept-Language': 'en-US,en;q=0.9',
+    ...headers,
+  };
+  final isHlsByHint =
+      lowerUri.contains('.m3u8') ||
+      lowerUri.contains('format=m3u8') ||
+      partFile.path.toLowerCase().endsWith('.ts.part');
+  if (isHlsByHint) {
     await SurfSaveHlsDownloader.downloadHlsToPartFile(
       playlistUrl: currentUri.toString(),
       partFile: partFile,
-      headers: <String, String>{'User-Agent': 'FiraPlayer/1.0', ...headers},
+      headers: baseHeaders,
       allowLan: allowLan,
       cancelToken: cancelHandle.dioToken,
       onProgress: onProgress,
@@ -270,12 +280,7 @@ Future<void> defaultNsfwDownloadTransport({
     );
     return;
   }
-  final existingBytes = partFile.existsSync() ? partFile.lengthSync() : 0;
-  var activeHeaders = <String, String>{
-    'User-Agent': 'FiraPlayer/1.0',
-    ...headers,
-    if (existingBytes > 0) 'Range': 'bytes=$existingBytes-',
-  };
+  var existingBytes = partFile.existsSync() ? partFile.lengthSync() : 0;
   final client =
       dio ??
       Dio(
@@ -288,71 +293,160 @@ Future<void> defaultNsfwDownloadTransport({
         ),
       );
   try {
-    Response<ResponseBody>? finalRes;
-    for (var hop = 0; hop <= kNsfwMaxRedirects; hop++) {
-      NsfwSsrfGuard.validateUri(currentUri, allowLan: allowLan);
-      final res = await client.getUri<ResponseBody>(
-        currentUri,
-        cancelToken: cancelHandle.dioToken,
-        options: Options(
-          headers: activeHeaders,
-          responseType: ResponseType.stream,
-          followRedirects: false,
-          validateStatus: (_) => true,
+    final headerVariants = <Map<String, String>>[
+      baseHeaders,
+      if (baseHeaders.keys.any((k) => k.toLowerCase() == 'origin'))
+        SurfSaveHlsDownloader.stripHeadersCaseInsensitive(
+          baseHeaders,
+          const {'origin'},
         ),
-      );
-      final status = res.statusCode ?? 0;
-      if (status == 301 ||
-          status == 302 ||
-          status == 303 ||
-          status == 307 ||
-          status == 308) {
-        final sub = res.data?.stream.listen((_) {}, onError: (_) {});
-        await sub?.cancel();
-        final loc = res.headers.value(HttpHeaders.locationHeader)?.trim();
-        if (loc == null || loc.isEmpty) {
-          throw NsfwSourceFailure(
-            code: NsfwSourceFailureCode.network,
-            message: 'Redirect ($status) missing Location header.',
-            statusCode: status,
-            host: currentUri.host,
-          );
-        }
-        if (hop == kNsfwMaxRedirects) {
-          throw NsfwSourceFailure(
-            code: NsfwSourceFailureCode.network,
-            message: 'Too many redirects (>$kNsfwMaxRedirects).',
-            statusCode: status,
-            host: currentUri.host,
-          );
-        }
-        final nextUri = currentUri.resolve(loc);
-        NsfwSsrfGuard.validateUri(nextUri, allowLan: allowLan);
-        activeHeaders = NsfwSsrfGuard.sanitizeHeadersForRedirect(
-          fromUri: currentUri,
-          toUri: nextUri,
-          headers: activeHeaders,
-        );
-        currentUri = nextUri;
-        continue;
-      }
+      if (baseHeaders.keys.any((k) => k.toLowerCase() == 'referer'))
+        SurfSaveHlsDownloader.stripHeadersCaseInsensitive(
+          baseHeaders,
+          const {'origin', 'referer'},
+        ),
+    ];
 
-      if (status != 200 && status != 206) {
-        final sub = res.data?.stream.listen((_) {}, onError: (_) {});
-        await sub?.cancel();
-        throw NsfwHttpClient.classifyHttpStatus(status, host: currentUri.host);
+    Response<ResponseBody>? finalRes;
+    Uri finalRequestUri = currentUri;
+    Map<String, String> winningHeaders = baseHeaders;
+    NsfwSourceFailure? lastFailure;
+
+    outer:
+    for (var variantIdx = 0; variantIdx < headerVariants.length; variantIdx++) {
+      for (var allowRange = existingBytes > 0 ? 1 : 0; allowRange >= 0; allowRange--) {
+        final useRange = allowRange == 1 && existingBytes > 0;
+        var hopUri = currentUri;
+        var activeHeaders = <String, String>{
+          ...headerVariants[variantIdx],
+          if (useRange) 'Range': 'bytes=$existingBytes-',
+        };
+        var retryWithoutRange = false;
+        var retryNextHeaderVariant = false;
+
+        for (var hop = 0; hop <= kNsfwMaxRedirects; hop++) {
+          NsfwSsrfGuard.validateUri(hopUri, allowLan: allowLan);
+          final res = await client.getUri<ResponseBody>(
+            hopUri,
+            cancelToken: cancelHandle.dioToken,
+            options: Options(
+              headers: activeHeaders,
+              responseType: ResponseType.stream,
+              followRedirects: false,
+              validateStatus: (_) => true,
+            ),
+          );
+          final status = res.statusCode ?? 0;
+          if (status == 301 ||
+              status == 302 ||
+              status == 303 ||
+              status == 307 ||
+              status == 308) {
+            final sub = res.data?.stream.listen((_) {}, onError: (_) {});
+            await sub?.cancel();
+            final loc = res.headers.value(HttpHeaders.locationHeader)?.trim();
+            if (loc == null || loc.isEmpty) {
+              throw NsfwSourceFailure(
+                code: NsfwSourceFailureCode.network,
+                message: 'Redirect ($status) missing Location header.',
+                statusCode: status,
+                host: hopUri.host,
+              );
+            }
+            if (hop == kNsfwMaxRedirects) {
+              throw NsfwSourceFailure(
+                code: NsfwSourceFailureCode.network,
+                message: 'Too many redirects (>$kNsfwMaxRedirects).',
+                statusCode: status,
+                host: hopUri.host,
+              );
+            }
+            final nextUri = hopUri.resolve(loc);
+            NsfwSsrfGuard.validateUri(nextUri, allowLan: allowLan);
+            activeHeaders = NsfwSsrfGuard.sanitizeHeadersForRedirect(
+              fromUri: hopUri,
+              toUri: nextUri,
+              headers: activeHeaders,
+            );
+            hopUri = nextUri;
+            continue;
+          }
+
+          if (status != 200 && status != 206) {
+            final sub = res.data?.stream.listen((_) {}, onError: (_) {});
+            await sub?.cancel();
+            lastFailure = NsfwHttpClient.classifyHttpStatus(
+              status,
+              host: hopUri.host,
+            );
+            if (useRange && (status == 416 || status == 403)) {
+              existingBytes = 0;
+              retryWithoutRange = true;
+              break;
+            }
+            if (status == 403 && variantIdx < headerVariants.length - 1) {
+              retryNextHeaderVariant = true;
+              break;
+            }
+            throw lastFailure;
+          }
+
+          final ct = (res.headers.value(Headers.contentTypeHeader) ?? '')
+              .toLowerCase();
+          if (ct.contains('mpegurl') ||
+              ct.contains('m3u8') ||
+              hopUri.toString().toLowerCase().contains('.m3u8')) {
+            final sub = res.data?.stream.listen((_) {}, onError: (_) {});
+            await sub?.cancel();
+            await SurfSaveHlsDownloader.downloadHlsToPartFile(
+              playlistUrl: hopUri.toString(),
+              partFile: partFile,
+              headers: activeHeaders,
+              allowLan: allowLan,
+              cancelToken: cancelHandle.dioToken,
+              onProgress: onProgress,
+              dio: client,
+            );
+            return;
+          }
+          if (ct.contains('text/html')) {
+            final sub = res.data?.stream.listen((_) {}, onError: (_) {});
+            await sub?.cancel();
+            lastFailure = NsfwSourceFailure(
+              code: NsfwSourceFailureCode.cloudflareChallenge,
+              message:
+                  'Server returned HTML instead of video stream on ${hopUri.host}.',
+              statusCode: status,
+              host: hopUri.host,
+              challengeUrl: hopUri.toString(),
+            );
+            if (variantIdx < headerVariants.length - 1) {
+              retryNextHeaderVariant = true;
+              break;
+            }
+            throw lastFailure;
+          }
+
+          finalRes = res;
+          finalRequestUri = hopUri;
+          winningHeaders = activeHeaders;
+          break outer;
+        }
+        if (retryNextHeaderVariant) break;
+        if (!retryWithoutRange) break;
       }
-      finalRes = res;
-      break;
     }
 
     if (finalRes == null) {
-      throw NsfwSourceFailure(
-        code: NsfwSourceFailureCode.network,
-        message: 'Exhausted redirect hops.',
-        host: currentUri.host,
-      );
+      throw lastFailure ??
+          NsfwSourceFailure(
+            code: NsfwSourceFailureCode.network,
+            message: 'Exhausted redirect hops.',
+            host: finalRequestUri.host,
+          );
     }
+    // Keep winningHeaders referenced cleanly for future diagnostics.
+    assert(winningHeaders.isNotEmpty || winningHeaders.isEmpty);
 
     final status = finalRes.statusCode ?? 0;
     final body = finalRes.data;

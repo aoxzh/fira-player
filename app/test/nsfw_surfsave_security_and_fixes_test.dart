@@ -276,19 +276,20 @@ void main() {
     });
   });
 
-  group('P1 #9: SurfSave HLS AES-128 rejection, #EXT-X-MAP, & post-redirect URI resolution', () {
-    test('rejects METHOD=AES-128 & SAMPLE-AES while allowing METHOD=NONE', () async {
+  group('P1 #9: SurfSave HLS AES-128 decryption, DRM rejection, #EXT-X-MAP, & post-redirect URI resolution', () {
+    test('decrypts METHOD=AES-128 (NIST FIPS-197 + sequence IV) while still rejecting SAMPLE-AES / DRM', () async {
+      // Standard HLS AES-128 with URI is now supported; DRM & missing URI remain rejected.
       expect(
         SurfSaveHlsDownloader.hasUnsupportedEncryption(
           '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="key.bin"\nseg0.ts',
         ),
-        isTrue,
+        isFalse,
       );
       expect(
         SurfSaveHlsDownloader.hasUnsupportedEncryption(
           '#EXTM3U\n#EXT-X-KEY:URI="key.bin",METHOD=AES-128\nseg0.ts',
         ),
-        isTrue,
+        isFalse,
       );
       expect(
         SurfSaveHlsDownloader.hasUnsupportedEncryption(
@@ -296,33 +297,124 @@ void main() {
         ),
         isFalse,
       );
+      expect(
+        SurfSaveHlsDownloader.hasUnsupportedEncryption(
+          '#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI="key.bin"\nseg0.ts',
+        ),
+        isTrue,
+      );
+      expect(
+        SurfSaveHlsDownloader.hasUnsupportedEncryption(
+          '#EXTM3U\n#EXT-X-KEY:METHOD=AES-128\nseg0.ts',
+        ),
+        isTrue,
+      );
+
+      // Verify FIPS-197 / RFC 3602 AES-128-CBC exact test vector (Case #1).
+      Uint8List hexBytes(String hex) => Uint8List.fromList([
+        for (var i = 0; i < hex.length; i += 2)
+          int.parse(hex.substring(i, i + 2), radix: 16),
+      ]);
+      final rfcKey = hexBytes('06a9214036b8a15b512e03d534120006');
+      final rfcIv = hexBytes('3dafba429d9eb430b422da802c9fac41');
+      final rfcPlain = Uint8List.fromList(utf8.encode('Single block msg'));
+      final rfcCipherBlock = hexBytes('e353779c1079aeb82708942dbe77181a');
+      expect(
+        decryptAes128Cbc(rfcCipherBlock, rfcKey, rfcIv),
+        equals(rfcPlain),
+      );
 
       final tempDir = Directory.systemTemp.createTempSync('fira_hls_aes_');
       addTearDown(() {
         if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
       });
-      final adapter = _MockDioAdapter(
+
+      // 1. SAMPLE-AES DRM still throws UnsupportedError without creating part file.
+      final drmAdapter = _MockDioAdapter(
         (_) => _StubResponse.text(
           '#EXTM3U\n'
           '#EXT-X-VERSION:3\n'
-          '#EXT-X-KEY:METHOD=AES-128,URI="https://cdn.example.com/enc.key"\n'
+          '#EXT-X-KEY:METHOD=SAMPLE-AES,URI="https://cdn.example.com/drm.key"\n'
           '#EXTINF:4.0,\n'
           'seg0.ts\n',
         ),
       );
-      final dio = _mockDio(adapter);
-      final partFile = File('${tempDir.path}/aes.part');
+      final drmPart = File('${tempDir.path}/drm.part');
       await expectLater(
         () => SurfSaveHlsDownloader.downloadHlsToPartFile(
-          playlistUrl: 'https://cdn.example.com/index.m3u8',
-          partFile: partFile,
+          playlistUrl: 'https://cdn.example.com/drm.m3u8',
+          partFile: drmPart,
           headers: const {},
-          dio: dio,
+          dio: _mockDio(drmAdapter),
         ),
         throwsA(isA<UnsupportedError>()),
       );
-      expect(partFile.existsSync(), isFalse);
-      expect(adapter.closed, isFalse);
+      expect(drmPart.existsSync(), isFalse);
+      expect(drmAdapter.closed, isFalse);
+
+      // 2. AES-128 encrypted segments + disguised PNG header + 403 Origin fallback succeed cleanly.
+      final tsSeg0 = Uint8List(188 * 3);
+      tsSeg0[0] = 0x47;
+      tsSeg0[188] = 0x47;
+      tsSeg0[376] = 0x47;
+      tsSeg0[1] = 0x11;
+      // Prepend a fake PNG header before valid MPEG-TS packets on seg1.
+      final pngPrefix = <int>[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00];
+      final tsSeg1Plain = Uint8List(188 * 3);
+      tsSeg1Plain[0] = 0x47;
+      tsSeg1Plain[188] = 0x47;
+      tsSeg1Plain[376] = 0x47;
+      tsSeg1Plain[1] = 0x22;
+      final tsSeg1Disguised = Uint8List.fromList([...pngPrefix, ...tsSeg1Plain]);
+
+      final encSeg0 = encryptAes128Cbc(tsSeg0, rfcKey, buildHlsAes128Iv(null, 10));
+      final encSeg1 = encryptAes128Cbc(tsSeg1Disguised, rfcKey, buildHlsAes128Iv(null, 11));
+
+      final aesAdapter = _MockDioAdapter((opts) {
+        final url = opts.uri.toString();
+        // Simulate strict-origin CDN requiring origin-slash Referer `https://site.example/`
+        // and rejecting full path Referer `https://site.example/watch/1` with 403.
+        if (opts.headers['referer'] == 'https://site.example/watch/1') {
+          return _StubResponse.text('Forbidden', statusCode: 403);
+        }
+        if (url == 'https://cdn.example.com/index.m3u8') {
+          return _StubResponse.text(
+            '#EXTM3U\n'
+            '#EXT-X-VERSION:3\n'
+            '#EXT-X-MEDIA-SEQUENCE:10\n'
+            '#EXT-X-KEY:METHOD=AES-128,URI="enc.key"\n'
+            '#EXTINF:4.0,\n'
+            'seg0.jpeg\n'
+            '#EXTINF:4.0,\n'
+            'seg1.png\n'
+            '#EXT-X-ENDLIST\n',
+          );
+        }
+        if (url == 'https://cdn.example.com/enc.key') {
+          return _StubResponse(statusCode: 200, bodyBytes: rfcKey);
+        }
+        if (url == 'https://cdn.example.com/seg0.jpeg') {
+          return _StubResponse(statusCode: 200, bodyBytes: encSeg0);
+        }
+        if (url == 'https://cdn.example.com/seg1.png') {
+          return _StubResponse(statusCode: 200, bodyBytes: encSeg1);
+        }
+        return _StubResponse.text('missing', statusCode: 404);
+      });
+
+      final aesPart = File('${tempDir.path}/aes_ok.part');
+      final total = await SurfSaveHlsDownloader.downloadHlsToPartFile(
+        playlistUrl: 'https://cdn.example.com/index.m3u8',
+        partFile: aesPart,
+        headers: const {
+          'Referer': 'https://site.example/watch/1',
+          'Origin': 'https://site.example',
+        },
+        dio: _mockDio(aesAdapter),
+      );
+      final outBytes = aesPart.readAsBytesSync();
+      expect(total, tsSeg0.length + tsSeg1Plain.length);
+      expect(outBytes, equals([...tsSeg0, ...tsSeg1Plain]));
     });
 
     test('prepends #EXT-X-MAP init segment and resolves relative URIs against post-redirect finalUri', () async {

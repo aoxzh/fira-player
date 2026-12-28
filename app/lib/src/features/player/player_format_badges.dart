@@ -443,7 +443,7 @@ class _CinemaFormatPill extends StatelessWidget {
         vertical: compact ? 2 : 4,
       ),
       decoration: BoxDecoration(
-        color: FiraPalette.oledBackground.withValues(alpha: compact ? 0.68 : 0.80),
+        color: FiraPalette.oledBackground.withValues(alpha: compact ? 0.38 : 0.80),
         borderRadius: BorderRadius.circular(FiraRadius.tag),
         border: Border.all(
           color: Colors.white.withValues(alpha: compact ? 0.16 : 0.22),

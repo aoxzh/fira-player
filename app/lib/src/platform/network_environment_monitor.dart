@@ -13,7 +13,7 @@
 // and Home/Away failover routing.
 
 import 'dart:async';
-import 'dart:io' show NetworkInterface;
+import 'dart:io' show NetworkInterface, Platform;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart' show EventChannel, MethodChannel;
@@ -202,13 +202,15 @@ class FiraNetworkEnvironmentMonitor {
   }) : _platformChannel =
            platformChannel ?? const MethodChannel('dev.fira.player/platform'),
        _eventChannel =
-           networkEventChannel ?? const EventChannel('dev.fira.player/network');
+           networkEventChannel ?? const EventChannel('dev.fira.player/network'),
+       _hasCustomEventChannel = networkEventChannel != null;
 
   final Future<FiraNetworkSnapshot> Function()? probeOverride;
   final Stream<FiraNetworkSnapshot>? connectivityChanges;
   final Future<List<String>> Function()? interfaceNamesLoaderOverride;
   final MethodChannel _platformChannel;
   final EventChannel _eventChannel;
+  final bool _hasCustomEventChannel;
   final Duration pollInterval;
   final bool enableNativeEventStream;
 
@@ -287,7 +289,10 @@ class FiraNetworkEnvironmentMonitor {
           unawaited(syncToCore(core, snapshot: snapshot));
         });
       }
-      if (enableNativeEventStream && !kIsWeb && connectivityChanges == null) {
+      if (enableNativeEventStream &&
+          !kIsWeb &&
+          connectivityChanges == null &&
+          (_hasCustomEventChannel || Platform.isAndroid)) {
         try {
           _nativeEventSub = _eventChannel.receiveBroadcastStream().listen(
             (event) {

@@ -94,6 +94,7 @@ abstract final class FiraGlassTokens {
   static const double darkOpacity = 0.86;
   static const double oledOpacity = 0.90;
   static const double lightOpacity = 0.88;
+  static const double osdOpacity = 0.50;
 
   static const double darkRimTopAlpha = 0.14;
   static const double darkRimBottomAlpha = 0.04;
@@ -111,7 +112,7 @@ abstract final class FiraDurations {
   static const Duration slow = Duration(milliseconds: 380);
   static const Duration cinema = Duration(milliseconds: 460);
   static const Duration staggerStep = Duration(milliseconds: 42);
-  static const Duration osdAutoHide = Duration(milliseconds: 3000);
+  static const Duration osdAutoHide = Duration(milliseconds: 1500);
 
   /// 计算有界交错延迟，避免长列表排队过久或拖慢首屏响应。
   static Duration stagger(

@@ -71,9 +71,9 @@ class SkipSegmentCapsule extends StatelessWidget {
           tier: FiraGlassTier.pill,
           enableDesktopBlur: true,
           showSpecularRim: true,
-          showShadow: true,
+          showShadow: false,
           tintColor: FiraPalette.darkSurfaceElevated,
-          opacity: 0.84,
+          opacity: FiraGlassTokens.osdOpacity,
           child: Material(
             type: MaterialType.transparency,
             child: InkWell(
@@ -116,9 +116,9 @@ class SkipSegmentCapsule extends StatelessWidget {
             tier: FiraGlassTier.pill,
             enableDesktopBlur: true,
             showSpecularRim: true,
-            showShadow: true,
+            showShadow: false,
             tintColor: FiraPalette.darkSurfaceElevated,
-            opacity: 0.82,
+            opacity: FiraGlassTokens.osdOpacity,
             child: IconButton(
               tooltip: l10n.serverCancel,
               visualDensity: VisualDensity.compact,
@@ -335,9 +335,9 @@ class _IntroSkipOverlayState extends State<IntroSkipOverlay> {
         tier: FiraGlassTier.pill,
         enableDesktopBlur: true,
         showSpecularRim: true,
-        showShadow: true,
+        showShadow: false,
         tintColor: FiraPalette.darkSurfaceElevated,
-        opacity: 0.78,
+        opacity: FiraGlassTokens.osdOpacity,
         child: Material(
           type: MaterialType.transparency,
           child: InkWell(

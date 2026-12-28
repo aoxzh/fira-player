@@ -5124,4 +5124,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get qrPayloadTooLongError =>
       'Link is too long for a QR code. Use Copy instead.';
+
+  @override
+  String get networkReuseSavedHostHeading =>
+      'Reuse saved NAS / server (skip IP & password)';
+
+  @override
+  String get sourcesAddSiblingFolder => 'Add another folder on this host';
 }
