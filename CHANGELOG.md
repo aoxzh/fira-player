@@ -2,6 +2,28 @@
 
 All notable changes to **Fira Player (焰狮影院)** are documented in this file.
 
+## [0.5.0] - 2026-12-28
+
+### Added & Improved
+- **Playback Resilience, Portable DoVi P5 GLSL Shader & Low-RAM TV Profiler**:
+  - **Self-Healing `libmpv` Stream Error Guard**: Added `MpvStreamErrorSelfHealState` (`mpv_error_resilience.dart`) and `stream_resilience_guard.dart` wired into `video_player_page.dart` / `video_player_page_native_backend.dart` with seek-start and buffering lifecycle notifications.
+  - **Portable Dolby Vision Profile 5 Fallback Shader**: Added `dovi_p5_fallback_shader.dart` in `player_engine_mpv.dart` to handle DoVi P5 color conversion on portable renderers, disabling `gpu-dumb-mode` when active and deduplicating `glsl-shaders` appends.
+  - **Low-RAM TV Profiler & PGS Subtitle Probe**: Added native Android `FiraDeviceProfilePlugin.kt` + `device_memory_profile.dart` to apply dynamic Flutter `imageCache` budgets safely on boot, plus `subtitle_pgs_probe.dart` for PGS bitmap subtitle inspection and playback engine settings integration (`playback_engine_card.dart`).
+- **Zero-Config P2P LAN Watch-Progress Sync**:
+  - Added peer-to-peer local-network watch-progress sync (`core/crates/fira-core/src/lan_sync.rs`, wired in `core/crates/fira-core/src/lib.rs`) requiring zero external servers or accounts.
+  - Added `LanSyncCard` (`lan_sync_card.dart`) and `lan_sync_controller.dart` in `settings_page.dart`, debounced playback-exit sync in `video_player_page.dart`, and responsive mobile `_PrivacyPill` truncation preventing 360px overflow.
+- **Ephemeral 192-bit QR LAN Phone Push & Local Privacy Crash Diagnostics Blackbox**:
+  - **Ephemeral QR LAN Phone Push**: Added `core/crates/fira-core/src/lan_push.rs` (authenticated with `ring::hmac::verify`), `lan_push_qr_dialog.dart`, and `lan_push_payload_router.dart` (`LanPushSettingsEntryCard` in `settings_page.dart`) with stream scheme validation, App Store `!kFiraIsAppStoreBuild` gating for `iptv_url`/`iptv_text`, subtitle filename sanitization, `server_url` copy, and `tmdb_key` persistence.
+  - **Local Crash Diagnostics Blackbox**: Added native `FiraCrashBlackboxPlugin.kt` (`UncaughtExceptionHandler` + `MethodChannel` wired in `MainActivity.kt`), `crash_blackbox.dart`, `crash_diagnostics_sheet.dart`, `player_render_snapshot.dart` (first-frame render snapshot), and `about_brand_gallery.dart` integration with guarded boot session start, clean `detached` shutdown, and TV QR diagnostics export.
+- **Smart DLNA Probe/Handback, Zero-Network Pinyin Capsules, Adaptive Episodes & 3-Way Feathered Cinema Stage**:
+  - **Smart DLNA Manual IP Probe & Local Resume Handback**: Added `core/crates/fira-core/src/cast/dlna_probe.rs` (stream-capped DLNA XML reads, `QUERY_CAST_PROBE_DLNA_PREFIX` dispatch), Direct-vs-Relay delivery controls (`cast_delivery_controls.dart`), and `onResumeLocally` handback in `cast_device_sheet.dart` / `video_player_page.dart`.
+  - **Zero-Network Pinyin Suggestion Capsules**: Added local `PinyinSuggestionBar` (`pinyin_suggestion_bar.dart`) mounted on `search_page.dart` operating strictly on the active filtered result set.
+  - **Adaptive Long-Title Episodes & 3-Way Feathered Cinema Stage**: Added `episode_layout_heuristic.dart` (1–3 column cap for wide titles with `Sxx · Exx` prefix preserved in `WideTitleEpisodeCard`) and `CinemaStageBackdrop` (`cinema_stage_backdrop.dart`) integrated into `tv_spotlight_header.dart`.
+- **Neutral Default-OFF Community Source Bridge Plugin & 5-Locale L10n Parity**:
+  - **Neutral Clean-Room Parser & Hardened SSRF**: Added `community_vod_feed_parser.dart` (generic JSON/XML VOD feeds & subscription manifests, bounded to 200 sources/manifest, 500 items/page, 2,000 episodes/route, `http`/`https`-only playback URLs) and `community_source_http.dart` (blocks loopback, RFC1918, `169.254.0.0/16`, CGNAT, IPv4-mapped IPv6, ULA, link-local, zone IDs, obfuscated IPv4, embedded credentials; per-hop redirect SSRF re-validation up to 5 hops, 10s deadline timeout, streaming 4 MiB body cap, DNS-rebinding peer IP re-check, zero cookie/Authorization forwarding).
+  - **Default-OFF Compliance, Unofficial Disclaimers & Gating**: Added `community_source_service.dart`, `community_source_disclaimer_dialog.dart`, `community_source_browser_page.dart`, `community_source_browser_widgets.dart`, and `community_source_entry_card.dart` in `plugins_page.dart` — strictly zero bundled sources, mandatory informed-consent modal with revocable clear-all, persistent unofficial badges, hidden on App Store builds (`kFiraIsAppStoreBuild` / channel override) and Kids Mode, `allowIptv: false` QR import, and `maxDepth = 3` external payload recursion cap.
+  - **5-Locale 1,468-Key L10n Parity & Hygiene**: Unified 83 new keys across `en`, `zh`, `zh_Hant`, `zh_TW`, and `ja` (**1,468 keys/locale**, 100% parity, zero `TODO(l10n)` remaining in `app/lib/`, pure Traditional Chinese in `zh_Hant`/`zh_TW`), refreshed `podcast_service.dart` User-Agent to `FiraPlayer/0.5.0`, and applied `cargo fmt` across the Rust workspace.
+
 ## [0.4.3] - 2026-12-28
 
 ### Added & Improved
