@@ -599,11 +599,15 @@ class _AboutLinkChipState extends State<_AboutLinkChip> {
                 color: _hovered ? colors.onSurface : colors.onSurfaceVariant,
               ),
               const SizedBox(width: FiraSpacing.xs + 2),
-              Text(
-                widget.label,
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: colors.onSurface,
+              Flexible(
+                child: Text(
+                  widget.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: colors.onSurface,
+                  ),
                 ),
               ),
               const SizedBox(width: 4),
