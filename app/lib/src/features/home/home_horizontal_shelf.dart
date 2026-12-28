@@ -453,14 +453,24 @@ class HomeTopActionsCapsule extends StatelessWidget {
                   ),
                 ],
                 child: collapsed
-                    ? SizedBox(
-                        width: 34,
-                        height: 34,
-                        child: Icon(
-                          Icons.add_circle_outline_rounded,
-                          size: 18,
-                          color: fg,
-                        ),
+                    ? Builder(
+                        builder: (ctx) {
+                          final platform = Theme.of(ctx).platform;
+                          final isTouch =
+                              platform == TargetPlatform.android ||
+                              platform == TargetPlatform.iOS;
+                          final hitDim =
+                              isTouch ? FiraSizes.touchTargetMin : 40.0;
+                          return SizedBox(
+                            width: hitDim,
+                            height: hitDim,
+                            child: Icon(
+                              Icons.add_circle_outline_rounded,
+                              size: 19,
+                              color: fg,
+                            ),
+                          );
+                        },
                       )
                     : Padding(
                         padding: const EdgeInsets.symmetric(
@@ -549,6 +559,10 @@ class _HomeTopActionPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (compact) {
+      final platform = Theme.of(context).platform;
+      final isTouch =
+          platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+      final hitDim = isTouch ? FiraSizes.touchTargetMin : 40.0;
       return Tooltip(
         message: label,
         child: FiraPressScale(
@@ -556,14 +570,18 @@ class _HomeTopActionPill extends StatelessWidget {
           child: IconButton(
             key: buttonKey,
             onPressed: onPressed,
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            visualDensity: isTouch
+                ? VisualDensity.standard
+                : VisualDensity.compact,
+            constraints: BoxConstraints(minWidth: hitDim, minHeight: hitDim),
             padding: const EdgeInsets.all(6),
             style: IconButton.styleFrom(
               foregroundColor: foregroundColor,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              tapTargetSize: isTouch
+                  ? MaterialTapTargetSize.padded
+                  : MaterialTapTargetSize.shrinkWrap,
             ),
-            icon: Icon(icon, size: 17),
+            icon: Icon(icon, size: 18),
           ),
         ),
       );

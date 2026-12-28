@@ -228,11 +228,26 @@ class PlayerUnifiedDrawer extends StatefulWidget {
 
 class _PlayerUnifiedDrawerState extends State<PlayerUnifiedDrawer> {
   late PlayerDrawerTab _activeTab;
+  final ScrollController _bodyScrollController = ScrollController();
 
   @override
   void initState() {
     super.initState();
     _activeTab = widget.initialTab;
+  }
+
+  @override
+  void dispose() {
+    _bodyScrollController.dispose();
+    super.dispose();
+  }
+
+  void _selectTab(PlayerDrawerTab tab) {
+    if (_activeTab == tab) return;
+    setState(() => _activeTab = tab);
+    if (_bodyScrollController.hasClients) {
+      _bodyScrollController.jumpTo(0);
+    }
   }
 
   @override
@@ -298,7 +313,7 @@ class _PlayerUnifiedDrawerState extends State<PlayerUnifiedDrawer> {
                           },
                           selected: _activeTab == tab,
                           disableAnimations: disableAnimations,
-                          onTap: () => setState(() => _activeTab = tab),
+                          onTap: () => _selectTab(tab),
                         ),
                       ),
                   ],
@@ -308,6 +323,7 @@ class _PlayerUnifiedDrawerState extends State<PlayerUnifiedDrawer> {
             const Divider(height: 1),
             Flexible(
               child: SingleChildScrollView(
+                controller: _bodyScrollController,
                 padding: const EdgeInsets.fromLTRB(
                   FiraSpacing.lg,
                   FiraSpacing.md,
@@ -458,42 +474,47 @@ class _DrawerTabSegment extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.firaColors;
     final fg = selected ? colors.onAccent : colors.onSurfaceVariant;
+    final radius = BorderRadius.circular(
+      FiraRadius.concentric(FiraRadius.control, 3),
+    );
     return Material(
       key: tabKey,
       color: Colors.transparent,
       child: InkWell(
-        borderRadius: BorderRadius.circular(
-          FiraRadius.concentric(FiraRadius.control, 3),
-        ),
+        borderRadius: radius,
         onTap: onTap,
-        child: AnimatedContainer(
-          duration: disableAnimations ? Duration.zero : FiraDurations.fast,
-          curve: FiraCurves.standard,
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
-          decoration: BoxDecoration(
-            color: selected ? colors.accent : Colors.transparent,
-            borderRadius: BorderRadius.circular(
-              FiraRadius.concentric(FiraRadius.control, 3),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: FiraSizes.touchTargetMin),
+          child: AnimatedContainer(
+            duration: disableAnimations ? Duration.zero : FiraDurations.fast,
+            curve: FiraCurves.standard,
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+            decoration: BoxDecoration(
+              color: selected ? colors.accent : Colors.transparent,
+              borderRadius: radius,
             ),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, size: 15, color: fg),
-              const SizedBox(width: 4),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: fg,
-                    fontSize: 12,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, size: 17, color: fg),
+                const SizedBox(height: 2),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: TextStyle(
+                      color: fg,
+                      fontSize: 11,
+                      height: 1.15,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

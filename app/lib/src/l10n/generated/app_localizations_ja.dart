@@ -4469,4 +4469,61 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get officialPluginNsfwTabActiveTag => 'ナビ表示中';
+
+  @override
+  String get appWindowTitle => 'Fira Player';
+
+  @override
+  String get playerOsdAlwaysOnTop => '常に最前面に表示';
+
+  @override
+  String get playerOsdUnpinWindow => '最前面表示を解除';
+
+  @override
+  String get playerOsdBookmarks => 'ブックマーク';
+
+  @override
+  String get librarySortAscShort => '昇順';
+
+  @override
+  String get librarySortDescShort => '降順';
+
+  @override
+  String get mediaProfileRestrictedTitle => '視聴制限中';
+
+  @override
+  String get mediaProfileRestrictedBody =>
+      '現在のファミリープロフィールの年齢制限により、この作品は視聴できません。';
+
+  @override
+  String get settingsThemeOledDarkOnlyHint => 'ダークまたはシステムのダークテーマ時に有効になります';
+
+  @override
+  String get navMore => 'その他';
+
+  @override
+  String get cmdPaletteOpenUrl => 'URL / ストリームを開く';
+
+  @override
+  String get cmdPaletteSwitchProfile => 'ファミリープロフィール切替';
+
+  @override
+  String get cmdPaletteScanAll => 'すべてのメディアソースをスキャン';
+
+  @override
+  String get cmdPaletteToggleTheme => 'テーマを切替（ダーク / ライト / システム）';
+
+  @override
+  String get cmdPaletteToggleTvMode => 'TV 10-Foot モードを切替';
+
+  @override
+  String get playlistDropEmpty => 'プレイリスト内に再生可能な項目が見つかりませんでした。';
+
+  @override
+  String playlistDropFailed(String error) {
+    return 'プレイリストを開けませんでした：$error';
+  }
+
+  @override
+  String get libraryNewCustomLibrary => 'カスタムライブラリを作成';
 }

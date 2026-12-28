@@ -293,6 +293,11 @@ class _BannerControls extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.firaColors;
+    final platform = Theme.of(context).platform;
+    final isTouch =
+        platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+    final minHit = isTouch ? FiraSizes.touchTargetMin : 36.0;
+    final hitConstraints = BoxConstraints(minWidth: minHit, minHeight: minHit);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -316,7 +321,7 @@ class _BannerControls extends StatelessWidget {
                   ),
             onPressed: onToggleCollapse,
             padding: const EdgeInsets.all(4),
-            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            constraints: hitConstraints,
             visualDensity: VisualDensity.compact,
             icon: Icon(
               collapsed
@@ -338,7 +343,7 @@ class _BannerControls extends StatelessWidget {
             ),
             onPressed: onDismiss,
             padding: const EdgeInsets.all(4),
-            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            constraints: hitConstraints,
             visualDensity: VisualDensity.compact,
             icon: Icon(
               Icons.close_rounded,

@@ -53,6 +53,7 @@ class TvSpotlightFocusableItem extends StatelessWidget {
     required this.child,
     required this.onActivate,
     required this.onFocused,
+    this.onLongPress,
     this.autofocus = false,
     this.borderRadius = FiraRadius.posterGrid,
     this.cardKeyPrefix = 'tv_focus_card',
@@ -62,6 +63,7 @@ class TvSpotlightFocusableItem extends StatelessWidget {
   final Widget child;
   final VoidCallback onActivate;
   final ValueChanged<FiraMediaItem> onFocused;
+  final VoidCallback? onLongPress;
   final bool autofocus;
   final double borderRadius;
   final String cardKeyPrefix;
@@ -77,6 +79,7 @@ class TvSpotlightFocusableItem extends StatelessWidget {
       useGoldRing: true,
       semanticLabel: item.title,
       onActivate: onActivate,
+      onLongPress: onLongPress,
       onFocusChange: (hasFocus) {
         if (hasFocus) onFocused(item);
       },

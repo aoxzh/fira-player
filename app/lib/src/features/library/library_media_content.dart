@@ -97,6 +97,7 @@ class LibraryMediaScrollView extends StatelessWidget {
     required this.onLongPressItem,
     required this.onLoadMore,
     required this.onSelectLetter,
+    this.headerSlivers = const <Widget>[],
   });
 
   final ScrollController scrollController;
@@ -116,6 +117,7 @@ class LibraryMediaScrollView extends StatelessWidget {
   final ValueChanged<FiraMediaItem> onLongPressItem;
   final VoidCallback onLoadMore;
   final ValueChanged<String> onSelectLetter;
+  final List<Widget> headerSlivers;
 
   @override
   Widget build(BuildContext context) {
@@ -131,9 +133,11 @@ class LibraryMediaScrollView extends StatelessWidget {
         onViewportMeasured(constraints.maxWidth, gutter);
 
         final scrollView = CustomScrollView(
+          key: const Key('library_sliver_scroll_view'),
           controller: scrollController,
           scrollCacheExtent: const ScrollCacheExtent.pixels(640),
           slivers: [
+            ...headerSlivers,
             if (prefs.viewMode == LibraryViewMode.list)
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(
@@ -152,6 +156,7 @@ class LibraryMediaScrollView extends StatelessWidget {
                       cardKeyPrefix: 'tv_library_list_card',
                       borderRadius: FiraRadius.card,
                       onActivate: () => onOpenItem(item),
+                      onLongPress: () => onLongPressItem(item),
                       onFocused: onFocusedTvItem,
                       child: LibraryListTile(
                         item: item,
@@ -215,6 +220,7 @@ class LibraryMediaScrollView extends StatelessWidget {
                       item: item,
                       cardKeyPrefix: 'tv_library_card',
                       onActivate: () => onOpenItem(item),
+                      onLongPress: () => onLongPressItem(item),
                       onFocused: onFocusedTvItem,
                       child: PosterCard(
                         item: item,

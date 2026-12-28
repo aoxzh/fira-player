@@ -65,10 +65,10 @@ ThemeData _buildTheme({
 }) {
   final isDark = brightness == Brightness.dark;
   final snackBg = isOled
-      ? const Color(0xF5121218)
+      ? FiraPalette.oledSnackBackground
       : isDark
-      ? const Color(0xF21B1B24)
-      : const Color(0xFAFFFFFF);
+      ? FiraPalette.darkSnackBackground
+      : FiraPalette.lightSnackBackground;
   final snackBorder = isDark
       ? Colors.white.withValues(alpha: isOled ? 0.16 : 0.12)
       : colors.hairlineBorder;
@@ -82,11 +82,11 @@ ThemeData _buildTheme({
       ? Colors.white.withValues(alpha: isOled ? 0.16 : 0.12)
       : colors.hairlineBorder;
   final tooltipBg = isOled
-      ? const Color(0xF514141C)
+      ? FiraPalette.oledTooltipBackground
       : isDark
-      ? const Color(0xF51D1D26)
-      : const Color(0xF81B1917);
-  final tooltipFg = isDark ? onSurface : const Color(0xFFFAF8F5);
+      ? FiraPalette.darkTooltipBackground
+      : FiraPalette.lightTooltipBackground;
+  final tooltipFg = isDark ? onSurface : FiraPalette.lightTooltipInk;
   final scheme = ColorScheme(
     brightness: brightness,
     primary: colors.accent,

@@ -257,7 +257,9 @@ class LibraryFilterBar extends StatelessWidget {
                 color: colors.onSurfaceVariant,
               ),
               label: Text(
-                prefs.sortAscending ? 'ASC' : 'DESC',
+                prefs.sortAscending
+                    ? l10n.librarySortAscShort
+                    : l10n.librarySortDescShort,
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
                   color: colors.onSurfaceVariant,
                   fontWeight: FontWeight.w600,

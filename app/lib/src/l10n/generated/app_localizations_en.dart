@@ -4549,4 +4549,62 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get officialPluginNsfwTabActiveTag => 'Sidebar Tab On';
+
+  @override
+  String get appWindowTitle => 'Fira Player';
+
+  @override
+  String get playerOsdAlwaysOnTop => 'Always on Top';
+
+  @override
+  String get playerOsdUnpinWindow => 'Unpin Window';
+
+  @override
+  String get playerOsdBookmarks => 'Bookmarks';
+
+  @override
+  String get librarySortAscShort => 'ASC';
+
+  @override
+  String get librarySortDescShort => 'DESC';
+
+  @override
+  String get mediaProfileRestrictedTitle => 'Content Restricted';
+
+  @override
+  String get mediaProfileRestrictedBody =>
+      'This title is restricted by the active family profile content rating.';
+
+  @override
+  String get settingsThemeOledDarkOnlyHint =>
+      'Available in Dark or System Dark theme';
+
+  @override
+  String get navMore => 'More';
+
+  @override
+  String get cmdPaletteOpenUrl => 'Open Stream / URL';
+
+  @override
+  String get cmdPaletteSwitchProfile => 'Switch Family Profile';
+
+  @override
+  String get cmdPaletteScanAll => 'Scan All Media Sources';
+
+  @override
+  String get cmdPaletteToggleTheme => 'Cycle Theme (Dark / Light / System)';
+
+  @override
+  String get cmdPaletteToggleTvMode => 'Toggle 10-Foot TV Mode';
+
+  @override
+  String get playlistDropEmpty => 'No playable items found in playlist.';
+
+  @override
+  String playlistDropFailed(String error) {
+    return 'Failed to open playlist: $error';
+  }
+
+  @override
+  String get libraryNewCustomLibrary => 'New Custom Library';
 }

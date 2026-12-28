@@ -584,8 +584,10 @@ class _IptvPageState extends ConsumerState<IptvPage> {
                                   FiraRadius.control,
                                 ),
                               ),
-                              minimumSize: const Size(38, 38),
-                              maximumSize: const Size(38, 38),
+                              minimumSize: const Size(
+                                FiraSizes.touchTargetMin,
+                                FiraSizes.touchTargetMin,
+                              ),
                               padding: EdgeInsets.zero,
                             ),
                             icon: const Icon(
@@ -615,8 +617,10 @@ class _IptvPageState extends ConsumerState<IptvPage> {
                                   FiraRadius.control,
                                 ),
                               ),
-                              minimumSize: const Size(38, 38),
-                              maximumSize: const Size(38, 38),
+                              minimumSize: const Size(
+                                FiraSizes.touchTargetMin,
+                                FiraSizes.touchTargetMin,
+                              ),
                               padding: EdgeInsets.zero,
                             ),
                             icon: const Icon(Icons.add_rounded, size: 19),

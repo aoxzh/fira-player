@@ -40,6 +40,9 @@ class PosterCard extends StatefulWidget {
     this.onLongPress,
     this.unwatchedCount,
     this.heroTag,
+    this.selectionMode = false,
+    this.isSelected = false,
+    this.onSelectionToggle,
   });
 
   final FiraMediaItem item;
@@ -48,6 +51,11 @@ class PosterCard extends StatefulWidget {
   final VoidCallback? onLongPress;
   final int? unwatchedCount;
   final Object? heroTag;
+
+  /// Optional batch multi-select state (F1).
+  final bool selectionMode;
+  final bool isSelected;
+  final VoidCallback? onSelectionToggle;
 
   @override
   State<PosterCard> createState() => _PosterCardState();
@@ -100,7 +108,36 @@ class _PosterCardState extends State<PosterCard> {
         fit: StackFit.expand,
         children: [
           artwork,
-          if (item.isWatched)
+          if (widget.selectionMode)
+            Positioned(
+              top: badgeInset,
+              left: badgeInset,
+              child: Container(
+                key: Key('poster_select_badge_${item.id}'),
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(
+                  color: widget.isSelected
+                      ? colors.accent
+                      : FiraPalette.oledBackground.withValues(alpha: 0.72),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: widget.isSelected
+                        ? colors.accent
+                        : FiraPalette.cinemaWhiteButton.withValues(alpha: 0.85),
+                    width: 1.5,
+                  ),
+                ),
+                child: widget.isSelected
+                    ? Icon(
+                        Icons.check_rounded,
+                        size: 15,
+                        color: colors.onAccent,
+                      )
+                    : null,
+              ),
+            )
+          else if (item.isWatched)
             Positioned(
               top: badgeInset,
               left: badgeInset,
@@ -150,11 +187,34 @@ class _PosterCardState extends State<PosterCard> {
               top: badgeInset,
               right: badgeInset,
               child: DecoratedBox(
+                key: Key('poster_corner_badge_${item.id}'),
                 decoration: BoxDecoration(
-                  color: FiraPalette.oledBackground.withValues(alpha: 0.78),
+                  color: FiraPalette.oledBackground.withValues(alpha: 0.82),
                   borderRadius: BorderRadius.circular(FiraRadius.tag),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.16),
+                    width: 0.75,
+                  ),
                 ),
-                child: FiraMetaTag(label: cornerBadge),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6.5,
+                    vertical: 3,
+                  ),
+                  child: Text(
+                    cornerBadge,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      height: 1.15,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.45,
+                      color: FiraPalette.cinemaWhiteButton,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
               ),
             ),
           // 桌面悬停或键盘/TV 聚焦时平滑渐显柔和暗角 + 右下角快捷播放徽标；移动端常规滚动保持零额外动画负担
@@ -221,7 +281,7 @@ class _PosterCardState extends State<PosterCard> {
                 ),
               ),
             ),
-          // Specular hairline rim + crisp accent hover/focus ring
+          // Specular hairline rim + crisp accent hover/focus/selection ring
           IgnorePointer(
             child: AnimatedContainer(
               key: Key('poster_focus_ring_${item.id}'),
@@ -230,14 +290,16 @@ class _PosterCardState extends State<PosterCard> {
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
                 border: Border.all(
-                  color: _focused
+                  color: (_focused || widget.isSelected)
                       ? colors.accent
                       : highlighted
                       ? colors.accent.withValues(alpha: 0.65)
                       : (isDark
                             ? Colors.white.withValues(alpha: 0.10)
                             : colors.hairlineBorder),
-                  width: _focused ? 2.5 : (highlighted ? 1.35 : 0.75),
+                  width: (_focused || widget.isSelected)
+                      ? 2.5
+                      : (highlighted ? 1.35 : 0.75),
                 ),
               ),
             ),
@@ -304,7 +366,11 @@ class _PosterCardState extends State<PosterCard> {
       },
       onKeyEvent: (_, event) {
         if (event is KeyDownEvent && _isCardActivateKey(event.logicalKey)) {
-          widget.onTap();
+          if (widget.selectionMode) {
+            (widget.onSelectionToggle ?? widget.onTap)();
+          } else {
+            widget.onTap();
+          }
           return KeyEventResult.handled;
         }
         if (event is KeyDownEvent &&
@@ -319,7 +385,9 @@ class _PosterCardState extends State<PosterCard> {
         onTapDown: (_) => _setPressed(true),
         onTapUp: (_) => _setPressed(false),
         onTapCancel: () => _setPressed(false),
-        onTap: widget.onTap,
+        onTap: widget.selectionMode
+            ? (widget.onSelectionToggle ?? widget.onTap)
+            : widget.onTap,
         onSecondaryTapUp: widget.onSecondaryTapUp != null
             ? (details) => widget.onSecondaryTapUp!(details.globalPosition)
             : null,
