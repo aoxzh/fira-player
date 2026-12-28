@@ -459,9 +459,9 @@ class VideoPlayerTopBar extends StatelessWidget {
                       if (showMiniWindowToggle && onToggleMiniWindow != null)
                         PopupMenuItem(value: 'mini', child: OsdOverflowMenuItem(icon: Icons.picture_in_picture_alt_rounded, label: l10n.playerOsdMiniWindow, active: isMiniWindow)),
                       if (showAlwaysOnTopButton && onToggleAlwaysOnTop != null)
-                        PopupMenuItem(key: const Key('osd_more_pin_item'), value: 'pin', child: OsdOverflowMenuItem(icon: isAlwaysOnTop ? Icons.push_pin_rounded : Icons.push_pin_outlined, label: isAlwaysOnTop ? 'Unpin Window' : 'Always on Top', active: isAlwaysOnTop)),
+                        PopupMenuItem(key: const Key('osd_more_pin_item'), value: 'pin', child: OsdOverflowMenuItem(icon: isAlwaysOnTop ? Icons.push_pin_rounded : Icons.push_pin_outlined, label: isAlwaysOnTop ? l10n.playerOsdUnpinWindow : l10n.playerOsdAlwaysOnTop, active: isAlwaysOnTop)),
                       if (onOpenBookmarks != null)
-                        PopupMenuItem(key: const Key('osd_more_bookmarks_item'), value: 'bookmarks', child: OsdOverflowMenuItem(icon: Icons.bookmark_border_rounded, label: 'Bookmarks')),
+                        PopupMenuItem(key: const Key('osd_more_bookmarks_item'), value: 'bookmarks', child: OsdOverflowMenuItem(icon: Icons.bookmark_border_rounded, label: l10n.playerOsdBookmarks)),
                       if (onOpenSleepTimer != null)
                         PopupMenuItem(
                           value: 'sleep',
@@ -702,7 +702,9 @@ class VideoPlayerBottomBar extends StatelessWidget {
       },
     );
 
-    final compact = MediaQuery.sizeOf(context).width < 780;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final compact = screenWidth < 780;
+    final veryNarrow = screenWidth < 420;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     const minHitStyle = ButtonStyle(
       minimumSize: WidgetStatePropertyAll(Size(48, 48)),
@@ -849,9 +851,12 @@ class VideoPlayerBottomBar extends StatelessWidget {
                     style: TextButton.styleFrom(
                       foregroundColor: Colors.white,
                       padding: EdgeInsets.symmetric(
-                        horizontal: compact ? FiraSpacing.xs : FiraSpacing.sm,
+                        horizontal: veryNarrow
+                            ? FiraSpacing.xs
+                            : (compact ? FiraSpacing.xs + 2 : FiraSpacing.sm),
                       ),
-                      minimumSize: const Size(0, 34),
+                      minimumSize: Size(veryNarrow ? 40 : 44, 48),
+                      tapTargetSize: MaterialTapTargetSize.padded,
                     ),
                     child: Text(
                       compact ? '+85s' : l10n.playerOsdSkipOp,
@@ -878,112 +883,88 @@ class VideoPlayerBottomBar extends StatelessWidget {
               Expanded(
                 child: Align(
                   alignment: Alignment.centerRight,
-                  child: Row(
-                    key: const Key('osd_bottom_right_actions'),
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Strictly capped at 4 high-frequency actions per UI_DESIGN_SPEC §5.4:
-                      // 1. Speed
-                      PopupMenuButton<double>(
-                        key: const Key('osd_speed_btn'),
-                        tooltip: l10n.playerSpeed,
-                        onSelected: onSelectSpeed,
-                        itemBuilder: (_) => speedSteps
-                            .map(
-                              (s) => PopupMenuItem<double>(
-                                value: s,
-                                child: Text('${s}x'),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    reverse: true,
+                    child: Row(
+                      key: const Key('osd_bottom_right_actions'),
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // Strictly capped at 4 high-frequency actions per UI_DESIGN_SPEC §5.4:
+                        // 1. Speed
+                        PopupMenuButton<double>(
+                          key: const Key('osd_speed_btn'),
+                          tooltip: l10n.playerSpeed,
+                          onSelected: onSelectSpeed,
+                          itemBuilder: (_) => [
+                            for (final s in speedSteps)
+                              PopupMenuItem<double>(value: s, child: Text('${s}x')),
+                          ],
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(minWidth: 44, minHeight: 48),
+                            child: Center(
+                              child: Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: veryNarrow ? FiraSpacing.xs + 2 : FiraSpacing.sm,
+                                ),
+                                child: Text(
+                                  '${speed}x',
+                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+                                ),
                               ),
-                            )
-                            .toList(),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: FiraSpacing.sm,
-                            vertical: FiraSpacing.xs,
-                          ),
-                          child: Text(
-                            '${speed}x',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ),
-                      ),
-                      // 2 & 3. When both Fit/Crop & Fullscreen are shown on desktop, unify Audio &
-                      // Subtitles into 1 Tracks button so right-side controls stay strictly <= 4.
-                      if (onToggleFitCrop != null &&
-                          showFullscreenButton &&
-                          onToggleFullscreen != null &&
-                          !compact)
-                        IconButton(
-                          key: const Key('osd_tracks_btn'),
-                          tooltip: '${l10n.playerAudio} / ${l10n.playerSubtitles}',
-                          onPressed:
-                              onOpenUnifiedTracks ?? onOpenSubtitleTracks,
-                          icon: const Icon(
-                            Icons.subtitles_rounded,
-                            color: Colors.white,
+                        // 2 & 3. Unify Audio & Subtitles on narrow portrait (<420dp) or when
+                        // both Fit/Crop & Fullscreen show so right controls stay <= 4 with >=48dp hits.
+                        if (veryNarrow ||
+                            (onToggleFitCrop != null &&
+                                showFullscreenButton &&
+                                onToggleFullscreen != null &&
+                                !compact))
+                          IconButton(
+                            key: const Key('osd_tracks_btn'),
+                            tooltip: '${l10n.playerAudio} / ${l10n.playerSubtitles}',
+                            style: minHitStyle,
+                            onPressed: onOpenUnifiedTracks ?? onOpenSubtitleTracks,
+                            icon: const Icon(Icons.subtitles_rounded, color: Colors.white),
+                          )
+                        else ...[
+                          IconButton(
+                            key: const Key('osd_audio_btn'),
+                            tooltip: l10n.playerAudio,
+                            style: minHitStyle,
+                            onPressed: onOpenAudioTracks,
+                            icon: const Icon(Icons.audiotrack_rounded, color: Colors.white),
                           ),
-                        )
-                      else ...[
-                        IconButton(
-                          key: const Key('osd_audio_btn'),
-                          tooltip: l10n.playerAudio,
-                          style: minHitStyle,
-                          onPressed: onOpenAudioTracks,
-                          icon: const Icon(
-                            Icons.audiotrack_rounded,
-                            color: Colors.white,
+                          IconButton(
+                            key: const Key('osd_subtitles_btn'),
+                            tooltip: l10n.playerSubtitles,
+                            style: minHitStyle,
+                            onPressed: onOpenSubtitleTracks,
+                            icon: const Icon(Icons.subtitles_rounded, color: Colors.white),
                           ),
-                        ),
-                        IconButton(
-                          key: const Key('osd_subtitles_btn'),
-                          tooltip: l10n.playerSubtitles,
-                          style: minHitStyle,
-                          onPressed: onOpenSubtitleTracks,
-                          icon: const Icon(
-                            Icons.subtitles_rounded,
-                            color: Colors.white,
+                        ],
+                        if (onToggleFitCrop != null)
+                          IconButton(
+                            key: const Key('osd_fit_crop_btn'),
+                            tooltip: videoFit == FiraVideoFit.cover ? l10n.playerOsdFitToScreen : l10n.playerOsdCropToFill,
+                            style: minHitStyle,
+                            onPressed: onToggleFitCrop,
+                            icon: Icon(
+                              videoFit == FiraVideoFit.cover ? Icons.fit_screen_rounded : Icons.crop_free_rounded,
+                              color: videoFit == FiraVideoFit.cover ? FiraPalette.darkAccent : Colors.white,
+                            ),
                           ),
-                        ),
+                        if (showFullscreenButton && onToggleFullscreen != null && !compact)
+                          IconButton(
+                            key: const Key('osd_fullscreen_btn'),
+                            tooltip: isFullScreen ? l10n.playerOsdExitFullscreenShortcut : l10n.playerOsdFullscreenShortcut,
+                            onPressed: onToggleFullscreen,
+                            icon: Icon(isFullScreen ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded, color: Colors.white),
+                          ),
                       ],
-                      // 4. Fit/Crop and/or Fullscreen (secondary tools like Quality & Routes
-                      // live cleanly in the Unified Cinema Drawer and Top Bar ••• overflow).
-                      if (onToggleFitCrop != null)
-                        IconButton(
-                          key: const Key('osd_fit_crop_btn'),
-                          tooltip: videoFit == FiraVideoFit.cover
-                              ? l10n.playerOsdFitToScreen
-                              : l10n.playerOsdCropToFill,
-                          style: minHitStyle,
-                          onPressed: onToggleFitCrop,
-                          icon: Icon(
-                            videoFit == FiraVideoFit.cover
-                                ? Icons.fit_screen_rounded
-                                : Icons.crop_free_rounded,
-                            color: videoFit == FiraVideoFit.cover
-                                ? FiraPalette.darkAccent
-                                : Colors.white,
-                          ),
-                        ),
-                      if (showFullscreenButton &&
-                          onToggleFullscreen != null &&
-                          !compact)
-                        IconButton(
-                          key: const Key('osd_fullscreen_btn'),
-                          tooltip: isFullScreen
-                              ? l10n.playerOsdExitFullscreenShortcut
-                              : l10n.playerOsdFullscreenShortcut,
-                          onPressed: onToggleFullscreen,
-                          icon: Icon(
-                            isFullScreen
-                                ? Icons.fullscreen_exit_rounded
-                                : Icons.fullscreen_rounded,
-                            color: Colors.white,
-                          ),
-                        ),
-                    ],
+                    ),
                   ),
                 ),
               ),

@@ -44,6 +44,9 @@ class FiraSheetHeader extends StatelessWidget {
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final platform = Theme.of(context).platform;
+    final isTouch =
+        platform == TargetPlatform.android || platform == TargetPlatform.iOS;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -52,11 +55,11 @@ class FiraSheetHeader extends StatelessWidget {
         Padding(
           padding:
               padding ??
-              const EdgeInsets.fromLTRB(
+              EdgeInsets.fromLTRB(
                 FiraSpacing.lg,
-                FiraSpacing.md,
-                FiraSpacing.md,
-                FiraSpacing.md,
+                isTouch && onClose != null ? 3 : FiraSpacing.md,
+                isTouch && onClose != null ? FiraSpacing.xs : FiraSpacing.md,
+                isTouch && onClose != null ? 3 : FiraSpacing.md,
               ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
@@ -109,24 +112,34 @@ class FiraSheetHeader extends StatelessWidget {
                       closeTooltip ??
                       MaterialLocalizations.of(context).closeButtonTooltip,
                   child: Material(
-                    color: colors.surfaceVariant.withValues(
-                      alpha: isDark ? 0.72 : 0.88,
-                    ),
-                    shape: CircleBorder(
-                      side: BorderSide(color: colors.hairlineBorder, width: 0.75),
-                    ),
-                    clipBehavior: Clip.antiAlias,
+                    type: MaterialType.transparency,
                     child: InkWell(
                       key: closeButtonKey,
                       onTap: onClose,
                       customBorder: const CircleBorder(),
                       child: SizedBox(
-                        width: 30,
-                        height: 30,
-                        child: Icon(
-                          Icons.close_rounded,
-                          size: 17,
-                          color: colors.onSurfaceVariant,
+                        width: isTouch ? FiraSizes.touchTargetMin : 36.0,
+                        height: isTouch ? FiraSizes.touchTargetMin : 36.0,
+                        child: Center(
+                          child: Container(
+                            width: 30,
+                            height: 30,
+                            decoration: BoxDecoration(
+                              color: colors.surfaceVariant.withValues(
+                                alpha: isDark ? 0.72 : 0.88,
+                              ),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: colors.hairlineBorder,
+                                width: 0.75,
+                              ),
+                            ),
+                            child: Icon(
+                              Icons.close_rounded,
+                              size: 17,
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
                         ),
                       ),
                     ),

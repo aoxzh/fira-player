@@ -10,9 +10,9 @@ import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../layout/tv_focus.dart';
+import '../../shared/widgets/shimmer_skeleton.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
-import '../../widgets/fira_mascot.dart';
 import '../../widgets/fira_motion.dart';
 import '../library/media_context_menu.dart';
 import '../library/media_detail_page.dart';
@@ -50,6 +50,7 @@ class HomePage extends ConsumerStatefulWidget {
     this.onOpenAnime,
     this.onOpenIptv,
     this.onOpenCustomLibrary,
+    this.leadingTopAction,
     this.initialContinueWatching,
     this.initialNextUp,
     this.initialRecent,
@@ -59,6 +60,9 @@ class HomePage extends ConsumerStatefulWidget {
   final VoidCallback? onOpenAnime;
   final VoidCallback? onOpenIptv;
   final ValueChanged<FiraCustomLibrary>? onOpenCustomLibrary;
+
+  /// Optional leading top-left action overlaid on Hero (e.g. compact mobile profile pill).
+  final Widget? leadingTopAction;
 
   /// 测试中可选注入的数据集（避免依赖真实 FFI 动态库）。
   final List<FiraMediaItem>? initialContinueWatching;
@@ -139,14 +143,26 @@ class _HomePageState extends ConsumerState<HomePage> {
   }) async {
     final l10n = AppLocalizations.of(context);
     try {
-      final target = await ref.read(firaCoreProvider).resolvePlayback(item.id);
+      final core = ref.read(firaCoreProvider);
+      final resolved = await core.resolvePlayback(item.id);
       if (!context.mounted) return;
-      if (target == null) {
+      if (resolved == null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(l10n.mediaPlaybackUnavailable)),
         );
         return;
       }
+      var activeProfileId = resolved.profileId ??
+          ref.read(activeFamilyProfileProvider).asData?.value.id;
+      if (activeProfileId == null) {
+        try {
+          activeProfileId = (await core.getActiveProfile()).id;
+        } catch (_) {}
+      }
+      final target = activeProfileId != null && resolved.profileId == null
+          ? resolved.copyWith(profileId: activeProfileId)
+          : resolved;
+      if (!context.mounted) return;
       if (await tryOpenLocalOpticalDiscForTarget(
         context,
         target: target,
@@ -249,6 +265,39 @@ class _HomePageState extends ConsumerState<HomePage> {
     onCustomize: () => _openCustomizeHomeSheet(context),
   );
 
+  void _openCardContextMenu(
+    BuildContext context,
+    WidgetRef ref,
+    FiraMediaItem item, {
+    Offset? globalPosition,
+    bool showRemoveFromContinueWatching = false,
+    VoidCallback? onPlayFromStart,
+    Future<void> Function()? onRemoveFromContinueWatching,
+  }) {
+    if (globalPosition != null) {
+      handleMediaCardSecondaryTap(
+        context: context,
+        ref: ref,
+        item: item,
+        globalPosition: globalPosition,
+        showRemoveFromContinueWatching: showRemoveFromContinueWatching,
+        onPlay: () => _playItem(context, ref, item),
+        onPlayFromStart: onPlayFromStart,
+        onRemoveFromContinueWatching: onRemoveFromContinueWatching,
+      );
+    } else {
+      handleMediaCardLongPress(
+        context: context,
+        ref: ref,
+        item: item,
+        showRemoveFromContinueWatching: showRemoveFromContinueWatching,
+        onPlay: () => _playItem(context, ref, item),
+        onPlayFromStart: onPlayFromStart,
+        onRemoveFromContinueWatching: onRemoveFromContinueWatching,
+      );
+    }
+  }
+
   List<Widget> _buildPosterHorizontalShelf({
     required BuildContext context,
     required WidgetRef ref,
@@ -262,12 +311,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     final shelfHeight = cardWidth * 1.5 + 54;
     return [
       SliverPadding(
-        padding: EdgeInsets.fromLTRB(
-          gutter,
-          FiraSpacing.lg,
-          gutter,
-          FiraSpacing.md,
-        ),
+        padding: EdgeInsets.fromLTRB(gutter, FiraSpacing.lg, gutter, FiraSpacing.md),
         sliver: SliverToBoxAdapter(
           child: FiraSectionHeader(
             title: title,
@@ -300,6 +344,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                 item: item,
                 cardKeyPrefix: 'tv_home_$chevronKeyPrefix',
                 onActivate: () => _openDetail(context, ref, item),
+                onLongPress: () => _openCardContextMenu(context, ref, item),
                 onFocused: _setTvFocusedItem,
                 child: FiraPressScale(
                   pressedScale: 0.97,
@@ -308,19 +353,9 @@ class _HomePageState extends ConsumerState<HomePage> {
                   child: PosterCard(
                     item: item,
                     onTap: () => _openDetail(context, ref, item),
-                    onSecondaryTapUp: (pos) => handleMediaCardSecondaryTap(
-                      context: context,
-                      ref: ref,
-                      item: item,
-                      globalPosition: pos,
-                      onPlay: () => _playItem(context, ref, item),
-                    ),
-                    onLongPress: () => handleMediaCardLongPress(
-                      context: context,
-                      ref: ref,
-                      item: item,
-                      onPlay: () => _playItem(context, ref, item),
-                    ),
+                    onSecondaryTapUp: (pos) =>
+                        _openCardContextMenu(context, ref, item, globalPosition: pos),
+                    onLongPress: () => _openCardContextMenu(context, ref, item),
                   ),
                 ),
               ),
@@ -374,8 +409,11 @@ class _HomePageState extends ConsumerState<HomePage> {
     final isLoading = cwAsync.isLoading && recentAsync.isLoading;
 
     if (isLoading) {
-      return const Center(
-        child: FiraMascot(pose: FiraMascotPose.flying, size: 120),
+      return HomeLoadingSkeleton(
+        adaptive: adaptive,
+        heroHeight: resolveHomeHeroHeight(adaptive),
+        cardWidth: shelfCardWidth,
+        bottomClearance: adaptive.shellBottomClearanceFor(context),
       );
     }
 
@@ -384,7 +422,7 @@ class _HomePageState extends ConsumerState<HomePage> {
         nextUp.isEmpty &&
         visibleCustomLibraries.isEmpty &&
         !anyCoreError) {
-      return HomeQuickStartHero(
+      final quickStart = HomeQuickStartHero(
         onOpenSources: widget.onOpenSources,
         onAutoScanLocal: () => showAutoLocalScanDialog(context, ref),
         onOpenLocalVideo: () => _openLocalVideo(context),
@@ -392,6 +430,17 @@ class _HomePageState extends ConsumerState<HomePage> {
         onOpenUrl: () => showOpenUrlPlaybackDialog(context),
         onOpenAnime: widget.onOpenAnime,
         onOpenIptv: widget.onOpenIptv,
+      );
+      if (widget.leadingTopAction == null) return quickStart;
+      return Stack(
+        children: [
+          quickStart,
+          Positioned(
+            top: FiraSpacing.sm,
+            left: gutter,
+            child: widget.leadingTopAction!,
+          ),
+        ],
       );
     }
 
@@ -414,6 +463,7 @@ class _HomePageState extends ConsumerState<HomePage> {
       slivers.add(
         SliverToBoxAdapter(
           child: FiraPageHeader(
+            leading: widget.leadingTopAction,
             title: l10n.navHome,
             padding: EdgeInsets.fromLTRB(
               gutter,
@@ -449,6 +499,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                   fullBleed: true,
                   onPlay: (item) => _playItem(context, ref, item),
                   onOpenDetail: (item) => _openDetail(context, ref, item),
+                  leadingTopAction: widget.leadingTopAction,
                   trailingTopAction: _buildTopActions(
                     context,
                     collapsedHeroActions,
@@ -541,56 +592,31 @@ class _HomePageState extends ConsumerState<HomePage> {
                       onOpenDetail: (copy) => _openDetail(context, ref, copy),
                     );
                   }
+                  void openCwMenu({Offset? pos}) => _openCardContextMenu(
+                    context,
+                    ref,
+                    item,
+                    globalPosition: pos,
+                    showRemoveFromContinueWatching: true,
+                    onPlayFromStart: () =>
+                        _playItem(context, ref, item, startFromBeginning: true),
+                    onRemoveFromContinueWatching: () =>
+                        _removeFromContinueWatching(context, ref, entry.copies),
+                  );
+                  final onCwLongPress =
+                      entry.hasMultipleCopies ? openCopiesSheet : () => openCwMenu();
                   final card = ContinueWatchingCard(
                     item: item,
                     onTap: () => _playItem(context, ref, item),
-                    onSecondaryTapUp: (pos) => handleMediaCardSecondaryTap(
-                      context: context,
-                      ref: ref,
-                      item: item,
-                      globalPosition: pos,
-                      showRemoveFromContinueWatching: true,
-                      onPlay: () => _playItem(context, ref, item),
-                      onPlayFromStart: () => _playItem(
-                        context,
-                        ref,
-                        item,
-                        startFromBeginning: true,
-                      ),
-                      onRemoveFromContinueWatching: () =>
-                          _removeFromContinueWatching(
-                            context,
-                            ref,
-                            entry.copies,
-                          ),
-                    ),
-                    onLongPress: entry.hasMultipleCopies
-                        ? openCopiesSheet
-                        : () => handleMediaCardLongPress(
-                            context: context,
-                            ref: ref,
-                            item: item,
-                            showRemoveFromContinueWatching: true,
-                            onPlay: () => _playItem(context, ref, item),
-                            onPlayFromStart: () => _playItem(
-                              context,
-                              ref,
-                              item,
-                              startFromBeginning: true,
-                            ),
-                            onRemoveFromContinueWatching: () =>
-                                _removeFromContinueWatching(
-                                  context,
-                                  ref,
-                                  entry.copies,
-                                ),
-                          ),
+                    onSecondaryTapUp: (pos) => openCwMenu(pos: pos),
+                    onLongPress: onCwLongPress,
                   );
                   return TvSpotlightFocusableItem(
                     item: item,
                     cardKeyPrefix: 'tv_home_cw',
                     borderRadius: FiraRadius.stillCard,
                     onActivate: () => _playItem(context, ref, item),
+                    onLongPress: onCwLongPress,
                     onFocused: _setTvFocusedItem,
                     child: FiraPressScale(
                       pressedScale: 0.97,
@@ -696,6 +722,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                     onActivate: () => item.kind == 'episode'
                         ? _playItem(context, ref, item)
                         : _openDetail(context, ref, item),
+                    onLongPress: () => _openCardContextMenu(context, ref, item),
                     onFocused: _setTvFocusedItem,
                     child: FiraPressScale(
                       pressedScale: 0.97,
@@ -712,19 +739,9 @@ class _HomePageState extends ConsumerState<HomePage> {
                         onTap: () => item.kind == 'episode'
                             ? _playItem(context, ref, item)
                             : _openDetail(context, ref, item),
-                        onSecondaryTapUp: (pos) => handleMediaCardSecondaryTap(
-                          context: context,
-                          ref: ref,
-                          item: item,
-                          globalPosition: pos,
-                          onPlay: () => _playItem(context, ref, item),
-                        ),
-                        onLongPress: () => handleMediaCardLongPress(
-                          context: context,
-                          ref: ref,
-                          item: item,
-                          onPlay: () => _playItem(context, ref, item),
-                        ),
+                        onSecondaryTapUp: (pos) =>
+                            _openCardContextMenu(context, ref, item, globalPosition: pos),
+                        onLongPress: () => _openCardContextMenu(context, ref, item),
                       ),
                     ),
                   );
@@ -776,29 +793,18 @@ class _HomePageState extends ConsumerState<HomePage> {
                     item: item,
                     cardKeyPrefix: 'tv_home_recent',
                     onActivate: () => _openDetail(context, ref, item),
+                    onLongPress: () => _openCardContextMenu(context, ref, item),
                     onFocused: _setTvFocusedItem,
                     child: FiraPressScale(
                       pressedScale: 0.97,
                       hoverScale: 1.0,
-                      borderRadius: BorderRadius.circular(
-                        FiraRadius.posterGrid,
-                      ),
+                      borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
                       child: PosterCard(
                         item: item,
                         onTap: () => _openDetail(context, ref, item),
-                        onSecondaryTapUp: (pos) => handleMediaCardSecondaryTap(
-                          context: context,
-                          ref: ref,
-                          item: item,
-                          globalPosition: pos,
-                          onPlay: () => _playItem(context, ref, item),
-                        ),
-                        onLongPress: () => handleMediaCardLongPress(
-                          context: context,
-                          ref: ref,
-                          item: item,
-                          onPlay: () => _playItem(context, ref, item),
-                        ),
+                        onSecondaryTapUp: (pos) =>
+                            _openCardContextMenu(context, ref, item, globalPosition: pos),
+                        onLongPress: () => _openCardContextMenu(context, ref, item),
                       ),
                     ),
                   );

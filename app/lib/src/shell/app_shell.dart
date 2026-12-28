@@ -175,75 +175,114 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
   }
 
   Future<void> _openDroppedPlaylistFile(String playlistPath) async {
+    final l10n = AppLocalizations.of(context);
     final core = ref.read(firaCoreProvider);
-    final raw = await core.getSetting(
-      '__fira_query__:playlist:parse:$playlistPath',
-    );
-    if (!mounted || raw == null || raw.trim().isEmpty) return;
-    final decoded = jsonDecode(raw);
-    if (decoded is! List || decoded.isEmpty) return;
-    final targets = <FiraPlaybackTarget>[];
-    final items = <FiraMediaItem>[];
-    for (var i = 0; i < decoded.length; i++) {
-      final entry = decoded[i];
-      if (entry is! Map) continue;
-      final uri = (entry['uri'] as String? ?? '').trim();
-      if (uri.isEmpty) continue;
-      final title = (entry['title'] as String? ?? '').trim();
-      final durationMs = (entry['duration_ms'] as num?)?.toInt() ?? 0;
-      final isRemote = entry['is_remote'] == true;
-      final baseTarget = isRemote
-          ? FiraPlaybackTarget(
-              itemId: 0,
-              itemUid: 'url:${uri.hashCode.abs().toRadixString(16)}',
-              title: title.isEmpty ? uri : title,
-              uri: uri,
-              viaProxy: false,
-              container: 'stream',
-              sizeBytes: 0,
-              resumePositionMs: 0,
-              durationMs: durationMs,
-            )
-          : FiraPlaybackTarget.directFile(uri);
-      final target = FiraPlaybackTarget(
-        itemId: 0,
-        itemUid: baseTarget.itemUid,
-        title: title.isNotEmpty ? title : baseTarget.title,
-        uri: baseTarget.uri,
-        viaProxy: false,
-        container: baseTarget.container,
-        sizeBytes: 0,
-        resumePositionMs: 0,
-        durationMs: durationMs > 0 ? durationMs : baseTarget.durationMs,
+    final activeProfileId =
+        ref.read(activeFamilyProfileProvider).asData?.value.id;
+    try {
+      final raw = await core.getSetting(
+        '__fira_query__:playlist:parse:$playlistPath',
       );
-      targets.add(target);
-      items.add(
-        FiraMediaItem(
-          id: -(i + 1),
-          uid: target.itemUid,
-          kind: 'episode',
-          episodeNo: i + 1,
-          title: target.title,
-          durationMs: target.durationMs,
-          positionMs: 0,
-          isWatched: false,
-          isFavorite: false,
-          childCount: 0,
+      if (!mounted) return;
+      if (raw == null || raw.trim().isEmpty) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(l10n.playlistDropEmpty)),
+        );
+        return;
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is! List || decoded.isEmpty) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(l10n.playlistDropEmpty)),
+        );
+        return;
+      }
+      final targets = <FiraPlaybackTarget>[];
+      final items = <FiraMediaItem>[];
+      for (var i = 0; i < decoded.length; i++) {
+        final entry = decoded[i];
+        if (entry is! Map) continue;
+        final uri = (entry['uri'] as String? ?? '').trim();
+        if (uri.isEmpty) continue;
+        final title = (entry['title'] as String? ?? '').trim();
+        final durationMs = (entry['duration_ms'] as num?)?.toInt() ?? 0;
+        final isRemote = entry['is_remote'] == true;
+        final baseTarget = isRemote
+            ? FiraPlaybackTarget(
+                itemId: 0,
+                itemUid: 'url:${uri.hashCode.abs().toRadixString(16)}',
+                title: title.isEmpty ? uri : title,
+                uri: uri,
+                viaProxy: false,
+                container: 'stream',
+                sizeBytes: 0,
+                resumePositionMs: 0,
+                durationMs: durationMs,
+                profileId: activeProfileId,
+              )
+            : FiraPlaybackTarget.directFile(uri).copyWith(
+                profileId: activeProfileId,
+              );
+        final target = FiraPlaybackTarget(
+          itemId: 0,
+          itemUid: baseTarget.itemUid,
+          title: title.isNotEmpty ? title : baseTarget.title,
+          uri: baseTarget.uri,
+          viaProxy: false,
+          container: baseTarget.container,
+          sizeBytes: 0,
+          resumePositionMs: 0,
+          durationMs: durationMs > 0 ? durationMs : baseTarget.durationMs,
+          profileId: activeProfileId,
+        );
+        targets.add(target);
+        items.add(
+          FiraMediaItem(
+            id: -(i + 1),
+            uid: target.itemUid,
+            kind: 'episode',
+            episodeNo: i + 1,
+            title: target.title,
+            durationMs: target.durationMs,
+            positionMs: 0,
+            isWatched: false,
+            isFavorite: false,
+            childCount: 0,
+          ),
+        );
+      }
+      if (!mounted) return;
+      if (targets.isEmpty) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(l10n.playlistDropEmpty)),
+        );
+        return;
+      }
+      final queue = FiraPlaybackQueue(items: items, currentIndex: 0);
+      await Navigator.of(context).push(
+        FiraCinemaPageRoute<void>(
+          builder: (_) => VideoPlayerPage(
+            target: targets.first,
+            queue: queue,
+            onResolveQueueEpisode: (idx) async =>
+                (idx >= 0 && idx < targets.length) ? (targets[idx], null) : null,
+          ),
         ),
       );
+    } catch (e) {
+      unawaited(
+        AppDiagnosticLog.instance.error(
+          'AppShell',
+          'Dropped playlist failed: $playlistPath',
+          e,
+        ),
+      );
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(l10n.playlistDropFailed('$e'))),
+        );
+      }
     }
-    if (targets.isEmpty || !mounted) return;
-    final queue = FiraPlaybackQueue(items: items, currentIndex: 0);
-    await Navigator.of(context).push(
-      FiraCinemaPageRoute<void>(
-        builder: (_) => VideoPlayerPage(
-          target: targets.first,
-          queue: queue,
-          onResolveQueueEpisode: (idx) async =>
-              (idx >= 0 && idx < targets.length) ? (targets[idx], null) : null,
-        ),
-      ),
-    );
   }
 
   Future<void> _openDroppedNetworkUrl(String rawUrl) async {
@@ -289,14 +328,55 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
     }
     if (payload.videoFiles.isNotEmpty) {
       final firstFile = payload.videoFiles.first;
-      if (detectLocalOpticalDisc(firstFile) != null) {
+      if (payload.videoFiles.length == 1 &&
+          detectLocalOpticalDisc(firstFile) != null) {
         await openLocalOpticalDisc(context, firstFile);
         return;
       }
+      final activeProfileId =
+          ref.read(activeFamilyProfileProvider).asData?.value.id;
+      if (payload.videoFiles.length == 1) {
+        final target = FiraPlaybackTarget.directFile(
+          firstFile,
+        ).copyWith(profileId: activeProfileId);
+        await Navigator.of(context).push(
+          FiraCinemaPageRoute<void>(
+            builder: (_) => VideoPlayerPage(target: target),
+          ),
+        );
+        return;
+      }
+      final targets = <FiraPlaybackTarget>[
+        for (final path in payload.videoFiles)
+          FiraPlaybackTarget.directFile(
+            path,
+          ).copyWith(profileId: activeProfileId),
+      ];
+      final items = <FiraMediaItem>[
+        for (var i = 0; i < targets.length; i++)
+          FiraMediaItem(
+            id: -(i + 1),
+            uid: targets[i].itemUid,
+            kind: 'episode',
+            episodeNo: i + 1,
+            title: targets[i].title,
+            durationMs: targets[i].durationMs,
+            positionMs: 0,
+            isWatched: false,
+            isFavorite: false,
+            childCount: 0,
+          ),
+      ];
+      final queue = FiraPlaybackQueue(items: items, currentIndex: 0);
       await Navigator.of(context).push(
         FiraCinemaPageRoute<void>(
           builder: (_) => VideoPlayerPage(
-            target: FiraPlaybackTarget.directFile(firstFile),
+            target: targets.first,
+            queue: queue,
+            onResolveQueueEpisode: (idx) async =>
+                (idx >= 0 && idx < targets.length)
+                ? (targets[idx], null)
+                : null,
           ),
         ),
       );
@@ -440,8 +520,12 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
     final onlineAnimeEnabled = ref.read(officialOnlineAnimePluginProvider);
     final iptvEnabled = ref.read(officialIptvPluginProvider);
     final isAppStore = ref.read(communityAppStoreChannelProvider);
+    final isKids =
+        ref.read(activeFamilyProfileProvider).asData?.value.isKids ?? false;
     final nsfwEnabled =
-        !isAppStore && ref.read(officialNsfwPluginConfigProvider).enabled;
+        !isAppStore &&
+        !isKids &&
+        ref.read(officialNsfwPluginConfigProvider).enabled;
     final isDisabledPluginTab =
         (idx == FiraNavDestination.onlineAnimeIndex && !onlineAnimeEnabled) ||
         (idx == FiraNavDestination.iptvIndex && !iptvEnabled) ||
@@ -505,10 +589,11 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
     final iptvEnabled = ref.watch(officialIptvPluginProvider);
     final isAppStore = ref.watch(communityAppStoreChannelProvider);
     final nsfwConfig = ref.watch(officialNsfwPluginConfigProvider);
-    final nsfwEnabled = !isAppStore && nsfwConfig.enabled;
     final activeProfile =
         ref.watch(activeFamilyProfileProvider).value ??
         FiraUserProfile.defaultOwner;
+    final nsfwEnabled =
+        !isAppStore && !activeProfile.isKids && nsfwConfig.enabled;
     void openProfileSwitcher() {
       unawaited(
         showProfileSwitcherSheet(
@@ -560,9 +645,20 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
       _,
       cfg,
     ) {
+      final isKids =
+          ref.read(activeFamilyProfileProvider).asData?.value.isKids ?? false;
       final canShowNsfw =
-          !ref.read(communityAppStoreChannelProvider) && cfg.enabled;
+          !ref.read(communityAppStoreChannelProvider) && !isKids && cfg.enabled;
       if (!canShowNsfw && _index == FiraNavDestination.nsfwIndex) {
+        _goTo(FiraNavDestination.homeIndex);
+      }
+    });
+    ref.listen<AsyncValue<FiraUserProfile>>(activeFamilyProfileProvider, (
+      _,
+      next,
+    ) {
+      final isKids = next.asData?.value.isKids ?? false;
+      if (isKids && _index == FiraNavDestination.nsfwIndex) {
         _goTo(FiraNavDestination.homeIndex);
       }
     });
@@ -577,8 +673,11 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
         if (!mounted) return;
         final animeOn = ref.read(officialOnlineAnimePluginProvider);
         final iptvOn = ref.read(officialIptvPluginProvider);
+        final isKids =
+            ref.read(activeFamilyProfileProvider).asData?.value.isKids ?? false;
         final nsfwOn =
             !ref.read(communityAppStoreChannelProvider) &&
+            !isKids &&
             ref.read(officialNsfwPluginConfigProvider).enabled;
         if ((_index == FiraNavDestination.onlineAnimeIndex && !animeOn) ||
             (_index == FiraNavDestination.iptvIndex && !iptvOn) ||
@@ -650,6 +749,14 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
               onOpenIptv: iptvEnabled
                   ? () => _goTo(FiraNavDestination.iptvIndex)
                   : null,
+              leadingTopAction: isCompactMobile
+                  ? ActiveProfilePill(
+                      profile: activeProfile,
+                      compact: true,
+                      overBackdrop: true,
+                      onTap: openProfileSwitcher,
+                    )
+                  : null,
               onOpenCustomLibrary: (library) {
                 ref
                     .read(activeCustomLibraryIdProvider.notifier)
@@ -679,7 +786,17 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
               ? const RepaintBoundary(child: SourcesPage())
               : const SizedBox.shrink(),
           _mountedTabs.contains(FiraNavDestination.settingsIndex)
-              ? const RepaintBoundary(child: SettingsPage())
+              ? RepaintBoundary(
+                  child: SettingsPage(
+                    mobileProfileAction: isCompactMobile
+                        ? ActiveProfilePill(
+                            profile: activeProfile,
+                            compact: true,
+                            onTap: openProfileSwitcher,
+                          )
+                        : null,
+                  ),
+                )
               : const SizedBox.shrink(),
           (nsfwEnabled && _mountedTabs.contains(FiraNavDestination.nsfwIndex))
               ? const RepaintBoundary(
@@ -853,18 +970,6 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
                         : FiraNavDestination.homeIndex,
                   ),
                   onOpenSources: () => _goTo(FiraNavDestination.sourcesIndex),
-                ),
-              if (activeIndex == FiraNavDestination.homeIndex)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: ActiveProfilePill(
-                      profile: activeProfile,
-                      compact: true,
-                      onTap: openProfileSwitcher,
-                    ),
-                  ),
                 ),
               Expanded(child: body),
             ],

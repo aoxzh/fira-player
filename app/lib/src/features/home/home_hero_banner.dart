@@ -35,6 +35,7 @@ class HomeHeroBanner extends StatefulWidget {
     required this.onPlay,
     required this.onOpenDetail,
     this.fullBleed = true,
+    this.leadingTopAction,
     this.trailingTopAction,
     this.autoAdvanceInterval = const Duration(seconds: 8),
   });
@@ -43,6 +44,7 @@ class HomeHeroBanner extends StatefulWidget {
   final ValueChanged<FiraMediaItem> onPlay;
   final ValueChanged<FiraMediaItem> onOpenDetail;
   final bool fullBleed;
+  final Widget? leadingTopAction;
   final Widget? trailingTopAction;
 
   /// 自动轮播间隔（默认 8s；设为 `null` 或非正值、单项或系统减弱动态效果时自动禁用）。
@@ -282,14 +284,18 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
               ),
             ),
           ),
-          if (widget.trailingTopAction != null)
+          if (widget.leadingTopAction != null || widget.trailingTopAction != null)
             Positioned(
               top: FiraSpacing.md,
               right: horizontalPad,
               left: horizontalPad,
-              child: Align(
-                alignment: Alignment.topRight,
-                child: widget.trailingTopAction!,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  widget.leadingTopAction ?? const SizedBox.shrink(),
+                  widget.trailingTopAction ?? const SizedBox.shrink(),
+                ],
               ),
             ),
           Padding(

@@ -375,6 +375,7 @@ class LibraryToolsOverflowMenu extends StatelessWidget {
           true,
         ),
       ],
+      ('create_custom', Icons.create_new_folder_outlined, l10n.libraryNewCustomLibrary, true, false),
       ('shuffle_play', Icons.shuffle_rounded, shuffleLabel, canShuffle && !shuffling, false),
       ('rescan_all', Icons.sync_rounded, rescanAllLabel, !rescanningAll, false),
       ('collections', Icons.video_collection_outlined, l10n.collectionsTitle, true, false),

@@ -20,6 +20,7 @@ import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 import '../../widgets/fira_mascot.dart';
+import '../../widgets/fira_motion.dart';
 import '../../widgets/fira_task_progress_banner.dart';
 import '../library/library_state.dart';
 import 'bluray_folder_opener.dart';
@@ -289,7 +290,9 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
   }
 
   void _openDirectBrowser(FiraSource src) => Navigator.of(context).push(
-    MaterialPageRoute<void>(builder: (_) => DirectServerBrowserPage(source: src)),
+    FiraCinemaPageRoute<void>(
+      builder: (_) => DirectServerBrowserPage(source: src),
+    ),
   );
 
   Future<void> _changeScanMode(FiraSource src, String mode) async {
@@ -811,6 +814,11 @@ class _SourceItemCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final platform = Theme.of(context).platform;
+    final isTouch =
+        platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+    final hitDim = isTouch ? FiraSizes.touchTargetMin : 40.0;
+    final hitConstraints = BoxConstraints(minWidth: hitDim, minHeight: hitDim);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final l = Localizations.localeOf(context);
     final colors = context.firaColors;
@@ -925,7 +933,7 @@ class _SourceItemCard extends StatelessWidget {
                 key: Key('source_scan_${src.id}'),
                 tooltip: l10n.actionScan,
                 padding: const EdgeInsets.all(6),
-                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                constraints: hitConstraints,
                 onPressed: (scanning || deleting) ? null : onScan,
                 icon: scanning
                     ? const SizedBox.square(dimension: 15, child: CircularProgressIndicator(strokeWidth: 2))
@@ -945,7 +953,7 @@ class _SourceItemCard extends StatelessWidget {
                   key: Key('source_more_menu_${src.id}'),
                   tooltip: l10n.mediaActionMore,
                   padding: const EdgeInsets.all(6),
-                  constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                  constraints: hitConstraints,
                   icon: Icon(Icons.more_horiz_rounded, size: 19, color: colors.onSurfaceVariant),
                   onSelected: (choice) {
                     switch (choice) {

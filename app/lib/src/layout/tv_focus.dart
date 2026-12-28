@@ -183,6 +183,7 @@ class TvFocusableCard extends StatefulWidget {
     super.key,
     required this.child,
     this.onActivate,
+    this.onLongPress,
     this.onFocusChange,
     this.focusNode,
     this.autofocus = false,
@@ -198,6 +199,7 @@ class TvFocusableCard extends StatefulWidget {
 
   final Widget child;
   final VoidCallback? onActivate;
+  final VoidCallback? onLongPress;
   final ValueChanged<bool>? onFocusChange;
   final FocusNode? focusNode;
   final bool autofocus;
@@ -268,12 +270,20 @@ class _TvFocusableCardState extends State<TvFocusableCard> {
   }
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
-    if (!widget.enabled || widget.onActivate == null) {
+    if (!widget.enabled) {
       return KeyEventResult.ignored;
     }
-    if (event is KeyDownEvent && _isActivateKey(event.logicalKey)) {
-      widget.onActivate!.call();
-      return KeyEventResult.handled;
+    if (event is KeyDownEvent) {
+      if (widget.onActivate != null && _isActivateKey(event.logicalKey)) {
+        widget.onActivate!.call();
+        return KeyEventResult.handled;
+      }
+      if (widget.onLongPress != null &&
+          (event.logicalKey == LogicalKeyboardKey.contextMenu ||
+              event.logicalKey == LogicalKeyboardKey.info)) {
+        widget.onLongPress!.call();
+        return KeyEventResult.handled;
+      }
     }
     return KeyEventResult.ignored;
   }
@@ -284,6 +294,14 @@ class _TvFocusableCardState extends State<TvFocusableCard> {
       _effectiveFocusNode.requestFocus();
     }
     widget.onActivate?.call();
+  }
+
+  void _handleLongPress() {
+    if (!widget.enabled) return;
+    if (!_effectiveFocusNode.hasFocus) {
+      _effectiveFocusNode.requestFocus();
+    }
+    widget.onLongPress?.call();
   }
 
   @override
@@ -317,6 +335,7 @@ class _TvFocusableCardState extends State<TvFocusableCard> {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: widget.onActivate != null ? _handleTap : null,
+            onLongPress: widget.onLongPress != null ? _handleLongPress : null,
             child: AnimatedScale(
               scale: activeScale,
               duration: duration,
@@ -404,6 +423,9 @@ class _TvNavRailState extends State<TvNavRail> {
   final FocusScopeNode _railScopeNode = FocusScopeNode(
     debugLabel: 'TvNavRailScope',
   );
+  final FocusScopeNode _headerScopeNode = FocusScopeNode(
+    debugLabel: 'TvNavRailHeaderScope',
+  );
   final FocusScopeNode _stageScopeNode = FocusScopeNode(
     debugLabel: 'TvNavStageScope',
   );
@@ -437,6 +459,7 @@ class _TvNavRailState extends State<TvNavRail> {
     for (final node in _itemNodes) {
       node.dispose();
     }
+    _headerScopeNode.dispose();
     _railScopeNode.dispose();
     _stageScopeNode.dispose();
     super.dispose();
@@ -455,6 +478,30 @@ class _TvNavRailState extends State<TvNavRail> {
     }
   }
 
+  bool _focusHeader() {
+    if (widget.header == null) return false;
+    final focusable = _headerScopeNode.traversalDescendants.where(
+      (n) => n.canRequestFocus && !n.skipTraversal,
+    );
+    if (focusable.isEmpty) return false;
+    focusable.first.requestFocus();
+    return true;
+  }
+
+  KeyEventResult _handleHeaderKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowDown && _itemNodes.isNotEmpty) {
+      _itemNodes.first.requestFocus();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowRight) {
+      _focusStage();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   KeyEventResult _handleRailKey(int index, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
@@ -466,9 +513,14 @@ class _TvNavRailState extends State<TvNavRail> {
       _itemNodes[index + 1].requestFocus();
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.arrowUp && index > 0) {
-      _itemNodes[index - 1].requestFocus();
-      return KeyEventResult.handled;
+    if (key == LogicalKeyboardKey.arrowUp) {
+      if (index > 0) {
+        _itemNodes[index - 1].requestFocus();
+        return KeyEventResult.handled;
+      }
+      if (_focusHeader()) {
+        return KeyEventResult.handled;
+      }
     }
     if (_isActivateKey(key)) {
       widget.onDestinationSelected(index);
@@ -479,7 +531,8 @@ class _TvNavRailState extends State<TvNavRail> {
 
   KeyEventResult _handleStageKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
-    if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowLeft) {
       final movedInsideStage =
           _stageScopeNode.focusedChild?.focusInDirection(
             TraversalDirection.left,
@@ -487,8 +540,14 @@ class _TvNavRailState extends State<TvNavRail> {
           false;
       if (!movedInsideStage) {
         _focusSelectedRailItem();
-        return KeyEventResult.handled;
       }
+      return KeyEventResult.handled;
+    }
+    if ((key == LogicalKeyboardKey.escape ||
+            key == LogicalKeyboardKey.goBack) &&
+        !_railHasFocus) {
+      _focusSelectedRailItem();
+      return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
   }
@@ -533,7 +592,11 @@ class _TvNavRailState extends State<TvNavRail> {
                 child: Column(
                   children: [
                     if (widget.header != null) ...[
-                      widget.header!,
+                      FocusScope(
+                        node: _headerScopeNode,
+                        onKeyEvent: _handleHeaderKey,
+                        child: widget.header!,
+                      ),
                       const SizedBox(height: FiraSpacing.xl),
                     ],
                     Expanded(

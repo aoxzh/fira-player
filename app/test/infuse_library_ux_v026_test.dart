@@ -262,7 +262,12 @@ void main() {
       expect(core.receivedFilters.first.offset, 0);
 
       // Scroll down to Load More button and tap it.
-      final scrollable = find.byType(Scrollable).last;
+      final scrollable = find
+          .descendant(
+            of: find.byKey(const Key('library_sliver_scroll_view')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
       await tester.scrollUntilVisible(
         find.byKey(const Key('library_load_more_btn')),
         800,
@@ -283,7 +288,14 @@ void main() {
       // Exhausted after receiving 30 (< 200) items on page 2.
       expect(find.byKey(const Key('library_load_more_btn')), findsNothing);
 
-      // Toggling a filter resets pagination back to offset=0.
+      // Scroll back up to reveal scrollable filter bar sliver, then toggle a filter to reset pagination.
+      final scrollCtrl = tester
+          .widget<CustomScrollView>(
+            find.byKey(const Key('library_sliver_scroll_view')),
+          )
+          .controller!;
+      scrollCtrl.jumpTo(0);
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('library_favorites_chip')));
       await tester.pumpAndSettle();
       expect(core.receivedFilters.last.favoritesOnly, isTrue);

@@ -8271,6 +8271,114 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Sidebar Tab On'**
   String get officialPluginNsfwTabActiveTag;
+
+  /// No description provided for @appWindowTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Fira Player'**
+  String get appWindowTitle;
+
+  /// No description provided for @playerOsdAlwaysOnTop.
+  ///
+  /// In en, this message translates to:
+  /// **'Always on Top'**
+  String get playerOsdAlwaysOnTop;
+
+  /// No description provided for @playerOsdUnpinWindow.
+  ///
+  /// In en, this message translates to:
+  /// **'Unpin Window'**
+  String get playerOsdUnpinWindow;
+
+  /// No description provided for @playerOsdBookmarks.
+  ///
+  /// In en, this message translates to:
+  /// **'Bookmarks'**
+  String get playerOsdBookmarks;
+
+  /// No description provided for @librarySortAscShort.
+  ///
+  /// In en, this message translates to:
+  /// **'ASC'**
+  String get librarySortAscShort;
+
+  /// No description provided for @librarySortDescShort.
+  ///
+  /// In en, this message translates to:
+  /// **'DESC'**
+  String get librarySortDescShort;
+
+  /// No description provided for @mediaProfileRestrictedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Content Restricted'**
+  String get mediaProfileRestrictedTitle;
+
+  /// No description provided for @mediaProfileRestrictedBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This title is restricted by the active family profile content rating.'**
+  String get mediaProfileRestrictedBody;
+
+  /// No description provided for @settingsThemeOledDarkOnlyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Available in Dark or System Dark theme'**
+  String get settingsThemeOledDarkOnlyHint;
+
+  /// No description provided for @navMore.
+  ///
+  /// In en, this message translates to:
+  /// **'More'**
+  String get navMore;
+
+  /// No description provided for @cmdPaletteOpenUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Stream / URL'**
+  String get cmdPaletteOpenUrl;
+
+  /// No description provided for @cmdPaletteSwitchProfile.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch Family Profile'**
+  String get cmdPaletteSwitchProfile;
+
+  /// No description provided for @cmdPaletteScanAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan All Media Sources'**
+  String get cmdPaletteScanAll;
+
+  /// No description provided for @cmdPaletteToggleTheme.
+  ///
+  /// In en, this message translates to:
+  /// **'Cycle Theme (Dark / Light / System)'**
+  String get cmdPaletteToggleTheme;
+
+  /// No description provided for @cmdPaletteToggleTvMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Toggle 10-Foot TV Mode'**
+  String get cmdPaletteToggleTvMode;
+
+  /// No description provided for @playlistDropEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No playable items found in playlist.'**
+  String get playlistDropEmpty;
+
+  /// No description provided for @playlistDropFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to open playlist: {error}'**
+  String playlistDropFailed(String error);
+
+  /// No description provided for @libraryNewCustomLibrary.
+  ///
+  /// In en, this message translates to:
+  /// **'New Custom Library'**
+  String get libraryNewCustomLibrary;
 }
 
 class _AppLocalizationsDelegate

@@ -483,3 +483,30 @@ void invalidateAllLibraryProviders(WidgetRef ref) {
   ref.invalidate(itemVersionsProvider);
   ref.invalidate(itemCreditsProvider);
 }
+
+/// Container-scoped equivalent of [invalidateAllLibraryProviders] safe to run
+/// after a modal dialog or sheet has popped and disposed its own [WidgetRef].
+void invalidateAllLibraryProvidersInContainer(ProviderContainer container) {
+  container.read(libraryRefreshTickProvider.notifier).bump();
+  container.invalidate(sourcesProvider);
+  container.invalidate(continueWatchingProvider);
+  container.invalidate(nextUpEpisodesProvider);
+  container.invalidate(libraryMediaProvider);
+  container.invalidate(homeRecentMediaProvider);
+  container.invalidate(filteredLibraryMediaProvider);
+  container.invalidate(libraryGenresProvider);
+  container.invalidate(collectionsProvider);
+  container.invalidate(collectionItemsProvider);
+  container.invalidate(itemCollectionIdsProvider);
+  container.invalidate(viewingStatsProvider);
+  container.invalidate(offlineDownloadsProvider);
+  container.invalidate(offlineStorageProvider);
+  container.invalidate(healthSummaryProvider);
+  container.invalidate(healthDuplicatesProvider);
+  container.invalidate(healthIssuesProvider);
+  container.invalidate(enrichCandidatesProvider);
+  container.invalidate(mediaDetailProvider);
+  container.invalidate(similarItemsProvider);
+  container.invalidate(itemVersionsProvider);
+  container.invalidate(itemCreditsProvider);
+}
