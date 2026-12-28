@@ -13,7 +13,7 @@
 [![UI: Flutter](https://img.shields.io/badge/UI-Flutter-02569B.svg)](app/)
 [![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20Android%20%26%20TV%20%7C%20Linux%20%7C%20macOS-0A080C.svg)](#installation)
 
-**English** · **[简体中文](README.zh-CN.md)** · **[Releases](https://github.com/aoxzh/fira-player/releases)** · **[Docker Guide](docker/README.md)** · **[Design Tokens](design/tokens.json)** · **[Third-Party Notices](THIRD_PARTY_NOTICES.md)**
+**English** · **[简体中文](README.zh-CN.md)** · **[🌐 Website](https://fira.aoxzh.org/)** · **[Releases](https://github.com/aoxzh/fira-player/releases)** · **[Docker Guide](docker/README.md)** · **[Design Tokens](design/tokens.json)** · **[Third-Party Notices](THIRD_PARTY_NOTICES.md)**
 
 </div>
 
@@ -296,5 +296,5 @@ Core Rust crates, `fira-node`, and the Flutter client are licensed under **MPL-2
 ## Sister Project, Documentation & License
 
 - **Sister Project:** **[Lekis Music (月兔音乐)](https://github.com/aoxzh/lekis-music)** — Open-Source Zero-Server Local & NAS Hi-Fi Music Player
-- **Docs & References:** [`fira-node` Docker Guide](docker/README.md) · [`docker-compose.yml`](docker/docker-compose.yml) · [Design Tokens](design/tokens.json) · [Third-Party Notices](THIRD_PARTY_NOTICES.md) · [GitHub Metadata & Release Notes](docs/GITHUB_METADATA.md)
+- **Docs & References:** [Official Website](https://fira.aoxzh.org/) · [`fira-node` Docker Guide](docker/README.md) · [`docker-compose.yml`](docker/docker-compose.yml) · [Design Tokens](design/tokens.json) · [Third-Party Notices](THIRD_PARTY_NOTICES.md) · [GitHub Metadata & Release Notes](docs/GITHUB_METADATA.md)
 - Licensed under the **[Mozilla Public License 2.0 (MPL-2.0)](LICENSE)**; `libmpv`, `libbluray`, and `FFmpeg` comply strictly with LGPLv2.1+ dynamic linking / process isolation.

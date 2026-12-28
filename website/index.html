@@ -1,0 +1,2348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Fira Player · 焰狮影院 — Open-Source 4K HDR NAS &amp; Local Cinema Player</title>
+  <meta name="description" content="Fira Player (焰狮影院) v0.4.1 — Open-source (MPL-2.0), cross-platform 4K HDR / Dolby Vision media player and NAS poster wall built with Rust and Flutter. Zero server required: stream SMB 2/3, WebDAV, NFSv3, SFTP, OpenList/Alist, DLNA, Jellyfin/Emby/Plex Direct Mode, Kodi-grade Blu-ray BDMV &amp; remote NAS .iso disc menus, dual subtitles with AI translation, Trakt.tv bidirectional sync, Family Profiles, and optional fira-node Docker hub." />
+  <meta name="keywords" content="Fira Player, 焰狮影院, v0.4.1, NAS video player, 4K HDR player, Dolby Vision, poster wall, libmpv, Android Media3, Blu-ray BDMV menu, BD-J, remote ISO streaming, SMB, WebDAV, NFS, SFTP, OpenList, Alist, Jellyfin, Emby, Plex Direct Mode, dual subtitles, libass, Anime4K, Trakt sync, Family Profiles, Android TV, Rust, Flutter, Lekis Music, fira-node" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#07070A" />
+  <script>
+    (function () {
+      var stored = null;
+      try { stored = localStorage.getItem('fira-theme'); } catch (_) {}
+      var meta = document.querySelector('meta[name="color-scheme"]');
+      var tc = document.querySelector('meta[name="theme-color"]');
+      if (stored === 'light' || stored === 'dark') {
+        if (meta) meta.content = stored;
+        document.documentElement.dataset.theme = stored;
+        if (tc) tc.content = stored === 'light' ? '#FAF8F5' : '#07070A';
+      } else {
+        var isLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+        if (tc) tc.content = isLight ? '#FAF8F5' : '#07070A';
+      }
+    })();
+  </script>
+  <link rel="canonical" href="https://fira.aoxzh.org/" />
+  <link rel="icon" type="image/png" href="assets/mark.png" />
+  <link rel="apple-touch-icon" href="assets/mark.png" />
+
+  <!-- Open Graph / Twitter Card -->
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://fira.aoxzh.org/" />
+  <meta property="og:title" content="Fira Player · 焰狮影院 — 4K HDR NAS &amp; Local Cinema Player" />
+  <meta property="og:description" content="Zero server required. Stream 4K HDR / Dolby Vision, Blu-ray BDMV &amp; remote .iso disc menus from local folders, SMB, WebDAV, NFS, SFTP, OpenList, or Jellyfin / Emby / Plex. Built with Rust &amp; Flutter." />
+  <meta property="og:image" content="https://fira.aoxzh.org/screenshots/desktop-poster-wall.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:creator" content="@aoxzh" />
+  <meta name="twitter:title" content="Fira Player · 焰狮影院" />
+  <meta name="twitter:description" content="Open-source 4K HDR / Dolby Vision NAS media player &amp; poster wall powered by Rust, Flutter, LGPL libmpv &amp; Android Media3. Sister project to Lekis Music." />
+  <meta name="twitter:image" content="https://fira.aoxzh.org/screenshots/desktop-poster-wall.jpg" />
+
+  <!-- JSON-LD Structured Data for SEO & GEO -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Fira Player",
+    "alternateName": ["焰狮影院", "Fira"],
+    "applicationCategory": "MultimediaApplication",
+    "operatingSystem": "Windows, Android, Android TV, Linux, macOS",
+    "license": "https://www.mozilla.org/en-US/MPL/2.0/",
+    "url": "https://fira.aoxzh.org/",
+    "downloadUrl": "https://github.com/aoxzh/fira-player/releases/tag/v0.4.1",
+    "softwareVersion": "0.4.1",
+    "isAccessibleForFree": true,
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "author": { "@type": "Person", "name": "aoxzh", "url": "https://x.com/aoxzh" },
+    "description": "Open-source (MPL-2.0), privacy-first cross-platform 4K HDR / Dolby Vision media player and NAS poster wall built with Rust and Flutter. Streams local folders, SMB 2/3, WebDAV, NFSv3, SFTP, OpenList/Alist, DLNA, Jellyfin/Emby/Plex Direct Mode, and interactive Blu-ray BDMV / DVD / remote NAS .iso disc menus with zero server setup."
+  }
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;family=Noto+Sans+SC:wght@400;500;700;900&amp;display=swap" />
+  <link rel="preload" as="image" href="assets/mascot/flying.webp" fetchpriority="high" />
+
+  <style>
+    :root {
+      color-scheme: light dark;
+      /* Obsidian Cinema Dark Palette (aligned with design/tokens.json) */
+      --bg-0: #07070a;
+      --bg-1: #101015;
+      --bg-2: #181820;
+      --flame: #ff6b1a;
+      --flame-2: #ff8c42;
+      --flame-soft: #ffb87a;
+      --gold: #ffc14d;
+      --gold-deep: #e0961e;
+      --cyan: #6ce3ff;
+      --text: #f5f5f7;
+      --muted: rgba(235, 232, 240, 0.76);
+      --faint: rgba(198, 196, 210, 0.56);
+      --dot-color: rgba(255, 184, 122, 0.13);
+
+      /* Obsidian Liquid Glass Tokens */
+      --glass-bg: rgba(20, 18, 26, 0.50);
+      --glass-bg-hover: rgba(30, 26, 38, 0.64);
+      --nav-bg: rgba(15, 14, 21, 0.78);
+      --glass-pill-bg: rgba(255, 255, 255, 0.065);
+      --glass-pill-hover: rgba(255, 255, 255, 0.13);
+      --glass-border: rgba(255, 255, 255, 0.13);
+      --glass-border-strong: rgba(255, 255, 255, 0.24);
+      --glass-rim-top: rgba(255, 255, 255, 0.26);
+      --glass-rim-bottom: rgba(255, 255, 255, 0.05);
+      --glass-shadow: 0 28px 70px rgba(0, 0, 0, 0.58), 0 8px 22px rgba(0, 0, 0, 0.36);
+      --glass-inset: inset 0 1px 0 var(--glass-rim-top), inset 0 -1px 0 var(--glass-rim-bottom);
+      --glass-blur: blur(32px) saturate(190%);
+      --stage-bg: #07070c;
+      --footer-bg: rgba(7, 7, 10, 0.64);
+      --code-bg: rgba(8, 8, 14, 0.78);
+      --table-highlight: rgba(255, 107, 26, 0.11);
+      --table-row-hover: rgba(255, 255, 255, 0.03);
+      --spec-glow: rgba(255, 255, 255, 0.13);
+      --spec-glow-mid: rgba(255, 255, 255, 0.03);
+      --orb-a: radial-gradient(circle, rgba(255, 107, 26, 0.30), rgba(180, 40, 10, 0) 70%);
+      --orb-b: radial-gradient(circle, rgba(255, 193, 77, 0.22), rgba(255, 193, 77, 0) 68%);
+      --orb-c: radial-gradient(circle, rgba(108, 227, 255, 0.17), rgba(255, 107, 26, 0.08) 48%, transparent 72%);
+      --indicator-bg: rgba(255, 255, 255, 0.16);
+      --indicator-border: rgba(255, 255, 255, 0.28);
+      --indicator-shadow: 0 6px 18px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.40);
+      --nav-shadow: 0 18px 46px rgba(0, 0, 0, 0.40), inset 0 1px 0 var(--glass-rim-top), inset 0 -1px 0 var(--glass-rim-bottom);
+      --medallion-bg: linear-gradient(145deg, rgba(255, 107, 26, 0.20), rgba(24, 20, 32, 0.66));
+      --announce-bg: rgba(255, 107, 26, 0.11);
+      --badge-bg: rgba(255, 193, 77, 0.12);
+      --badge-border: rgba(255, 193, 77, 0.34);
+
+      --radius: 26px;
+      --max: 1180px;
+      --font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Plus Jakarta Sans", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+      --mono: ui-monospace, SFMono-Regular, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+    }
+
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) {
+      color-scheme: dark;
+    }
+    :root:has(> head > meta[name="color-scheme"][content="light"]) {
+      color-scheme: light;
+    }
+
+    /* Warm Ivory Light Theme (explicit override) */
+    :root[data-theme="light"],
+    :root:has(> head > meta[name="color-scheme"][content="light"]) {
+      --bg-0: #faf8f5;
+      --bg-1: #f2efea;
+      --bg-2: #e7e2da;
+      --flame: #d94e0a;
+      --flame-2: #e65a14;
+      --flame-soft: #a63a06;
+      --gold: #a36200;
+      --gold-deep: #854e00;
+      --cyan: #0e7490;
+      --text: #141418;
+      --muted: rgba(20, 20, 24, 0.74);
+      --faint: rgba(48, 48, 56, 0.58);
+      --dot-color: rgba(120, 74, 40, 0.12);
+
+      --glass-bg: rgba(255, 255, 255, 0.62);
+      --glass-bg-hover: rgba(255, 255, 255, 0.80);
+      --nav-bg: rgba(255, 253, 250, 0.82);
+      --glass-pill-bg: rgba(255, 255, 255, 0.56);
+      --glass-pill-hover: rgba(255, 255, 255, 0.82);
+      --glass-border: rgba(255, 255, 255, 0.82);
+      --glass-border-strong: rgba(20, 20, 24, 0.14);
+      --glass-rim-top: rgba(255, 255, 255, 0.98);
+      --glass-rim-bottom: rgba(30, 24, 20, 0.08);
+      --glass-shadow: 0 24px 60px rgba(34, 24, 16, 0.10), 0 6px 18px rgba(34, 24, 16, 0.06);
+      --glass-inset: inset 0 1.5px 0 var(--glass-rim-top), inset 0 -1px 0 var(--glass-rim-bottom);
+      --glass-blur: blur(30px) saturate(210%);
+      --stage-bg: #111118;
+      --footer-bg: rgba(242, 239, 234, 0.72);
+      --code-bg: rgba(20, 20, 26, 0.92);
+      --table-highlight: rgba(217, 78, 10, 0.08);
+      --table-row-hover: rgba(20, 20, 24, 0.03);
+      --spec-glow: rgba(255, 255, 255, 0.85);
+      --spec-glow-mid: rgba(255, 255, 255, 0.20);
+      --orb-a: radial-gradient(circle, rgba(255, 120, 48, 0.24), transparent 70%);
+      --orb-b: radial-gradient(circle, rgba(255, 196, 86, 0.28), transparent 68%);
+      --orb-c: radial-gradient(circle, rgba(14, 152, 188, 0.16), transparent 72%);
+      --indicator-bg: rgba(255, 255, 255, 0.90);
+      --indicator-border: rgba(20, 20, 24, 0.12);
+      --indicator-shadow: 0 6px 16px rgba(34, 24, 16, 0.10), inset 0 1px 0 #ffffff;
+      --nav-shadow: 0 14px 36px rgba(34, 24, 16, 0.10), inset 0 1.5px 0 rgba(255, 255, 255, 0.98), inset 0 -1px 0 rgba(30, 24, 20, 0.08);
+      --medallion-bg: linear-gradient(145deg, rgba(255, 239, 229, 0.92), rgba(255, 255, 255, 0.78));
+      --announce-bg: rgba(217, 78, 10, 0.08);
+      --badge-bg: rgba(217, 78, 10, 0.10);
+      --badge-border: rgba(217, 78, 10, 0.28);
+    }
+
+    /* Respect OS light preference when no explicit dark override is set */
+    @media (prefers-color-scheme: light) {
+      :root:not([data-theme="dark"]):not(:has(> head > meta[name="color-scheme"][content="dark"])) {
+        --bg-0: #faf8f5;
+        --bg-1: #f2efea;
+        --bg-2: #e7e2da;
+        --flame: #d94e0a;
+        --flame-2: #e65a14;
+        --flame-soft: #a63a06;
+        --gold: #a36200;
+        --gold-deep: #854e00;
+        --cyan: #0e7490;
+        --text: #141418;
+        --muted: rgba(20, 20, 24, 0.74);
+        --faint: rgba(48, 48, 56, 0.58);
+        --dot-color: rgba(120, 74, 40, 0.12);
+
+        --glass-bg: rgba(255, 255, 255, 0.62);
+        --glass-bg-hover: rgba(255, 255, 255, 0.80);
+        --nav-bg: rgba(255, 253, 250, 0.82);
+        --glass-pill-bg: rgba(255, 255, 255, 0.56);
+        --glass-pill-hover: rgba(255, 255, 255, 0.82);
+        --glass-border: rgba(255, 255, 255, 0.82);
+        --glass-border-strong: rgba(20, 20, 24, 0.14);
+        --glass-rim-top: rgba(255, 255, 255, 0.98);
+        --glass-rim-bottom: rgba(30, 24, 20, 0.08);
+        --glass-shadow: 0 24px 60px rgba(34, 24, 16, 0.10), 0 6px 18px rgba(34, 24, 16, 0.06);
+        --glass-inset: inset 0 1.5px 0 var(--glass-rim-top), inset 0 -1px 0 var(--glass-rim-bottom);
+        --glass-blur: blur(30px) saturate(210%);
+        --stage-bg: #111118;
+        --footer-bg: rgba(242, 239, 234, 0.72);
+        --code-bg: rgba(20, 20, 26, 0.92);
+        --table-highlight: rgba(217, 78, 10, 0.08);
+        --table-row-hover: rgba(20, 20, 24, 0.03);
+        --spec-glow: rgba(255, 255, 255, 0.85);
+        --spec-glow-mid: rgba(255, 255, 255, 0.20);
+        --orb-a: radial-gradient(circle, rgba(255, 120, 48, 0.24), transparent 70%);
+        --orb-b: radial-gradient(circle, rgba(255, 196, 86, 0.28), transparent 68%);
+        --orb-c: radial-gradient(circle, rgba(14, 152, 188, 0.16), transparent 72%);
+        --indicator-bg: rgba(255, 255, 255, 0.90);
+        --indicator-border: rgba(20, 20, 24, 0.12);
+        --indicator-shadow: 0 6px 16px rgba(34, 24, 16, 0.10), inset 0 1px 0 #ffffff;
+        --nav-shadow: 0 14px 36px rgba(34, 24, 16, 0.10), inset 0 1.5px 0 rgba(255, 255, 255, 0.98), inset 0 -1px 0 rgba(30, 24, 20, 0.08);
+        --medallion-bg: linear-gradient(145deg, rgba(255, 239, 229, 0.92), rgba(255, 255, 255, 0.78));
+        --announce-bg: rgba(217, 78, 10, 0.08);
+        --badge-bg: rgba(217, 78, 10, 0.10);
+        --badge-border: rgba(217, 78, 10, 0.28);
+      }
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    * { margin: 0; padding: 0; }
+    html { scroll-padding-top: 96px; }
+    @media (prefers-reduced-motion: no-preference) {
+      html { scroll-behavior: smooth; }
+    }
+    body {
+      font-family: var(--font);
+      background-color: var(--bg-0);
+      color: var(--text);
+      line-height: 1.65;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+    img { display: block; max-width: 100%; }
+    a { color: inherit; text-decoration: none; }
+    strong { font-weight: 700; }
+    code { font-family: var(--mono); font-size: 0.88em; }
+    :where(a, button, summary, input, [tabindex="-1"]):focus-visible {
+      outline: 2px solid var(--flame-2);
+      outline-offset: 3px;
+      border-radius: 10px;
+    }
+    .container { width: 100%; max-width: var(--max); margin: 0 auto; padding: 0 24px; }
+    [data-lang="zh"] .en { display: none; }
+    [data-lang="en"] .zh { display: none; }
+
+    /* Accessibility utility (WCAG skip link & screen-reader labels) */
+    .visually-hidden:where(:not(:focus-within, :active)) {
+      position: absolute !important;
+      clip-path: inset(50%) !important;
+      overflow: hidden !important;
+      width: 1px !important;
+      height: 1px !important;
+      margin: -1px !important;
+      padding: 0 !important;
+      border: 0 !important;
+      white-space: nowrap !important;
+    }
+    .skip-link:focus-visible {
+      position: fixed;
+      top: 14px;
+      left: 16px;
+      z-index: 200;
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 0.88rem;
+      font-weight: 700;
+      color: #ffffff;
+      background: var(--flame);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
+    }
+
+    /* ---------- Optical Cinema Backdrop (dot grid + luminous refraction orbs) ---------- */
+    .sky {
+      position: fixed;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      overflow: hidden;
+      background-color: var(--bg-0);
+      background-image: radial-gradient(var(--dot-color) 1.1px, transparent 1.1px);
+      background-size: 24px 24px;
+    }
+    .sky .orb {
+      position: absolute;
+      border-radius: 50%;
+      filter: blur(88px);
+      will-change: transform;
+    }
+    .sky .orb.a {
+      width: 52vw;
+      height: 52vw;
+      left: -14vw;
+      top: -12vw;
+      background: var(--orb-a);
+    }
+    .sky .orb.b {
+      width: 44vw;
+      height: 44vw;
+      right: -12vw;
+      top: 12vh;
+      background: var(--orb-b);
+    }
+    .sky .orb.c {
+      width: 48vw;
+      height: 48vw;
+      left: 24vw;
+      bottom: -20vh;
+      background: var(--orb-c);
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .sky .orb.a { animation: driftA 22s ease-in-out infinite alternate; }
+      .sky .orb.b { animation: driftB 26s ease-in-out infinite alternate; }
+      .sky .orb.c { animation: driftA 30s ease-in-out infinite alternate-reverse; }
+    }
+    @keyframes driftA {
+      from { transform: translate3d(0, 0, 0) scale(1); }
+      to { transform: translate3d(4vw, 3vh, 0) scale(1.06); }
+    }
+    @keyframes driftB {
+      from { transform: translate3d(0, 0, 0) scale(1); }
+      to { transform: translate3d(-4vw, 5vh, 0) scale(1.08); }
+    }
+
+    /* ---------- Shared Liquid Glass Surface Primitives ---------- */
+    .lg-surface {
+      position: relative;
+      background: var(--glass-bg);
+      border: 1px solid var(--glass-border);
+      box-shadow: var(--glass-shadow), var(--glass-inset);
+      backdrop-filter: var(--glass-blur);
+      -webkit-backdrop-filter: var(--glass-blur);
+      isolation: isolate;
+    }
+    .lg-surface::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      pointer-events: none;
+      background: radial-gradient(
+        420px circle at var(--mx, 28%) var(--my, 12%),
+        var(--spec-glow),
+        var(--spec-glow-mid) 36%,
+        transparent 68%
+      );
+      opacity: 0.72;
+      z-index: 0;
+    }
+    .lg-surface > * { position: relative; z-index: 1; }
+
+    /* Live SVG SDF refraction hook for floating navbar */
+    .lg-refract-nav {
+      backdrop-filter: url(#lg-nav-filter) blur(18px) saturate(195%);
+      -webkit-backdrop-filter: blur(28px) saturate(195%);
+    }
+    @supports not (backdrop-filter: url(#lg-nav-filter)) {
+      .lg-refract-nav { backdrop-filter: var(--glass-blur); }
+    }
+
+    /* ---------- Top Announcement Strip ---------- */
+    .announce {
+      position: relative;
+      text-align: center;
+      padding: 8px 20px;
+      font-size: 0.82rem;
+      color: var(--muted);
+      background: var(--announce-bg);
+      border-bottom: 1px solid var(--glass-border);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+    }
+    .announce a {
+      color: var(--gold);
+      font-weight: 700;
+      margin-left: 8px;
+      white-space: nowrap;
+    }
+    .announce a:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+    /* ---------- Floating Liquid Glass Capsule Header ---------- */
+    header {
+      position: sticky;
+      top: 12px;
+      z-index: 60;
+      padding: 0 16px;
+      pointer-events: none;
+    }
+    .nav-shell {
+      pointer-events: auto;
+      max-width: var(--max);
+      margin: 0 auto;
+      padding: 8px 10px 8px 14px;
+      border-radius: 999px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--nav-bg);
+      border: 1px solid var(--glass-border-strong);
+      box-shadow: var(--nav-shadow);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 1rem;
+      letter-spacing: -0.02em;
+      white-space: nowrap;
+      min-height: 36px;
+    }
+    .brand img {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      box-shadow: 0 0 0 1px var(--glass-border-strong), 0 6px 18px rgba(255, 107, 26, 0.36);
+    }
+    .brand .dot { color: var(--gold); }
+    .nav-links { display: flex; align-items: center; gap: 4px; font-size: 0.88rem; color: var(--muted); }
+    .nav-links a {
+      padding: 7px 13px;
+      min-height: 34px;
+      display: inline-flex;
+      align-items: center;
+      border-radius: 999px;
+      font-weight: 500;
+      transition: background-color 0.18s ease, color 0.18s ease;
+    }
+    .nav-links a:hover {
+      color: var(--text);
+      background: var(--glass-pill-hover);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    }
+    .nav-links .gh {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      color: var(--text);
+      background: var(--glass-pill-bg);
+      border: 1px solid var(--glass-border);
+      box-shadow: inset 0 1px 0 var(--glass-rim-top);
+    }
+    .nav-links .gh svg { width: 16px; height: 16px; }
+    .icon-pill-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 34px;
+      padding: 0 13px;
+      font: inherit;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--text);
+      background: var(--glass-pill-bg);
+      border: 1px solid var(--glass-border);
+      box-shadow: inset 0 1px 0 var(--glass-rim-top);
+      border-radius: 999px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 0.2s ease, border-color 0.2s ease;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .icon-pill-btn { transition: transform 0.2s cubic-bezier(.22,1,.36,1), background-color 0.2s ease, border-color 0.2s ease; }
+      .icon-pill-btn:hover { transform: translateY(-1px); }
+      .icon-pill-btn:active { transform: scale(0.96); }
+    }
+    .icon-pill-btn:hover {
+      background: var(--glass-pill-hover);
+      border-color: var(--glass-border-strong);
+    }
+    .theme-btn { min-width: 34px; width: 34px; padding: 0; }
+    .theme-btn svg { width: 16px; height: 16px; }
+
+    /* Non-color branching for theme toggle states (works with or without JS) */
+    .theme-state-to-light { display: inline-flex; align-items: center; }
+    .theme-state-to-dark { display: none; align-items: center; }
+    :root[data-theme="light"] .theme-state-to-light,
+    :root:has(> head > meta[name="color-scheme"][content="light"]) .theme-state-to-light { display: none; }
+    :root[data-theme="light"] .theme-state-to-dark,
+    :root:has(> head > meta[name="color-scheme"][content="light"]) .theme-state-to-dark { display: inline-flex; }
+    @media (prefers-color-scheme: light) {
+      :root:not([data-theme="dark"]):not(:has(> head > meta[name="color-scheme"][content="dark"])) .theme-state-to-light { display: none; }
+      :root:not([data-theme="dark"]):not(:has(> head > meta[name="color-scheme"][content="dark"])) .theme-state-to-dark { display: inline-flex; }
+    }
+
+    /* ---------- Shared Section Styling ---------- */
+    section { padding: 90px 0; position: relative; }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 14px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--gold);
+      background: var(--glass-pill-bg);
+      border: 1px solid var(--glass-border);
+      box-shadow: inset 0 1px 0 var(--glass-rim-top);
+      margin-bottom: 16px;
+    }
+    .eyebrow::before {
+      content: "";
+      width: 8px;
+      height: 8px;
+      border-radius: 2px;
+      background: linear-gradient(135deg, var(--gold), var(--flame));
+      transform: rotate(45deg);
+      box-shadow: 0 0 10px rgba(255, 107, 26, 0.55);
+    }
+    .sec-head {
+      text-align: center;
+      max-width: 760px;
+      margin: 0 auto 50px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .sec-head h2 {
+      font-size: clamp(1.8rem, 3.6vw, 2.7rem);
+      line-height: 1.18;
+      letter-spacing: -0.03em;
+      font-weight: 800;
+      margin-bottom: 14px;
+      text-wrap: balance;
+    }
+    .sec-head p { color: var(--muted); font-size: 1.02rem; text-wrap: pretty; }
+    .badge-mascot-wrap {
+      width: 96px;
+      height: 96px;
+      padding: 8px;
+      border-radius: 30%;
+      margin-bottom: 18px;
+      background: var(--medallion-bg);
+      border: 1px solid var(--glass-border-strong);
+      box-shadow: var(--glass-inset), 0 18px 40px rgba(0, 0, 0, 0.30);
+      display: grid;
+      place-items: center;
+    }
+    .badge-mascot-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.32));
+    }
+    .grad-text {
+      background: linear-gradient(104deg, var(--text) 0%, var(--flame-soft) 48%, var(--gold) 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    /* ---------- Liquid Glass Buttons ---------- */
+    .btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      min-height: 46px;
+      padding: 12px 24px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 0.94rem;
+      line-height: 1.2;
+      transition: background-color 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .btn { transition: transform 0.24s cubic-bezier(.22,1,.36,1), box-shadow 0.24s ease, border-color 0.24s ease, background-color 0.24s ease; }
+      .btn:hover { transform: translateY(-2px) scale(1.015); }
+      .btn:active { transform: scale(0.975); }
+    }
+    .btn svg { width: 18px; height: 18px; flex: none; }
+    .btn-flame {
+      color: #1a0c04;
+      background: linear-gradient(135deg, #ffe08a 0%, #ffad42 46%, #ff6b1a 100%);
+      border: 1px solid rgba(255, 238, 196, 0.72);
+      box-shadow:
+        0 12px 34px rgba(255, 107, 26, 0.36),
+        inset 0 1.5px 0 rgba(255, 255, 255, 0.78),
+        inset 0 -1px 0 rgba(160, 56, 8, 0.28);
+    }
+    .btn-flame:hover {
+      box-shadow:
+        0 18px 44px rgba(255, 107, 26, 0.48),
+        inset 0 1.5px 0 rgba(255, 255, 255, 0.90);
+    }
+    .btn-glass {
+      color: var(--text);
+      background: var(--glass-pill-bg);
+      border: 1px solid var(--glass-border-strong);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.20), var(--glass-inset);
+      backdrop-filter: blur(24px) saturate(180%);
+      -webkit-backdrop-filter: blur(24px) saturate(180%);
+    }
+    .btn-glass:hover {
+      background: var(--glass-pill-hover);
+      border-color: var(--flame-2);
+      box-shadow: 0 16px 36px rgba(0, 0, 0, 0.28), var(--glass-inset);
+    }
+
+    /* ---------- Hero ---------- */
+    .hero { padding: 62px 0 36px; }
+    .hero-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
+      gap: 48px;
+      align-items: center;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 16px 6px 6px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      color: var(--text);
+      background: var(--glass-pill-bg);
+      border: 1px solid var(--glass-border-strong);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.20), var(--glass-inset);
+      backdrop-filter: blur(22px) saturate(180%);
+      -webkit-backdrop-filter: blur(22px) saturate(180%);
+      margin-bottom: 24px;
+      max-width: 100%;
+    }
+    .pill b {
+      flex: none;
+      font-size: 0.71rem;
+      letter-spacing: 0.06em;
+      color: #1a0c04;
+      background: linear-gradient(135deg, #ffe08a, #ff9933);
+      padding: 3px 10px;
+      border-radius: 999px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.80);
+    }
+    .hero h1 {
+      font-size: clamp(2.15rem, 4.7vw, 3.6rem);
+      line-height: 1.08;
+      letter-spacing: -0.04em;
+      font-weight: 800;
+      margin-bottom: 22px;
+      text-wrap: balance;
+    }
+    :lang(zh-CN) .hero h1 {
+      font-size: clamp(2rem, 4.2vw, 3.25rem);
+      letter-spacing: -0.01em;
+      line-height: 1.24;
+      word-break: keep-all;
+      overflow-wrap: break-word;
+    }
+    :lang(zh-CN) .sec-head h2 { letter-spacing: 0; word-break: keep-all; overflow-wrap: break-word; }
+    .hero h1 .soft { color: var(--flame-soft); }
+    .hero .lead {
+      font-size: clamp(1rem, 1.5vw, 1.11rem);
+      color: var(--muted);
+      max-width: 620px;
+      margin-bottom: 30px;
+      text-wrap: pretty;
+    }
+    .cta-row { display: flex; flex-wrap: wrap; gap: 12px; }
+    .hero-platforms {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 18px;
+      margin-top: 24px;
+      font-size: 0.84rem;
+      color: var(--faint);
+    }
+    .hero-platforms span { display: inline-flex; align-items: center; gap: 7px; }
+    .hero-platforms span::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--flame);
+      box-shadow: 0 0 8px var(--flame);
+    }
+
+    /* Hero Flame Cinema Mascot Stage */
+    .hero-art {
+      position: relative;
+      aspect-ratio: 1;
+      width: 100%;
+      max-width: 470px;
+      justify-self: center;
+      display: grid;
+      place-items: center;
+    }
+    .hero-art::before {
+      content: "";
+      position: absolute;
+      inset: 5%;
+      border-radius: 50%;
+      background:
+        radial-gradient(circle at 72% 24%, rgba(255, 193, 77, 0.28), transparent 44%),
+        radial-gradient(circle at 46% 56%, rgba(255, 107, 26, 0.34), transparent 66%),
+        radial-gradient(circle at 24% 78%, rgba(108, 227, 255, 0.16), transparent 50%);
+      filter: blur(26px);
+      pointer-events: none;
+    }
+    .hero-halo {
+      position: absolute;
+      inset: 12%;
+      border-radius: 50%;
+      background: radial-gradient(circle at 50% 44%, rgba(255, 140, 66, 0.18), rgba(20, 18, 26, 0.22) 66%, transparent 100%);
+      border: 1px solid var(--glass-border);
+      box-shadow: inset 0 1px 0 var(--glass-rim-top);
+      pointer-events: none;
+    }
+    .orbit {
+      position: absolute;
+      inset: 4%;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 184, 122, 0.22);
+    }
+    .orbit.two {
+      inset: 14%;
+      border-style: dashed;
+      border-color: rgba(255, 193, 77, 0.28);
+    }
+    .orbit::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: -5px;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--gold);
+      box-shadow: 0 0 14px 3px rgba(255, 193, 77, 0.78);
+    }
+    .orbit.two::after {
+      top: 10%;
+      left: 78%;
+      width: 7px;
+      height: 7px;
+      background: var(--cyan);
+      box-shadow: 0 0 12px 2px rgba(108, 227, 255, 0.85);
+    }
+    .hero-mascot {
+      position: relative;
+      z-index: 2;
+      width: 84%;
+      height: 84%;
+      object-fit: contain;
+      filter: drop-shadow(0 24px 34px rgba(0, 0, 0, 0.45)) drop-shadow(0 0 28px rgba(255, 107, 26, 0.28));
+    }
+    .play-crest {
+      position: absolute;
+      top: 8%;
+      right: 8%;
+      z-index: 3;
+      width: 58px;
+      height: 58px;
+      border-radius: 18px;
+      display: grid;
+      place-items: center;
+      color: var(--gold);
+      background: var(--glass-bg);
+      border: 1px solid var(--glass-border-strong);
+      box-shadow: 0 14px 30px rgba(0, 0, 0, 0.34), var(--glass-inset);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      transform: rotate(8deg);
+    }
+    .play-crest svg { width: 26px; height: 26px; filter: drop-shadow(0 0 10px rgba(255, 193, 77, 0.65)); }
+    .hdr-crest {
+      position: absolute;
+      left: 4%;
+      bottom: 14%;
+      z-index: 3;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      color: var(--cyan);
+      background: var(--glass-bg);
+      border: 1px solid var(--glass-border-strong);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.32), var(--glass-inset);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+    }
+    .spark { position: absolute; color: var(--gold); width: 16px; height: 16px; }
+    .spark.s1 { left: 9%; top: 20%; }
+    .spark.s2 { right: 7%; bottom: 26%; width: 12px; height: 12px; color: var(--flame-soft); }
+    .spark.s3 { left: 22%; bottom: 7%; width: 11px; height: 11px; color: var(--cyan); }
+    @media (prefers-reduced-motion: no-preference) {
+      .orbit.one { animation: spin 140s linear infinite reverse; }
+      .orbit.two { animation: spin 90s linear infinite; }
+      .hero-mascot { animation: heroFloat 5.6s ease-in-out infinite alternate; }
+      .spark { animation: twinkle 3.6s ease-in-out infinite alternate; }
+      .spark.s2 { animation-delay: 1.2s; }
+      .spark.s3 { animation-delay: 2.1s; }
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes heroFloat {
+      from { transform: translateY(0px); }
+      to { transform: translateY(-9px); }
+    }
+    @keyframes twinkle { from { opacity: 0.38; } to { opacity: 1; } }
+
+    /* ---------- Stats Liquid Glass Bar ---------- */
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      margin-top: 56px;
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+    .stat { padding: 24px 16px; text-align: center; }
+    .stat + .stat { border-left: 1px solid var(--glass-border); }
+    .stat strong {
+      display: block;
+      font-size: clamp(1.5rem, 3vw, 2.15rem);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.2;
+    }
+    .stat span { font-size: 0.84rem; color: var(--muted); }
+
+    /* ---------- Interactive Liquid Glass Showcase ---------- */
+    .showcase { padding-top: 32px; }
+    .showcase-wrap {
+      border-radius: 32px;
+      padding: 18px;
+      overflow: hidden;
+    }
+    .showcase-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .shot-tabs {
+      position: relative;
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 2px;
+      padding: 4px;
+      border-radius: 999px;
+      background: var(--glass-pill-bg);
+      border: 1px solid var(--glass-border);
+      box-shadow: inset 0 1px 0 var(--glass-rim-top);
+    }
+    .shot-tab-indicator {
+      position: absolute;
+      top: 4px;
+      left: 4px;
+      height: calc(100% - 8px);
+      border-radius: 999px;
+      background: var(--indicator-bg);
+      border: 1px solid var(--indicator-border);
+      box-shadow: var(--indicator-shadow);
+      pointer-events: none;
+      z-index: 0;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .shot-tab-indicator {
+        transition: transform 0.34s cubic-bezier(.22,1,.36,1), width 0.34s cubic-bezier(.22,1,.36,1), height 0.34s cubic-bezier(.22,1,.36,1);
+      }
+    }
+    .shot-tab {
+      position: relative;
+      z-index: 1;
+      font: inherit;
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: var(--muted);
+      background: transparent;
+      border: 0;
+      min-height: 36px;
+      padding: 7px 15px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .shot-tab:hover, .shot-tab.active { color: var(--text); }
+
+    .shot-stage {
+      position: relative;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: clamp(340px, 53vw, 640px);
+      overflow: hidden;
+      border-radius: 22px;
+      background:
+        radial-gradient(65% 85% at 50% 100%, rgba(255, 107, 26, 0.24), transparent 72%),
+        var(--stage-bg);
+      padding: 16px;
+    }
+    .shot-stage img {
+      max-width: 100%;
+      max-height: 100%;
+      width: auto;
+      height: auto;
+      border-radius: 14px;
+      object-fit: contain;
+      box-shadow: 0 22px 60px rgba(0, 0, 0, 0.62);
+    }
+    .shot-caption {
+      margin-top: 14px;
+      text-align: center;
+      font-size: 0.88rem;
+      color: var(--muted);
+      padding: 0 12px;
+    }
+
+    /* ---------- Bento Features ---------- */
+    .bento {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 18px;
+    }
+    .card {
+      border-radius: var(--radius);
+      padding: 28px 26px 26px;
+      overflow: hidden;
+      transition: border-color 0.24s ease, background-color 0.24s ease;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .card { transition: border-color 0.26s ease, transform 0.26s cubic-bezier(.22,1,.36,1), box-shadow 0.26s ease, background-color 0.26s ease; }
+      .card:hover { transform: translateY(-4px); }
+    }
+    .card:hover {
+      background: var(--glass-bg-hover);
+      border-color: var(--glass-border-strong);
+    }
+    .card-icon {
+      display: grid;
+      place-items: center;
+      width: 46px;
+      height: 46px;
+      border-radius: 15px;
+      color: var(--gold);
+      background: linear-gradient(145deg, rgba(255, 107, 26, 0.26), rgba(255, 255, 255, 0.08));
+      border: 1px solid var(--glass-border-strong);
+      box-shadow: inset 0 1px 0 var(--glass-rim-top), 0 8px 20px rgba(0, 0, 0, 0.18);
+      margin-bottom: 18px;
+    }
+    .card-icon svg { width: 22px; height: 22px; }
+    .card h3 { font-size: 1.11rem; font-weight: 700; line-height: 1.35; margin-bottom: 10px; letter-spacing: -0.015em; }
+    .card p { font-size: 0.91rem; color: var(--muted); }
+
+    .new-strip {
+      margin-top: 26px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 18px 22px;
+      border-radius: var(--radius);
+    }
+    .new-strip .label {
+      font-size: 0.78rem;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--gold);
+      margin-right: 4px;
+    }
+    .chip {
+      font-size: 0.82rem;
+      color: var(--text);
+      padding: 6px 13px;
+      border-radius: 999px;
+      background: var(--glass-pill-bg);
+      border: 1px solid var(--glass-border);
+      box-shadow: inset 0 1px 0 var(--glass-rim-top);
+    }
+
+    /* ---------- Comparison Matrix ---------- */
+    .compare-wrap {
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+    .compare-lead {
+      padding: 18px 24px 12px;
+      font-size: 0.84rem;
+      color: var(--muted);
+      border-bottom: 1px solid var(--glass-border);
+    }
+    .compare-scroll {
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    .cmp-table {
+      width: 100%;
+      min-width: 760px;
+      border-collapse: collapse;
+      font-size: 0.88rem;
+      text-align: left;
+    }
+    .cmp-table th, .cmp-table td {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--glass-border);
+      vertical-align: top;
+      line-height: 1.5;
+    }
+    .cmp-table thead th {
+      font-size: 0.82rem;
+      font-weight: 800;
+      letter-spacing: 0.03em;
+      color: var(--muted);
+      background: rgba(255, 255, 255, 0.02);
+    }
+    .cmp-table tbody th {
+      font-weight: 700;
+      color: var(--text);
+      width: 24%;
+    }
+    .cmp-table td { color: var(--muted); }
+    .cmp-table tbody tr:last-child th,
+    .cmp-table tbody tr:last-child td { border-bottom: 0; }
+    .cmp-table tbody tr:hover { background: var(--table-row-hover); }
+    .cmp-table .col-fira {
+      color: var(--text);
+      background: var(--table-highlight);
+      font-weight: 600;
+    }
+    .cmp-table thead .col-fira {
+      color: var(--gold);
+      font-weight: 800;
+    }
+
+    /* ---------- Plugins ---------- */
+    .plugin-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+    .plugin-card {
+      border-radius: var(--radius);
+      padding: 30px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      overflow: hidden;
+    }
+    .plugin-card p { color: var(--muted); font-size: 0.94rem; }
+    .plugin-head { display: flex; gap: 18px; align-items: center; }
+    .plugin-head .mascot-sm {
+      width: 74px;
+      height: 74px;
+      padding: 6px;
+      border-radius: 26%;
+      flex: none;
+      background: var(--medallion-bg);
+      border: 1px solid var(--glass-border-strong);
+      box-shadow: var(--glass-inset), 0 14px 32px rgba(0, 0, 0, 0.28);
+      display: grid;
+      place-items: center;
+    }
+    .plugin-head .mascot-sm img { width: 100%; height: 100%; object-fit: contain; }
+    .plugin-head h3, .plugin-disclaimer h3 { font-size: 1.2rem; font-weight: 700; line-height: 1.35; }
+    .badge {
+      display: inline-flex;
+      width: max-content;
+      padding: 3px 10px;
+      margin-bottom: 6px;
+      border-radius: 999px;
+      font-size: 0.69rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--gold);
+      background: var(--badge-bg);
+      border: 1px solid var(--badge-border);
+    }
+    .plugin-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 0.91rem;
+      color: var(--muted);
+    }
+    .plugin-list li {
+      position: relative;
+      padding-left: 20px;
+    }
+    .plugin-list li::before {
+      content: "";
+      position: absolute;
+      left: 2px;
+      top: 0.56em;
+      width: 7px;
+      height: 7px;
+      border-radius: 2px;
+      background: var(--flame);
+      transform: rotate(45deg);
+    }
+    .plugin-list strong { color: var(--text); }
+    .plugin-card .plugin-note {
+      font-size: 0.86rem;
+      color: var(--flame-soft);
+      padding: 12px 15px;
+      border-radius: 16px;
+      background: var(--glass-pill-bg);
+      border: 1px solid var(--glass-border);
+      box-shadow: inset 0 1px 0 var(--glass-rim-top);
+      margin-top: auto;
+    }
+    .plugin-disclaimer ul { list-style: none; display: flex; flex-direction: column; gap: 14px; color: var(--muted); font-size: 0.92rem; }
+    .plugin-disclaimer li { position: relative; padding-left: 24px; }
+    .plugin-disclaimer li::before {
+      content: "";
+      position: absolute;
+      left: 2px;
+      top: 0.52em;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--gold), var(--flame));
+      box-shadow: 0 0 8px rgba(255, 107, 26, 0.5);
+    }
+    .plugin-disclaimer strong { color: var(--text); }
+
+    /* ---------- Download & fira-node ---------- */
+    .dl-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 0.84fr) minmax(0, 1.16fr);
+      gap: 44px;
+      align-items: start;
+    }
+    .night-art { position: relative; display: flex; flex-direction: column; gap: 18px; }
+    .night-art figure {
+      position: relative;
+      border-radius: 30px;
+      overflow: hidden;
+      border: 1px solid var(--glass-border-strong);
+      box-shadow: var(--glass-shadow), var(--glass-inset);
+      background: #100c14;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .night-art figure {
+        transform: rotate(-1.3deg);
+        transition: transform 0.35s cubic-bezier(.22,1,.36,1);
+      }
+      .night-art figure:hover { transform: rotate(0deg) scale(1.01); }
+    }
+    .night-art img { width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; }
+    .night-art figcaption {
+      position: absolute;
+      left: 14px;
+      right: 14px;
+      bottom: 14px;
+      padding: 14px 18px;
+      border-radius: 20px;
+      font-size: 0.94rem;
+      font-weight: 600;
+      color: #ffffff;
+      background: rgba(14, 12, 18, 0.64);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32);
+      backdrop-filter: blur(26px) saturate(190%);
+      -webkit-backdrop-filter: blur(26px) saturate(190%);
+    }
+    .night-art figcaption small { display: block; font-weight: 400; font-size: 0.8rem; color: rgba(242, 236, 232, 0.82); }
+
+    .docker-card {
+      border-radius: 22px;
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .docker-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .docker-head strong { font-size: 0.92rem; }
+    .docker-card p { font-size: 0.83rem; color: var(--muted); }
+    .docker-code {
+      display: block;
+      padding: 12px 14px;
+      border-radius: 14px;
+      background: var(--code-bg);
+      color: #f5f5f7;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      line-height: 1.55;
+      overflow-x: auto;
+      white-space: pre;
+    }
+    .copy-btn {
+      font: inherit;
+      font-size: 0.76rem;
+      font-weight: 700;
+      color: var(--text);
+      background: var(--glass-pill-bg);
+      border: 1px solid var(--glass-border-strong);
+      border-radius: 999px;
+      min-height: 30px;
+      padding: 4px 12px;
+      cursor: pointer;
+    }
+    .copy-btn:hover { background: var(--glass-pill-hover); }
+
+    .dl-copy .sec-head { text-align: left; align-items: flex-start; margin: 0 0 20px; }
+    .whats-new {
+      font-size: 0.9rem;
+      color: var(--text);
+      padding: 14px 18px;
+      border-radius: 18px;
+      border-left: 3px solid var(--flame);
+      margin-bottom: 20px;
+    }
+    .dl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .dl-card {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 20px 20px 18px;
+      border-radius: 22px;
+      overflow: hidden;
+      transition: border-color 0.22s ease, background-color 0.22s ease;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .dl-card { transition: border-color 0.22s ease, transform 0.24s cubic-bezier(.22,1,.36,1), background-color 0.22s ease; }
+      .dl-card:hover { transform: translateY(-3px); }
+    }
+    .dl-card:hover {
+      background: var(--glass-bg-hover);
+      border-color: var(--flame);
+    }
+    .dl-card .plat { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 1.05rem; }
+    .dl-card .plat svg { width: 22px; height: 22px; color: var(--flame-2); flex: none; }
+    .dl-card .sub { font-size: 0.84rem; color: var(--muted); }
+    .dl-card .note { font-size: 0.78rem; color: var(--faint); }
+    .dl-card .tag { margin-top: auto; padding-top: 8px; font-size: 0.85rem; font-weight: 700; color: var(--gold); }
+    .dl-meta { margin-top: 20px; font-size: 0.86rem; color: var(--muted); line-height: 2; }
+    .dl-meta a { color: var(--gold); font-weight: 600; white-space: nowrap; }
+    .dl-meta a:hover { text-decoration: underline; text-underline-offset: 3px; }
+    .dl-meta .sep { margin: 0 5px; color: var(--faint); }
+
+    /* ---------- Origin & Sister Project ---------- */
+    .origin { padding-top: 32px; padding-bottom: 32px; }
+    .origin-box {
+      display: flex;
+      align-items: center;
+      gap: 32px;
+      padding: 34px 38px;
+      border-radius: 30px;
+      overflow: hidden;
+    }
+    .origin-box img {
+      width: 132px;
+      height: 132px;
+      border-radius: 30%;
+      flex: none;
+      box-shadow: 0 0 0 1px var(--glass-border-strong), 0 18px 40px rgba(0, 0, 0, 0.36);
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .origin-box img { transform: rotate(-3.5deg); }
+    }
+    .origin-box h3 { font-size: 1.35rem; font-weight: 800; margin-bottom: 10px; letter-spacing: -0.015em; }
+    .origin-box p { color: var(--muted); max-width: 780px; }
+    .origin-box strong { color: var(--flame-soft); }
+    .origin-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+    .origin-actions .btn { min-height: 40px; padding: 9px 18px; font-size: 0.86rem; }
+
+    /* ---------- FAQ (Progressive-enhancement native details accordion) ---------- */
+    .faq { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+    details {
+      border-radius: 22px;
+      overflow: hidden;
+      transition: border-color 0.22s ease, background-color 0.22s ease;
+    }
+    details[open] { border-color: var(--glass-border-strong); background: var(--glass-bg-hover); }
+    summary {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 20px 24px;
+      cursor: pointer;
+      font-weight: 700;
+      font-size: 1rem;
+      list-style: none;
+    }
+    summary::-webkit-details-marker { display: none; }
+    summary::after {
+      content: "";
+      flex: none;
+      width: 10px;
+      height: 10px;
+      border-right: 2px solid var(--gold);
+      border-bottom: 2px solid var(--gold);
+      transform: rotate(45deg) translate(-2px, -2px);
+    }
+    details[open] > summary::after { transform: rotate(-135deg) translate(-2px, -2px); }
+    details::details-content {
+      interpolate-size: allow-keywords;
+      overflow: clip;
+      contain: layout;
+    }
+    details:not([open])::details-content { block-size: 0; }
+    @media (prefers-reduced-motion: no-preference) {
+      summary::after { transition: transform 0.22s ease; }
+      details::details-content {
+        transition: block-size, content-visibility, display;
+        transition-duration: 0.28s;
+        transition-timing-function: ease-in-out;
+        transition-behavior: allow-discrete;
+      }
+    }
+    details p { padding: 0 24px 22px; color: var(--muted); font-size: 0.94rem; }
+    details p a { color: var(--gold); font-weight: 600; }
+    details p a:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+    /* ---------- Footer ---------- */
+    footer {
+      margin-top: 40px;
+      border-top: 1px solid var(--glass-border);
+      padding: 46px 0 54px;
+      color: var(--muted);
+      font-size: 0.88rem;
+      background: var(--footer-bg);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+    }
+    .footer-inner { display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
+    .footer-brand { display: flex; align-items: center; gap: 12px; color: var(--text); font-weight: 700; }
+    .footer-brand img { width: 32px; height: 32px; border-radius: 9px; }
+    .footer-links { display: flex; flex-wrap: wrap; gap: 6px 20px; }
+    .footer-links a { min-height: 28px; display: inline-flex; align-items: center; }
+    .footer-links a:hover { color: var(--text); }
+    .footer-note { margin-top: 22px; font-size: 0.83rem; color: var(--faint); }
+    .footer-note a { color: var(--flame-soft); }
+
+    /* ---------- Touch target refinement on coarse pointers ---------- */
+    @media (pointer: coarse) {
+      .icon-pill-btn, .shot-tab, .copy-btn { min-height: 44px; }
+      .theme-btn { min-width: 44px; width: 44px; }
+    }
+
+    /* ---------- Responsive ---------- */
+    @media (max-width: 1020px) {
+      .bento { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .dl-layout { grid-template-columns: minmax(0, 1fr); gap: 36px; }
+      .night-art { max-width: 480px; width: 100%; margin: 0 auto; }
+      .dl-copy .sec-head { text-align: center; align-items: center; margin-left: auto; margin-right: auto; }
+      .dl-meta { text-align: center; }
+    }
+    @media (max-width: 900px) {
+      .hero { padding-top: 38px; }
+      .hero-grid { grid-template-columns: minmax(0, 1fr); gap: 28px; text-align: center; }
+      .hero-art { order: -1; max-width: 340px; }
+      .hero .lead { margin-left: auto; margin-right: auto; }
+      .cta-row, .hero-platforms { justify-content: center; }
+      .plugin-grid { grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (max-width: 760px) {
+      .nav-links a.hide-sm { display: none; }
+      section { padding: 70px 0; }
+      .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 42px; }
+      .stat:nth-child(3) { border-left: 0; }
+      .stat:nth-child(n + 3) { border-top: 1px solid var(--glass-border); }
+      .origin-box { flex-direction: column; text-align: center; padding: 30px 22px; gap: 20px; }
+      .origin-actions { justify-content: center; }
+      .showcase-bar { justify-content: center; }
+    }
+    @media (max-width: 620px) {
+      .container { padding: 0 16px; }
+      header { top: 8px; padding: 0 10px; }
+      .announce { font-size: 0.77rem; padding: 7px 14px; }
+      .hero { padding-top: 24px; }
+      .hero-art { max-width: 288px; }
+      .pill { padding-right: 12px; text-align: left; }
+      .bento, .dl-grid { grid-template-columns: minmax(0, 1fr); }
+      .cta-row .btn { width: 100%; }
+      .card { padding: 24px 22px 22px; }
+      .plugin-card { padding: 24px 20px; }
+      .showcase-wrap { padding: 12px; border-radius: 24px; }
+      .shot-tabs {
+        width: 100%;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 4px;
+        border-radius: 20px;
+      }
+      .shot-tab-indicator { border-radius: 16px; }
+      .shot-tab {
+        width: 100%;
+        padding: 8px 10px;
+        font-size: 0.8rem;
+        border-radius: 16px;
+        text-align: center;
+      }
+      .compare-lead { padding: 14px 16px 10px; }
+      .shot-stage { padding: 10px; height: auto; min-height: 220px; }
+      .shot-stage img { max-height: min(68vh, 540px); }
+      summary { padding: 18px; }
+      details p { padding: 0 18px 20px; }
+      .footer-inner { flex-direction: column; align-items: flex-start; }
+    }
+    @media (max-width: 400px) {
+      .brand .name-long { display: none; }
+      .nav-links .gh span { display: none; }
+      .pill { font-size: 0.78rem; }
+      .badge-mascot-wrap { width: 82px; height: 82px; }
+    }
+  </style>
+</head>
+<body data-lang="en">
+  <a class="skip-link visually-hidden" href="#main-content">
+    <span class="en">Skip to main content</span>
+    <span class="zh">跳至正文内容</span>
+  </a>
+
+  <div class="sky" aria-hidden="true">
+    <span class="orb a"></span>
+    <span class="orb b"></span>
+    <span class="orb c"></span>
+  </div>
+
+  <!-- SVG Icon Symbols + Real-Time SDF Liquid Glass Optical Filter Pipeline -->
+  <svg width="0" height="0" style="position:absolute;pointer-events:none" aria-hidden="true">
+    <defs>
+      <symbol id="i-spark" viewBox="0 0 24 24"><path fill="currentColor" d="M12 0c.6 6.4 5.6 11.4 12 12-6.4.6-11.4 5.6-12 12-.6-6.4-5.6-11.4-12-12C6.4 11.4 11.4 6.4 12 0Z"/></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" d="M7.5 4.86A1.5 1.5 0 0 1 9.77 3.6l10.6 6.64a1.5 1.5 0 0 1 0 2.54l-10.6 6.64A1.5 1.5 0 0 1 7.5 18.14V4.86Z"/></symbol>
+      <symbol id="i-github" viewBox="0 0 24 24"><path fill="currentColor" d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.4-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24"><path fill="currentColor" d="M18.24 2.25h3.31l-7.23 8.26 8.5 11.24h-6.65l-5.21-6.82-5.97 6.82H1.68l7.73-8.84L1.25 2.25h6.83l4.71 6.23 5.45-6.23Zm-1.16 17.52h1.83L7.08 4.13H5.12l11.96 15.64Z"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 3v12m0 0-5-5m5 5 5-5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></symbol>
+      <symbol id="i-android" viewBox="0 0 24 24"><path fill="currentColor" d="M17.6 9.48 19.44 6.3a.38.38 0 0 0-.66-.38l-1.87 3.23a11.43 11.43 0 0 0-9.82 0L5.22 5.92a.38.38 0 0 0-.66.38L6.4 9.48A10.78 10.78 0 0 0 1 18h22a10.78 10.78 0 0 0-5.4-8.52ZM7 15.25A1.25 1.25 0 1 1 8.25 14 1.25 1.25 0 0 1 7 15.25Zm10 0A1.25 1.25 0 1 1 18.25 14 1.25 1.25 0 0 1 17 15.25Z"/></symbol>
+      <symbol id="i-windows" viewBox="0 0 24 24"><path fill="currentColor" d="M3 5.5 10.5 4.4v7.1H3Zm8.5-1.25L21 3v8.5h-9.5ZM3 12.5h7.5v7.1L3 18.5Zm8.5 0H21V21l-9.5-1.35Z"/></symbol>
+      <symbol id="i-apple" viewBox="0 0 24 24"><path fill="currentColor" d="M16.37 12.6c-.02-2.3 1.88-3.4 1.96-3.46a4.24 4.24 0 0 0-3.33-1.8c-1.42-.15-2.77.83-3.49.83-.72 0-1.83-.81-3.01-.79a4.46 4.46 0 0 0-3.77 2.29c-1.61 2.79-.41 6.92 1.16 9.18.77 1.1 1.68 2.35 2.88 2.3 1.16-.05 1.6-.75 3-.75s1.79.75 3.01.72c1.25-.02 2.04-1.12 2.8-2.23a9.9 9.9 0 0 0 1.27-2.6 4.05 4.05 0 0 1-2.48-3.69ZM14.07 5.85A4.03 4.03 0 0 0 15.03 3a4.1 4.1 0 0 0-2.66 1.37 3.83 3.83 0 0 0-.98 2.77 3.39 3.39 0 0 0 2.68-1.29Z"/></symbol>
+      <symbol id="i-linux" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M9.5 21c-2 0-4.5-.6-4.5-2 0-1 1.2-1.6 1.2-3 0-2.2 1.8-3.6 1.8-6.5C8 6 9.6 3 12 3s4 3 4 6.5c0 2.9 1.8 4.3 1.8 6.5 0 1.4 1.2 2 1.2 3 0 1.4-2.5 2-4.5 2-1 0-1.6-.6-2.5-.6s-1.5.6-2.5.6ZM10.5 8.5h.01M13.5 8.5h.01M11 11h2"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/></symbol>
+
+      <!-- Floating Navbar Capsule Subtle Edge Refraction Filter -->
+      <filter id="lg-nav-filter" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
+        <feFlood flood-color="rgb(128,128,128)" result="neutral"/>
+        <feImage id="lg-nav-map" href="" x="0" y="0" width="100%" height="100%" preserveAspectRatio="none" result="mapRaw"/>
+        <feComposite in="mapRaw" in2="neutral" operator="over" result="map"/>
+        <feDisplacementMap in="SourceGraphic" in2="map" scale="16" xChannelSelector="R" yChannelSelector="G" result="disp"/>
+        <feColorMatrix in="map" type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 2 0 -1.004" result="sheen"/>
+        <feComposite in="disp" in2="sheen" operator="arithmetic" k1="0" k2="1" k3="0.32" k4="0"/>
+      </filter>
+    </defs>
+  </svg>
+
+  <div class="announce">
+    <span class="en">🔥 Fira Player v0.4.1 is out — Dual-Engine 4K Dolby Vision, Custom Media Libraries, Remote NAS .iso &amp; Blu-ray Menus, HLS Quality Renegotiation, Sync Pending-Replay &amp; Profile Isolation!</span>
+    <span class="zh">🔥 焰狮影院 v0.4.1 发布——双内核 4K 杜比视界、自定义分类影库、远程 NAS 蓝光/ISO 原盘直连、HLS 清晰度实时切换、同步挂起自动重放与家庭多用户深度隔离！</span>
+    <a href="#download"><span class="en">Download v0.4.1 →</span><span class="zh">下载 v0.4.1 →</span></a>
+  </div>
+
+  <header>
+    <div class="nav-shell lg-refract-nav">
+      <a class="brand" href="#top" aria-label="Fira Player · 焰狮影院">
+        <img src="assets/mark.png" alt="" width="34" height="34" />
+        <span class="en">Fira Player</span>
+        <span class="zh">焰狮影院<span class="name-long"> <span class="dot">·</span> Fira</span></span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a class="hide-sm" href="#features"><span class="en">Features</span><span class="zh">核心特性</span></a>
+        <a class="hide-sm" href="#compare"><span class="en">Compare</span><span class="zh">能力对比</span></a>
+        <a class="hide-sm" href="#plugins"><span class="en">Plugins</span><span class="zh">模块化插件</span></a>
+        <a class="hide-sm" href="#download"><span class="en">Download</span><span class="zh">下载</span></a>
+        <a class="hide-sm" href="#faq"><span class="en">FAQ</span><span class="zh">常见问题</span></a>
+        <a class="gh" href="https://github.com/aoxzh/fira-player" target="_blank" rel="noopener"><svg aria-hidden="true"><use href="#i-github"/></svg><span>GitHub</span></a>
+        <button class="icon-pill-btn theme-btn" id="themeToggle" type="button">
+          <span class="theme-state-to-light">
+            <svg aria-hidden="true"><use href="#i-sun"/></svg>
+            <span class="visually-hidden"><span class="en">Switch to light theme</span><span class="zh">切换浅色主题</span></span>
+          </span>
+          <span class="theme-state-to-dark">
+            <svg aria-hidden="true"><use href="#i-moon"/></svg>
+            <span class="visually-hidden"><span class="en">Switch to dark theme</span><span class="zh">切换暗色主题</span></span>
+          </span>
+        </button>
+        <button class="icon-pill-btn" id="langToggle" type="button" aria-label="Switch language · 中文 / EN">中文 / EN</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="pill">
+            <b>MPL-2.0</b>
+            <span class="en">Open source · Rust VFS core + Flutter UI · Dual libmpv &amp; Media3 · Zero telemetry</span>
+            <span class="zh">开源免费 · Rust 影音核心 + Flutter 界面 · 双内核硬解 · 零遥测零广告</span>
+          </div>
+          <h1 id="main-content" tabindex="-1">
+            <span class="en"><span class="grad-text">Your Local &amp; NAS 4K HDR Cinema.</span><br/><span class="soft">Zero Server Required.</span></span>
+            <span class="zh"><span class="grad-text">本地与 NAS 4K HDR 私人影院</span><br/><span class="soft">无需部署服务端，开箱即看</span></span>
+          </h1>
+          <p class="lead">
+            <span class="en">Stream 4K HDR / Dolby Vision movies, TV series, anime, and Kodi-grade interactive Blu-ray BDMV &amp; remote NAS <code>.iso</code> disc menus directly from local drives, SMB 2/3, WebDAV, NFSv3, SFTP, OpenList/Alist, and DLNA — or connect Jellyfin, Emby, and Plex in Zero-Index Direct Mode. Dual subtitles, AI translation, Trakt.tv bidirectional sync, and Family Profiles built in.</span>
+            <span class="zh">无需在 NAS 上部署任何服务端，直连本机目录与 SMB 2/3、WebDAV、NFSv3、SFTP、OpenList / Alist、DLNA 自动构建 4K 海报墙，流畅播放 4K HDR / 杜比视界、特效番剧与交互式蓝光 BDMV / 远程 <code>.iso</code> 原盘菜单；同时原生聚合 Jellyfin / Emby / Plex 零扫库直连、双字幕、AI 双语翻译、Trakt.tv 双向进度同步与家庭多用户家长控制。</span>
+          </p>
+          <div class="cta-row">
+            <a class="btn btn-flame" href="#download">
+              <svg aria-hidden="true"><use href="#i-download"/></svg>
+              <span class="en">Download v0.4.1</span>
+              <span class="zh">立即下载 v0.4.1</span>
+            </a>
+            <a class="btn btn-glass" href="https://github.com/aoxzh/fira-player" target="_blank" rel="noopener">
+              <svg aria-hidden="true"><use href="#i-github"/></svg>
+              <span class="en">View on GitHub</span>
+              <span class="zh">访问 GitHub 仓库</span>
+            </a>
+            <a class="btn btn-glass" href="https://x.com/aoxzh" target="_blank" rel="noopener">
+              <svg aria-hidden="true"><use href="#i-x"/></svg>
+              <span class="en">Follow @aoxzh</span>
+              <span class="zh">关注作者 @aoxzh</span>
+            </a>
+          </div>
+          <div class="hero-platforms">
+            <span>Windows 10/11 (x64)</span>
+            <span>Android 8.0+ &amp; Android TV</span>
+            <span>Linux (AppImage / tar.gz)</span>
+            <span>macOS (Apple Silicon)</span>
+            <span>fira-node (Docker)</span>
+          </div>
+        </div>
+
+        <div class="hero-art">
+          <span class="hero-halo" aria-hidden="true"></span>
+          <span class="orbit one" aria-hidden="true"></span>
+          <span class="orbit two" aria-hidden="true"></span>
+          <img class="hero-mascot" src="assets/mascot/flying.webp"
+               width="512" height="512"
+               alt="Fira Flame Lion mascot soaring with headphones and play emblem" fetchpriority="high" />
+          <span class="play-crest" aria-hidden="true"><svg><use href="#i-play"/></svg></span>
+          <span class="hdr-crest" aria-hidden="true">4K · DV · HDR10</span>
+          <svg class="spark s1" aria-hidden="true"><use href="#i-spark"/></svg>
+          <svg class="spark s2" aria-hidden="true"><use href="#i-spark"/></svg>
+          <svg class="spark s3" aria-hidden="true"><use href="#i-spark"/></svg>
+        </div>
+      </div>
+
+      <div class="container">
+        <div class="stats lg-surface">
+          <div class="stat"><strong class="grad-text">v0.4.1</strong><span class="en">latest release</span><span class="zh">最新正式版</span></div>
+          <div class="stat"><strong class="grad-text">4K DV</strong><span class="en">libmpv + Media3 HDR</span><span class="zh">双内核杜比视界</span></div>
+          <div class="stat"><strong class="grad-text">4</strong><span class="en">languages · 4 OS &amp; TV</span><span class="zh">四语 · 全桌面与 TV</span></div>
+          <div class="stat"><strong class="grad-text">0</strong><span class="en">telemetry, accounts or ads</span><span class="zh">遥测、账号与广告</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="showcase">
+      <div class="container">
+        <div class="showcase-wrap lg-surface">
+          <div class="showcase-bar">
+            <div class="shot-tabs" id="shotTabs" role="tablist" aria-label="Interface previews">
+              <span class="shot-tab-indicator" id="shotTabIndicator" aria-hidden="true"></span>
+              <button type="button" class="shot-tab active" role="tab" aria-selected="true" aria-controls="shotPanel"
+                      data-src="assets/shots/desktop-poster-wall.webp" data-w="1344" data-h="756"
+                      data-cap-en="Desktop Home &amp; 4K NAS Poster Wall — Custom Libraries, 16:9 Backdrop Wall, Ctrl+K federated search, and Continue Watching."
+                      data-cap-zh="桌面端首页与 4K NAS 海报墙——自定义分类影库、16:9 横版背景墙、Ctrl+K 联合搜索与继续观看。">
+                <span class="en">4K Poster Wall</span><span class="zh">4K 海报墙</span>
+              </button>
+              <button type="button" class="shot-tab" role="tab" aria-selected="false" aria-controls="shotPanel"
+                      data-src="assets/shots/desktop-cinema-player.webp" data-w="1344" data-h="756"
+                      data-cap-en="Cinema Playback OSD, AI Bilingual Subtitles &amp; Anime4K Studio — 4K HDR10 HW decode, libass styling, Night DRC &amp; Skip Intro."
+                      data-cap-zh="影院播控 OSD、AI 双语字幕与 Anime4K 工作台——4K HDR10 硬解、libass 特效字幕、夜间 DRC 与跳过片头。">
+                <span class="en">Cinema OSD &amp; Anime4K</span><span class="zh">影院播控与 Anime4K</span>
+              </button>
+              <button type="button" class="shot-tab" role="tab" aria-selected="false" aria-controls="shotPanel"
+                      data-src="assets/shots/desktop-bluray-menu.webp" data-w="1344" data-h="756"
+                      data-cap-en="Kodi-Grade Interactive Blu-ray Disc Menu — Native bd:// HDMV &amp; BD-J navigation (isolated JRE 21), plus remote NAS .iso streaming."
+                      data-cap-zh="Kodi 级交互式蓝光原盘菜单——原生 bd:// HDMV 与 BD-J 导航（内置隔离 JRE 21），支持远程 NAS .iso 原盘直连串流。">
+                <span class="en">Blu-ray BDMV Menu</span><span class="zh">蓝光原盘菜单</span>
+              </button>
+              <button type="button" class="shot-tab" role="tab" aria-selected="false" aria-controls="shotPanel"
+                      data-src="assets/shots/mobile-showcase.webp" data-w="1344" data-h="756"
+                      data-cap-en="Mobile Home, 4K Remux Media Detail &amp; Default-OFF Optional Online Anime Hub (Kazumi JSON rules, zero bundled sources)."
+                      data-cap-zh="移动端首页、4K Remux 详情页与默认关闭的可选在线追番插件（兼容 Kazumi JSON 规则，本体零内置片源）。">
+                <span class="en">Mobile &amp; Plugins</span><span class="zh">移动端与插件</span>
+              </button>
+            </div>
+          </div>
+          <div class="shot-stage" id="shotPanel" role="tabpanel">
+            <img id="shotImg" src="assets/shots/desktop-poster-wall.webp" width="1344" height="756" alt="Fira Player v0.4.1 — 4K Poster Wall" decoding="async" />
+          </div>
+          <p class="shot-caption" id="shotCaption">
+            <span class="en">Desktop Home &amp; 4K NAS Poster Wall — Custom Libraries, 16:9 Backdrop Wall, Ctrl+K federated search, and Continue Watching.</span>
+            <span class="zh">桌面端首页与 4K NAS 海报墙——自定义分类影库、16:9 横版背景墙、Ctrl+K 联合搜索与继续观看。</span>
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="container">
+        <div class="sec-head">
+          <div class="badge-mascot-wrap">
+            <img src="assets/mascot/roaring.webp" width="80" height="80" alt="" loading="lazy" />
+          </div>
+          <div class="eyebrow"><span class="en">Features</span><span class="zh">核心特性</span></div>
+          <h2><span class="en">Flagship Home Theater, Zero Subscription Paywalls</span><span class="zh">旗舰级家庭影院体验，零订阅付费墙</span></h2>
+          <p><span class="en">Engineered with a memory-safe Rust VFS core, dual hardware HDR engines, and a unified Obsidian Cinema UI across desktop, mobile, foldable, and 10-foot TV.</span><span class="zh">内存安全的 Rust VFS 媒体核心 + 双硬件 HDR 播放引擎 + 统一黑曜石影院界面，全面覆盖桌面、手机、折叠屏与 10-Foot 电视大屏。</span></p>
+        </div>
+
+        <div class="bento">
+          <div class="card lg-surface">
+            <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="2.5"/><path d="M8 21h8M12 18v3M7 9l2 4 2-4M14 9v4m0-4h2a2 2 0 0 1 0 4h-2"/></svg></div>
+            <h3><span class="en">Dual-Engine 4K Dolby Vision &amp; HDR10</span><span class="zh">双内核 4K 杜比视界与真 HDR10</span></h3>
+            <p><span class="en">LGPL <code>libmpv</code> (<code>gpu-next</code> 10-bit HDR, macOS Metal EDR, <code>libplacebo</code>, Anime4K shaders) paired with Android Media3 SurfaceView hardware Dolby Vision (<code>P5</code>/<code>P7</code>/<code>P8.1</code>/<code>P8.4</code>/<code>P10</code>), HDMI/eARC passthrough, HW→SW fallback alerts, and a 4-way pipelined <code>127.0.0.1</code> Rust Range proxy.</span><span class="zh">LGPL 动态链接 <code>libmpv</code>（桌面 <code>gpu-next</code> 10-bit HDR、macOS Metal EDR、<code>libplacebo</code>、Anime4K 超分）与 Android Media3 硬件杜比视界（清晰展示 <code>P5</code>/<code>P7</code>/<code>P8.1</code>/<code>P8.4</code>/<code>P10</code> 徽标）双内核协同，支持 HDMI/eARC 源码直通与 4 路流水线回环代理。</span></p>
+          </div>
+
+          <div class="card lg-surface">
+            <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v3M18.36 5.64l-2.12 2.12"/></svg></div>
+            <h3><span class="en">Interactive Blu-ray BDMV &amp; Remote NAS .iso</span><span class="zh">蓝光 BDMV 交互菜单与远程 NAS .iso 直连</span></h3>
+            <p><span class="en">Kodi-grade HDMV &amp; BD-J interactive disc menus with isolated OpenJDK 21 LTS on desktop and native <code>bd://</code> remote navigation — plus pure-Rust UDF 1.02–2.60 / ISO-9660 streaming directly from remote NAS <code>.iso</code> files without downloading the full disc image.</span><span class="zh">原生支持 Kodi 级蓝光 BDMV（HDMV / BD-J，桌面端内置隔离精简 JRE 21）与 DVD 菜单导航，并搭载纯 Rust UDF / ISO-9660 VFS，无需下载整盘即可直接串流远程 NAS 上的蓝光与 DVD <code>.iso</code> 原盘。</span></p>
+          </div>
+
+          <div class="card lg-surface">
+            <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6"/></svg></div>
+            <h3><span class="en">Zero-Server NAS, Custom Libraries &amp; Local NFO</span><span class="zh">免服务端 NAS、自定义影库与本地 NFO 优先</span></h3>
+            <p><span class="en">Direct SMB 2/3, OpenList/Alist v3, WebDAV (Digest rotation), NFSv3, 8-deep pipelined SFTP, <code>.strm</code>, and DLNA with unlimited Custom Media Libraries (2×2 collage shelf), Strict Local NFO / Emby Priority, 16:9 Backdrop Wall, SQL filter facets, and Smart Collections.</span><span class="zh">直连本地目录、SMB 2/3、OpenList/Alist v3、WebDAV、NFSv3、8 深度流水线 SFTP、<code>.strm</code> 与 DLNA；支持无限自定义分类影库（首页 2×2 拼图货架）、严格本地 NFO 优先不覆写、16:9 横版背景墙与智能合集规则。</span></p>
+          </div>
+
+          <div class="card lg-surface">
+            <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 13 9 5 9-5"/><path d="m3 17.5 9 4.5 9-4.5"/></svg></div>
+            <h3><span class="en">Jellyfin, Emby &amp; Plex Direct Mode</span><span class="zh">Jellyfin / Emby / Plex 零扫库直连</span></h3>
+            <p><span class="en">Browse massive libraries instantly without local scanning, run federated search across local + remote servers, sync watched state &amp; intro segments two ways, and switch HLS transcode quality (<code>Original</code>/<code>1080p</code>/<code>720p</code>/<code>480p</code>) live with loopback playlist rewriting.</span><span class="zh">专为大型媒体服务器打造零扫库直连模式，免等待秒开浏览，支持本地库 + 直连服务器联合搜索、双向已看/进度/片头片段同步，以及实时服务端 HLS 清晰度切换（原画/1080p/720p/480p）与失败自动回滚。</span></p>
+          </div>
+
+          <div class="card lg-surface">
+            <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M6 12h4M14 12h4M6 15.5h7M15.5 15.5h2.5"/></svg></div>
+            <h3><span class="en">Dual Subtitles, Folder Save &amp; AI Translation</span><span class="zh">双字幕、字幕落盘与 AI 双语翻译</span></h3>
+            <p><span class="en">Full <code>libass</code> ASS/SSA/SRT/VTT/PGS with Dual Subtitles (independent secondary height &amp; delay), CJK encoding auto-detect, direct folder persistence next to movies/BDMV roots, in-player NAS subtitle browser, batch full-season download, HDR dimming, lossless AI bilingual translation &amp; danmaku.</span><span class="zh">完整 <code>libass</code> 特效字幕与双字幕（副字幕高度与延迟独立调节）、CJK 编码自动识别、在线字幕直接落盘至影片/蓝光根目录、整季批量搜刮下载、HDR 字幕降亮、无损 AI 双语字幕翻译与 B 站/弹弹 play 弹幕。</span></p>
+          </div>
+
+          <div class="card lg-surface">
+            <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></div>
+            <h3><span class="en">Trakt.tv Sync &amp; Family Parental Controls</span><span class="zh">Trakt.tv 双向同步与家庭多用户家长控制</span></h3>
+            <p><span class="en">OAuth2 Device Code Trakt <code>/sync/playback</code> bidirectional progress &amp; scrobbling (plus Bangumi.tv / Simkl), isolated per-profile watch progress, SQL-enforced Kids Mode &amp; rating ceilings, salted SHA-256 4-digit PIN locks, and HLC + LWW sync with pending-replay &amp; delete tombstones.</span><span class="zh">集成 Trakt.tv 双向进度同步与实时 Scrobble（兼顾 Bangumi.tv / Simkl）、家庭多成员独立进度与儿童模式 SQL 级分级过滤、加盐 SHA-256 4 位 PIN 锁，以及支持挂起自动重放与删除墓碑的 HLC 跨端同步。</span></p>
+          </div>
+
+          <div class="card lg-surface">
+            <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M7 21h10M9 10h6M12 7v6"/></svg></div>
+            <h3><span class="en">Pro Cinema Controls &amp; 10-Foot Android TV</span><span class="zh">专业影院播控与 10-Foot TV 大屏</span></h3>
+            <p><span class="en">Unified 4-tab cinema drawer with 0.1× speed (<code>0.2×–4.0×</code>), configurable disk read-ahead cache (<code>libmpv</code> + Media3 <code>SimpleCache</code>), Cellular Data Guard, Night DRC &amp; Dialogue Boost, Intro/Outro auto-skip, 6×6 TV DPAD Pinyin keyboard, TV Double-Back guard, and Foldable Tabletop UX.</span><span class="zh">统一四标签影院控制抽屉，支持 0.1× 精细倍速、可配置磁盘预读缓存、移动流量保护、夜间 DRC 与人声增强、片头片尾自动跳过、6×6 TV 方向键拼音键盘、TV 双击返回防误退与折叠屏悬停分栏体验。</span></p>
+          </div>
+
+          <div class="card lg-surface">
+            <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2.5"/><rect x="12" y="10" width="7" height="5" rx="1.2"/><path d="M8 21h8"/></svg></div>
+            <h3><span class="en">Desktop AFR, OS Media Keys, PiP &amp; Remote</span><span class="zh">桌面 AFR、系统媒体键、无边框 PiP 与手机遥控</span></h3>
+            <p><span class="en">Automatic Frame Rate (AFR) switching on Windows, macOS &amp; Android 24p, Windows SMTC / macOS Now Playing / Linux MPRIS2 integration, aspect-locked frameless Desktop PiP mini window, Fira Connect Phone-as-Remote, <code>fira://</code> deep links, and external player launcher.</span><span class="zh">覆盖 Windows / macOS / Android 24p 的自动帧率匹配（AFR）、三大桌面系统媒体控制（SMTC / Now Playing / MPRIS2）、无边框比例锁定桌面画中画（PiP）、Fira Connect 手机遥控器与外部播放器联动。</span></p>
+          </div>
+
+          <div class="card lg-surface">
+            <div class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.5 3.2 8.2 7.5 9.5 4.3-1.3 7.5-5 7.5-9.5V6L12 3Z"/><path d="m9 12 2 2 4-4"/></svg></div>
+            <h3><span class="en">Privacy-First, Offline .part &amp; Optional fira-node</span><span class="zh">隐私零遥测、断点离线缓存与可选 fira-node</span></h3>
+            <p><span class="en">MPL-2.0 open source with strict CI-verified LGPLv2.1+ dynamic linking. 100% local SQLite &amp; OS keystore, opt-in Self-Signed TLS confirmation, pause/resume <code>.part</code> offline downloads with atomic quota &amp; live Wi-Fi gating, plus optional Docker <code>fira-node</code> WAN sync &amp; HW HLS transcoder.</span><span class="zh">MPL-2.0 开源与 CI 自动校验的 LGPLv2.1+ 动态链接边界；100% 本地 SQLite 与系统钥匙串加密，支持版本绑定 <code>.part</code> 断点离线下载与实时仅 Wi-Fi 暂停，以及按需部署的 Docker 无头节点 <code>fira-node</code>。</span></p>
+          </div>
+        </div>
+
+        <div class="new-strip lg-surface">
+          <span class="label"><span class="en">Highlights in v0.3.7–v0.4.1</span><span class="zh">v0.3.7–v0.4.1 重磅新特性</span></span>
+          <span class="chip"><span class="en">Android Media3 Hardware Dolby Vision</span><span class="zh">Android Media3 硬件杜比视界</span></span>
+          <span class="chip"><span class="en">Remote NAS .iso Direct Streaming</span><span class="zh">远程 NAS .iso 原盘直连串流</span></span>
+          <span class="chip"><span class="en">Custom Media Libraries &amp; 2×2 Shelf</span><span class="zh">自定义分类影库与 2×2 拼图货架</span></span>
+          <span class="chip"><span class="en">16:9 Horizontal Backdrop Wall</span><span class="zh">16:9 横版背景墙视图</span></span>
+          <span class="chip"><span class="en">Strict Local NFO Priority</span><span class="zh">本地 NFO 元数据严格优先</span></span>
+          <span class="chip"><span class="en">Dual Subtitles &amp; Folder Persistence</span><span class="zh">双字幕与下载字幕直接落盘</span></span>
+          <span class="chip"><span class="en">Batch Full-Season Online Subtitles</span><span class="zh">整季批量在线字幕下载</span></span>
+          <span class="chip"><span class="en">HLS Quality Renegotiation</span><span class="zh">HLS 清晰度实时无缝重协商</span></span>
+          <span class="chip"><span class="en">Family Profiles &amp; SQL Kids Guard</span><span class="zh">家庭档案与 SQL 级儿童模式隔离</span></span>
+          <span class="chip"><span class="en">Desktop AFR, SMTC / MPRIS2 &amp; PiP</span><span class="zh">桌面 AFR、系统媒体键与无边框 PiP</span></span>
+          <span class="chip"><span class="en">4-Way Pipelined 4K REMUX Proxy</span><span class="zh">4 路流水线 4K REMUX 预取代理</span></span>
+          <span class="chip"><span class="en">P95 Perf Telemetry &amp; Release Gate</span><span class="zh">P95 性能遥测与跨模块发布门禁</span></span>
+        </div>
+      </div>
+    </section>
+
+    <section id="compare">
+      <div class="container">
+        <div class="sec-head">
+          <div class="eyebrow"><span class="en">Comparison</span><span class="zh">能力对比</span></div>
+          <h2><span class="en">How Fira Player Compares</span><span class="zh">与其他主流影音播放器对比</span></h2>
+          <p><span class="en">Built to deliver Infuse-level elegance, Kodi-grade optical disc &amp; NAS power, and native Jellyfin / Emby / Plex support — free and open source across every platform.</span><span class="zh">融合 Infuse 级现代美学、Kodi 级蓝光与 NAS 实力，以及原生 Jellyfin / Emby / Plex 直连体验——全平台开源免费。</span></p>
+        </div>
+
+        <div class="compare-wrap lg-surface">
+          <p class="compare-lead">
+            <span class="en">Feature comparison between Fira Player v0.4.1, Infuse, Nova Video Player, Kodi, and official Jellyfin / Emby clients.</span>
+            <span class="zh">焰狮影院（Fira Player v0.4.1）与 Infuse、Nova Video Player、Kodi 及 Jellyfin / Emby 客户端核心能力对比。</span>
+          </p>
+          <div class="compare-scroll">
+            <table class="cmp-table">
+              <caption class="visually-hidden">
+                <span class="en">Feature comparison between Fira Player v0.4.1, Infuse, Nova Video Player, Kodi, and official Jellyfin / Emby clients.</span>
+                <span class="zh">焰狮影院（Fira Player v0.4.1）与 Infuse、Nova Video Player、Kodi 及 Jellyfin / Emby 客户端核心能力对比。</span>
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col"><span class="en">Capability</span><span class="zh">核心能力</span></th>
+                  <th scope="col" class="col-fira"><span class="en">Fira Player</span><span class="zh">焰狮影院（Fira）</span></th>
+                  <th scope="col">Infuse</th>
+                  <th scope="col">Nova Video Player</th>
+                  <th scope="col">Kodi</th>
+                  <th scope="col"><span class="en">Jellyfin / Emby</span><span class="zh">Jellyfin / Emby 客户端</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row"><span class="en">Open Source &amp; Free</span><span class="zh">开源免费（无订阅）</span></th>
+                  <td class="col-fira"><span class="en">MPL-2.0, 100% free</span><span class="zh">MPL-2.0，完全免费</span></td>
+                  <td><span class="en">Proprietary / Paid Pro</span><span class="zh">闭源 / Pro 订阅制</span></td>
+                  <td><span class="en">Apache-2.0, free</span><span class="zh">Apache-2.0 免费</span></td>
+                  <td><span class="en">GPL-2.0, free</span><span class="zh">GPL-2.0 免费</span></td>
+                  <td><span class="en">Open / Freemium</span><span class="zh">开源 / 部分付费</span></td>
+                </tr>
+                <tr>
+                  <th scope="row"><span class="en">Supported Platforms</span><span class="zh">支持平台</span></th>
+                  <td class="col-fira"><span class="en">Windows, Android &amp; TV, Linux, macOS</span><span class="zh">Windows / Android 与 TV / Linux / macOS</span></td>
+                  <td><span class="en">Apple ecosystem only</span><span class="zh">仅限 Apple 生态</span></td>
+                  <td><span class="en">Android &amp; TV only</span><span class="zh">仅限 Android / TV</span></td>
+                  <td><span class="en">Cross-platform</span><span class="zh">跨平台</span></td>
+                  <td><span class="en">Cross-platform</span><span class="zh">跨平台</span></td>
+                </tr>
+                <tr>
+                  <th scope="row"><span class="en">Zero-Server Direct NAS</span><span class="zh">免服务端直连 NAS</span></th>
+                  <td class="col-fira"><span class="en">SMB, WebDAV, NFS, SFTP, OpenList, DLNA</span><span class="zh">SMB / WebDAV / NFS / SFTP / Alist / DLNA</span></td>
+                  <td><span class="en">SMB / WebDAV / NFS / FTP</span><span class="zh">原生内置</span></td>
+                  <td><span class="en">SMB / WebDAV / SFTP / UPnP</span><span class="zh">原生内置</span></td>
+                  <td><span class="en">Built-in</span><span class="zh">原生内置</span></td>
+                  <td><span class="en">Requires dedicated server</span><span class="zh">必须先搭建服务端</span></td>
+                </tr>
+                <tr>
+                  <th scope="row"><span class="en">Unified Jellyfin / Emby / Plex</span><span class="zh">统一聚合三大媒体服务器</span></th>
+                  <td class="col-fira"><span class="en">Zero-Index Direct Mode + federated search</span><span class="zh">零扫库直连 + 联合搜索</span></td>
+                  <td><span class="en">Built-in (Apple only)</span><span class="zh">原生内置（仅 Apple）</span></td>
+                  <td><span class="en">DLNA / UPnP only</span><span class="zh">仅 DLNA / UPnP</span></td>
+                  <td><span class="en">Via add-ons</span><span class="zh">依赖第三方插件</span></td>
+                  <td><span class="en">Single ecosystem</span><span class="zh">单一服务端生态</span></td>
+                </tr>
+                <tr>
+                  <th scope="row"><span class="en">Dual HDR / Dolby Vision Engine</span><span class="zh">双内核杜比视界与 HDR</span></th>
+                  <td class="col-fira"><span class="en">LGPL libmpv + Android Media3 HW probe</span><span class="zh">libmpv + Media3 硬件自动探测</span></td>
+                  <td><span class="en">Apple AV engine</span><span class="zh">自研 Apple 引擎</span></td>
+                  <td><span class="en">MediaCodec / custom</span><span class="zh">自研 / MediaCodec</span></td>
+                  <td><span class="en">VideoPlayer (FFmpeg)</span><span class="zh">VideoPlayer (FFmpeg)</span></td>
+                  <td><span class="en">Client-dependent</span><span class="zh">依赖各端实现</span></td>
+                </tr>
+                <tr>
+                  <th scope="row"><span class="en">Blu-ray BDMV / Remote .iso Menus</span><span class="zh">蓝光原盘与远程 .iso 菜单</span></th>
+                  <td class="col-fira"><span class="en">HDMV &amp; BD-J + remote BDMV &amp; NAS .iso UDF</span><span class="zh">原生 HDMV / BD-J + 远程 BDMV 与 .iso 直连</span></td>
+                  <td><span class="en">Basic title play (no BD-J)</span><span class="zh">基础播放（无完整 BD-J）</span></td>
+                  <td><span class="en">Limited</span><span class="zh">有限支持</span></td>
+                  <td><span class="en">Built-in (manual setup)</span><span class="zh">支持（需额外配置）</span></td>
+                  <td><span class="en">No native BD-J menus</span><span class="zh">无原生 BD-J 菜单</span></td>
+                </tr>
+                <tr>
+                  <th scope="row"><span class="en">libass + Dual Subs + AI + Danmaku</span><span class="zh">特效字幕 + 双字幕 + AI 翻译 + 弹幕</span></th>
+                  <td class="col-fira"><span class="en">All built-in + HDR subtitle dimming</span><span class="zh">原生一体支持 + HDR 字幕降亮</span></td>
+                  <td><span class="en">Limited ASS / no AI</span><span class="zh">ASS 有限 / 无 AI 与弹幕</span></td>
+                  <td><span class="en">Basic SRT / ASS</span><span class="zh">基础 SRT / ASS</span></td>
+                  <td><span class="en">Via add-ons</span><span class="zh">依赖插件</span></td>
+                  <td><span class="en">Client-dependent</span><span class="zh">依赖各端实现</span></td>
+                </tr>
+                <tr>
+                  <th scope="row"><span class="en">Trakt Sync &amp; Family Profiles</span><span class="zh">Trakt 双向进度与家庭档案</span></th>
+                  <td class="col-fira"><span class="en">Built-in (/sync/playback + Kids PIN)</span><span class="zh">原生内置（双向进度 + 儿童锁）</span></td>
+                  <td><span class="en">Paid Pro / iCloud</span><span class="zh">需 Pro 订阅 / iCloud</span></td>
+                  <td><span class="en">Basic Trakt / no profiles</span><span class="zh">基础 Trakt / 无家庭档案</span></td>
+                  <td><span class="en">Via add-ons / profiles</span><span class="zh">依赖插件 / 配置文件</span></td>
+                  <td><span class="en">Server-managed users</span><span class="zh">由服务端管理账号</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="plugins">
+      <div class="container">
+        <div class="sec-head">
+          <div class="eyebrow"><span class="en">Modular Plugins</span><span class="zh">模块化插件</span></div>
+          <h2><span class="en">Pure Local Core, Default&#8209;OFF Extensibility</span><span class="zh">纯净本地核心 · 默认关闭的官方模块化插件</span></h2>
+          <p><span class="en">Fira Player ships out of the box as a 100% pure Local &amp; NAS Cinema Core. All three official modular plugins are strictly OFF by default, alongside sandboxed Fira Plugin API 1.0 (QuickJS + <code>wasmi</code> WASM + Ed25519).</span><span class="zh">焰狮影院开箱即纯净本地与 NAS 影院体验，三大官方模块化插件全部默认关闭；同时支持沙箱化的 Fira Plugin API 1.0（QuickJS + <code>wasmi</code> WASM + Ed25519 验签）。</span></p>
+        </div>
+
+        <div class="plugin-grid">
+          <div class="plugin-card lg-surface">
+            <div class="plugin-head">
+              <div class="mascot-sm">
+                <img src="assets/mascot/cheering.webp" width="62" height="62" alt="" loading="lazy" />
+              </div>
+              <div>
+                <div class="badge"><span class="en">Opt-In · API 1.0</span><span class="zh">按需启用 · API 1.0</span></div>
+                <h3><span class="en">Three Official Modules + Clean-Room Runtime</span><span class="zh">三大官方插件 + 洁净室插件运行时</span></h3>
+              </div>
+            </div>
+            <ul class="plugin-list">
+              <li><span class="en"><strong>Online Anime (Kazumi JSON Rules):</strong> Import your own local, URL, or clipboard rules with user-completed visible browser verification &amp; clear upstream error attribution.</span><span class="zh"><strong>在线番剧（Kazumi JSON 规则）：</strong>自行导入本地、URL 或剪贴板规则，支持可视化内嵌浏览器验证与清晰片源故障归因。</span></li>
+              <li><span class="en"><strong>IPTV Live TV:</strong> Extended M3U / M3U8 playlists, XMLTV EPG program guides, favorites, and multi-line channel switching.</span><span class="zh"><strong>IPTV 电视直播：</strong>支持 Extended M3U/M3U8 订阅源、XMLTV EPG 节目单、频道收藏与同频道多线路一键切换。</span></li>
+              <li><span class="en"><strong>NSFW Metadata / SurfSave &amp; Private Vault:</strong> Direct local/NAS folder vault linking, salted PIN lock, auto-lock on background, discreet blur, and mandatory 18+ compliance gate.</span><span class="zh"><strong>NSFW 元数据 / SurfSave 与隐私片库：</strong>支持本地/NAS 目录直连导入、加盐 PIN 锁、退后台自动上锁、缩略图模糊与 18+ 合规确认。</span></li>
+              <li><span class="en"><strong>Fira Plugin API 1.0:</strong> Permissioned QuickJS worker pool + <code>wasmi</code> WASM sandbox with domain allowlists and Ed25519 signature checks.</span><span class="zh"><strong>Fira Plugin API 1.0：</strong>带域名白名单与 Ed25519 验签的 QuickJS 工作池与 <code>wasmi</code> WASM 沙箱运行时。</span></li>
+            </ul>
+            <p class="plugin-note"><span class="en">Every plugin is optional: local folders, NAS shares, Blu-ray discs, and Jellyfin / Emby / Plex work fully without enabling any plugin.</span><span class="zh">所有插件均完全可选：本地目录、NAS 共享、蓝光原盘与 Jellyfin / Emby / Plex 无需启用任何插件即可完整使用。</span></p>
+          </div>
+
+          <div class="plugin-card plugin-disclaimer lg-surface">
+            <h3><span class="en">Zero-Source Compliance &amp; Privacy Guarantee</span><span class="zh">零内置片源与合规说明</span></h3>
+            <ul>
+              <li><span class="en"><strong>Zero bundled sources or media.</strong> Fira Player never bundles, pre-installs, or hosts any third-party streaming rules, IPTV channels, video URLs, or adult content.</span><span class="zh"><strong>本体绝不内置任何片源。</strong>焰狮影院不预装、不托管任何第三方影视/番剧规则、IPTV 频道、视频链接或成人内容。</span></li>
+              <li><span class="en"><strong>Store-channel compliance built in.</strong> Store builds automatically hide <code>source</code> / <code>rule</code> catalog categories and adult vaults.</span><span class="zh"><strong>内置商店渠道合规策略。</strong>应用商店渠道构建会自动隐藏 <code>source</code> / <code>rule</code> 目录分类与隐私片库模块。</span></li>
+              <li><span class="en"><strong>Responsibility stays with the source author.</strong> Community rules and third-party plugins are not endorsed by or affiliated with Fira Player or any rights holder. Verify provenance before importing.</span><span class="zh"><strong>责任归属规则与插件作者。</strong>社区规则与第三方插件均不由焰狮影院提供或背书，导入前请自行确认来源与合法性。</span></li>
+              <li><span class="en"><strong>Strict LGPL &amp; local-only security.</strong> Core is MPL-2.0; <code>libmpv</code>, <code>libbluray</code> &amp; <code>FFmpeg</code> are dynamically linked / isolated; credentials stay encrypted in your OS keystore.</span><span class="zh"><strong>严格 LGPL 合规与纯本地安全。</strong>核心遵循 MPL-2.0，<code>libmpv</code> / <code>libbluray</code> / <code>FFmpeg</code> 保持动态链接与进程隔离，所有凭据仅加密存于系统钥匙串。</span></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="download" class="download">
+      <div class="container dl-layout">
+        <div class="night-art">
+          <figure>
+            <img src="assets/mascot/alt-ready-to-play.webp"
+                 width="512" height="512" loading="lazy"
+                 alt="Fira Flame Lion cub embracing a glowing golden play button" />
+            <figcaption>
+              <span class="en">Your cinema, after dark.</span><span class="zh">今夜，点亮你的私人影院。</span>
+              <small><span class="en">Local drives · NAS shares · Jellyfin / Emby / Plex · Blu-ray ISO</span><span class="zh">本地影片 · NAS 共享 · Jellyfin / Emby / Plex · 蓝光原盘</span></small>
+            </figcaption>
+          </figure>
+
+          <div class="docker-card lg-surface">
+            <div class="docker-head">
+              <strong><span class="en">Optional: fira-node on NAS (Docker)</span><span class="zh">可选：NAS 一行部署 fira-node（Docker）</span></strong>
+              <button type="button" class="copy-btn" id="copyDockerBtn">
+                <span class="en">Copy</span><span class="zh">复制</span>
+              </button>
+            </div>
+            <p><span class="en">Not needed for local/LAN play. Deploy on Synology, fnOS, Unraid, or TrueNAS for WAN HLC sync, 24/7 scanning &amp; HW HLS transcoding (VAAPI / QSV / NVENC).</span><span class="zh">本地与局域网观影无需部署。仅在需要外网 HLC 同步、7×24 扫库或硬件 HLS 转码时按需启用：</span></p>
+            <code class="docker-code" id="dockerCmd">export FIRA_NODE_TOKEN="$(openssl rand -hex 32)"
+docker compose -f docker/docker-compose.yml up -d</code>
+            <span class="visually-hidden" id="copyStatus" aria-live="polite"></span>
+          </div>
+        </div>
+
+        <div class="dl-copy">
+          <div class="sec-head">
+            <div class="eyebrow"><span class="en">Download</span><span class="zh">安装与下载</span></div>
+            <h2><span class="en">Download Fira Player</span><span class="zh">下载焰狮影院</span></h2>
+            <p><span class="en">Latest: <strong>v0.4.1</strong> (2026-12-28). Built automatically by GitHub Actions with verifiable SHA-256 checksums.</span><span class="zh">最新版本：<strong>v0.4.1</strong>（2026-12-28），由 GitHub Actions 自动构建并附带可供校验的 SHA-256 校验和。</span></p>
+          </div>
+
+          <p class="whats-new lg-surface">
+            <span class="en">New in v0.4.1: Cross-module Release Gate &amp; P95 latency telemetry; live Player HUD delivery mode &amp; server-side HLS quality renegotiation with atomic rollback; Sync pending-match replay &amp; delete tombstones; SQL-enforced Kids Mode &amp; isolated member watch progress; atomic offline download quota &amp; live Wi-Fi-only gating; NFO-fingerprint incremental rescans; and preserved paused state across Media3 ↔ libmpv switches.</span>
+            <span class="zh">v0.4.1 亮点：新增跨模块发布门禁与 P95 性能遥测；播放器 HUD 透明展示传输模式与实时码率并支持服务端 HLS 清晰度无缝重协商与原子回滚；跨端同步支持挂起自动重放与删除墓碑；家庭多用户进度深度隔离与儿童模式 SQL 级强制拦截；离线下载配额原子预留与移动网络实时暂停；NFO 指纹增量刷新及内核切换状态完整保留。</span>
+          </p>
+
+          <div class="dl-grid">
+            <a class="dl-card lg-surface" href="https://github.com/aoxzh/fira-player/releases/download/v0.4.1/fira-player-0.4.1-windows-x64-setup.exe" rel="noopener">
+              <div class="plat"><svg aria-hidden="true"><use href="#i-windows"/></svg>Windows</div>
+              <div class="sub"><span class="en">Windows 10/11 x64 Per-User Installer · Bundled LGPL Blu-ray libmpv &amp; JRE 21</span><span class="zh">Windows 10/11 x64 免管理员安装器 · 内置 LGPL 蓝光 libmpv 与 JRE 21</span></div>
+              <div class="tag"><span class="en">Get Windows Setup →</span><span class="zh">下载 Windows 安装器 →</span></div>
+            </a>
+
+            <a class="dl-card lg-surface" href="https://github.com/aoxzh/fira-player/releases/download/v0.4.1/fira-player-0.4.1-android-arm64.apk" rel="noopener">
+              <div class="plat"><svg aria-hidden="true"><use href="#i-android"/></svg>Android &amp; Android TV</div>
+              <div class="sub"><span class="en">Android 8.0+ arm64 Signed APK · Phone / Tablet / Foldable / TV · Zero GMS</span><span class="zh">Android 8.0+ arm64 正式签名 APK · 手机 / 平板 / 折叠屏 / 电视 · 零 Google 服务</span></div>
+              <div class="tag"><span class="en">Get APK →</span><span class="zh">下载 APK →</span></div>
+            </a>
+
+            <a class="dl-card lg-surface" href="https://github.com/aoxzh/fira-player/releases/download/v0.4.1/fira-player-0.4.1-linux-x64.AppImage" rel="noopener">
+              <div class="plat"><svg aria-hidden="true"><use href="#i-linux"/></svg>Linux</div>
+              <div class="sub"><span class="en">x86_64 AppImage (GLIBC ≤ 2.35) · Portable tar.gz &amp; BD-J JRE 21 bundled</span><span class="zh">x86_64 AppImage 单文件（GLIBC ≤ 2.35）· 另提供便携 tar.gz</span></div>
+              <div class="tag"><span class="en">Get AppImage →</span><span class="zh">下载 AppImage →</span></div>
+            </a>
+
+            <a class="dl-card lg-surface" href="https://github.com/aoxzh/fira-player/releases/download/v0.4.1/fira-player-0.4.1-macos-arm64.dmg" rel="noopener">
+              <div class="plat"><svg aria-hidden="true"><use href="#i-apple"/></svg>macOS</div>
+              <div class="sub"><span class="en">Apple Silicon (arm64) · DMG Installer · Metal EDR HDR &amp; Desktop AFR</span><span class="zh">Apple Silicon（arm64）· DMG 安装镜像 · Metal EDR HDR 与桌面 AFR</span></div>
+              <div class="note"><span class="en">Drag Fira Player into Applications. Unsigned: right-click → Open the first time.</span><span class="zh">拖入 Applications 即可。未签名应用首次请右键 → 打开。</span></div>
+              <div class="tag"><span class="en">Get macOS DMG →</span><span class="zh">下载 macOS DMG →</span></div>
+            </a>
+          </div>
+
+          <p class="dl-meta">
+            <a href="https://github.com/aoxzh/fira-player/releases/download/v0.4.1/fira-player-0.4.1-windows-x64.zip">Windows Portable ZIP</a>
+            <span class="sep">·</span>
+            <a href="https://github.com/aoxzh/fira-player/releases/download/v0.4.1/fira-player-0.4.1-linux-x64.tar.gz">Linux tar.gz</a>
+            <span class="sep">·</span>
+            <a href="https://github.com/aoxzh/fira-player/releases/download/v0.4.1/fira-player-0.4.1-macos-arm64.tar.gz">macOS tar.gz</a>
+            <span class="sep">·</span>
+            <a href="https://github.com/aoxzh/fira-player/blob/main/docker/README.md" target="_blank" rel="noopener"><span class="en">fira-node Docker Guide</span><span class="zh">fira-node Docker 指南</span></a>
+            <span class="sep">·</span>
+            <a href="https://github.com/aoxzh/fira-player/releases/tag/v0.4.1" target="_blank" rel="noopener"><span class="en">Release notes &amp; SHA256SUMS →</span><span class="zh">更新说明与校验和 →</span></a>
+            <span class="sep">·</span>
+            <a href="https://github.com/aoxzh/fira-player/releases" target="_blank" rel="noopener"><span class="en">All releases</span><span class="zh">全部版本</span></a>
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section class="origin">
+      <div class="container">
+        <div class="origin-box lg-surface">
+          <img src="assets/mascot/alt-headphones.webp" width="132" height="132" alt="Fira Flame Lion mascot wearing cinema headphones" loading="lazy" />
+          <div>
+            <h3><span class="en">Flame Lion Cinema &amp; Sister Project Lekis Music</span><span class="zh">焰狮影院（Fira）与姊妹项目「月兔音乐（Lekis Music）」</span></h3>
+            <p>
+              <span class="en"><strong>Fira Player (焰狮影院)</strong> is the video &amp; home-theater sister project to <strong>Lekis Music (月兔音乐)</strong> — our open-source local &amp; NAS Hi-Fi lossless music player. Together they share the same zero-server Rust VFS architecture, HLC multi-device sync philosophy, MPL-2.0 open-source license, and zero-telemetry privacy commitment.</span>
+              <span class="zh"><strong>焰狮影院（Fira Player）</strong>是开源无损音乐播放器 <strong>月兔音乐（Lekis Music）</strong> 的影音姊妹项目。两者共享同一套免服务端 Rust VFS 存储核心、HLC 无服务器跨端同步架构、MPL-2.0 开源理念与零遥测隐私承诺——一个守护你的私人影院，一个点亮你的无损曲库。</span>
+            </p>
+            <div class="origin-actions">
+              <a class="btn btn-glass" href="https://lekis.aoxzh.org/" target="_blank" rel="noopener">
+                <span class="en">Explore Lekis Music →</span>
+                <span class="zh">访问月兔音乐官网 →</span>
+              </a>
+              <a class="btn btn-glass" href="https://github.com/aoxzh/lekis-music" target="_blank" rel="noopener">
+                <svg aria-hidden="true"><use href="#i-github"/></svg>
+                <span class="en">Lekis Music on GitHub</span>
+                <span class="zh">月兔音乐 GitHub</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq" aria-labelledby="faq-heading">
+      <div class="container">
+        <div class="sec-head">
+          <div class="badge-mascot-wrap">
+            <img src="assets/mascot/thinking.webp" width="80" height="80" alt="" loading="lazy" />
+          </div>
+          <div class="eyebrow">FAQ</div>
+          <h2 id="faq-heading"><span class="en">Frequently Asked Questions</span><span class="zh">常见问题</span></h2>
+        </div>
+
+        <div class="faq">
+          <details class="lg-surface" open>
+            <summary><span class="en">Do I need to run Jellyfin, Emby, Plex, or fira-node to use Fira Player?</span><span class="zh">使用焰狮影院必须先部署 Jellyfin / Emby / Plex 或 fira-node 吗？</span></summary>
+            <p><span class="en">No. Point Fira Player directly at local folders or NAS shares over SMB 2/3, WebDAV, NFSv3, SFTP, OpenList/Alist, or DLNA — it scrapes metadata, builds your 4K poster wall, and streams HDR video locally with zero server software. If you already run Jellyfin, Emby, or Plex, Fira connects natively in Zero-Index Direct Mode too.</span><span class="zh">完全不需要。直接通过 SMB 2/3、WebDAV、NFSv3、SFTP、OpenList/Alist 或 DLNA 添加本机或 NAS 共享目录即可本地刮削、生成 4K 海报墙并流畅播放。若已部署 Jellyfin、Emby 或 Plex，也可以零扫库直连模式原生接入。</span></p>
+          </details>
+
+          <details class="lg-surface">
+            <summary><span class="en">Does Fira Player support Dolby Vision, HDR10, and interactive Blu-ray BDMV / .iso menus?</span><span class="zh">支持杜比视界（Dolby Vision）、HDR10 与交互式蓝光 BDMV / .iso 原盘菜单吗？</span></summary>
+            <p><span class="en">Yes. On Android &amp; Android TV, Fira probes display HDR, hardware decoders, and HDMI/eARC passthrough to route HDR10 / HLG / Dolby Vision to native Android Media3 SurfaceView hardware decoding (falling back smoothly to libmpv gpu-next + libplacebo when needed) with explicit DV Profile badges (P5/P7/P8.1/P8.4/P10). On Windows, Linux, and macOS, libmpv renders native 10-bit gpu-next / Metal EDR HDR. It also plays Kodi-grade HDMV &amp; BD-J Blu-ray menus (isolated OpenJDK 21 LTS on desktop) and streams remote NAS BDMV folders and remote .iso discs directly via pure-Rust UDF/ISO-9660 VFS.</span><span class="zh">全部支持。Android 与 Android TV 自动探测硬件 HDR、解码器与 HDMI/eARC 直通，通过原生 Media3 SurfaceView 点亮真杜比视界与 HDR10（并展示 P5/P7/P8.1/P8.4/P10 角标）；桌面端通过 libmpv 输出 10-bit gpu-next / Metal EDR HDR。蓝光方面支持 Kodi 级 HDMV 与 BD-J 交互菜单（桌面内置隔离 JRE 21）以及远程 NAS BDMV 目录与纯 Rust UDF/ISO-9660 远程 .iso 原盘直连串流。</span></p>
+          </details>
+
+          <details class="lg-surface">
+            <summary><span class="en">Does it support dual subtitles, AI bilingual translation, Trakt.tv sync, and Family Profiles?</span><span class="zh">支持双字幕、AI 双语翻译、Trakt.tv 同步和家庭多用户家长控制吗？</span></summary>
+            <p><span class="en">Yes. Fira includes full libass ASS/SSA/SRT/VTT/PGS rendering, dual subtitles with independent secondary vertical height &amp; timing delay, direct folder persistence for downloaded subtitles, batch full-season subtitle downloads, HDR subtitle luminance dimming, and lossless AI bilingual translation (OpenAI / DeepSeek / Ollama / HY-MT). It also supports Trakt.tv OAuth2 bidirectional playback progress (/sync/playback), Bangumi.tv / Simkl, and Family Profiles with Kids Mode, SQL-enforced rating ceilings, and salted SHA-256 4-digit PIN locks.</span><span class="zh">全部原生内置。支持完整 libass 特效字幕、双字幕（副字幕位置与延迟独立可调）、下载字幕直接落盘影片目录、整季批量在线搜刮、HDR 字幕降亮与无损 AI 双语翻译（OpenAI / DeepSeek / Ollama / HY-MT）；同时支持 Trakt.tv 双向进度同步（/sync/playback）、Bangumi.tv / Simkl 及带儿童模式、SQL 级分级拦截与加盐 PIN 锁的家庭多用户体系。</span></p>
+          </details>
+
+          <details class="lg-surface">
+            <summary><span class="en">How does Fira Player handle LGPL compliance for libmpv, libbluray, and FFmpeg?</span><span class="zh">如何保障 libmpv、libbluray 与 FFmpeg 的 LGPL 开源协议合规？</span></summary>
+            <p><span class="en">Core Rust crates, fira-node, and the Flutter UI are licensed under MPL-2.0. libmpv, libbluray, and FFmpeg are strictly isolated via LGPLv2.1+ dynamic linking (never statically linked) or external subprocess invocation in fira-node, verified automatically in CI. The desktop BD-J runtime (OpenJDK 21 LTS GPLv2+CE) resides in an isolated bdj/jre/ directory loaded dynamically only for BD-J disc menus. See <a href="https://github.com/aoxzh/fira-player/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">THIRD_PARTY_NOTICES.md</a>.</span><span class="zh">核心 Rust 模块、fira-node 与 Flutter 界面采用 MPL-2.0；libmpv、libbluray 与 FFmpeg 严格采用 LGPLv2.1+ 动态链接或外部进程隔离，并由 CI 自动校验。桌面端 BD-J 运行时（OpenJDK 21 LTS）位于独立隔离的 bdj/jre/ 目录，仅在播放 BD-J 菜单时由 libbluray 动态加载。详见 <a href="https://github.com/aoxzh/fira-player/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">第三方组件声明</a>。</span></p>
+          </details>
+
+          <details class="lg-surface">
+            <summary><span class="en">Does Fira Player bundle any streaming sites, IPTV channels, or adult media?</span><span class="zh">软件会内置任何第三方影视站、IPTV 直播源或成人内容吗？</span></summary>
+            <p><span class="en">Never. Fira Player ships strictly as a pure local/NAS media player and clean-room rule runtime. Zero streaming sources, IPTV playlists, or adult media are bundled or hosted. All three official modular plugins are strictly OFF by default, and store builds automatically hide rule catalogs and adult vaults.</span><span class="zh">绝不内置。焰狮影院仅提供纯本地/NAS 播放器与洁净室规则引擎，不预装也不托管任何第三方版权片源、IPTV 频道或成人内容；三大官方模块化插件默认全部关闭，商店渠道构建会自动隐藏规则目录与隐私片库。</span></p>
+          </details>
+
+          <details class="lg-surface">
+            <summary><span class="en">Is Fira Player free and private? Where are my library and NAS credentials stored?</span><span class="zh">是完全免费且注重隐私的吗？我的媒体库和 NAS 密码存在哪里？</span></summary>
+            <p><span class="en">100% free, MPL-2.0 open source, with zero accounts, zero telemetry, and zero ads. Your media database lives in local SQLite on your device; NAS passwords, API keys, and server tokens are encrypted in your OS keystore and never sent to any third-party cloud. Playback runs through a loopback-only (127.0.0.1) one-time-token proxy, and self-signed TLS is strictly opt-in.</span><span class="zh">100% 免费开源（MPL-2.0），零账号、零遥测、零广告。媒体库数据存于本机 SQLite，NAS 密码、API Key 与服务器 Token 均由系统钥匙串加密保存，绝不上传云端；播放流量仅走本机 127.0.0.1 一次性 Token 回环代理，自签名 TLS 证书默认严格拒绝。</span></p>
+          </details>
+
+          <details class="lg-surface">
+            <summary><span class="en">How do I report bugs or follow updates?</span><span class="zh">遇到问题怎么反馈？怎么关注后续版本更新？</span></summary>
+            <p><span class="en">Open an issue on GitHub (<a href="https://github.com/aoxzh/fira-player/issues" target="_blank" rel="noopener">aoxzh/fira-player/issues</a>) or follow <a href="https://x.com/aoxzh" target="_blank" rel="noopener">@aoxzh on X</a>. Android and desktop clients also include built-in release update checks with SHA-256 verification inside Settings → About.</span><span class="zh">欢迎在 <a href="https://github.com/aoxzh/fira-player/issues" target="_blank" rel="noopener">GitHub Issues</a> 提交反馈或建议，或关注作者的 X（<a href="https://x.com/aoxzh" target="_blank" rel="noopener">@aoxzh</a>）；应用内「设置 → 关于」也支持带 SHA-256 校验的版本检查更新。</span></p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container">
+      <div class="footer-inner">
+        <a class="footer-brand" href="#top">
+          <img src="assets/mark.png" alt="" width="32" height="32" loading="lazy" />
+          <span class="en">Fira Player</span><span class="zh">焰狮影院 · Fira</span>
+        </a>
+        <nav class="footer-links" aria-label="Footer">
+          <a href="https://github.com/aoxzh/fira-player" target="_blank" rel="noopener">GitHub</a>
+          <a href="https://github.com/aoxzh/fira-player/releases" target="_blank" rel="noopener">Releases</a>
+          <a href="https://github.com/aoxzh/fira-player/issues" target="_blank" rel="noopener">Issues</a>
+          <a href="https://github.com/aoxzh/fira-player/blob/main/docker/README.md" target="_blank" rel="noopener">Docker Guide</a>
+          <a href="https://github.com/aoxzh/fira-player/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">Notices</a>
+          <a href="https://lekis.aoxzh.org/" target="_blank" rel="noopener"><span class="en">Lekis Music (Sister)</span><span class="zh">月兔音乐（姊妹项目）</span></a>
+          <a href="https://x.com/aoxzh" target="_blank" rel="noopener">X (@aoxzh)</a>
+          <a href="llms.txt">llms.txt</a>
+        </nav>
+      </div>
+      <p class="footer-note">
+        <span class="en">Made with ❤️ by <a href="https://x.com/aoxzh" target="_blank" rel="noopener">@aoxzh</a> · Licensed under MPL-2.0 · LGPLv2.1+ dynamic libmpv &amp; libbluray</span>
+        <span class="zh">由 <a href="https://x.com/aoxzh" target="_blank" rel="noopener">@aoxzh</a> 用心打造 · 基于 MPL-2.0 开源协议 · LGPLv2.1+ 动态链接 libmpv 与 libbluray</span>
+      </p>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      const LANG_KEY = 'fira-lang';
+      const THEME_KEY = 'fira-theme';
+      const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const osLightQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
+
+      function readStorage(key) {
+        try { return localStorage.getItem(key); } catch (_) { return null; }
+      }
+      function writeStorage(key, val) {
+        try { localStorage.setItem(key, val); } catch (_) {}
+      }
+      function removeStorage(key) {
+        try { localStorage.removeItem(key); } catch (_) {}
+      }
+
+      /* =====================================================================
+       * Real-Time SDF Liquid Glass Map Generator for Floating Navbar
+       * ===================================================================== */
+      function buildSdfGlassMap({
+        width,
+        height,
+        radius,
+        bendWidth = 28,
+        domeStrength = 0.14,
+        sheenWidth = 8,
+        sheenAngle = -Math.PI * 0.72,
+      }) {
+        const w = Math.max(16, Math.round(width));
+        const h = Math.max(16, Math.round(height));
+        const r = Math.min(radius, Math.min(w, h) * 0.5);
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return '';
+        const img = ctx.createImageData(w, h);
+        const data = img.data;
+
+        const hx = w * 0.5;
+        const hy = h * 0.5;
+        const lx = Math.cos(sheenAngle);
+        const ly = Math.sin(sheenAngle);
+        const maxR = Math.hypot(hx, hy) || 1;
+
+        for (let y = 0; y < h; y++) {
+          const py = y + 0.5 - hy;
+          const absY = Math.abs(py);
+          const qy = absY - (hy - r);
+          const sy = py < 0 ? -1 : 1;
+
+          for (let x = 0; x < w; x++) {
+            const px = x + 0.5 - hx;
+            const absX = Math.abs(px);
+            const qx = absX - (hx - r);
+            const sx = px < 0 ? -1 : 1;
+
+            const ax = Math.max(qx, 0);
+            const ay = Math.max(qy, 0);
+            const dist = Math.hypot(ax, ay) + Math.min(Math.max(qx, qy), 0) - r;
+            const idx = (y * w + x) * 4;
+
+            if (dist > 0) {
+              data[idx] = 128;
+              data[idx + 1] = 128;
+              data[idx + 2] = 128;
+              data[idx + 3] = 255;
+              continue;
+            }
+
+            const d = -dist;
+            let nx = 0;
+            let ny = 0;
+            if (qx > 0 || qy > 0) {
+              const len = Math.hypot(ax, ay) || 1;
+              nx = (sx * ax) / len;
+              ny = (sy * ay) / len;
+            } else if (qx > qy) {
+              nx = sx;
+            } else {
+              ny = sy;
+            }
+
+            const edgeT = Math.max(0, 1 - d / bendWidth);
+            const bevel = Math.pow(edgeT, 1.85);
+            const domeX = (px / maxR) * domeStrength;
+            const domeY = (py / maxR) * domeStrength;
+
+            const dispX = Math.max(-1, Math.min(1, -(nx * bevel + domeX)));
+            const dispY = Math.max(-1, Math.min(1, -(ny * bevel + domeY)));
+
+            const rimBand = Math.exp(-Math.pow(d / sheenWidth, 1.7));
+            const key = Math.max(0, nx * lx + ny * ly);
+            const back = Math.max(0, -(nx * lx + ny * ly)) * 0.45;
+            const sheen = rimBand * Math.min(1, 0.22 + key * 0.96 + back);
+
+            data[idx] = Math.round(128 + dispX * 127);
+            data[idx + 1] = Math.round(128 + dispY * 127);
+            data[idx + 2] = Math.round(128 + sheen * 127);
+            data[idx + 3] = 255;
+          }
+        }
+        ctx.putImageData(img, 0, 0);
+        return canvas.toDataURL('image/png');
+      }
+
+      const navMapEl = document.getElementById('lg-nav-map');
+      if (navMapEl) {
+        const mapUrl = buildSdfGlassMap({
+          width: 240, height: 52, radius: 26, bendWidth: 16, domeStrength: 0.04, sheenWidth: 5,
+        });
+        if (mapUrl) navMapEl.setAttribute('href', mapUrl);
+      }
+
+      /* =====================================================================
+       * 1. Pointer-Tracking Specular Rim Highlight on Glass Cards
+       * ===================================================================== */
+      if (!reducedMotion) {
+        document.querySelectorAll('.lg-surface').forEach((card) => {
+          card.addEventListener('pointermove', (e) => {
+            const r = card.getBoundingClientRect();
+            const px = ((e.clientX - r.left) / r.width) * 100;
+            const py = ((e.clientY - r.top) / r.height) * 100;
+            card.style.setProperty('--mx', `${px.toFixed(1)}%`);
+            card.style.setProperty('--my', `${py.toFixed(1)}%`);
+          });
+        });
+      }
+
+      /* =====================================================================
+       * 2. System-Aware Two-State Color Scheme Toggle (Modern Web Guidance)
+       * ===================================================================== */
+      const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
+      const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+      const themeToggle = document.getElementById('themeToggle');
+
+      function getOsTheme() {
+        return osLightQuery && osLightQuery.matches ? 'light' : 'dark';
+      }
+
+      function getRenderedTheme() {
+        const stored = readStorage(THEME_KEY);
+        return stored === 'light' || stored === 'dark' ? stored : getOsTheme();
+      }
+
+      function applyThemeOverride(override) {
+        if (override === 'light' || override === 'dark') {
+          if (colorSchemeMeta) colorSchemeMeta.content = override;
+          document.documentElement.dataset.theme = override;
+        } else {
+          if (colorSchemeMeta) colorSchemeMeta.content = 'light dark';
+          delete document.documentElement.dataset.theme;
+        }
+        const effective = override === 'light' || override === 'dark' ? override : getOsTheme();
+        if (themeColorMeta) themeColorMeta.content = effective === 'light' ? '#FAF8F5' : '#07070A';
+      }
+
+      applyThemeOverride(readStorage(THEME_KEY));
+
+      themeToggle?.addEventListener('click', () => {
+        const target = getRenderedTheme() === 'light' ? 'dark' : 'light';
+        if (target === getOsTheme()) {
+          removeStorage(THEME_KEY);
+          applyThemeOverride(null);
+        } else {
+          writeStorage(THEME_KEY, target);
+          applyThemeOverride(target);
+        }
+      });
+
+      window.addEventListener('storage', (e) => {
+        if (e.key === THEME_KEY) applyThemeOverride(e.newValue);
+      });
+
+      if (osLightQuery) {
+        const onOsChange = () => {
+          const stored = readStorage(THEME_KEY);
+          if (stored !== 'light' && stored !== 'dark') {
+            applyThemeOverride(null);
+          }
+        };
+        if (osLightQuery.addEventListener) osLightQuery.addEventListener('change', onOsChange);
+        else if (osLightQuery.addListener) osLightQuery.addListener(onOsChange);
+      }
+
+      /* =====================================================================
+       * 3. Sliding Glass Segmented Tabs + Caption + Bilingual Language Toggle
+       * ===================================================================== */
+      const shotImg = document.getElementById('shotImg');
+      const shotPanel = document.getElementById('shotPanel');
+      const shotCaption = document.getElementById('shotCaption');
+      const tabs = Array.from(document.querySelectorAll('.shot-tab'));
+      const tabIndicator = document.getElementById('shotTabIndicator');
+      const langToggle = document.getElementById('langToggle');
+
+      function activeTab() {
+        return tabs.find((tab) => tab.classList.contains('active')) || tabs[0];
+      }
+
+      function syncTabIndicator() {
+        if (!tabIndicator) return;
+        const tab = activeTab();
+        if (!tab) return;
+        tabIndicator.style.width = `${tab.offsetWidth}px`;
+        tabIndicator.style.height = `${tab.offsetHeight}px`;
+        tabIndicator.style.transform = `translate3d(${tab.offsetLeft - 4}px, ${tab.offsetTop - 4}px, 0)`;
+      }
+
+      function syncShotMeta() {
+        const tab = activeTab();
+        if (!tab) return;
+        const lang = document.body.getAttribute('data-lang') || 'en';
+        const label = tab.querySelector(lang === 'zh' ? '.zh' : '.en')?.textContent.trim();
+        if (shotImg && label) {
+          shotImg.alt = lang === 'zh' ? `焰狮影院 — ${label}` : `Fira Player — ${label}`;
+        }
+        if (shotCaption) {
+          const enSpan = shotCaption.querySelector('.en');
+          const zhSpan = shotCaption.querySelector('.zh');
+          if (enSpan && tab.dataset.capEn) enSpan.textContent = tab.dataset.capEn;
+          if (zhSpan && tab.dataset.capZh) zhSpan.textContent = tab.dataset.capZh;
+        }
+      }
+
+      function applyLang(lang) {
+        document.body.setAttribute('data-lang', lang);
+        document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+        document.title = lang === 'zh'
+          ? '焰狮影院 · Fira Player — 开源跨平台 4K HDR NAS 影音播放器与海报墙'
+          : 'Fira Player · 焰狮影院 — Open-Source 4K HDR NAS & Local Cinema Player';
+        langToggle?.setAttribute('aria-pressed', lang === 'zh' ? 'true' : 'false');
+        syncShotMeta();
+        requestAnimationFrame(syncTabIndicator);
+      }
+
+      function selectTab(tab, { focus = false } = {}) {
+        tabs.forEach((candidate) => {
+          const selected = candidate === tab;
+          candidate.classList.toggle('active', selected);
+          candidate.setAttribute('aria-selected', selected ? 'true' : 'false');
+          candidate.tabIndex = selected ? 0 : -1;
+        });
+        if (shotImg && shotImg.getAttribute('src') !== tab.dataset.src) {
+          shotImg.width = Number(tab.dataset.w);
+          shotImg.height = Number(tab.dataset.h);
+          shotImg.src = tab.dataset.src;
+        }
+        shotPanel?.setAttribute('aria-labelledby', tab.id || '');
+        syncShotMeta();
+        syncTabIndicator();
+        if (focus) {
+          tab.focus();
+          tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }
+      }
+
+      tabs.forEach((tab, index) => {
+        tab.id = tab.id || `shot-tab-${index}`;
+        tab.tabIndex = tab.classList.contains('active') ? 0 : -1;
+        tab.addEventListener('click', () => selectTab(tab));
+        tab.addEventListener('keydown', (event) => {
+          if (event.key === 'Home') {
+            event.preventDefault();
+            selectTab(tabs[0], { focus: true });
+            return;
+          }
+          if (event.key === 'End') {
+            event.preventDefault();
+            selectTab(tabs[tabs.length - 1], { focus: true });
+            return;
+          }
+          const step =
+            event.key === 'ArrowRight' || event.key === 'ArrowDown'
+              ? 1
+              : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+              ? -1
+              : 0;
+          if (step === 0) return;
+          event.preventDefault();
+          const next = tabs[(index + step + tabs.length) % tabs.length];
+          selectTab(next, { focus: true });
+        });
+      });
+
+      const initialLang =
+        readStorage(LANG_KEY) || ((navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en');
+      applyLang(initialLang);
+      langToggle?.addEventListener('click', () => {
+        const next = document.body.getAttribute('data-lang') === 'zh' ? 'en' : 'zh';
+        applyLang(next);
+        writeStorage(LANG_KEY, next);
+      });
+
+      const initialTab = activeTab();
+      if (initialTab) selectTab(initialTab);
+      window.addEventListener('resize', syncTabIndicator);
+
+      /* =====================================================================
+       * 4. Docker Command Copy Button
+       * ===================================================================== */
+      const copyBtn = document.getElementById('copyDockerBtn');
+      const dockerCmd = document.getElementById('dockerCmd');
+      const copyStatus = document.getElementById('copyStatus');
+      copyBtn?.addEventListener('click', async () => {
+        const text = dockerCmd?.textContent?.trim() || '';
+        if (!text) return;
+        try {
+          await navigator.clipboard.writeText(text);
+          const isZh = document.body.getAttribute('data-lang') === 'zh';
+          const enSpan = copyBtn.querySelector('.en');
+          const zhSpan = copyBtn.querySelector('.zh');
+          if (enSpan) enSpan.textContent = 'Copied!';
+          if (zhSpan) zhSpan.textContent = '已复制';
+          if (copyStatus) copyStatus.textContent = isZh ? '已复制 Docker 命令' : 'Docker command copied to clipboard';
+          setTimeout(() => {
+            if (enSpan) enSpan.textContent = 'Copy';
+            if (zhSpan) zhSpan.textContent = '复制';
+          }, 1800);
+        } catch (_) {}
+      });
+
+      const warm = () => tabs.forEach((tab) => { const i = new Image(); i.src = tab.dataset.src; });
+      if ('requestIdleCallback' in window) requestIdleCallback(warm, { timeout: 4000 });
+      else window.addEventListener('load', () => setTimeout(warm, 1500));
+    })();
+  </script>
+</body>
+</html>

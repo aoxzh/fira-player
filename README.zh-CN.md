@@ -13,7 +13,7 @@
 [![界面: Flutter](https://img.shields.io/badge/UI-Flutter-02569B.svg)](app/)
 [![支持平台](https://img.shields.io/badge/Platforms-Windows%20%7C%20Android%20%E4%B8%8E%20TV%20%7C%20Linux%20%7C%20macOS-0A080C.svg)](#安装与下载)
 
-**[English](README.md)** · **简体中文** · **[Releases 下载](https://github.com/aoxzh/fira-player/releases)** · **[Docker 部署指南](docker/README.md)** · **[设计 Token](design/tokens.json)** · **[第三方声明](THIRD_PARTY_NOTICES.md)**
+**[English](README.md)** · **简体中文** · **[🌐 官网主页](https://fira.aoxzh.org/)** · **[Releases 下载](https://github.com/aoxzh/fira-player/releases)** · **[Docker 部署指南](docker/README.md)** · **[设计 Token](design/tokens.json)** · **[第三方声明](THIRD_PARTY_NOTICES.md)**
 
 </div>
 
@@ -295,5 +295,5 @@ cd app && flutter build linux --release
 ## 姐妹项目、文档与开源协议
 
 - **姐妹项目：** **[月兔音乐（Lekis Music）](https://github.com/aoxzh/lekis-music)** — 开源跨平台免服务端本地 / NAS 无损 Hi-Fi 音乐播放器
-- **参考文档：** [`fira-node` Docker 部署指南](docker/README.md) · [`docker-compose.yml`](docker/docker-compose.yml) · [设计 Token 规范](design/tokens.json) · [第三方组件声明](THIRD_PARTY_NOTICES.md) · [GitHub 元数据与发版说明](docs/GITHUB_METADATA.md)
+- **参考文档：** [官方网站](https://fira.aoxzh.org/) · [`fira-node` Docker 部署指南](docker/README.md) · [`docker-compose.yml`](docker/docker-compose.yml) · [设计 Token 规范](design/tokens.json) · [第三方组件声明](THIRD_PARTY_NOTICES.md) · [GitHub 元数据与发版说明](docs/GITHUB_METADATA.md)
 - 本项目采用 **[Mozilla Public License 2.0 (MPL-2.0)](LICENSE)** 开源协议；`libmpv`、`libbluray` 与 `FFmpeg` 严格遵循 LGPLv2.1+ 动态链接与外部进程隔离规范。
