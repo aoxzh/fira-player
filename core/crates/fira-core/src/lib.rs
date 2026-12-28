@@ -16,6 +16,7 @@ pub mod discovery;
 pub mod enrich;
 pub mod iptv;
 pub mod kazumi;
+pub mod lan_sync;
 pub mod local_discovery;
 pub mod media_server;
 pub mod network;
@@ -423,6 +424,7 @@ pub struct FiraCore {
     network_env: Arc<RwLock<NetworkEnvironment>>,
     network_away: Arc<AtomicBool>,
     pub(crate) connect: Arc<connect::ConnectHub>,
+    pub(crate) lan_sync: Arc<lan_sync::LanSyncManager>,
     pub(crate) cast: Arc<cast::CastHub>,
     pub(crate) offline: Arc<offline::OfflineHub>,
     pub(crate) plugins: Arc<plugins::PluginHub>,
@@ -524,6 +526,11 @@ impl FiraCore {
         let (events, _) = broadcast::channel(256);
         let (enrich_progress, _) = broadcast::channel(256);
         let device_id = library.local_device_id().await?;
+        let lan_sync_mgr = Arc::new(lan_sync::LanSyncManager::new(
+            &data_dir,
+            device_id.clone(),
+            std::env::consts::OS.to_string(),
+        ));
         let tokens = Arc::new(connect::stream::StreamTokens::default());
         let connect_hub = Arc::new(connect::ConnectHub::new(
             &data_dir,
@@ -566,6 +573,7 @@ impl FiraCore {
             network_env: Arc::new(RwLock::new(NetworkEnvironment::default())),
             network_away: Arc::new(AtomicBool::new(manual_away)),
             connect: connect_hub,
+            lan_sync: lan_sync_mgr,
             cast: Arc::new(cast::CastHub::new()),
             offline: Arc::new(offline::OfflineHub::default()),
             plugins: plugins_hub,
@@ -594,6 +602,7 @@ impl FiraCore {
                     "post-boot background orphan media purge failed"
                 );
             }
+            bg_core.maybe_autostart_lan_sync().await;
         });
         Ok(core)
     }
@@ -697,6 +706,11 @@ impl FiraCore {
     pub async fn get_setting(&self, key: String) -> Result<Option<String>> {
         if key == sync_engine::QUERY_SYNC_PENDING_STATS {
             return self.handle_sync_query(&key).await;
+        }
+        if key.starts_with("__fira_query__:lan_sync:")
+            || key == lan_sync::CMD_RESULT_LAN_SYNC_SYNC_NOW
+        {
+            return self.try_handle_lan_sync_query(&key).await;
         }
         if key.starts_with(bookmarks::QUERY_BOOKMARKS_PREFIX) {
             return self.try_handle_bookmarks_query(&key).await;
@@ -968,6 +982,9 @@ impl FiraCore {
         }
         if key.starts_with("__fira_cmd__:sync:") {
             return self.handle_sync_cmd(&key, &value).await;
+        }
+        if key.starts_with("__fira_cmd__:lan_sync:") {
+            return self.handle_lan_sync_cmd(&key, &value).await;
         }
         if key.starts_with("__fira_cmd__:custom_libraries:") {
             return self.handle_custom_library_cmd(&key, &value).await;
