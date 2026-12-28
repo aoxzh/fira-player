@@ -66,6 +66,45 @@ jobs:
           command: check
           arguments: --all-features --config core/deny.toml
 
+  release-gate:
+    name: Cross-Module Release Gate & P95 Telemetry
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config cmake
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            core -> target
+            core/bins/fira-node -> target
+
+      - name: Run cross-module release gate & P95 telemetry benchmark
+        run: |
+          sh tools/run-release-gate.sh \
+            --release-bench \
+            --items 2048 \
+            --iterations 25 \
+            --json-out p95-telemetry.json
+
+      - name: Upload P95 telemetry snapshot artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: p95-telemetry-${{ github.run_number }}
+          path: p95-telemetry.json
+          retention-days: 30
+          if-no-files-found: warn
+
   flutter:
     name: Flutter Analyze & Test
     runs-on: ubuntu-latest
