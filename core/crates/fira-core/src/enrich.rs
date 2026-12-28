@@ -258,11 +258,69 @@ impl FiraCore {
             .get("local_backdrop")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
+        let has_lock_data = val
+            .get("lock_data")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let nfo_poster_url = val
+            .get("nfo_poster_url")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+            .map(str::to_string);
+        let nfo_backdrop_url = val
+            .get("nfo_backdrop_url")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+            .map(str::to_string);
         LocalMetaProtection {
             has_local_nfo,
             has_local_poster,
             has_local_backdrop,
+            has_lock_data,
+            nfo_poster_url,
+            nfo_backdrop_url,
         }
+    }
+
+    /// 优先下载并缓存本地 `.nfo` 自身声明的 `<thumb>`/`<fanart>` HTTP 图片 URL（绝不覆盖已有本地侧车图），
+    /// 返回是否补全了至少一张艺术图。
+    async fn try_fill_artwork_from_nfo_urls(
+        &self,
+        service: &EnrichService,
+        item_id: MediaItemId,
+        detail: &fira_library::MediaItemDetail,
+        prot: &LocalMetaProtection,
+    ) -> bool {
+        if !prot.has_local_nfo {
+            return false;
+        }
+        let need_poster = !is_local_art_path(detail.summary.poster_path.as_deref());
+        let need_backdrop = !is_local_art_path(detail.summary.backdrop_path.as_deref());
+        let poster_url = need_poster
+            .then_some(prot.nfo_poster_url.as_deref())
+            .flatten();
+        let backdrop_url = need_backdrop
+            .then_some(prot.nfo_backdrop_url.as_deref())
+            .flatten();
+        if poster_url.is_none() && backdrop_url.is_none() {
+            return false;
+        }
+        let art = service.download_artwork(poster_url, backdrop_url).await;
+        if art.poster_path.is_none() && art.backdrop_path.is_none() {
+            return false;
+        }
+        let payload = EnrichApplyPayload {
+            poster_path: art.poster_path.map(|p| p.to_string_lossy().to_string()),
+            backdrop_path: art.backdrop_path.map(|p| p.to_string_lossy().to_string()),
+            overwrite_local: false,
+            ..Default::default()
+        };
+        self.library
+            .apply_enrich_metadata(item_id, payload)
+            .await
+            .is_ok()
     }
 
     pub(crate) async fn handle_enrich_cmd(&self, key: &str, value: &str) -> Result<()> {
@@ -502,19 +560,48 @@ impl FiraCore {
             .and_then(parse_smart_from_rel_path);
         let is_manual_query = manual_query_raw.is_some();
 
+        // 若本地 `.nfo` 自带 `<thumb>`/`<fanart>` 图片 URL 且本地侧车图缺失，先优先拉取 NFO 自身指定的艺术图。
+        let detail = if !is_manual_query
+            && !opt_in_overwrite
+            && self
+                .try_fill_artwork_from_nfo_urls(service, item_id, &detail, &prot)
+                .await
+        {
+            stats.auto_applied += 1;
+            self.library
+                .get_media_detail(item_id)
+                .await
+                .unwrap_or(detail)
+        } else {
+            detail
+        };
+
         // 自动刮削路径下，若本地 `.nfo` 与本地艺术图已完备（未显式 opt-in 覆写），直接跳过零联网请求。
         if !is_manual_query && !opt_in_overwrite && is_complete_local_item(&detail, &prot) {
+            if stats.auto_applied > 0 {
+                let _ = self.events.send(CoreEvent::LibraryChanged {
+                    scope: LibraryScope::Catalog,
+                });
+            }
             self.publish_enrich_progress(EnrichProgressSnapshot {
                 active: false,
                 finished: true,
                 done: 1,
                 total: 1,
                 current_title: item_title,
+                matched: stats.auto_applied,
                 ..Default::default()
             })
             .await;
             return Ok(stats);
         }
+
+        // 读取数据库已持久化（含本地 `.nfo` 解析出）的外部 ID，避免单条刮削忽略 NFO 的 `<tmdbid>`/`<bangumiid>`/`<imdb_id>`。
+        let db_ids = self
+            .library
+            .get_series_provider_ids(item_id)
+            .await
+            .unwrap_or_default();
 
         let mut query_force_overwrite = false;
         let query = if let Some(raw_query) = manual_query_raw {
@@ -548,9 +635,16 @@ impl FiraCore {
                         detail.summary.original_title.as_deref(),
                         detail.file_path.as_deref(),
                     ),
-                    embedded_tmdb_id: smart_hint.as_ref().and_then(|p| p.embedded_tmdb_id),
-                    embedded_imdb_id: smart_hint.as_ref().and_then(|p| p.embedded_imdb_id.clone()),
-                    embedded_bangumi_id: smart_hint.as_ref().and_then(|p| p.embedded_bangumi_id),
+                    embedded_tmdb_id: db_ids
+                        .tmdb_id
+                        .or_else(|| smart_hint.as_ref().and_then(|p| p.embedded_tmdb_id)),
+                    embedded_imdb_id: db_ids
+                        .imdb_id
+                        .clone()
+                        .or_else(|| smart_hint.as_ref().and_then(|p| p.embedded_imdb_id.clone())),
+                    embedded_bangumi_id: db_ids
+                        .bangumi_id
+                        .or_else(|| smart_hint.as_ref().and_then(|p| p.embedded_bangumi_id)),
                     folder_title_hint: smart_hint
                         .as_ref()
                         .and_then(|p| p.folder_title_hint.clone()),
@@ -570,9 +664,16 @@ impl FiraCore {
                     detail.summary.original_title.as_deref(),
                     detail.file_path.as_deref(),
                 ),
-                embedded_tmdb_id: smart_hint.as_ref().and_then(|p| p.embedded_tmdb_id),
-                embedded_imdb_id: smart_hint.as_ref().and_then(|p| p.embedded_imdb_id.clone()),
-                embedded_bangumi_id: smart_hint.as_ref().and_then(|p| p.embedded_bangumi_id),
+                embedded_tmdb_id: db_ids
+                    .tmdb_id
+                    .or_else(|| smart_hint.as_ref().and_then(|p| p.embedded_tmdb_id)),
+                embedded_imdb_id: db_ids
+                    .imdb_id
+                    .clone()
+                    .or_else(|| smart_hint.as_ref().and_then(|p| p.embedded_imdb_id.clone())),
+                embedded_bangumi_id: db_ids
+                    .bangumi_id
+                    .or_else(|| smart_hint.as_ref().and_then(|p| p.embedded_bangumi_id)),
                 folder_title_hint: smart_hint
                     .as_ref()
                     .and_then(|p| p.folder_title_hint.clone()),
@@ -671,7 +772,34 @@ impl FiraCore {
         })
         .await;
 
-        let series_ids: Vec<MediaItemId> = items
+        let mut stats = EnrichRunStats::default();
+        let mut pending_online = Vec::with_capacity(items.len());
+        for item in items {
+            if item.has_local_nfo {
+                let prot = self.inspect_local_protection(item.id).await;
+                if let Ok(detail) = self.library.get_media_detail(item.id).await {
+                    let filled = self
+                        .try_fill_artwork_from_nfo_urls(service, item.id, &detail, &prot)
+                        .await;
+                    let refreshed = if filled {
+                        stats.auto_applied += 1;
+                        self.library
+                            .get_media_detail(item.id)
+                            .await
+                            .unwrap_or(detail)
+                    } else {
+                        detail
+                    };
+                    if is_complete_local_item(&refreshed, &prot) {
+                        stats.processed += 1;
+                        continue;
+                    }
+                }
+            }
+            pending_online.push(item);
+        }
+
+        let series_ids: Vec<MediaItemId> = pending_online
             .iter()
             .filter(|i| i.kind == MediaKind::Series)
             .map(|i| i.id)
@@ -679,7 +807,7 @@ impl FiraCore {
 
         let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
         let mut set = tokio::task::JoinSet::new();
-        for item in items {
+        for item in pending_online {
             let item_title = item.title.clone();
             let query = build_smart_enrich_query_from_row(&item);
             let svc = service.clone();
@@ -703,7 +831,6 @@ impl FiraCore {
             });
         }
 
-        let mut stats = EnrichRunStats::default();
         while let Some(joined) = set.join_next().await {
             if let Ok((item_id, item_title, outcome)) = joined {
                 let prev_applied = stats.auto_applied;
@@ -939,21 +1066,66 @@ impl FiraCore {
         if detail.summary.kind != MediaKind::Series || detail.episodes.is_empty() {
             return Ok(0);
         }
-        // 非强制自动刮削：若所有分集均已有剧情简介且均有本地封面/剧照（非未缓存的远端 HTTP URL），则跳过重复联网请求。
-        // 显式 Fix Match (`force = true`) 绝不跳过，必须全量重拉并覆盖所有分集剧情与截图。
+        // 非强制自动刮削：若剧集级 `tvshow.nfo` 声明 `<lockdata>true</lockdata>`，严格跳过分集联网刮削。
+        if !force {
+            let prot = self.inspect_local_protection(series_id).await;
+            if prot.has_lock_data {
+                return Ok(0);
+            }
+        }
+        // 非强制自动刮削：若单集 `<episodedetails>` 自带 HTTP `<thumb>`，先优先直接缓存本地，再判断是否仍需联网。
         let is_local_art = |p: Option<&str>| {
             p.map(str::trim).is_some_and(|s| {
                 !s.is_empty() && !s.starts_with("http://") && !s.starts_with("https://")
             })
         };
+        let mut nfo_still_updates: Vec<EpisodeEnrichPayload> = Vec::new();
+        if !force {
+            for ep in &detail.episodes {
+                let Some(url) = ep
+                    .poster_path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+                else {
+                    continue;
+                };
+                if let Some(ep_no) = ep.episode_no {
+                    if let Some(local_path) = service.download_episode_still(url).await {
+                        let s = local_path.to_string_lossy().to_string();
+                        nfo_still_updates.push(EpisodeEnrichPayload {
+                            season_no: ep.season_no.unwrap_or(1),
+                            episode_no: ep_no,
+                            poster_path: Some(s.clone()),
+                            backdrop_path: Some(s),
+                            ..Default::default()
+                        });
+                    }
+                }
+            }
+        }
+        let nfo_still_applied = if !nfo_still_updates.is_empty() {
+            self.library
+                .apply_episode_enrich_batch_with_options(series_id, nfo_still_updates, false)
+                .await
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let detail = if nfo_still_applied > 0 {
+            self.library.get_media_detail(series_id).await?
+        } else {
+            detail
+        };
+        // 非强制自动刮削：若所有分集均已有剧情简介且均有本地封面/剧照（非未缓存的远端 HTTP URL），则跳过重复联网请求。
+        // 显式 Fix Match (`force = true`) 绝不跳过，必须全量重拉并覆盖所有分集剧情与截图。
         if !force {
             let needs_ep_enrich = detail.episodes.iter().any(|ep| {
                 ep.overview.as_deref().is_none_or(|s| s.trim().is_empty())
                     || !is_local_art(ep.poster_path.as_deref())
-                    || !is_local_art(ep.backdrop_path.as_deref())
             });
             if !needs_ep_enrich {
-                return Ok(0);
+                return Ok(nfo_still_applied);
             }
         }
 
@@ -1028,10 +1200,7 @@ impl FiraCore {
             detail
                 .episodes
                 .iter()
-                .filter(|ep| {
-                    is_local_art(ep.poster_path.as_deref())
-                        && is_local_art(ep.backdrop_path.as_deref())
-                })
+                .filter(|ep| is_local_art(ep.poster_path.as_deref()))
                 .filter_map(|ep| Some((ep.season_no.unwrap_or(1), ep.episode_no?)))
                 .collect()
         };
@@ -1708,9 +1877,36 @@ impl FiraCore {
         })
         .await;
 
+        let mut summary = BatchScrapeResult::default();
+        let mut pending_online = Vec::with_capacity(items.len());
+        for item in items {
+            if item.has_local_nfo {
+                let prot = self.inspect_local_protection(item.id).await;
+                if let Ok(detail) = self.library.get_media_detail(item.id).await {
+                    let filled = self
+                        .try_fill_artwork_from_nfo_urls(service, item.id, &detail, &prot)
+                        .await;
+                    let refreshed = if filled {
+                        summary.auto_applied += 1;
+                        self.library
+                            .get_media_detail(item.id)
+                            .await
+                            .unwrap_or(detail)
+                    } else {
+                        detail
+                    };
+                    if is_complete_local_item(&refreshed, &prot) {
+                        summary.processed += 1;
+                        continue;
+                    }
+                }
+            }
+            pending_online.push(item);
+        }
+
         let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
         let mut set = tokio::task::JoinSet::new();
-        for item in items {
+        for item in pending_online {
             let item_title = item.title.clone();
             let query = build_smart_enrich_query_from_row(&item);
             let svc = service.clone();
@@ -1734,7 +1930,6 @@ impl FiraCore {
             });
         }
 
-        let mut summary = BatchScrapeResult::default();
         while let Some(joined) = set.join_next().await {
             if let Ok((item_id, item_title, outcome)) = joined {
                 summary.processed += 1;
@@ -1901,11 +2096,14 @@ struct LocalMetaProtection {
     has_local_nfo: bool,
     has_local_poster: bool,
     has_local_backdrop: bool,
+    has_lock_data: bool,
+    nfo_poster_url: Option<String>,
+    nfo_backdrop_url: Option<String>,
 }
 
 impl LocalMetaProtection {
     fn has_any_local(&self) -> bool {
-        self.has_local_nfo || self.has_local_poster || self.has_local_backdrop
+        self.has_local_nfo || self.has_local_poster || self.has_local_backdrop || self.has_lock_data
     }
 }
 
@@ -1922,12 +2120,18 @@ fn is_complete_local_item(
         return false;
     }
     if detail.summary.title.trim().is_empty()
-        || detail
-            .summary
-            .overview
-            .as_deref()
-            .is_none_or(|s| s.trim().is_empty())
         || !is_local_art_path(detail.summary.poster_path.as_deref())
+    {
+        return false;
+    }
+    if prot.has_lock_data {
+        return true;
+    }
+    if detail
+        .summary
+        .overview
+        .as_deref()
+        .is_none_or(|s| s.trim().is_empty())
     {
         return false;
     }
@@ -1935,8 +2139,7 @@ fn is_complete_local_item(
         let ep_incomplete = detail.episodes.iter().any(|ep| {
             ep.kind == MediaKind::Episode
                 && (ep.overview.as_deref().is_none_or(|s| s.trim().is_empty())
-                    || !is_local_art_path(ep.poster_path.as_deref())
-                    || !is_local_art_path(ep.backdrop_path.as_deref()))
+                    || !is_local_art_path(ep.poster_path.as_deref()))
         });
         if ep_incomplete {
             return false;
@@ -3978,6 +4181,381 @@ mod tests {
             after_rescan.summary.overview.as_deref(),
             Some("用户手动授权覆写后的剧情简介。")
         );
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn emby_local_first_cross_machine_art_uid_upgrade_lockdata_and_nfo_urls_end_to_end() {
+        use axum::{extract::State, routing::get, Json, Router};
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+
+        #[derive(Clone)]
+        struct MockEmbyNetState {
+            tmdb_search_hits: Arc<AtomicUsize>,
+            tmdb_movie_direct_hits: Arc<AtomicUsize>,
+            nfo_url_hits: Arc<AtomicUsize>,
+            png_bytes: Vec<u8>,
+        }
+
+        let tmdb_search_hits = Arc::new(AtomicUsize::new(0));
+        let tmdb_movie_direct_hits = Arc::new(AtomicUsize::new(0));
+        let nfo_url_hits = Arc::new(AtomicUsize::new(0));
+
+        let state = MockEmbyNetState {
+            tmdb_search_hits: tmdb_search_hits.clone(),
+            tmdb_movie_direct_hits: tmdb_movie_direct_hits.clone(),
+            nfo_url_hits: nfo_url_hits.clone(),
+            png_bytes: TINY_PNG.to_vec(),
+        };
+
+        let app = Router::new()
+            .route(
+                "/3/search/movie",
+                get(|State(s): State<MockEmbyNetState>| async move {
+                    s.tmdb_search_hits.fetch_add(1, Ordering::SeqCst);
+                    Json(json!({ "results": [] }))
+                }),
+            )
+            .route(
+                "/3/search/tv",
+                get(|State(s): State<MockEmbyNetState>| async move {
+                    s.tmdb_search_hits.fetch_add(1, Ordering::SeqCst);
+                    Json(json!({ "results": [] }))
+                }),
+            )
+            .route(
+                "/3/movie/777999",
+                get(|State(s): State<MockEmbyNetState>| async move {
+                    s.tmdb_movie_direct_hits.fetch_add(1, Ordering::SeqCst);
+                    Json(json!({
+                        "id": 777999,
+                        "title": "Online TMDB Movie Title",
+                        "original_title": "Online Original",
+                        "release_date": "2021-06-01",
+                        "overview": "TMDB 精确 ID 补全的剧情简介。",
+                        "vote_average": 8.4,
+                        "poster_path": "/tmdb-poster.png",
+                        "backdrop_path": "/tmdb-bg.png"
+                    }))
+                }),
+            )
+            .route(
+                "/nfo-poster.png",
+                get(|State(s): State<MockEmbyNetState>| async move {
+                    s.nfo_url_hits.fetch_add(1, Ordering::SeqCst);
+                    ([("content-type", "image/png")], s.png_bytes.clone())
+                }),
+            )
+            .route(
+                "/img/w500/tmdb-poster.png",
+                get(|State(s): State<MockEmbyNetState>| async move {
+                    ([("content-type", "image/png")], s.png_bytes.clone())
+                }),
+            )
+            .route(
+                "/img/w1280/tmdb-bg.png",
+                get(|State(s): State<MockEmbyNetState>| async move {
+                    ([("content-type", "image/png")], s.png_bytes.clone())
+                }),
+            )
+            .with_state(state);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let dir = std::env::temp_dir().join(format!(
+            "fira_emby_e2e_priority_{}_{}",
+            std::process::id(),
+            fira_types::now_ms()
+        ));
+        let media = dir.join("media");
+        let show_dir = media.join("Starlight");
+        let season_dir = show_dir.join("Season 01");
+        let meta_dir = season_dir.join("metadata");
+        let upgrade_dir = media.join("UpgradeMovie");
+        let nfo_url_dir = media.join("NfoUrlMovie");
+        let partial_id_dir = media.join("PartialIdMovie");
+        std::fs::create_dir_all(&meta_dir).unwrap();
+        std::fs::create_dir_all(&upgrade_dir).unwrap();
+        std::fs::create_dir_all(&nfo_url_dir).unwrap();
+        std::fs::create_dir_all(&partial_id_dir).unwrap();
+
+        // 1. Emby TV Show with cross-machine `<art>` paths, `<imdb_id>`, `<bangumiid>`, `<lockdata>true</lockdata>`,
+        //    non-standard artwork filenames (only resolvable via Emby `<art>` fallback), and `metadata/` episode thumb.
+        std::fs::write(show_dir.join("custom_cover.jpg"), TINY_PNG).unwrap();
+        std::fs::write(show_dir.join("custom_bg.jpg"), TINY_PNG).unwrap();
+        std::fs::write(
+            show_dir.join("tvshow.nfo"),
+            r#"<?xml version="1.0" encoding="utf-8"?>
+            <tvshow>
+              <title>星光旅人</title>
+              <originaltitle>Starlight Journey</originaltitle>
+              <year>2023</year>
+              <plot>本地 Emby tvshow.nfo 完整简介。</plot>
+              <imdb_id>tt9876543</imdb_id>
+              <bangumiid>888123</bangumiid>
+              <lockdata>true</lockdata>
+              <genre>科幻</genre>
+              <writer>本地编剧</writer>
+              <actor><name>本地主演</name><role>主角</role></actor>
+              <art>
+                <poster>/docker/media/Starlight/custom_cover.jpg</poster>
+                <fanart>/docker/media/Starlight/custom_bg.jpg</fanart>
+              </art>
+            </tvshow>"#,
+        )
+        .unwrap();
+        std::fs::write(season_dir.join("Starlight.S01E01.mkv"), b"ep1").unwrap();
+        std::fs::write(meta_dir.join("Starlight.S01E01.jpg"), TINY_PNG).unwrap();
+        std::fs::write(
+            season_dir.join("Starlight.S01E01.nfo"),
+            r#"<episodedetails>
+              <title>第1集 启航</title>
+              <season>1</season>
+              <episode>1</episode>
+              <plot>本地 Emby 分集简介。</plot>
+              <lockdata>true</lockdata>
+              <art>
+                <thumb>/docker/media/Starlight/Season 01/metadata/Starlight.S01E01.jpg</thumb>
+              </art>
+            </episodedetails>"#,
+        )
+        .unwrap();
+
+        // 2. Movie initially WITHOUT NFO (will later receive an NFO upgrading its UID from h:... to tmdb:...)
+        std::fs::write(upgrade_dir.join("Chronicle.2020.mkv"), b"movie-upgrade").unwrap();
+
+        // 3. Movie with NFO `<thumb>` HTTP URL (no local poster file) -> MUST download NFO URL before TMDB!
+        std::fs::write(nfo_url_dir.join("NfoUrl.2022.mkv"), b"nfo-url-movie").unwrap();
+        std::fs::write(
+            nfo_url_dir.join("NfoUrl.2022.nfo"),
+            format!(
+                r#"<movie>
+                  <title>本地网址海报电影</title>
+                  <year>2022</year>
+                  <plot>本地 NFO 剧情，无需联网搜片。</plot>
+                  <uniqueid type="tmdb">777888</uniqueid>
+                  <thumb aspect="poster">http://{addr}/nfo-poster.png</thumb>
+                </movie>"#
+            ),
+        )
+        .unwrap();
+
+        // 4. Movie with NFO `<tmdbid>777999</tmdbid>` but missing plot & poster -> MUST query TMDB by exact ID!
+        std::fs::write(partial_id_dir.join("PartialId.2021.mkv"), b"partial-id").unwrap();
+        std::fs::write(
+            partial_id_dir.join("PartialId.2021.nfo"),
+            r#"<movie>
+              <title>局部本地片名</title>
+              <tmdbid>777999</tmdbid>
+            </movie>"#,
+        )
+        .unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "EmbyLocal".into(),
+                addresses: vec![media.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: std::collections::BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+
+        let list = core.library().list_media(None, 50, 0).await.unwrap();
+        let series = list
+            .iter()
+            .find(|m| m.kind == MediaKind::Series)
+            .expect("emby series");
+        assert_eq!(series.title, "星光旅人");
+        assert!(series
+            .poster_path
+            .as_deref()
+            .is_some_and(|p| p.ends_with("custom_cover.jpg")));
+        assert!(series
+            .backdrop_path
+            .as_deref()
+            .is_some_and(|p| p.ends_with("custom_bg.jpg")));
+        let series_ids = core
+            .library()
+            .get_series_provider_ids(series.id)
+            .await
+            .unwrap();
+        assert_eq!(series_ids.imdb_id.as_deref(), Some("tt9876543"));
+        assert_eq!(series_ids.bangumi_id, Some(888123));
+        assert_eq!(
+            core.library()
+                .get_item_overlay_json(series.id)
+                .await
+                .unwrap()["lock_data"],
+            json!(true)
+        );
+        let series_detail = core.library().get_media_detail(series.id).await.unwrap();
+        assert_eq!(series_detail.episodes.len(), 1);
+        assert_eq!(series_detail.episodes[0].title, "第1集 启航");
+        assert!(series_detail.episodes[0]
+            .poster_path
+            .as_deref()
+            .is_some_and(|p| p.ends_with("Starlight.S01E01.jpg")));
+        assert_eq!(
+            core.library().list_item_genres(series.id).await.unwrap(),
+            vec!["科幻".to_string()]
+        );
+        let credits = core.library().list_item_credits(series.id).await.unwrap();
+        assert!(credits.iter().any(|c| c.name == "本地编剧"));
+        assert!(credits.iter().any(|c| c.name == "本地主演"));
+
+        // Save watch progress on UpgradeMovie BEFORE adding its local NFO
+        let upgrade_before = list
+            .iter()
+            .find(|m| m.title.contains("Chronicle"))
+            .expect("upgrade movie before nfo");
+        assert!(upgrade_before.uid.0.starts_with("h:"));
+        core.library()
+            .save_watch_progress(fira_types::WatchProgress {
+                item_uid: upgrade_before.uid.0.clone(),
+                position_ms: 600_000,
+                duration_ms: 3_600_000,
+                is_watched: false,
+                play_count: 1,
+                last_played_at: fira_types::now_ms(),
+                selected_audio_lang: None,
+                selected_sub_lang: None,
+                sub_offset_ms: 0,
+                audio_offset_ms: 0,
+            })
+            .await
+            .unwrap();
+
+        // Now write local NFO + poster for UpgradeMovie and run a NORMAL incremental scan (force = false)
+        std::fs::write(upgrade_dir.join("poster.jpg"), TINY_PNG).unwrap();
+        std::fs::write(
+            upgrade_dir.join("Chronicle.2020.nfo"),
+            r#"<movie>
+              <title>编年史（本地优先）</title>
+              <year>2020</year>
+              <plot>新增本地 NFO 剧情。</plot>
+              <uniqueid type="tmdb">550123</uniqueid>
+              <lockdata>true</lockdata>
+            </movie>"#,
+        )
+        .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+
+        let list_after_upgrade = core.library().list_media(None, 50, 0).await.unwrap();
+        let upgraded_matches: Vec<_> = list_after_upgrade
+            .iter()
+            .filter(|m| m.title.contains("编年史") || m.title.contains("Chronicle"))
+            .collect();
+        assert_eq!(
+            upgraded_matches.len(),
+            1,
+            "UID upgrade from h:... to tmdb:... MUST NOT leave duplicate cards"
+        );
+        let upgraded = upgraded_matches[0];
+        assert_eq!(upgraded.uid.0, "tmdb:movie:550123");
+        assert_eq!(upgraded.title, "编年史（本地优先）");
+        assert_eq!(
+            upgraded.position_ms, 600_000,
+            "watch progress MUST migrate across UID upgrade"
+        );
+
+        let http = reqwest::Client::new();
+        let tmdb = TmdbClient::with_endpoints(
+            format!("http://{addr}/3"),
+            format!("http://{addr}/img"),
+            Some("mock-key".to_string()),
+            http.clone(),
+        )
+        .unwrap();
+        let bgm = BangumiClient::with_endpoint(format!("http://{addr}"), None, http).unwrap();
+        let artwork = ArtworkCache::new(dir.join("data").join("artwork")).unwrap();
+        let service = EnrichService::with_all_clients(
+            tmdb,
+            bgm,
+            ItunesClient::disabled(),
+            TvMazeClient::disabled(),
+            AniListClient::disabled(),
+            ImdbSuggestClient::disabled(),
+            artwork,
+        );
+
+        // Emby locked series MUST trigger ZERO online calls across single-item, library, and batch enrich!
+        let _ = core
+            .enrich_media_item_with_service(series.id, &service)
+            .await
+            .unwrap();
+        assert_eq!(tmdb_search_hits.load(Ordering::SeqCst), 0);
+
+        // NfoUrlMovie MUST download its own NFO `<thumb>` URL and skip TMDB search completely!
+        let nfo_url_item = list_after_upgrade
+            .iter()
+            .find(|m| m.title == "本地网址海报电影")
+            .expect("nfo url movie");
+        let _ = core
+            .enrich_media_item_with_service(nfo_url_item.id, &service)
+            .await
+            .unwrap();
+        assert_eq!(nfo_url_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(tmdb_search_hits.load(Ordering::SeqCst), 0);
+        let nfo_url_after = core
+            .library()
+            .get_media_detail(nfo_url_item.id)
+            .await
+            .unwrap();
+        assert_eq!(nfo_url_after.summary.title, "本地网址海报电影");
+        assert!(nfo_url_after
+            .summary
+            .poster_path
+            .as_deref()
+            .is_some_and(|p| !p.starts_with("http")));
+
+        // PartialIdMovie MUST use its NFO `<tmdbid>777999</tmdbid>` direct lookup (0 fuzzy searches!),
+        // fill missing plot & poster, and strictly preserve local NFO title!
+        let partial_item = list_after_upgrade
+            .iter()
+            .find(|m| m.title == "局部本地片名")
+            .expect("partial id movie");
+        let _ = core
+            .enrich_media_item_with_service(partial_item.id, &service)
+            .await
+            .unwrap();
+        assert_eq!(tmdb_movie_direct_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(tmdb_search_hits.load(Ordering::SeqCst), 0);
+        let partial_after = core
+            .library()
+            .get_media_detail(partial_item.id)
+            .await
+            .unwrap();
+        assert_eq!(partial_after.summary.title, "局部本地片名");
+        assert_eq!(
+            partial_after.summary.overview.as_deref(),
+            Some("TMDB 精确 ID 补全的剧情简介。")
+        );
+        assert!(partial_after.summary.poster_path.is_some());
+
+        // Batch auto-scrape MUST also make ZERO online requests now that all local items are complete/locked
+        let batch_res = core
+            .batch_auto_scrape_unmatched_with_service(&service, Some(sid), false, 50)
+            .await
+            .unwrap();
+        assert_eq!(batch_res.processed, 0);
+        assert_eq!(tmdb_search_hits.load(Ordering::SeqCst), 0);
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);

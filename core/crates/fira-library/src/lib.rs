@@ -1027,8 +1027,28 @@ impl Library {
                     nfo_duration_ms
                 };
 
+                // 记录该文件此前挂载的旧条目 ID（用于重扫/NFO 升级外部 ID 时干净迁移关联，绝不残留重复卡片）
+                let prev_item_ids = list_item_ids_for_file_tx(&tx, file_id)?;
+
+                // 严格以本地 `.nfo` / Emby `.xml` 声明的媒体类型优先，覆盖文件名启发式猜测
+                let nfo_kind = video.nfo.as_ref().and_then(|n| n.kind);
+                let effective_is_extra = video.is_extra()
+                    && !matches!(
+                        nfo_kind,
+                        Some(fira_scanner::NfoKind::Episode | fira_scanner::NfoKind::Movie)
+                    );
+                let effective_is_episode = match nfo_kind {
+                    Some(fira_scanner::NfoKind::Episode) => true,
+                    Some(fira_scanner::NfoKind::Movie) => false,
+                    _ => {
+                        !effective_is_extra
+                            && (video.parsed.kind == MediaKind::Episode
+                                || video.series_nfo.is_some())
+                    }
+                };
+
                 // 区分特典 vs 剧集/番剧单集 vs 电影
-                if video.is_extra() {
+                if effective_is_extra {
                     let extra_kind = video
                         .extra_kind()
                         .unwrap_or("bonus")
@@ -1039,9 +1059,6 @@ impl Library {
                     } else {
                         extra_kind
                     };
-
-                    // 记录该文件此前挂载的旧条目 ID（用于重扫自愈：把历史误归类为独立电影/剧集的特典干净迁移并清理）
-                    let prev_item_ids = list_item_ids_for_file_tx(&tx, file_id)?;
 
                     let parent_id = resolve_extra_parent_id_tx(
                         &tx,
@@ -1126,11 +1143,12 @@ impl Library {
 
                     // 清理该文件此前误归类产生的孤立独立电影/剧集条目
                     reclassify_stale_links_for_file_tx(&tx, file_id, extra_id, &prev_item_ids)?;
-                } else if video.parsed.kind == MediaKind::Episode {
+                } else if effective_is_episode {
                     let series_title = video
                         .series_nfo
                         .as_ref()
                         .and_then(|n| n.title.clone())
+                        .or_else(|| video.nfo.as_ref().and_then(|n| n.show_title.clone()))
                         .unwrap_or_else(|| video.parsed.title.clone());
                     let series_orig = video
                         .series_nfo
@@ -1304,17 +1322,23 @@ impl Library {
                                 .unwrap_or_else(|| p.as_str().to_string())
                         })
                         .or_else(|| {
-                            video
-                                .nfo
-                                .as_ref()
-                                .and_then(|n| n.thumbs.first())
-                                .map(|t| {
-                                    resolved_artwork
-                                        .get(t.as_str())
-                                        .cloned()
-                                        .unwrap_or_else(|| t.clone())
+                            video.nfo.as_ref().and_then(|n| {
+                                n.thumbs.iter().find_map(|t| {
+                                    let trimmed = t.trim();
+                                    if trimmed.is_empty() {
+                                        return None;
+                                    }
+                                    if let Some(local) = resolved_artwork.get(trimmed) {
+                                        return Some(local.clone());
+                                    }
+                                    if trimmed.starts_with("http://")
+                                        || trimmed.starts_with("https://")
+                                    {
+                                        return Some(trimmed.to_string());
+                                    }
+                                    None
                                 })
-                                .filter(|s| !s.trim().is_empty())
+                            })
                         });
 
                     let ep_has_local_thumb = ep_thumb_path.as_deref().is_some_and(|p| {
@@ -1363,6 +1387,7 @@ impl Library {
                     }
 
                     link_item_file(&tx, ep_id, file_id, res_badge.as_deref().unwrap_or(""))?;
+                    reclassify_stale_links_for_file_tx(&tx, file_id, ep_id, &prev_item_ids)?;
                     if source_is_nsfw {
                         apply_ingested_nsfw_fields(&tx, ep_id, video.nfo.as_ref(), now)?;
                     }
@@ -1449,6 +1474,7 @@ impl Library {
                         now,
                     )?;
                     link_item_file(&tx, movie_id, file_id, res_badge.as_deref().unwrap_or(""))?;
+                    reclassify_stale_links_for_file_tx(&tx, file_id, movie_id, &prev_item_ids)?;
                     if let Some(ref mnfo) = video.nfo {
                         seed_nfo_credits_and_genres(&tx, movie_id, mnfo, now)?;
                     }
@@ -3546,6 +3572,35 @@ fn merge_local_nfo_provenance_tx(
                 }
             }
         }
+        if let Some(ref cid) = n.collection_id {
+            if !cid.trim().is_empty() {
+                fields.insert("collection_id".to_string());
+                if !manual_overwrite {
+                    obj.insert("collection_id".to_string(), json!(cid));
+                }
+            }
+        }
+        if n.lock_data {
+            obj.insert("lock_data".to_string(), json!(true));
+        }
+        if !manual_overwrite {
+            if let Some(url) = n
+                .thumbs
+                .iter()
+                .map(|s| s.trim())
+                .find(|s| s.starts_with("http://") || s.starts_with("https://"))
+            {
+                obj.insert("nfo_poster_url".to_string(), json!(url));
+            }
+            if let Some(url) = n
+                .fanarts
+                .iter()
+                .map(|s| s.trim())
+                .find(|s| s.starts_with("http://") || s.starts_with("https://"))
+            {
+                obj.insert("nfo_backdrop_url".to_string(), json!(url));
+            }
+        }
         if !n.genres.is_empty() {
             fields.insert("genres".to_string());
         }
@@ -3629,6 +3684,18 @@ fn seed_nfo_credits_and_genres(
     nfo: &fira_scanner::ParsedNfo,
     now: i64,
 ) -> Result<()> {
+    let manual_overwrite = tx
+        .query_row(
+            "SELECT overlay_json FROM media_item WHERE id = ?1",
+            params![item_id],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .db()?
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|v| v.get("manual_overwrite").and_then(|b| b.as_bool()))
+        .unwrap_or(false);
+
     if !nfo.genres.is_empty() {
         let existing_genres: i64 = tx
             .query_row(
@@ -3637,7 +3704,7 @@ fn seed_nfo_credits_and_genres(
                 |r| r.get(0),
             )
             .db()?;
-        if existing_genres == 0 {
+        if existing_genres == 0 || !manual_overwrite {
             crate::credits::upsert_item_genres_tx(tx, item_id, &nfo.genres)?;
         }
     }
@@ -3650,7 +3717,7 @@ fn seed_nfo_credits_and_genres(
                 |r| r.get(0),
             )
             .db()?;
-        if existing_credits == 0 {
+        if existing_credits == 0 || !manual_overwrite {
             let mut inputs =
                 Vec::with_capacity(nfo.directors.len() + nfo.writers.len() + nfo.actors.len());
             let mut pos: u32 = 0;
@@ -3971,10 +4038,47 @@ fn reclassify_stale_links_for_file_tx(
     new_item_id: i64,
     prev_item_ids: &[i64],
 ) -> Result<()> {
+    let new_item_info: Option<(String, Option<i64>)> = tx
+        .query_row(
+            "SELECT uid, parent_id FROM media_item WHERE id = ?1",
+            params![new_item_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .db()?;
+    let new_uid = new_item_info.as_ref().map(|(u, _)| u.clone());
+    let new_parent_id = new_item_info.as_ref().and_then(|(_, p)| *p);
     let mut candidate_parents: HashSet<i64> = HashSet::new();
     for &old_id in prev_item_ids {
         if old_id == new_item_id {
             continue;
+        }
+        // 当文件因本地 NFO 提供了 `tmdbid`/`bangumiid`/`imdb_id` 而升级到新 UID 时，平滑迁移观影进度与片单归属。
+        if let Some(ref target_uid) = new_uid {
+            if let Some(old_uid) = tx
+                .query_row(
+                    "SELECT uid FROM media_item WHERE id = ?1",
+                    params![old_id],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+                .db()?
+            {
+                if old_uid != *target_uid {
+                    let _ = tx.execute(
+                        "UPDATE OR IGNORE watch_progress SET item_uid = ?1 WHERE item_uid = ?2",
+                        params![target_uid, old_uid],
+                    );
+                    let _ = tx.execute(
+                        "UPDATE OR IGNORE profile_watch_progress SET item_uid = ?1 WHERE item_uid = ?2",
+                        params![target_uid, old_uid],
+                    );
+                    let _ = tx.execute(
+                        "UPDATE OR IGNORE collection_item SET item_id = ?1 WHERE item_id = ?2",
+                        params![new_item_id, old_id],
+                    );
+                }
+            }
         }
         tx.execute(
             "DELETE FROM media_item_file WHERE item_id = ?1 AND file_id = ?2",
@@ -4015,7 +4119,27 @@ fn reclassify_stale_links_for_file_tx(
             )
             .db()?;
             tx.execute(
+                "DELETE FROM collection_item WHERE item_id = ?1",
+                params![old_id],
+            )
+            .db()?;
+            tx.execute(
                 "DELETE FROM enrich_candidate WHERE media_item_id = ?1",
+                params![old_id],
+            )
+            .db()?;
+            tx.execute(
+                "DELETE FROM media_credit WHERE item_id = ?1",
+                params![old_id],
+            )
+            .db()?;
+            tx.execute(
+                "DELETE FROM media_genre WHERE item_id = ?1",
+                params![old_id],
+            )
+            .db()?;
+            tx.execute(
+                "DELETE FROM offline_download WHERE item_id = ?1",
                 params![old_id],
             )
             .db()?;
@@ -4040,10 +4164,30 @@ fn reclassify_stale_links_for_file_tx(
             )
             .db()?;
         if remaining_children == 0 && remaining_files == 0 {
+            if let Some(target_pid) = new_parent_id.filter(|&np| np != pid) {
+                let _ = tx.execute(
+                    "UPDATE OR IGNORE collection_item SET item_id = ?1 WHERE item_id = ?2",
+                    params![target_pid, pid],
+                );
+            }
             tx.execute("DELETE FROM search_index WHERE item_id = ?1", params![pid])
                 .db()?;
             tx.execute(
+                "DELETE FROM collection_item WHERE item_id = ?1",
+                params![pid],
+            )
+            .db()?;
+            tx.execute(
                 "DELETE FROM enrich_candidate WHERE media_item_id = ?1",
+                params![pid],
+            )
+            .db()?;
+            tx.execute("DELETE FROM media_credit WHERE item_id = ?1", params![pid])
+                .db()?;
+            tx.execute("DELETE FROM media_genre WHERE item_id = ?1", params![pid])
+                .db()?;
+            tx.execute(
+                "DELETE FROM offline_download WHERE item_id = ?1",
                 params![pid],
             )
             .db()?;

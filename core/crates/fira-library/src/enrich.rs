@@ -175,13 +175,15 @@ pub struct EpisodeEnrichPayload {
     pub duration_ms: Option<u64>,
 }
 
-/// 剧集已绑定的外部元数据提供方 ID。
+/// 剧集 / 影片已绑定的外部元数据提供方 ID。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SeriesProviderIds {
-    /// TMDB TV ID。
+    /// TMDB TV / Movie ID。
     pub tmdb_id: Option<i64>,
     /// Bangumi Subject ID。
     pub bangumi_id: Option<i64>,
+    /// IMDb ID（如 `tt0816692`）。
+    pub imdb_id: Option<String>,
 }
 
 /// 手动元数据覆盖与外部数据库 ID 绑定载荷（用于用户手动修正片名/简介/TMDB/Bangumi/IMDb 与 `overlay_json`，并参与跨设备同步）。
@@ -248,16 +250,23 @@ impl Library {
                      FROM media_item m
                      WHERE m.kind IN ('movie', 'series')
                        AND COALESCE(m.is_nsfw, 0) = 0
+                       AND NOT (COALESCE(json_extract(m.overlay_json, '$.lock_data'), 0) = 1
+                                AND m.poster_path IS NOT NULL AND m.poster_path != '')
                        AND ((COALESCE(json_extract(m.overlay_json, '$.local_nfo'), 0) = 0
                              AND m.tmdb_id IS NULL AND m.bangumi_id IS NULL)
                             OR m.poster_path IS NULL OR m.poster_path = ''
-                            OR m.overview IS NULL OR m.overview = ''
-                            OR (m.kind = 'series' AND EXISTS (
+                            OR (COALESCE(json_extract(m.overlay_json, '$.lock_data'), 0) = 0
+                                AND (m.overview IS NULL OR m.overview = ''))
+                            OR (m.kind = 'series'
+                                AND COALESCE(json_extract(m.overlay_json, '$.lock_data'), 0) = 0
+                                AND EXISTS (
                                 SELECT 1 FROM media_item ep
                                 WHERE ep.parent_id = m.id AND ep.kind = 'episode'
+                                  AND COALESCE(json_extract(ep.overlay_json, '$.lock_data'), 0) = 0
                                   AND (ep.overview IS NULL OR ep.overview = ''
                                        OR ep.poster_path IS NULL OR ep.poster_path = ''
-                                       OR ep.backdrop_path IS NULL OR ep.backdrop_path = '')
+                                       OR (COALESCE(json_extract(ep.overlay_json, '$.local_nfo'), 0) = 0
+                                           AND (ep.backdrop_path IS NULL OR ep.backdrop_path = '')))
                             )))
                      ORDER BY m.added_at DESC, m.id ASC
                      LIMIT ?1",
@@ -479,6 +488,10 @@ impl Library {
                 .get("local_nfo")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
+            let has_lock_data = overlay_obj
+                .get("lock_data")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             let has_local_poster = overlay_obj
                 .get("local_poster")
                 .and_then(|v| v.as_bool())
@@ -501,8 +514,13 @@ impl Library {
             fn non_empty_str(opt: &Option<String>) -> Option<&str> {
                 opt.as_deref().map(str::trim).filter(|s| !s.is_empty())
             }
+            fn is_local_art_path(p: Option<&str>) -> bool {
+                p.is_some_and(|s| !s.starts_with("http://") && !s.starts_with("https://"))
+            }
             let protect_field = |field: &str, has_existing: bool| -> bool {
-                !overwrite && has_existing && (has_local_nfo || local_fields.contains(field))
+                !overwrite
+                    && (has_lock_data
+                        || (has_existing && (has_local_nfo || local_fields.contains(field))))
             };
 
             let cleaned_title = payload
@@ -529,7 +547,8 @@ impl Library {
             };
 
             let final_sort = if !overwrite
-                && (local_fields.contains("sort_title")
+                && (has_lock_data
+                    || local_fields.contains("sort_title")
                     || (has_local_nfo && !row.sort_title.trim().is_empty()))
             {
                 row.sort_title.clone()
@@ -568,8 +587,11 @@ impl Library {
                 .filter(|s| !s.is_empty());
             let existing_poster = non_empty_str(&row.poster_path);
             let poster_protected = !overwrite
-                && existing_poster.is_some()
-                && (has_local_poster || has_local_nfo || local_fields.contains("poster"));
+                && is_local_art_path(existing_poster)
+                && (has_lock_data
+                    || has_local_poster
+                    || has_local_nfo
+                    || local_fields.contains("poster"));
             let final_poster = if poster_protected {
                 existing_poster
             } else {
@@ -583,8 +605,11 @@ impl Library {
                 .filter(|s| !s.is_empty());
             let existing_backdrop = non_empty_str(&row.backdrop_path);
             let backdrop_protected = !overwrite
-                && existing_backdrop.is_some()
-                && (has_local_backdrop || has_local_nfo || local_fields.contains("backdrop"));
+                && is_local_art_path(existing_backdrop)
+                && (has_lock_data
+                    || has_local_backdrop
+                    || has_local_nfo
+                    || local_fields.contains("backdrop"));
             let final_backdrop = if backdrop_protected {
                 existing_backdrop
             } else {
@@ -1092,12 +1117,13 @@ impl Library {
         self.read(move |conn| {
             let row = conn
                 .query_row(
-                    "SELECT tmdb_id, bangumi_id FROM media_item WHERE id = ?1",
+                    "SELECT tmdb_id, bangumi_id, imdb_id FROM media_item WHERE id = ?1",
                     params![series_id.0],
                     |r| {
                         Ok(SeriesProviderIds {
                             tmdb_id: r.get(0)?,
                             bangumi_id: r.get(1)?,
+                            imdb_id: r.get(2)?,
                         })
                     },
                 )
@@ -1216,6 +1242,10 @@ impl Library {
                     .get("local_nfo")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
+                let has_lock_data = overlay_obj
+                    .get("lock_data")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
                 let has_local_poster = overlay_obj
                     .get("local_poster")
                     .and_then(|v| v.as_bool())
@@ -1237,8 +1267,13 @@ impl Library {
                 fn non_empty(opt: &Option<String>) -> Option<&str> {
                     opt.as_deref().map(str::trim).filter(|s| !s.is_empty())
                 }
+                fn is_local_art(p: Option<&str>) -> bool {
+                    p.is_some_and(|s| !s.starts_with("http://") && !s.starts_with("https://"))
+                }
                 let protect = |field: &str, has_existing: bool| -> bool {
-                    !overwrite_local && has_existing && (has_local_nfo || local_fields.contains(field))
+                    !overwrite_local
+                        && (has_lock_data
+                            || (has_existing && (has_local_nfo || local_fields.contains(field))))
                 };
 
                 let cleaned_title = u.title.as_deref().map(str::trim).filter(|s| !s.is_empty());
@@ -1292,8 +1327,8 @@ impl Library {
 
                 let existing_poster = non_empty(&ep.poster_path);
                 let poster_protected = !overwrite_local
-                    && existing_poster.is_some()
-                    && (has_local_poster || has_local_nfo);
+                    && is_local_art(existing_poster)
+                    && (has_lock_data || has_local_poster || has_local_nfo);
                 let final_poster = if poster_protected {
                     existing_poster
                 } else {
@@ -1302,8 +1337,8 @@ impl Library {
 
                 let existing_backdrop = non_empty(&ep.backdrop_path);
                 let backdrop_protected = !overwrite_local
-                    && existing_backdrop.is_some()
-                    && (has_local_backdrop || has_local_nfo);
+                    && is_local_art(existing_backdrop)
+                    && (has_lock_data || has_local_backdrop || has_local_nfo);
                 let final_backdrop = if backdrop_protected {
                     existing_backdrop
                 } else {
@@ -1423,16 +1458,23 @@ impl Library {
                      FROM media_item m
                      WHERE m.kind IN ('movie', 'series')
                        AND COALESCE(m.is_nsfw, 0) = 0
+                       AND NOT (COALESCE(json_extract(m.overlay_json, '$.lock_data'), 0) = 1
+                                AND m.poster_path IS NOT NULL AND m.poster_path != '')
                        AND ((COALESCE(json_extract(m.overlay_json, '$.local_nfo'), 0) = 0
                              AND m.tmdb_id IS NULL AND m.bangumi_id IS NULL AND (m.imdb_id IS NULL OR m.imdb_id = ''))
                             OR m.poster_path IS NULL OR m.poster_path = ''
-                            OR m.overview IS NULL OR m.overview = ''
-                            OR (m.kind = 'series' AND EXISTS (
+                            OR (COALESCE(json_extract(m.overlay_json, '$.lock_data'), 0) = 0
+                                AND (m.overview IS NULL OR m.overview = ''))
+                            OR (m.kind = 'series'
+                                AND COALESCE(json_extract(m.overlay_json, '$.lock_data'), 0) = 0
+                                AND EXISTS (
                                 SELECT 1 FROM media_item ep
                                 WHERE ep.parent_id = m.id AND ep.kind = 'episode'
+                                  AND COALESCE(json_extract(ep.overlay_json, '$.lock_data'), 0) = 0
                                   AND (ep.overview IS NULL OR ep.overview = ''
                                        OR ep.poster_path IS NULL OR ep.poster_path = ''
-                                       OR ep.backdrop_path IS NULL OR ep.backdrop_path = '')
+                                       OR (COALESCE(json_extract(ep.overlay_json, '$.local_nfo'), 0) = 0
+                                           AND (ep.backdrop_path IS NULL OR ep.backdrop_path = '')))
                             )))
                        AND (?1 IS NULL OR COALESCE(
                                 (SELECT mf.source_id FROM media_item_file mif

@@ -4662,19 +4662,14 @@ impl FiraCore {
     ) -> HashMap<String, String> {
         let mut resolved = HashMap::new();
 
-        fn resolve_relative_nfo_art(
+        fn resolve_nfo_art_candidates(
             video_path: &str,
             raw_art: &str,
             go_up_if_season: bool,
-        ) -> Option<String> {
+        ) -> (Option<String>, Vec<String>) {
             let t = raw_art.trim().replace('\\', "/");
-            if t.is_empty()
-                || t.starts_with("http://")
-                || t.starts_with("https://")
-                || Path::new(&t).is_absolute()
-                || t.contains("..")
-            {
-                return None;
+            if t.is_empty() || t.starts_with("http://") || t.starts_with("https://") {
+                return (None, Vec::new());
             }
             let mut dir = video_path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
             if go_up_if_season {
@@ -4686,17 +4681,81 @@ impl FiraCore {
                     dir = "";
                 }
             }
-            let rel = if dir.is_empty() {
-                t
-            } else {
-                format!("{dir}/{t}")
+            let join_dir = |leaf: &str| -> String {
+                if dir.is_empty() {
+                    leaf.to_string()
+                } else {
+                    format!("{dir}/{leaf}")
+                }
             };
-            Some(rel)
+            let is_win_abs = t.len() >= 3
+                && t.as_bytes()[0].is_ascii_alphabetic()
+                && t.as_bytes()[1] == b':'
+                && t.as_bytes()[2] == b'/';
+            let is_abs = is_win_abs || t.starts_with('/') || Path::new(&t).is_absolute();
+            if is_abs {
+                // Emby `<art><poster>` 常写入 NAS/Docker 绝对路径（如 `/media/Show/poster.jpg` 或
+                // `/media/Show/Season 01/metadata/ep01.jpg`）：本地源优先尝试原路径，跨机/SMB 回退匹配同目录或 `metadata/`/`extrafanart/` 文件名。
+                let segs: Vec<&str> = t
+                    .split('/')
+                    .filter(|s| !s.is_empty() && *s != "." && *s != "..")
+                    .collect();
+                let mut rels = Vec::new();
+                if let Some(&last) = segs.last() {
+                    if segs.len() >= 2 {
+                        let prev = segs[segs.len() - 2];
+                        if matches!(
+                            prev.to_ascii_lowercase().as_str(),
+                            "metadata" | "extrafanart" | "backdrops"
+                        ) {
+                            rels.push(join_dir(&format!("{prev}/{last}")));
+                        }
+                    }
+                    rels.push(join_dir(last));
+                }
+                return (Some(raw_art.trim().to_string()), rels);
+            }
+            if t.contains("..") {
+                return (None, Vec::new());
+            }
+            (None, vec![join_dir(&t)])
         }
 
         if config.kind == SourceKind::Local {
             let Some(base) = config.addresses.first() else {
                 return resolved;
+            };
+            let try_resolve_local = |video_path: &str,
+                                     candidates: &[String],
+                                     go_up_if_season: bool,
+                                     resolved: &mut HashMap<String, String>|
+             -> Option<VfsPath> {
+                for raw_art in candidates {
+                    let (abs_opt, rels) =
+                        resolve_nfo_art_candidates(video_path, raw_art, go_up_if_season);
+                    if let Some(ref abs_path) = abs_opt {
+                        if Path::new(abs_path).is_file() {
+                            resolved.insert(raw_art.trim().to_string(), abs_path.clone());
+                            if let Some(vp) = VfsPath::parse(
+                                abs_path.trim_start_matches('/').replace('\\', "/").as_str(),
+                            ) {
+                                resolved.insert(vp.as_str().to_string(), abs_path.clone());
+                                return Some(vp);
+                            }
+                        }
+                    }
+                    for rel in rels {
+                        let candidate = join_local_path(base, &rel);
+                        if Path::new(&candidate).is_file() {
+                            resolved.insert(raw_art.trim().to_string(), candidate.clone());
+                            if let Some(vp) = VfsPath::parse(&rel) {
+                                resolved.insert(vp.as_str().to_string(), candidate);
+                                return Some(vp);
+                            }
+                        }
+                    }
+                }
+                None
             };
             for video in videos.iter_mut() {
                 for p in [
@@ -4715,101 +4774,44 @@ impl FiraCore {
                     }
                 }
 
-                // 解析 `.nfo` / `tvshow.nfo` 内的本地相对路径 `<thumb>` / `<fanart>` / `<thumb aspect="clearlogo">`
+                // 解析 `.nfo` / `tvshow.nfo` 内的本地路径与 Emby `<art>` 跨机路径回退
                 let is_episode = video.parsed.kind == MediaKind::Episode;
+                let vpath = video.path.as_str().to_string();
                 if let Some(ref nfo) = video.nfo {
-                    if let Some(thumb) = nfo.thumbs.first() {
-                        if let Some(rel) =
-                            resolve_relative_nfo_art(video.path.as_str(), thumb, false)
-                        {
-                            let candidate = join_local_path(base, &rel);
-                            if Path::new(&candidate).is_file() {
-                                resolved.insert(thumb.trim().to_string(), candidate.clone());
-                                if !is_episode && video.sidecar_poster.is_none() {
-                                    if let Some(vp) = VfsPath::parse(&rel) {
-                                        resolved.insert(vp.as_str().to_string(), candidate);
-                                        video.sidecar_poster = Some(vp);
-                                    }
-                                }
-                            }
-                        }
+                    if !is_episode && video.sidecar_poster.is_none() {
+                        video.sidecar_poster =
+                            try_resolve_local(&vpath, &nfo.thumbs, false, &mut resolved);
+                    } else if is_episode && video.sidecar_episode_thumb.is_none() {
+                        video.sidecar_episode_thumb =
+                            try_resolve_local(&vpath, &nfo.thumbs, false, &mut resolved);
                     }
                     if !is_episode && video.sidecar_backdrop.is_none() {
-                        if let Some(fanart) = nfo.fanarts.first() {
-                            if let Some(rel) =
-                                resolve_relative_nfo_art(video.path.as_str(), fanart, false)
-                            {
-                                let candidate = join_local_path(base, &rel);
-                                if Path::new(&candidate).is_file() {
-                                    if let Some(vp) = VfsPath::parse(&rel) {
-                                        resolved.insert(vp.as_str().to_string(), candidate);
-                                        video.sidecar_backdrop = Some(vp);
-                                    }
-                                }
-                            }
-                        }
+                        video.sidecar_backdrop =
+                            try_resolve_local(&vpath, &nfo.fanarts, false, &mut resolved);
                     }
                     if video.sidecar_clearlogo.is_none() {
-                        if let Some(logo) = nfo.clearlogos.first() {
-                            if let Some(rel) =
-                                resolve_relative_nfo_art(video.path.as_str(), logo, false)
-                            {
-                                let candidate = join_local_path(base, &rel);
-                                if Path::new(&candidate).is_file() {
-                                    if let Some(vp) = VfsPath::parse(&rel) {
-                                        resolved.insert(vp.as_str().to_string(), candidate);
-                                        video.sidecar_clearlogo = Some(vp);
-                                    }
-                                }
-                            }
-                        }
+                        video.sidecar_clearlogo =
+                            try_resolve_local(&vpath, &nfo.clearlogos, false, &mut resolved);
                     }
                 }
                 if let Some(ref snfo) = video.series_nfo {
                     if video.sidecar_poster.is_none() {
-                        if let Some(thumb) = snfo.thumbs.first() {
-                            if let Some(rel) =
-                                resolve_relative_nfo_art(video.path.as_str(), thumb, true)
-                            {
-                                let candidate = join_local_path(base, &rel);
-                                if Path::new(&candidate).is_file() {
-                                    if let Some(vp) = VfsPath::parse(&rel) {
-                                        resolved.insert(vp.as_str().to_string(), candidate);
-                                        video.sidecar_poster = Some(vp);
-                                    }
-                                }
-                            }
-                        }
+                        video.sidecar_poster =
+                            try_resolve_local(&vpath, &snfo.thumbs, true, &mut resolved);
                     }
                     if video.sidecar_backdrop.is_none() {
-                        if let Some(fanart) = snfo.fanarts.first() {
-                            if let Some(rel) =
-                                resolve_relative_nfo_art(video.path.as_str(), fanart, true)
-                            {
-                                let candidate = join_local_path(base, &rel);
-                                if Path::new(&candidate).is_file() {
-                                    if let Some(vp) = VfsPath::parse(&rel) {
-                                        resolved.insert(vp.as_str().to_string(), candidate);
-                                        video.sidecar_backdrop = Some(vp);
-                                    }
-                                }
-                            }
-                        }
+                        video.sidecar_backdrop =
+                            try_resolve_local(&vpath, &snfo.fanarts, true, &mut resolved);
                     }
                     if video.sidecar_clearlogo.is_none() {
-                        if let Some(logo) = snfo.clearlogos.first() {
-                            if let Some(rel) =
-                                resolve_relative_nfo_art(video.path.as_str(), logo, true)
-                            {
-                                let candidate = join_local_path(base, &rel);
-                                if Path::new(&candidate).is_file() {
-                                    if let Some(vp) = VfsPath::parse(&rel) {
-                                        resolved.insert(vp.as_str().to_string(), candidate);
-                                        video.sidecar_clearlogo = Some(vp);
-                                    }
-                                }
-                            }
-                        }
+                        video.sidecar_clearlogo =
+                            try_resolve_local(&vpath, &snfo.clearlogos, true, &mut resolved);
+                    }
+                }
+                if let Some(ref season_nfo) = video.season_nfo {
+                    if is_episode && video.sidecar_season_poster.is_none() {
+                        video.sidecar_season_poster =
+                            try_resolve_local(&vpath, &season_nfo.thumbs, false, &mut resolved);
                     }
                 }
             }
@@ -4836,86 +4838,54 @@ impl FiraCore {
         };
 
         let mut dedup: HashMap<(ArtworkKind, String), Option<String>> = HashMap::new();
-        for video in videos.iter_mut() {
-            // 若未直接匹配到侧车图片，补解析远端 `.nfo`/`tvshow.nfo` 相对路径 `<thumb>`/`<fanart>`/`<thumb aspect="clearlogo">`
-            let is_episode = video.parsed.kind == MediaKind::Episode;
-            if let Some(ref nfo) = video.nfo {
-                if !is_episode && video.sidecar_poster.is_none() {
-                    if let Some(thumb) = nfo.thumbs.first() {
-                        if let Some(rel) =
-                            resolve_relative_nfo_art(video.path.as_str(), thumb, false)
-                        {
-                            video.sidecar_poster = VfsPath::parse(&rel);
-                        }
-                    }
-                } else if is_episode && video.sidecar_episode_thumb.is_none() {
-                    if let Some(thumb) = nfo.thumbs.first() {
-                        if let Some(rel) =
-                            resolve_relative_nfo_art(video.path.as_str(), thumb, false)
-                        {
-                            video.sidecar_episode_thumb = VfsPath::parse(&rel);
-                        }
-                    }
-                }
-                if !is_episode && video.sidecar_backdrop.is_none() {
-                    if let Some(fanart) = nfo.fanarts.first() {
-                        if let Some(rel) =
-                            resolve_relative_nfo_art(video.path.as_str(), fanart, false)
-                        {
-                            video.sidecar_backdrop = VfsPath::parse(&rel);
-                        }
-                    }
-                }
-                if video.sidecar_clearlogo.is_none() {
-                    if let Some(logo) = nfo.clearlogos.first() {
-                        if let Some(rel) =
-                            resolve_relative_nfo_art(video.path.as_str(), logo, false)
-                        {
-                            video.sidecar_clearlogo = VfsPath::parse(&rel);
-                        }
+        async fn cache_with_dedup(
+            vfs: &dyn Vfs,
+            artwork: &ArtworkCache,
+            dedup: &mut HashMap<(ArtworkKind, String), Option<String>>,
+            kind: ArtworkKind,
+            vpath: &VfsPath,
+        ) -> Option<String> {
+            let key = (kind, vpath.as_str().to_string());
+            if let Some(existing) = dedup.get(&key) {
+                return existing.clone();
+            }
+            let stored = cache_remote_sidecar(vfs, artwork, kind, vpath).await;
+            dedup.insert(key, stored.clone());
+            stored
+        }
+        #[allow(clippy::too_many_arguments)]
+        async fn resolve_remote_nfo_art(
+            vfs: &dyn Vfs,
+            artwork: &ArtworkCache,
+            dedup: &mut HashMap<(ArtworkKind, String), Option<String>>,
+            resolved: &mut HashMap<String, String>,
+            kind: ArtworkKind,
+            video_path: &str,
+            candidates: &[String],
+            go_up_if_season: bool,
+        ) -> Option<VfsPath> {
+            for raw_art in candidates {
+                let (_, rels) = resolve_nfo_art_candidates(video_path, raw_art, go_up_if_season);
+                for rel in rels {
+                    let Some(vp) = VfsPath::parse(&rel) else {
+                        continue;
+                    };
+                    if let Some(local_path) = cache_with_dedup(vfs, artwork, dedup, kind, &vp).await
+                    {
+                        resolved.insert(raw_art.trim().to_string(), local_path.clone());
+                        resolved.insert(vp.as_str().to_string(), local_path);
+                        return Some(vp);
                     }
                 }
             }
-            if let Some(ref snfo) = video.series_nfo {
-                if video.sidecar_poster.is_none() {
-                    if let Some(thumb) = snfo.thumbs.first() {
-                        if let Some(rel) =
-                            resolve_relative_nfo_art(video.path.as_str(), thumb, true)
-                        {
-                            video.sidecar_poster = VfsPath::parse(&rel);
-                        }
-                    }
-                }
-                if video.sidecar_backdrop.is_none() {
-                    if let Some(fanart) = snfo.fanarts.first() {
-                        if let Some(rel) =
-                            resolve_relative_nfo_art(video.path.as_str(), fanart, true)
-                        {
-                            video.sidecar_backdrop = VfsPath::parse(&rel);
-                        }
-                    }
-                }
-                if video.sidecar_clearlogo.is_none() {
-                    if let Some(logo) = snfo.clearlogos.first() {
-                        if let Some(rel) = resolve_relative_nfo_art(video.path.as_str(), logo, true)
-                        {
-                            video.sidecar_clearlogo = VfsPath::parse(&rel);
-                        }
-                    }
-                }
-            }
+            None
+        }
 
+        for video in videos.iter_mut() {
             if let Some(ref vpath) = video.sidecar_poster {
-                let key = (ArtworkKind::Poster, vpath.as_str().to_string());
-                let cached = if let Some(existing) = dedup.get(&key) {
-                    existing.clone()
-                } else {
-                    let stored =
-                        cache_remote_sidecar(vfs, &artwork, ArtworkKind::Poster, vpath).await;
-                    dedup.insert(key, stored.clone());
-                    stored
-                };
-                if let Some(local_path) = cached {
+                if let Some(local_path) =
+                    cache_with_dedup(vfs, &artwork, &mut dedup, ArtworkKind::Poster, vpath).await
+                {
                     resolved.insert(vpath.as_str().to_string(), local_path);
                 } else {
                     video.sidecar_poster = None;
@@ -4923,16 +4893,9 @@ impl FiraCore {
             }
 
             if let Some(ref vpath) = video.sidecar_backdrop {
-                let key = (ArtworkKind::Backdrop, vpath.as_str().to_string());
-                let cached = if let Some(existing) = dedup.get(&key) {
-                    existing.clone()
-                } else {
-                    let stored =
-                        cache_remote_sidecar(vfs, &artwork, ArtworkKind::Backdrop, vpath).await;
-                    dedup.insert(key, stored.clone());
-                    stored
-                };
-                if let Some(local_path) = cached {
+                if let Some(local_path) =
+                    cache_with_dedup(vfs, &artwork, &mut dedup, ArtworkKind::Backdrop, vpath).await
+                {
                     resolved.insert(vpath.as_str().to_string(), local_path);
                 } else {
                     video.sidecar_backdrop = None;
@@ -4940,16 +4903,9 @@ impl FiraCore {
             }
 
             if let Some(ref vpath) = video.sidecar_clearlogo {
-                let key = (ArtworkKind::Backdrop, vpath.as_str().to_string());
-                let cached = if let Some(existing) = dedup.get(&key) {
-                    existing.clone()
-                } else {
-                    let stored =
-                        cache_remote_sidecar(vfs, &artwork, ArtworkKind::Backdrop, vpath).await;
-                    dedup.insert(key, stored.clone());
-                    stored
-                };
-                if let Some(local_path) = cached {
+                if let Some(local_path) =
+                    cache_with_dedup(vfs, &artwork, &mut dedup, ArtworkKind::Backdrop, vpath).await
+                {
                     resolved.insert(vpath.as_str().to_string(), local_path);
                 } else {
                     video.sidecar_clearlogo = None;
@@ -4957,16 +4913,9 @@ impl FiraCore {
             }
 
             if let Some(ref vpath) = video.sidecar_season_poster {
-                let key = (ArtworkKind::Poster, vpath.as_str().to_string());
-                let cached = if let Some(existing) = dedup.get(&key) {
-                    existing.clone()
-                } else {
-                    let stored =
-                        cache_remote_sidecar(vfs, &artwork, ArtworkKind::Poster, vpath).await;
-                    dedup.insert(key, stored.clone());
-                    stored
-                };
-                if let Some(local_path) = cached {
+                if let Some(local_path) =
+                    cache_with_dedup(vfs, &artwork, &mut dedup, ArtworkKind::Poster, vpath).await
+                {
                     resolved.insert(vpath.as_str().to_string(), local_path);
                 } else {
                     video.sidecar_season_poster = None;
@@ -4974,19 +4923,125 @@ impl FiraCore {
             }
 
             if let Some(ref vpath) = video.sidecar_episode_thumb {
-                let key = (ArtworkKind::Backdrop, vpath.as_str().to_string());
-                let cached = if let Some(existing) = dedup.get(&key) {
-                    existing.clone()
-                } else {
-                    let stored =
-                        cache_remote_sidecar(vfs, &artwork, ArtworkKind::Backdrop, vpath).await;
-                    dedup.insert(key, stored.clone());
-                    stored
-                };
-                if let Some(local_path) = cached {
+                if let Some(local_path) =
+                    cache_with_dedup(vfs, &artwork, &mut dedup, ArtworkKind::Backdrop, vpath).await
+                {
                     resolved.insert(vpath.as_str().to_string(), local_path);
                 } else {
                     video.sidecar_episode_thumb = None;
+                }
+            }
+
+            // 若直接侧车图缺失或读取失败，逐条尝试 `.nfo`/`tvshow.nfo`/`season.nfo` 相对路径及 Emby `<art>` 跨机文件名回退
+            let is_episode = video.parsed.kind == MediaKind::Episode;
+            let vpath = video.path.as_str().to_string();
+            if let Some(ref nfo) = video.nfo {
+                if !is_episode && video.sidecar_poster.is_none() {
+                    video.sidecar_poster = resolve_remote_nfo_art(
+                        vfs,
+                        &artwork,
+                        &mut dedup,
+                        &mut resolved,
+                        ArtworkKind::Poster,
+                        &vpath,
+                        &nfo.thumbs,
+                        false,
+                    )
+                    .await;
+                } else if is_episode && video.sidecar_episode_thumb.is_none() {
+                    video.sidecar_episode_thumb = resolve_remote_nfo_art(
+                        vfs,
+                        &artwork,
+                        &mut dedup,
+                        &mut resolved,
+                        ArtworkKind::Backdrop,
+                        &vpath,
+                        &nfo.thumbs,
+                        false,
+                    )
+                    .await;
+                }
+                if !is_episode && video.sidecar_backdrop.is_none() {
+                    video.sidecar_backdrop = resolve_remote_nfo_art(
+                        vfs,
+                        &artwork,
+                        &mut dedup,
+                        &mut resolved,
+                        ArtworkKind::Backdrop,
+                        &vpath,
+                        &nfo.fanarts,
+                        false,
+                    )
+                    .await;
+                }
+                if video.sidecar_clearlogo.is_none() {
+                    video.sidecar_clearlogo = resolve_remote_nfo_art(
+                        vfs,
+                        &artwork,
+                        &mut dedup,
+                        &mut resolved,
+                        ArtworkKind::Backdrop,
+                        &vpath,
+                        &nfo.clearlogos,
+                        false,
+                    )
+                    .await;
+                }
+            }
+            if let Some(ref snfo) = video.series_nfo {
+                if video.sidecar_poster.is_none() {
+                    video.sidecar_poster = resolve_remote_nfo_art(
+                        vfs,
+                        &artwork,
+                        &mut dedup,
+                        &mut resolved,
+                        ArtworkKind::Poster,
+                        &vpath,
+                        &snfo.thumbs,
+                        true,
+                    )
+                    .await;
+                }
+                if video.sidecar_backdrop.is_none() {
+                    video.sidecar_backdrop = resolve_remote_nfo_art(
+                        vfs,
+                        &artwork,
+                        &mut dedup,
+                        &mut resolved,
+                        ArtworkKind::Backdrop,
+                        &vpath,
+                        &snfo.fanarts,
+                        true,
+                    )
+                    .await;
+                }
+                if video.sidecar_clearlogo.is_none() {
+                    video.sidecar_clearlogo = resolve_remote_nfo_art(
+                        vfs,
+                        &artwork,
+                        &mut dedup,
+                        &mut resolved,
+                        ArtworkKind::Backdrop,
+                        &vpath,
+                        &snfo.clearlogos,
+                        true,
+                    )
+                    .await;
+                }
+            }
+            if let Some(ref season_nfo) = video.season_nfo {
+                if is_episode && video.sidecar_season_poster.is_none() {
+                    video.sidecar_season_poster = resolve_remote_nfo_art(
+                        vfs,
+                        &artwork,
+                        &mut dedup,
+                        &mut resolved,
+                        ArtworkKind::Poster,
+                        &vpath,
+                        &season_nfo.thumbs,
+                        false,
+                    )
+                    .await;
                 }
             }
         }
@@ -5257,7 +5312,7 @@ pub(crate) async fn scan_selected_paths_with_report(
                 let parent_name = target
                     .parent()
                     .and_then(|p| p.file_name().map(str::to_string));
-                let parsed_name =
+                let mut parsed_name =
                     fira_scanner::filename::parse_video_filename(file_name, parent_name.as_deref());
                 let probe = if video_unchanged {
                     options.known_probes.get(target.as_str()).cloned()
@@ -5275,6 +5330,11 @@ pub(crate) async fn scan_selected_paths_with_report(
                     options.read_nfo,
                 )
                 .await;
+                fira_scanner::apply_nfo_kind_override(
+                    &mut parsed_name,
+                    sidecars.nfo.as_ref(),
+                    sidecars.series_nfo.as_ref(),
+                );
                 collected.push(ScannedVideo {
                     path: target,
                     size: meta.size,
