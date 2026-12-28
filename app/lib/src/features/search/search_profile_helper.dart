@@ -6,9 +6,18 @@ import 'dart:convert';
 import '../../bridge/fira_library_bridge_ext.dart';
 import '../../layout/adaptive_layout.dart';
 
-/// SQLite setting key storing recent search queries (max 10).
+/// SQLite setting key storing recent search queries (max 10) for the owner profile.
 const String searchRecentQueriesSettingKey = 'search.recent_queries';
 const int kMaxRecentSearchQueries = 10;
+
+/// Resolves the profile-scoped SQLite setting key for recent search queries so
+/// adult/owner searches never leak into Kids Mode or other family profiles.
+String resolveRecentSearchQueriesSettingKey(FiraUserProfile? profile) {
+  if (profile == null || (profile.isOwner && !profile.isKids)) {
+    return searchRecentQueriesSettingKey;
+  }
+  return '$searchRecentQueriesSettingKey.profile_${profile.id}';
+}
 
 /// 平板/桌面搜索框最大宽度（居中悬浮 Liquid Glass 搜索条）。
 const double kSearchBarMaxWidth = 680.0;
@@ -67,4 +76,31 @@ classifySearchProfileScope(FiraUserProfile? profile) {
         !profile.isOwner || profile.isKids || profile.maxRating != null,
     hasContentRatingRestriction: profile.isKids || profile.maxRating != null,
   );
+}
+
+/// Formats localized search result summary count label (`24 results` / `Showing 6 of 24`).
+String formatSearchResultSummaryLabel({
+  required String languageCode,
+  String? scriptCode,
+  String? countryCode,
+  required bool isAllFilter,
+  required int totalCount,
+  required int activeFilteredCount,
+}) {
+  final isTraditionalZh =
+      scriptCode == 'Hant' || countryCode == 'TW' || countryCode == 'HK';
+  if (isAllFilter) {
+    return switch (languageCode) {
+      'ja' => '$totalCount 件の結果',
+      'zh' => isTraditionalZh ? '共找到 $totalCount 筆結果' : '共找到 $totalCount 条结果',
+      _ => '$totalCount results',
+    };
+  }
+  return switch (languageCode) {
+    'ja' => '$activeFilteredCount / $totalCount 件を表示',
+    'zh' => isTraditionalZh
+        ? '顯示 $activeFilteredCount / $totalCount 筆'
+        : '显示 $activeFilteredCount / $totalCount 条',
+    _ => 'Showing $activeFilteredCount of $totalCount',
+  };
 }

@@ -4,6 +4,7 @@ import 'package:fira_player/src/features/player/subtitle_pgs_probe.dart';
 import 'package:fira_player/src/features/settings/playback_engine_card.dart';
 import 'package:fira_player/src/l10n/generated/app_localizations.dart';
 import 'package:fira_player/src/theme/theme.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -109,6 +110,75 @@ void main() {
       );
       expect(cache.maximumSizeBytes, 24 * 1024 * 1024);
       expect(cache.maximumSize, 60);
+    });
+
+    test('FiraDeviceProfileClient.probe does not permanently cache unprobed Android fallback', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      const channel = MethodChannel(FiraDeviceProfileClient.channelName);
+      var callCount = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            callCount++;
+            if (callCount == 1) {
+              throw PlatformException(code: 'BOOT_RACE', message: 'not ready');
+            }
+            if (callCount == 2) {
+              return <String, Object?>{
+                'probed': false,
+                'isTv': false,
+                'totalRamMb': 0,
+                'availRamMb': 0,
+                'isLowRam': false,
+                'primaryAbi': '',
+                'sdkInt': 34,
+                'model': '',
+              };
+            }
+            return <String, Object?>{
+              'probed': true,
+              'isTv': true,
+              'totalRamMb': 2048,
+              'availRamMb': 512,
+              'isLowRam': true,
+              'primaryAbi': 'armeabi-v7a',
+              'sdkInt': 28,
+              'model': 'MiBox',
+            };
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      // 1. Transient failure returns fallback without caching.
+      final first = await FiraDeviceProfileClient.probe(isAndroidOverride: true);
+      expect(first.probed, isFalse);
+      expect(FiraDeviceProfileClient.cachedProfile, isNull);
+      expect(callCount, 1);
+
+      // 2. Native payload with probed=false is also NOT permanently cached.
+      final second = await FiraDeviceProfileClient.probe(isAndroidOverride: true);
+      expect(second.probed, isFalse);
+      expect(FiraDeviceProfileClient.cachedProfile, isNull);
+      expect(callCount, 2);
+
+      // 3. Subsequent probe without forceRefresh recovers and caches probed=true profile.
+      final third = await FiraDeviceProfileClient.probe(isAndroidOverride: true);
+      expect(third.probed, isTrue);
+      expect(third.memoryTier, FiraDeviceMemoryTier.lowRamTv);
+      expect(FiraDeviceProfileClient.cachedProfile, third);
+      expect(callCount, 3);
+
+      // 4. Fourth call uses cached probed profile without invoking channel again.
+      final fourth = await FiraDeviceProfileClient.probe(isAndroidOverride: true);
+      expect(fourth, third);
+      expect(callCount, 3);
+
+      // 5. Non-Android desktop fallback IS cached.
+      FiraDeviceProfileClient.resetCacheForTest();
+      final desktop = await FiraDeviceProfileClient.probe(isAndroidOverride: false);
+      expect(desktop.memoryTier, FiraDeviceMemoryTier.highRam);
+      expect(FiraDeviceProfileClient.cachedProfile, desktop);
     });
   });
 

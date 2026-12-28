@@ -79,6 +79,8 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
   bool _busy = false;
   bool _probing = false;
   String? _probeError;
+  int _probeClearCounter = 0;
+  bool? _manualProbeExpandedOverride;
   String? _busyDeviceId;
   String? _busyFiraId;
   String? _error;
@@ -122,6 +124,7 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
       itemUid: s.itemUid,
       title: s.title,
       subtitle: s.subtitle,
+      deliveryMode: s.deliveryMode,
     );
   }
 
@@ -143,9 +146,7 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
       setState(() {
         _devices = results[0] as List<FiraCastDevice>;
         _status = nextStatus;
-        _deliveryMode = nextStatus == null
-            ? CastDeliveryMode.unknown
-            : CastDeliveryMode.classify(itemUid: nextStatus.itemUid);
+        _deliveryMode = CastDeliveryMode.fromPlaybackState(nextStatus);
         _loading = false;
       });
     } catch (e) {
@@ -234,10 +235,7 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
         }
         final m = jsonDecode(raw) as Map<String, dynamic>;
         final uid = (m['item_uid'] as String?) ?? '';
-        nextMode = CastDeliveryMode.classify(
-          deliveryMode: m['delivery_mode'] as String?,
-          itemUid: uid,
-        );
+        nextMode = CastDeliveryMode.fromStateJson(m);
         state = FiraCastPlaybackState(
           deviceId: (m['device_id'] as String?) ?? device.id,
           deviceName: (m['device_name'] as String?) ?? device.name,
@@ -250,6 +248,9 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
           itemUid: uid,
           title: (m['title'] as String?) ?? (widget.directTitle ?? ''),
           subtitle: (m['subtitle'] as String?) ?? '',
+          deliveryMode:
+              (m['delivery_mode'] as String?) ??
+              (m['deliveryMode'] as String?),
         );
       } else {
         state = await core.castPlay(
@@ -257,7 +258,7 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
           itemId: widget.itemId,
           positionMs: widget.positionMs,
         );
-        nextMode = CastDeliveryMode.classify(itemUid: state.itemUid);
+        nextMode = CastDeliveryMode.fromPlaybackState(state);
       }
       if (!mounted) return;
       setState(() {
@@ -357,7 +358,15 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
         ];
         _devices = next;
         _probing = false;
+        _probeError = null;
+        _probeClearCounter++;
       });
+      final l10n = AppLocalizations.of(context);
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(l10n.castManualFoundToast(device.name, device.host)),
+        ),
+      );
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -455,20 +464,6 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (status != null) _buildActiveCard(context, l10n, status),
-                CastDeliveryControls(
-                  deliveryMode: status != null
-                      ? _deliveryMode
-                      : CastDeliveryMode.unknown,
-                  onProbeManualIp: _probeManualIp,
-                  probing: _probing,
-                  probeError: _probeError,
-                  activePositionMs: status?.positionMs,
-                  onResumeLocally: status != null && widget.onResumeLocally != null
-                      ? _resumeLocally
-                      : null,
-                  busy: _busy,
-                ),
-                const SizedBox(height: FiraSpacing.md),
                 if (_error != null && _error!.trim().isNotEmpty) ...[
                   FiraSurfaceCard(
                     isError: true,
@@ -656,11 +651,91 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
                         ),
                     ],
                   ),
+                const SizedBox(height: FiraSpacing.lg),
+                _buildManualProbeFooter(context),
               ],
             ),
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildManualProbeFooter(BuildContext context) {
+    final colors = context.firaColors;
+    final textTheme = Theme.of(context).textTheme;
+    final l10n = AppLocalizations.of(context);
+    final autoExpand = _devices.isEmpty && !_loading;
+    final expanded =
+        _manualProbeExpandedOverride ??
+        (autoExpand || _probing || (_probeError != null && _probeError!.isNotEmpty));
+    final title = l10n.castManualProbeFooterTitle;
+
+    return FiraSurfaceCard(
+      key: const Key('cast_manual_probe_footer'),
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          InkWell(
+            key: const Key('cast_manual_probe_toggle'),
+            borderRadius: BorderRadius.circular(FiraRadius.card),
+            onTap: () => setState(() {
+              _manualProbeExpandedOverride = !expanded;
+            }),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: FiraSpacing.md,
+                vertical: FiraSpacing.sm + 4,
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.router_rounded,
+                    size: 18,
+                    color: colors.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: FiraSpacing.sm),
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: colors.onSurface,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    expanded
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded,
+                    size: 20,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (expanded)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                FiraSpacing.md,
+                0,
+                FiraSpacing.md,
+                FiraSpacing.md,
+              ),
+              child: CastManualProbeRow(
+                onProbe: _probeManualIp,
+                busy: _probing,
+                errorText: _probeError,
+                clearCounter: _probeClearCounter,
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -670,9 +745,11 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
     FiraCastPlaybackState status,
   ) {
     final colors = context.firaColors;
-    final total = status.durationMs > 0 ? status.durationMs : 1;
-    final pos = status.positionMs.clamp(0, total);
+    final hasDuration = status.durationMs > 0;
+    final total = hasDuration ? status.durationMs : 1;
+    final pos = hasDuration ? status.positionMs.clamp(0, total) : 0;
     return FiraSurfaceCard(
+      key: const Key('cast_active_session_card'),
       margin: const EdgeInsets.only(bottom: FiraSpacing.md),
       padding: const EdgeInsets.all(FiraSpacing.md),
       selected: true,
@@ -704,7 +781,11 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
               ),
             ],
           ),
-          const SizedBox(height: FiraSpacing.xs),
+          if (_deliveryMode != CastDeliveryMode.unknown) ...[
+            const SizedBox(height: FiraSpacing.sm),
+            CastDeliveryModeBadge(mode: _deliveryMode),
+          ],
+          const SizedBox(height: FiraSpacing.xs + 2),
           Text(
             status.subtitle.isEmpty
                 ? status.title
@@ -717,19 +798,24 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
           Row(
             children: [
               Text(
-                _fmt(pos),
+                _fmt(status.positionMs),
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
               Expanded(
                 child: Slider(
+                  key: const Key('cast_seek_slider'),
                   value: pos.toDouble(),
                   max: total.toDouble(),
-                  onChanged: (v) => setState(
-                    () => _status = _copyStatus(positionMs: v.round()),
-                  ),
-                  onChangeEnd: (v) => unawaited(_seekMs(v.round())),
+                  onChanged: hasDuration && !_busy
+                      ? (v) => setState(
+                            () => _status = _copyStatus(positionMs: v.round()),
+                          )
+                      : null,
+                  onChangeEnd: hasDuration && !_busy
+                      ? (v) => unawaited(_seekMs(v.round()))
+                      : null,
                 ),
               ),
               Text(
@@ -773,6 +859,17 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
               ),
             ],
           ),
+          if (widget.onResumeLocally != null) ...[
+            const SizedBox(height: FiraSpacing.sm),
+            SizedBox(
+              width: double.infinity,
+              child: CastResumeLocallyButton(
+                positionMs: status.positionMs,
+                onResumeLocally: _resumeLocally,
+                busy: _busy,
+              ),
+            ),
+          ],
         ],
       ),
     );

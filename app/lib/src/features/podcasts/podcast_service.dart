@@ -8,9 +8,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../plugins/community_source_http.dart'
+    show CommunityDnsLookup, CommunitySsrfGuard, createPinnedConnectionTask;
 import 'podcast_models.dart';
 
 export 'podcast_models.dart';
@@ -29,22 +32,37 @@ typedef PodcastHttpFetcher =
 ///   `metadata.google.internal`) and unspecified (`0.0.0.0`, `::`) are ALWAYS blocked.
 /// - Loopback & RFC1918 LAN addresses are blocked unless [allowLan] is `true`.
 Uri validatePodcastUri(String rawUrl, {bool allowLan = false}) {
-  final uri = Uri.tryParse(rawUrl.trim());
+  final trimmed = rawUrl.trim();
+  if (CommunitySsrfGuard.authorityContainsZoneId(trimmed)) {
+    throw const FormatException('IPv6 zone identifiers (%) are forbidden.');
+  }
+  final uri = Uri.tryParse(trimmed);
   if (uri == null ||
       (uri.scheme != 'http' && uri.scheme != 'https') ||
+      !uri.hasAuthority ||
       uri.host.isEmpty) {
     throw FormatException('Only http/https feed URLs are allowed: $rawUrl');
   }
   if (uri.userInfo.isNotEmpty) {
     throw const FormatException('Embedded URL credentials are forbidden.');
   }
+  if (uri.host.contains('%') ||
+      uri.authority.contains('%') ||
+      uri.host.toLowerCase().contains('%25')) {
+    throw const FormatException('IPv6 zone identifiers (%) are forbidden.');
+  }
   var host = uri.host.trim().toLowerCase();
   if (host.startsWith('[') && host.endsWith(']')) {
     host = host.substring(1, host.length - 1);
   }
-  final zoneIdx = host.indexOf('%');
-  if (zoneIdx >= 0) {
-    host = host.substring(0, zoneIdx);
+  while (host.endsWith('.')) {
+    host = host.substring(0, host.length - 1);
+  }
+  if (host.isEmpty) {
+    throw FormatException('Only http/https feed URLs are allowed: $rawUrl');
+  }
+  if (CommunitySsrfGuard.looksLikeObfuscatedIpLiteral(host)) {
+    throw FormatException('Blocked obfuscated IP literal: $host');
   }
   if (_isAlwaysBlockedPodcastHost(host)) {
     throw FormatException('Blocked unsafe metadata/unspecified host: $host');
@@ -57,17 +75,12 @@ Uri validatePodcastUri(String rawUrl, {bool allowLan = false}) {
   return uri;
 }
 
-List<int>? _unwrapIpv4MappedBytes(List<int> b) {
-  if (b.length != 16) return null;
-  for (var i = 0; i < 10; i++) {
-    if (b[i] != 0) return null;
-  }
-  if (b[10] != 0xff || b[11] != 0xff) return null;
-  return b.sublist(12, 16);
-}
-
 bool _isAlwaysBlockedPodcastIpv4(List<int> b) =>
-    b[0] == 0 || (b[0] == 169 && b[1] == 254) || b[0] >= 224;
+    b[0] == 0 ||
+    (b[0] == 169 && b[1] == 254) ||
+    (b[0] == 192 && b[1] == 0 && b[2] == 0) ||
+    (b[0] == 198 && (b[1] == 18 || b[1] == 19)) ||
+    b[0] >= 224;
 
 bool _isPrivateOrLoopbackPodcastIpv4(List<int> b) =>
     b[0] == 127 ||
@@ -75,6 +88,76 @@ bool _isPrivateOrLoopbackPodcastIpv4(List<int> b) =>
     (b[0] == 172 && b[1] >= 16 && b[1] <= 31) ||
     (b[0] == 192 && b[1] == 168) ||
     (b[0] == 100 && b[1] >= 64 && b[1] <= 127);
+
+List<int>? _extractEmbeddedIpv4FromIpv6(List<int> b) {
+  if (b.length != 16) return null;
+  var first10Zero = true;
+  for (var i = 0; i < 10; i++) {
+    if (b[i] != 0) {
+      first10Zero = false;
+      break;
+    }
+  }
+  // IPv4-mapped ::ffff:0:0/96 or deprecated IPv4-compatible ::/96
+  if (first10Zero &&
+      ((b[10] == 0xff && b[11] == 0xff) || (b[10] == 0 && b[11] == 0))) {
+    // Do not treat ::1 loopback as IPv4-compatible 0.0.0.1 here.
+    if (b[10] == 0 &&
+        b[11] == 0 &&
+        b[12] == 0 &&
+        b[13] == 0 &&
+        b[14] == 0 &&
+        b[15] == 1) {
+      return null;
+    }
+    return b.sublist(12, 16);
+  }
+  // NAT64 64:ff9b::/96
+  if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b) {
+    return b.sublist(12, 16);
+  }
+  // 6to4 2002::/16
+  if (b[0] == 0x20 && b[1] == 0x02) {
+    return b.sublist(2, 6);
+  }
+  return null;
+}
+
+bool _isAlwaysBlockedPodcastAddress(InternetAddress ip) {
+  final b = ip.rawAddress;
+  if (ip.type == InternetAddressType.IPv4 && b.length == 4) {
+    return _isAlwaysBlockedPodcastIpv4(b);
+  }
+  if (ip.type == InternetAddressType.IPv6 && b.length == 16) {
+    final unspec = b.every((x) => x == 0);
+    if (unspec) return true;
+    final embedded = _extractEmbeddedIpv4FromIpv6(b);
+    if (embedded != null) return _isAlwaysBlockedPodcastIpv4(embedded);
+    final linkLocal = b[0] == 0xfe && (b[1] & 0xc0) == 0x80;
+    final siteLocal = b[0] == 0xfe && (b[1] & 0xc0) == 0xc0;
+    final multicast = b[0] == 0xff;
+    final awsImds =
+        b[0] == 0xfd && b[1] == 0x00 && b[2] == 0x0e && b[3] == 0xc2;
+    return linkLocal || siteLocal || multicast || awsImds;
+  }
+  return true;
+}
+
+bool _isPrivateOrLoopbackPodcastAddress(InternetAddress ip) {
+  final b = ip.rawAddress;
+  if (ip.type == InternetAddressType.IPv4 && b.length == 4) {
+    return _isPrivateOrLoopbackPodcastIpv4(b);
+  }
+  if (ip.type == InternetAddressType.IPv6 && b.length == 16) {
+    final isLoopback = b.sublist(0, 15).every((x) => x == 0) && b[15] == 1;
+    if (isLoopback) return true;
+    final embedded = _extractEmbeddedIpv4FromIpv6(b);
+    if (embedded != null) return _isPrivateOrLoopbackPodcastIpv4(embedded);
+    final isUla = (b[0] & 0xfe) == 0xfc;
+    return isUla;
+  }
+  return true;
+}
 
 bool _isAlwaysBlockedPodcastHost(String host) {
   if (host.isEmpty ||
@@ -85,25 +168,13 @@ bool _isAlwaysBlockedPodcastHost(String host) {
       host == 'metadata.google.internal' ||
       host == 'metadata.goog' ||
       host.endsWith('.metadata.google.internal') ||
+      host.endsWith('.internal') ||
       host == 'instance-data') {
     return true;
   }
   final ip = InternetAddress.tryParse(host);
   if (ip == null) return false;
-  final b = ip.rawAddress;
-  if (ip.type == InternetAddressType.IPv4 && b.length == 4) {
-    return _isAlwaysBlockedPodcastIpv4(b);
-  } else if (ip.type == InternetAddressType.IPv6 && b.length == 16) {
-    final mappedV4 = _unwrapIpv4MappedBytes(b);
-    if (mappedV4 != null) return _isAlwaysBlockedPodcastIpv4(mappedV4);
-    final unspec = b.every((x) => x == 0);
-    final linkLocal = b[0] == 0xfe && (b[1] & 0xc0) == 0x80;
-    final multicast = b[0] == 0xff;
-    final awsImds =
-        b[0] == 0xfd && b[1] == 0x00 && b[2] == 0x0e && b[3] == 0xc2;
-    if (unspec || linkLocal || multicast || awsImds) return true;
-  }
-  return false;
+  return _isAlwaysBlockedPodcastAddress(ip);
 }
 
 bool _isPrivateOrLoopbackPodcastHost(String host) {
@@ -114,73 +185,114 @@ bool _isPrivateOrLoopbackPodcastHost(String host) {
   }
   final ip = InternetAddress.tryParse(host);
   if (ip == null) return false;
-  final b = ip.rawAddress;
-  if (ip.type == InternetAddressType.IPv4 && b.length == 4) {
-    return _isPrivateOrLoopbackPodcastIpv4(b);
-  } else if (ip.type == InternetAddressType.IPv6 && b.length == 16) {
-    final mappedV4 = _unwrapIpv4MappedBytes(b);
-    if (mappedV4 != null) return _isPrivateOrLoopbackPodcastIpv4(mappedV4);
-    final isLoopback =
-        b.sublist(0, 15).every((x) => x == 0) && b[15] == 1;
-    final isUla = (b[0] & 0xfe) == 0xfc;
-    if (isLoopback || isUla) return true;
-  }
-  return false;
+  return _isPrivateOrLoopbackPodcastAddress(ip);
 }
 
-/// Bounded, SSRF-guarded HTTP(S) text fetcher with per-hop redirect validation.
+/// Validates [rawUrl] syntactically and resolves its DNS records, enforcing
+/// podcast SSRF policy (metadata/link-local always blocked; private/loopback
+/// blocked unless [allowLan] is true).
+Future<({Uri uri, List<InternetAddress> addresses})>
+resolveAndValidatePodcastUri(
+  String rawUrl, {
+  bool allowLan = false,
+  CommunityDnsLookup? dnsLookup,
+}) async {
+  final uri = validatePodcastUri(rawUrl, allowLan: allowLan);
+  var host = uri.host.trim().toLowerCase();
+  if (host.startsWith('[') && host.endsWith(']')) {
+    host = host.substring(1, host.length - 1);
+  }
+  while (host.endsWith('.')) {
+    host = host.substring(0, host.length - 1);
+  }
+  final literal = InternetAddress.tryParse(host);
+  if (literal != null) {
+    return (uri: uri, addresses: List<InternetAddress>.unmodifiable([literal]));
+  }
+  final resolved = await (dnsLookup ?? InternetAddress.lookup)(host);
+  if (resolved.isEmpty) {
+    throw FormatException('DNS lookup returned no addresses for "$host".');
+  }
+  for (final addr in resolved) {
+    if (_isAlwaysBlockedPodcastAddress(addr)) {
+      throw FormatException('Resolved metadata/unspecified IP: ${addr.address}');
+    }
+    if (!allowLan && _isPrivateOrLoopbackPodcastAddress(addr)) {
+      throw FormatException('Resolved private/loopback IP: ${addr.address}');
+    }
+  }
+  return (uri: uri, addresses: List<InternetAddress>.unmodifiable(resolved));
+}
+
+/// Bounded, SSRF-guarded HTTP(S) text fetcher with DNS validation, IP-pinned
+/// sockets, and post-connect peer verification on every redirect hop.
 Future<String> defaultPodcastHttpFetch(
   String url, {
   bool allowLan = false,
+  CommunityDnsLookup? dnsLookup,
 }) async {
-  var currentUri = validatePodcastUri(url, allowLan: allowLan);
-  final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
-  try {
-    HttpClientResponse? resp;
-    for (var hop = 0; hop <= 5; hop++) {
+  var currentUrl = url;
+  for (var hop = 0; hop <= 5; hop++) {
+    final resolved = await resolveAndValidatePodcastUri(
+      currentUrl,
+      allowLan: allowLan,
+      dnsLookup: dnsLookup,
+    );
+    final currentUri = resolved.uri;
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 12);
+    client.findProxy = (_) => 'DIRECT';
+    client.connectionFactory = (Uri targetUri, String? _, int? _) =>
+        createPinnedConnectionTask(
+          targetUri: targetUri,
+          pinnedAddresses: resolved.addresses,
+          timeout: const Duration(seconds: 12),
+        );
+    try {
       final req = await client.getUrl(currentUri);
       req.followRedirects = false;
+      req.persistentConnection = false;
       req.headers.set('User-Agent', 'FiraPlayer/0.5.0 (Podcast RSS Reader)');
       req.headers.set(
         'Accept',
         'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5',
       );
       final candidate = await req.close().timeout(const Duration(seconds: 20));
+      final remote = candidate.connectionInfo?.remoteAddress;
+      if (remote == null ||
+          _isAlwaysBlockedPodcastAddress(remote) ||
+          (!allowLan && _isPrivateOrLoopbackPodcastAddress(remote))) {
+        await candidate.drain<void>().catchError((_) {});
+        throw FormatException(
+          'Connected peer "${remote?.address ?? 'unknown'}" is blocked by podcast SSRF policy.',
+        );
+      }
       if (const {301, 302, 303, 307, 308}.contains(candidate.statusCode)) {
         final loc = candidate.headers.value(HttpHeaders.locationHeader)?.trim();
         await candidate.drain<void>().catchError((_) {});
         if (loc == null || loc.isEmpty || hop == 5) {
-          throw HttpException(
-            'Too many or invalid redirects (${candidate.statusCode})',
-            uri: currentUri,
-          );
+          throw HttpException('Too many or invalid redirects (${candidate.statusCode})', uri: currentUri);
         }
-        currentUri = validatePodcastUri(
-          currentUri.resolve(loc).toString(),
-          allowLan: allowLan,
-        );
+        currentUrl = currentUri.resolve(loc).toString();
         continue;
       }
-      resp = candidate;
-      break;
-    }
-    if (resp == null) {
-      throw HttpException('Failed to fetch feed', uri: currentUri);
-    }
-    if (resp.statusCode >= 400) {
-      throw HttpException('HTTP ${resp.statusCode}', uri: currentUri);
-    }
-    final bytes = <int>[];
-    await for (final chunk in resp.timeout(const Duration(seconds: 25))) {
-      bytes.addAll(chunk);
-      if (bytes.length > kPodcastMaxFeedBytes) {
-        throw const FormatException('Feed payload exceeds 10 MiB limit.');
+      if (candidate.statusCode >= 400) {
+        await candidate.drain<void>().catchError((_) {});
+        throw HttpException('HTTP ${candidate.statusCode}', uri: currentUri);
       }
+      final bytes = <int>[];
+      await for (final chunk in candidate.timeout(const Duration(seconds: 25))) {
+        bytes.addAll(chunk);
+        if (bytes.length > kPodcastMaxFeedBytes) {
+          throw const FormatException('Feed payload exceeds 10 MiB limit.');
+        }
+      }
+      return utf8.decode(bytes, allowMalformed: true);
+    } finally {
+      client.close(force: true);
     }
-    return utf8.decode(bytes, allowMalformed: true);
-  } finally {
-    client.close(force: true);
   }
+  throw HttpException('Too many redirects', uri: Uri.tryParse(currentUrl));
 }
 
 final RegExp _xmlAttrPattern = RegExp(
@@ -247,11 +359,89 @@ int parsePodcastDurationSec(String raw) {
   return 0;
 }
 
+final RegExp _rfc2822Pattern = RegExp(
+  r'^(?:[A-Za-z]{3,9},\s*)?(\d{1,2})\s+([A-Za-z]{3})\s+(\d{2,4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s+([+-]\d{4}|[A-Za-z]{1,5}))?$',
+);
+
+const Map<String, int> _rfc2822Months = {
+  'jan': 1, 'feb': 2, 'mar': 3, 'apr': 4, 'may': 5, 'jun': 6,
+  'jul': 7, 'aug': 8, 'sep': 9, 'oct': 10, 'nov': 11, 'dec': 12,
+};
+
+const Map<String, int> _rfc2822ZoneOffsetMinutes = {
+  'utc': 0, 'gmt': 0, 'ut': 0, 'z': 0,
+  'est': -300, 'edt': -240, 'cst': -360, 'cdt': -300,
+  'mst': -420, 'mdt': -360, 'pst': -480, 'pdt': -420,
+  'cet': 60, 'cest': 120, 'jst': 540, 'kst': 540,
+};
+
+/// Parses ISO-8601, RFC 2822 (including numeric offsets like `+0000`/`-0700`
+/// and common timezone abbreviations), or HTTP-date timestamps into UTC epoch
+/// milliseconds. Returns `0` if unparseable.
+@visibleForTesting
+int parsePodcastTimestampMs(String raw) => _parsePodcastTimestampMs(raw);
+
 int _parsePodcastTimestampMs(String raw) {
-  final cleaned = raw.trim();
+  final cleaned = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
   if (cleaned.isEmpty) return 0;
   final iso = DateTime.tryParse(cleaned);
   if (iso != null) return iso.toUtc().millisecondsSinceEpoch;
+
+  final rfc = _rfc2822Pattern.firstMatch(cleaned);
+  if (rfc != null) {
+    final day = int.tryParse(rfc.group(1)!);
+    final month = _rfc2822Months[rfc.group(2)!.toLowerCase()];
+    var year = int.tryParse(rfc.group(3)!);
+    final hour = int.tryParse(rfc.group(4)!);
+    final minute = int.tryParse(rfc.group(5)!);
+    final second = rfc.group(6) != null ? int.tryParse(rfc.group(6)!) : 0;
+    final zoneRaw = rfc.group(7)?.trim();
+    if (day != null &&
+        month != null &&
+        year != null &&
+        hour != null &&
+        minute != null &&
+        second != null &&
+        day >= 1 &&
+        day <= 31 &&
+        hour >= 0 &&
+        hour <= 23 &&
+        minute >= 0 &&
+        minute <= 59 &&
+        second >= 0 &&
+        second <= 60) {
+      if (year < 100) {
+        year = year < 50 ? 2000 + year : 1900 + year;
+      }
+      int? offsetMinutes;
+      if (zoneRaw == null || zoneRaw.isEmpty) {
+        offsetMinutes = 0;
+      } else if (RegExp(r'^[+-]\d{4}$').hasMatch(zoneRaw)) {
+        final sign = zoneRaw.startsWith('-') ? -1 : 1;
+        final offH = int.parse(zoneRaw.substring(1, 3));
+        final offM = int.parse(zoneRaw.substring(3, 5));
+        if (offH <= 23 && offM <= 59) {
+          offsetMinutes = sign * (offH * 60 + offM);
+        }
+      } else {
+        offsetMinutes = _rfc2822ZoneOffsetMinutes[zoneRaw.toLowerCase()];
+      }
+      if (offsetMinutes != null) {
+        final utcWall = DateTime.utc(
+          year,
+          month,
+          day,
+          hour,
+          minute,
+          second.clamp(0, 59),
+        );
+        return utcWall
+            .subtract(Duration(minutes: offsetMinutes))
+            .millisecondsSinceEpoch;
+      }
+    }
+  }
+
   try {
     return HttpDate.parse(cleaned).toUtc().millisecondsSinceEpoch;
   } catch (_) {

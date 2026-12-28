@@ -17,6 +17,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import '../../widgets/fira_adaptive_sheet.dart';
 import '../../widgets/tech_badge.dart';
 import '../sources/lan_push_qr_dialog.dart'
     show LanPushDialogMode, showLanPushQrDialog;
@@ -95,6 +96,39 @@ class _CrashDiagnosticsSheetState extends State<CrashDiagnosticsSheet> {
 
   Future<void> _handleClearLogs() async {
     if (_clearing) return;
+    final colors = context.firaColors;
+    final l10n = Localizations.of<AppLocalizations>(context, AppLocalizations);
+    final clearLabel = l10n?.crashBlackboxClearLogs ?? 'Clear Logs';
+    final confirmed = await showFiraAdaptiveDialog<bool>(
+      context: context,
+      builder: (ctx) => FiraAdaptiveDialog(
+        key: const Key('crash_blackbox_clear_confirm_dialog'),
+        title: Text(
+          l10n?.crashBlackboxClearConfirmTitle ?? 'Clear Diagnostic Logs?',
+        ),
+        content: Text(
+          l10n?.crashBlackboxClearConfirmBody ??
+              'This permanently deletes local crash breadcrumbs, render snapshots, and diagnostic logs.',
+        ),
+        actions: [
+          TextButton(
+            key: const Key('crash_blackbox_clear_cancel_btn'),
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(l10n?.commonCancel ?? 'Cancel'),
+          ),
+          FilledButton(
+            key: const Key('crash_blackbox_clear_confirm_btn'),
+            style: FilledButton.styleFrom(
+              backgroundColor: colors.danger,
+              foregroundColor: colors.onAccent,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(clearLabel),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     setState(() => _clearing = true);
     await _blackbox.clearAllLogs();
     final fresh = await _blackbox.collectReport(maxLogChars: 16000);
@@ -371,7 +405,11 @@ class _ExitHistorySection extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Android ApplicationExitInfo',
+            Localizations.of<AppLocalizations>(
+                  context,
+                  AppLocalizations,
+                )?.crashBlackboxExitHistoryTitle ??
+                'Android Exit History',
             style: textTheme.labelMedium?.copyWith(
               color: colors.onSurface,
               fontWeight: FontWeight.w600,
@@ -381,22 +419,27 @@ class _ExitHistorySection extends StatelessWidget {
           for (final rec in records.take(6))
             Padding(
               padding: const EdgeInsets.symmetric(vertical: FiraSpacing.xxs),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Expanded(
-                    child: Text(
-                      rec.reason,
-                      style: textTheme.bodySmall?.copyWith(
-                        color: rec.isAbnormal ? colors.danger : colors.onSurface,
-                        fontFamily: 'monospace',
-                      ),
+                  Text(
+                    rec.reason,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodySmall?.copyWith(
+                      color: rec.isAbnormal ? colors.danger : colors.onSurface,
+                      fontWeight: FontWeight.w600,
+                      fontFamily: 'monospace',
                     ),
                   ),
+                  const SizedBox(height: 2),
                   Text(
                     'PSS ${rec.pssMb.toStringAsFixed(0)} MB · RSS ${rec.rssMb.toStringAsFixed(0)} MB',
                     style: textTheme.bodySmall?.copyWith(
                       color: colors.onSurfaceVariant,
                       fontFamily: 'monospace',
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ],
@@ -433,7 +476,11 @@ class _RenderSnapshotSection extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'mpv Render Snapshot',
+            Localizations.of<AppLocalizations>(
+                  context,
+                  AppLocalizations,
+                )?.crashBlackboxRenderSnapshotTitle ??
+                'mpv Render Snapshot',
             style: textTheme.labelMedium?.copyWith(
               color: colors.onSurface,
               fontWeight: FontWeight.w600,

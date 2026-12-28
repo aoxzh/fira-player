@@ -25,8 +25,12 @@ import '../../bridge/app_diagnostic_log.dart';
 
 /// Strict privacy redactor run before persisting diagnostics or exporting reports.
 abstract final class CrashBlackboxSanitizer {
+  static final RegExp _cookieHeaderRe = RegExp(
+    r'''(["']?(?:set-)?cookie["']?\s*[:=]\s*["']?)[^\r\n"'}]+''',
+    caseSensitive: false,
+  );
   static final RegExp _authHeaderRe = RegExp(
-    r'''\b(authorization|proxy-authorization|cookie|set-cookie|x-emby-token|x-plex-token|x-media-browser-token)\s*[:=]\s*(?:(?:bearer|basic)\s+)?[^\s"',;&}]+''',
+    r'''\b(authorization|proxy-authorization|x-emby-token|x-plex-token|x-media-browser-token)\s*[:=]\s*(?:(?:bearer|basic)\s+)?[^\s"',;&}]+''',
     caseSensitive: false,
   );
   static final RegExp _bearerRe = RegExp(
@@ -34,7 +38,7 @@ abstract final class CrashBlackboxSanitizer {
     caseSensitive: false,
   );
   static final RegExp _urlRe = RegExp(
-    r'''\b(https?|rtsp|rtmp|smb|webdavs?|ftps?|nfs)://[^\s'"<>)\]]+''',
+    r'''\b(https?|rtsp|rtmps?|smb|webdavs?|davs?|sftp|ftps?|nfs|wss?|file|fira)://[^\s'"<>)\]]+''',
     caseSensitive: false,
   );
   static final RegExp _secretKvRe = RegExp(
@@ -52,7 +56,7 @@ abstract final class CrashBlackboxSanitizer {
     r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b',
   );
   static final RegExp _winUserPathRe = RegExp(
-    r'''[A-Za-z]:\\Users\\[^\\\s'"<>)]+''',
+    r'''[A-Za-z]:[/\\]Users[/\\][^/\\\s'"<>)]+''',
     caseSensitive: false,
   );
   static final RegExp _unixUserPathRe = RegExp(
@@ -75,6 +79,10 @@ abstract final class CrashBlackboxSanitizer {
   static String sanitize(String input) {
     if (input.isEmpty) return input;
     var out = input;
+    out = out.replaceAllMapped(
+      _cookieHeaderRe,
+      (m) => '${m.group(1)}[REDACTED]',
+    );
     out = out.replaceAllMapped(
       _authHeaderRe,
       (m) => '${m.group(1)}=[REDACTED]',
@@ -346,31 +354,87 @@ class CrashBlackbox {
   static const int maxBreadcrumbs = 40;
   static const int maxBreadcrumbMessageChars = 240;
 
+  static const Set<int> normalAndroidExitReasonCodes = {
+    1, // EXIT_SELF
+    10, // USER_REQUESTED
+    11, // USER_STOPPED
+  };
+  static const Set<String> normalAndroidExitReasonLabels = {
+    'EXIT_SELF',
+    'USER_REQUESTED',
+    'USER_STOPPED',
+  };
+
+  /// Reconciles a dirty-session flag against Android API 30+ `ApplicationExitInfo`
+  /// so normal user swipe-away (`USER_REQUESTED`), force-stop (`USER_STOPPED`),
+  /// or `EXIT_SELF` terminations do not falsely report `ABNORMAL`.
+  static CrashExitStatus reconcileExitStatusWithAndroidHistory({
+    required CrashExitStatus dirtyFlagStatus,
+    required List<AndroidExitRecord> exitHistory,
+    String? previousSessionStartedAtIso,
+  }) {
+    if (dirtyFlagStatus != CrashExitStatus.abnormal || exitHistory.isEmpty) {
+      return dirtyFlagStatus;
+    }
+    var latest = exitHistory.first;
+    for (final rec in exitHistory.skip(1)) {
+      if (rec.timestampMs > latest.timestampMs) {
+        latest = rec;
+      }
+    }
+    if (previousSessionStartedAtIso != null &&
+        previousSessionStartedAtIso.isNotEmpty &&
+        latest.timestampMs > 0) {
+      final startedMs = DateTime.tryParse(
+        previousSessionStartedAtIso,
+      )?.millisecondsSinceEpoch;
+      if (startedMs != null && latest.timestampMs + 60000 < startedMs) {
+        // Exit record predates the previous session; keep dirty-flag verdict.
+        return dirtyFlagStatus;
+      }
+    }
+    final upper = latest.reason.trim().toUpperCase();
+    if (normalAndroidExitReasonCodes.contains(latest.reasonCode) ||
+        normalAndroidExitReasonLabels.contains(upper)) {
+      return CrashExitStatus.normal;
+    }
+    return dirtyFlagStatus;
+  }
+
   final MethodChannel _channel;
   Directory? _overrideDir;
+  Directory? _lastResolvedDir;
+  Directory? _flagFileDir;
   Future<void> _ioChain = Future<void>.value();
 
   CrashExitStatus _lastExitStatus = CrashExitStatus.normal;
   String? _previousSessionStartedAtIso;
+  String? _appVersion;
   final List<CrashBreadcrumb> _breadcrumbs = <CrashBreadcrumb>[];
   MpvRenderSnapshot? _lastRenderSnapshot;
   bool _sessionStarted = false;
+  bool _flagArmed = false;
 
   CrashExitStatus get lastExitStatus => _lastExitStatus;
   String? get previousSessionStartedAtIso => _previousSessionStartedAtIso;
   List<CrashBreadcrumb> get breadcrumbs => List.unmodifiable(_breadcrumbs);
   MpvRenderSnapshot? get lastRenderSnapshot => _lastRenderSnapshot;
   bool get isSessionStarted => _sessionStarted;
+  bool get isFlagArmed => _flagArmed;
 
   @visibleForTesting
   void setDirectoryOverride(Directory? dir) {
     _overrideDir = dir;
+    _lastResolvedDir = dir;
+    _flagFileDir = null;
     _ioChain = Future<void>.value();
     _breadcrumbs.clear();
     _lastRenderSnapshot = null;
     _lastExitStatus = CrashExitStatus.normal;
     _previousSessionStartedAtIso = null;
+    _appVersion = null;
     _sessionStarted = false;
+    _flagArmed = false;
   }
 
   Future<Directory?> _resolveDir() async {
@@ -378,15 +442,56 @@ class CrashBlackbox {
       if (!_overrideDir!.existsSync()) {
         await _overrideDir!.create(recursive: true);
       }
+      _lastResolvedDir = _overrideDir;
       return _overrideDir;
     }
-    return AppDiagnosticLog.instance.getLogDir();
+    final dir = await AppDiagnosticLog.instance.getLogDir();
+    if (dir != null) {
+      _lastResolvedDir = dir;
+    }
+    return dir;
+  }
+
+  String _encodeFlagPayload({String? appVersion}) => jsonEncode({
+    'startedAt': DateTime.now().toUtc().toIso8601String(),
+    if (appVersion != null)
+      'version': CrashBlackboxSanitizer.sanitize(appVersion),
+    'platform': kIsWeb ? 'web' : Platform.operatingSystem,
+  });
+
+  void _deleteFlagSyncInDir(Directory? dir) {
+    if (dir == null) return;
+    final flagFile = File('${dir.path}${Platform.pathSeparator}$dirtyFlagFileName');
+    try {
+      if (flagFile.existsSync()) {
+        flagFile.deleteSync();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _writeFlagInDir(Directory dir, {String? appVersion}) async {
+    final flagFile = File('${dir.path}${Platform.pathSeparator}$dirtyFlagFileName');
+    try {
+      if (!dir.existsSync()) {
+        await dir.create(recursive: true);
+      }
+      await flagFile.writeAsString(
+        _encodeFlagPayload(appVersion: appVersion),
+        flush: true,
+      );
+      _flagFileDir = dir;
+      _flagArmed = true;
+    } catch (_) {
+      // Never block lifecycle transitions on diagnostic persistence.
+    }
   }
 
   /// Checks for a stale dirty-exit flag, restores prior breadcrumbs & snapshot,
+  /// reconciles against Android API 30+ `ApplicationExitInfo` when available,
   /// and arms a fresh `fira_session_active.flag` for the current session.
   Future<CrashExitStatus> beginSession({String? appVersion}) async {
     await _ioChain;
+    _appVersion = appVersion;
     final dir = await _resolveDir();
     if (dir == null) {
       _sessionStarted = true;
@@ -405,40 +510,78 @@ class CrashBlackbox {
       } catch (_) {
         _previousSessionStartedAtIso = null;
       }
+      if (!kIsWeb && (Platform.isAndroid || _overrideDir != null)) {
+        try {
+          final exits = await fetchAndroidExitHistory();
+          _lastExitStatus = reconcileExitStatusWithAndroidHistory(
+            dirtyFlagStatus: _lastExitStatus,
+            exitHistory: exits,
+            previousSessionStartedAtIso: _previousSessionStartedAtIso,
+          );
+        } catch (_) {}
+      }
     } else {
       _lastExitStatus = CrashExitStatus.normal;
       _previousSessionStartedAtIso = null;
     }
 
     await _loadState(dir);
-
-    final payload = jsonEncode({
-      'startedAt': DateTime.now().toUtc().toIso8601String(),
-      if (appVersion != null) 'version': CrashBlackboxSanitizer.sanitize(appVersion),
-      'platform': kIsWeb ? 'web' : Platform.operatingSystem,
-    });
-    try {
-      await flagFile.writeAsString(payload, flush: true);
-    } catch (_) {
-      // Never block startup on diagnostic persistence.
-    }
+    await _writeFlagInDir(dir, appVersion: appVersion);
     _sessionStarted = true;
     return _lastExitStatus;
   }
 
-  /// Removes `fira_session_active.flag` on clean shutdown or background pause.
-  Future<void> endSessionCleanly() async {
+  /// Disarms `fira_session_active.flag` when the app enters `paused` so normal
+  /// mobile/TV swipe-away or OS background reclaim never triggers a false
+  /// `ABNORMAL EXIT` banner on next launch.
+  Future<void> onAppPaused() async {
+    if (!_sessionStarted) return;
+    _flagArmed = false;
+    // Remove flag synchronously first so sudden OS process kill after `paused`
+    // cannot leave a stale dirty flag behind.
+    _deleteFlagSyncInDir(_flagFileDir);
+    if (_lastResolvedDir?.path != _flagFileDir?.path) {
+      _deleteFlagSyncInDir(_lastResolvedDir);
+    }
     await _ioChain;
     final dir = await _resolveDir();
     if (dir == null) return;
     await _persistState(dir);
-    final flagFile = File('${dir.path}${Platform.pathSeparator}$dirtyFlagFileName');
-    try {
-      if (flagFile.existsSync()) {
-        await flagFile.delete();
-      }
-    } catch (_) {}
+    _deleteFlagSyncInDir(dir);
+    if (_flagFileDir != null && _flagFileDir!.path != dir.path) {
+      _deleteFlagSyncInDir(_flagFileDir);
+    }
+  }
+
+  /// Re-arms `fira_session_active.flag` when returning to foreground (`resumed`).
+  Future<void> onAppResumed() async {
+    if (!_sessionStarted) return;
+    await _ioChain;
+    final dir = await _resolveDir();
+    if (dir == null) return;
+    if (_flagFileDir != null && _flagFileDir!.path != dir.path) {
+      _deleteFlagSyncInDir(_flagFileDir);
+    }
+    await _writeFlagInDir(dir, appVersion: _appVersion);
+  }
+
+  /// Removes `fira_session_active.flag` on clean shutdown or detached exit.
+  Future<void> endSessionCleanly() async {
+    _flagArmed = false;
     _sessionStarted = false;
+    _deleteFlagSyncInDir(_flagFileDir);
+    if (_lastResolvedDir?.path != _flagFileDir?.path) {
+      _deleteFlagSyncInDir(_lastResolvedDir);
+    }
+    await _ioChain;
+    final dir = await _resolveDir();
+    if (dir == null) return;
+    await _persistState(dir);
+    _deleteFlagSyncInDir(dir);
+    if (_flagFileDir != null && _flagFileDir!.path != dir.path) {
+      _deleteFlagSyncInDir(_flagFileDir);
+    }
+    _flagFileDir = null;
   }
 
   /// Records a sanitized breadcrumb (rolling cap of [maxBreadcrumbs] = 40).
@@ -514,9 +657,10 @@ class CrashBlackbox {
     }
   }
 
-  /// Clears breadcrumbs, render snapshot, native crash log, and rotated app logs.
+  /// Clears breadcrumbs, render snapshot, native crash log, and rotated app/core logs.
   Future<void> clearAllLogs() async {
     await _ioChain;
+    await AppDiagnosticLog.instance.flush();
     _breadcrumbs.clear();
     _lastRenderSnapshot = null;
     _lastExitStatus = CrashExitStatus.normal;
@@ -528,17 +672,16 @@ class CrashBlackbox {
         stateFileName,
         AppDiagnosticLog.appLogFileName,
         '${AppDiagnosticLog.appLogFileName}.1',
+        AppDiagnosticLog.coreLogFileName,
+        '${AppDiagnosticLog.coreLogFileName}.1',
       ]) {
-        final f = File('${dir.path}${Platform.pathSeparator}$name');
-        try {
-          if (f.existsSync()) await f.delete();
-        } catch (_) {}
+        await _deleteOrTruncateFile(
+          File('${dir.path}${Platform.pathSeparator}$name'),
+        );
       }
       if (!_sessionStarted) {
         final flag = File('${dir.path}${Platform.pathSeparator}$dirtyFlagFileName');
-        try {
-          if (flag.existsSync()) await flag.delete();
-        } catch (_) {}
+        await _deleteOrTruncateFile(flag, truncateOnFailure: false);
       }
     }
 
@@ -550,6 +693,26 @@ class CrashBlackbox {
       } on PlatformException {
         // Ignore channel failures during clear.
       }
+    }
+  }
+
+  Future<void> _deleteOrTruncateFile(
+    File file, {
+    bool truncateOnFailure = true,
+  }) async {
+    if (!file.existsSync()) return;
+    try {
+      await file.delete();
+      return;
+    } catch (_) {
+      // On Windows, open file handles (e.g. Rust fira-core.log) block unlink;
+      // fall back to truncating the file in place so stale logs are wiped.
+      if (!truncateOnFailure) return;
+      try {
+        if (file.existsSync()) {
+          await file.writeAsString('', mode: FileMode.write, flush: true);
+        }
+      } catch (_) {}
     }
   }
 
@@ -575,8 +738,13 @@ class CrashBlackbox {
     final nativeCrash = includeNativeChannel
         ? await fetchNativeCrashLog()
         : null;
+    final reconciledExitStatus = reconcileExitStatusWithAndroidHistory(
+      dirtyFlagStatus: _lastExitStatus,
+      exitHistory: exits,
+      previousSessionStartedAtIso: _previousSessionStartedAtIso,
+    );
     return CrashBlackboxReportData(
-      exitStatus: _lastExitStatus,
+      exitStatus: reconciledExitStatus,
       previousSessionStartedAtIso: _previousSessionStartedAtIso,
       breadcrumbs: List.unmodifiable(_breadcrumbs),
       exitHistory: exits,

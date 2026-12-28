@@ -4,6 +4,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../layout/tv_focus.dart';
 import '../../theme/theme.dart';
 
 /// Standard elevated hairline-bordered card surface for Settings sections.
@@ -230,6 +231,7 @@ class SettingsInteractiveRow extends StatefulWidget {
 
 class _SettingsInteractiveRowState extends State<SettingsInteractiveRow> {
   bool _hovered = false;
+  bool _focused = false;
   bool _pressed = false;
 
   @override
@@ -239,91 +241,144 @@ class _SettingsInteractiveRowState extends State<SettingsInteractiveRow> {
     final disableAnim = MediaQuery.disableAnimationsOf(context);
     final duration = disableAnim ? Duration.zero : FiraDurations.fast;
     final active = widget.enabled && widget.onTap != null;
+    final isTv = context.uiProfile.isTv;
+    final radius = BorderRadius.circular(FiraRadius.sm);
 
-    return MouseRegion(
-      cursor: active ? SystemMouseCursors.click : SystemMouseCursors.basic,
-      onEnter: active ? (_) => setState(() => _hovered = true) : null,
-      onExit: active
-          ? (_) => setState(() {
-                _hovered = false;
-                _pressed = false;
-              })
-          : null,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: active ? (_) => setState(() => _pressed = true) : null,
-        onTapUp: active ? (_) => setState(() => _pressed = false) : null,
-        onTapCancel: active ? () => setState(() => _pressed = false) : null,
-        onTap: active ? widget.onTap : null,
-        child: AnimatedScale(
-          scale: _pressed && !disableAnim ? 0.992 : 1.0,
-          duration: duration,
-          curve: Curves.easeOutCubic,
-          child: AnimatedContainer(
-            duration: duration,
-            curve: Curves.easeOutCubic,
-            color: _hovered
-                ? colors.onSurface.withValues(alpha: 0.04)
-                : Colors.transparent,
-            padding: const EdgeInsets.symmetric(
-              horizontal: FiraSpacing.md,
-              vertical: FiraSpacing.md,
+    final rowContent = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: FiraSizes.touchTargetMin),
+      child: AnimatedContainer(
+        duration: duration,
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(
+          color: _focused
+              ? colors.accent.withValues(alpha: 0.10)
+              : _hovered
+              ? colors.onSurface.withValues(alpha: 0.04)
+              : Colors.transparent,
+          borderRadius: radius,
+          border: Border.all(
+            color: (!isTv && _focused) ? colors.accent : Colors.transparent,
+            width: 1.5,
+          ),
+        ),
+        padding: const EdgeInsets.symmetric(
+          horizontal: FiraSpacing.md,
+          vertical: FiraSpacing.md,
+        ),
+        child: Row(
+          children: [
+            SettingsIconBadge(
+              icon: widget.icon,
+              tint: active ? widget.tint : null,
+              iconSize: 19,
             ),
-            child: Row(
-              children: [
-                SettingsIconBadge(
-                  icon: widget.icon,
-                  tint: active ? widget.tint : null,
-                  iconSize: 19,
-                ),
-                const SizedBox(width: FiraSpacing.md),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
+            const SizedBox(width: FiraSpacing.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Wrap(
+                    spacing: FiraSpacing.xs + 2,
+                    runSpacing: FiraSpacing.xs,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Wrap(
-                        spacing: FiraSpacing.xs + 2,
-                        runSpacing: FiraSpacing.xs,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(
-                            widget.title,
-                            style: textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w500,
-                              color: active
-                                  ? colors.onSurface
-                                  : colors.onSurfaceVariant,
-                            ),
-                          ),
-                          if (widget.badge != null) widget.badge!,
-                        ],
-                      ),
-                      if (widget.subtitle != null &&
-                          widget.subtitle!.isNotEmpty) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          widget.subtitle!,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: textTheme.bodySmall?.copyWith(
-                            color: colors.onSurfaceVariant,
-                            height: 1.35,
-                          ),
+                      Text(
+                        widget.title,
+                        style: textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w500,
+                          color: active
+                              ? colors.onSurface
+                              : colors.onSurfaceVariant,
                         ),
-                      ],
+                      ),
+                      if (widget.badge != null) widget.badge!,
                     ],
                   ),
-                ),
-                const SizedBox(width: FiraSpacing.sm),
-                widget.trailing ??
-                    Icon(
-                      Icons.chevron_right_rounded,
-                      size: 18,
-                      color: colors.onSurfaceVariant.withValues(alpha: 0.75),
+                  if (widget.subtitle != null &&
+                      widget.subtitle!.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      widget.subtitle!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                        height: 1.35,
+                      ),
                     ),
-              ],
+                  ],
+                ],
+              ),
             ),
+            const SizedBox(width: FiraSpacing.sm),
+            widget.trailing ??
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 18,
+                  color: colors.onSurfaceVariant.withValues(alpha: 0.75),
+                ),
+          ],
+        ),
+      ),
+    );
+
+    if (isTv && active) {
+      return Semantics(
+        button: true,
+        enabled: true,
+        child: TvFocusableCard(
+          onActivate: widget.onTap,
+          borderRadius: FiraRadius.sm,
+          focusedScale: 1.015,
+          semanticLabel: widget.title,
+          onFocusChange: (focused) {
+            if (mounted && _focused != focused) {
+              setState(() => _focused = focused);
+            }
+          },
+          child: rowContent,
+        ),
+      );
+    }
+
+    return Semantics(
+      button: true,
+      enabled: active,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: active ? widget.onTap : null,
+          canRequestFocus: active,
+          borderRadius: radius,
+          focusColor: colors.accent.withValues(alpha: 0.12),
+          hoverColor: colors.onSurface.withValues(alpha: 0.04),
+          onHover: active
+              ? (hovered) {
+                  if (mounted && _hovered != hovered) {
+                    setState(() => _hovered = hovered);
+                  }
+                }
+              : null,
+          onFocusChange: active
+              ? (focused) {
+                  if (mounted && _focused != focused) {
+                    setState(() => _focused = focused);
+                  }
+                }
+              : null,
+          onHighlightChanged: active
+              ? (pressed) {
+                  if (mounted && _pressed != pressed) {
+                    setState(() => _pressed = pressed);
+                  }
+                }
+              : null,
+          child: AnimatedScale(
+            scale: _pressed && !disableAnim ? 0.992 : 1.0,
+            duration: duration,
+            curve: Curves.easeOutCubic,
+            child: rowContent,
           ),
         ),
       ),

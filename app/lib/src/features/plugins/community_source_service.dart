@@ -173,6 +173,10 @@ class CommunitySourceService {
   final CommunityHardenedHttpClient _httpClient;
   final bool _isAppStoreBuild;
 
+  /// Hardened HTTP client & SSRF guard used by this service (exposed for
+  /// guarded community poster rendering and playback URL SSRF validation).
+  CommunityHardenedHttpClient get httpClient => _httpClient;
+
   /// Returns `true` only on non-App-Store builds when Kids Mode is inactive.
   bool isAvailable({required bool isKidsMode}) =>
       !_isAppStoreBuild && !isKidsMode;
@@ -203,7 +207,13 @@ class CommunitySourceService {
   /// Toggles the master enabled state without wiping sources.
   Future<void> setEnabled(bool enabled, {bool isKidsMode = false}) async {
     if (enabled) {
-      await _requireReady(isKidsMode: isKidsMode);
+      _requireAvailable(isKidsMode: isKidsMode);
+      if (!await hasAcceptedDisclaimer()) {
+        throw const CommunitySourceException(
+          CommunitySourceErrorCode.disclaimerRequired,
+          'Explicit acceptance of the Community Source Bridge disclaimer is required.',
+        );
+      }
     }
     await _store.setBool(kCommunitySourceEnabledKey, enabled);
   }
@@ -291,16 +301,24 @@ class CommunitySourceService {
     bool isKidsMode = false,
   }) async {
     await _requireReady(isKidsMode: isKidsMode);
-    final CommunitySubscriptionManifest manifest;
+    final manifest = _parseManifestOrThrow(rawJson);
+    return _importParsedManifest(manifest);
+  }
+
+  CommunitySubscriptionManifest _parseManifestOrThrow(String rawJson) {
     try {
-      manifest = CommunityVodFeedParser.parseSubscriptionManifest(rawJson);
+      return CommunityVodFeedParser.parseSubscriptionManifest(rawJson);
     } on FormatException catch (e) {
       throw CommunitySourceException(
         CommunitySourceErrorCode.parseError,
         e.message,
       );
     }
+  }
 
+  Future<List<CommunitySourceDefinition>> _importParsedManifest(
+    CommunitySubscriptionManifest manifest,
+  ) async {
     final validIncoming = <CommunitySourceDefinition>[];
     for (final src in manifest.sources) {
       try {
@@ -534,13 +552,8 @@ class CommunitySourceService {
       }
       if (decoded is List ||
           (decoded is Map<String, dynamic> && decoded['sources'] is List)) {
-        final manifest = CommunityVodFeedParser.parseSubscriptionManifest(
-          trimmed,
-        );
-        final imported = await importManifestJson(
-          trimmed,
-          isKidsMode: isKidsMode,
-        );
+        final manifest = _parseManifestOrThrow(trimmed);
+        final imported = await _importParsedManifest(manifest);
         return CommunityExternalImportResult(
           importedSources: imported,
           manifestName: manifest.name,
@@ -571,22 +584,18 @@ class CommunitySourceService {
     final body = await _httpClient.getText(validatedUri.toString());
     final cleanBody = body.trim();
     if (cleanBody.startsWith('{') || cleanBody.startsWith('[')) {
+      CommunitySubscriptionManifest? manifest;
       try {
-        final manifest = CommunityVodFeedParser.parseSubscriptionManifest(
-          cleanBody,
-        );
-        final imported = await importManifestJson(
-          cleanBody,
-          isKidsMode: isKidsMode,
-        );
+        manifest = CommunityVodFeedParser.parseSubscriptionManifest(cleanBody);
+      } on FormatException {
+        // Not a manifest — treat as a direct JSON VOD feed source below.
+      }
+      if (manifest != null) {
+        final imported = await _importParsedManifest(manifest);
         return CommunityExternalImportResult(
           importedSources: imported,
           manifestName: manifest.name,
         );
-      } on FormatException {
-        // Not a manifest — treat as a direct JSON VOD feed source below.
-      } on CommunitySourceException {
-        rethrow;
       }
     }
 
@@ -620,6 +629,12 @@ class CommunitySourceService {
         'Explicit acceptance of the Community Source Bridge disclaimer is required.',
       );
     }
+    if ((await _store.getBool(kCommunitySourceEnabledKey)) != true) {
+      throw const CommunitySourceException(
+        CommunitySourceErrorCode.unavailable,
+        'Community Source Bridge is currently disabled.',
+      );
+    }
   }
 
   Future<void> _persistSources(List<CommunitySourceDefinition> sources) async {
@@ -640,7 +655,11 @@ class CommunitySourceService {
   }
 }
 
-/// Default Riverpod provider for [CommunitySourceService].
-final communitySourceServiceProvider = Provider<CommunitySourceService>(
-  (_) => CommunitySourceService(),
-);
+/// Default Riverpod provider for [CommunitySourceService], wired to the
+/// active App Store channel policy ([communityAppStoreChannelProvider]).
+final communitySourceServiceProvider = Provider<CommunitySourceService>((ref) {
+  final isAppStoreChannel = ref.watch(communityAppStoreChannelProvider);
+  return CommunitySourceService(
+    isAppStoreBuildOverride: kFiraIsAppStoreBuild || isAppStoreChannel,
+  );
+});

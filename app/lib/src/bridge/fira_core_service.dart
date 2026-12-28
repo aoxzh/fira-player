@@ -1407,6 +1407,7 @@ class FiraCastPlaybackState {
     required this.itemUid,
     required this.title,
     required this.subtitle,
+    this.deliveryMode,
   });
 
   final String deviceId;
@@ -1421,20 +1422,27 @@ class FiraCastPlaybackState {
   final String title;
   final String subtitle;
 
-  factory FiraCastPlaybackState.fromDto(rust_api.CastPlaybackStateDto dto) =>
-      FiraCastPlaybackState(
-        deviceId: dto.deviceId,
-        deviceName: dto.deviceName,
-        kind: dto.kind,
-        isPlaying: dto.isPlaying,
-        positionMs: dto.positionMs.toInt(),
-        durationMs: dto.durationMs.toInt(),
-        volume: dto.volume,
-        itemId: dto.itemId?.toInt(),
-        itemUid: dto.itemUid,
-        title: dto.title,
-        subtitle: dto.subtitle,
-      );
+  /// Explicit backend delivery mode (`"direct"` or `"lan_relay"`), when
+  /// reported by Rust `CastPlaybackState.delivery_mode`.
+  final String? deliveryMode;
+
+  factory FiraCastPlaybackState.fromDto(
+    rust_api.CastPlaybackStateDto dto, {
+    String? deliveryMode,
+  }) => FiraCastPlaybackState(
+    deviceId: dto.deviceId,
+    deviceName: dto.deviceName,
+    kind: dto.kind,
+    isPlaying: dto.isPlaying,
+    positionMs: dto.positionMs.toInt(),
+    durationMs: dto.durationMs.toInt(),
+    volume: dto.volume,
+    itemId: dto.itemId?.toInt(),
+    itemUid: dto.itemUid,
+    title: dto.title,
+    subtitle: dto.subtitle,
+    deliveryMode: deliveryMode,
+  );
 }
 
 /// Connect 本机设置。
@@ -3082,7 +3090,8 @@ class FiraCoreService {
       itemId: itemId,
       positionMs: BigInt.from(positionMs),
     );
-    return FiraCastPlaybackState.fromDto(dto);
+    final deliveryMode = await _fetchCastDeliveryMode();
+    return FiraCastPlaybackState.fromDto(dto, deliveryMode: deliveryMode);
   }
 
   Future<void> castPause() async {
@@ -3115,11 +3124,30 @@ class FiraCoreService {
     await rust_api.castStop();
   }
 
+  Future<String?> _fetchCastDeliveryMode() async {
+    try {
+      final raw = await getSetting('__fira_query__:cast:status');
+      if (raw == null || raw.trim().isEmpty || raw.trim() == 'null') {
+        return null;
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        final mode = decoded['delivery_mode'];
+        if (mode is String && mode.trim().isNotEmpty) {
+          return mode.trim();
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
   Future<FiraCastPlaybackState?> castStatus() async {
     await ensureInitialized();
     if (!_nativeAvailable) return null;
     final dto = await rust_api.castStatus();
-    return dto == null ? null : FiraCastPlaybackState.fromDto(dto);
+    if (dto == null) return null;
+    final deliveryMode = await _fetchCastDeliveryMode();
+    return FiraCastPlaybackState.fromDto(dto, deliveryMode: deliveryMode);
   }
 
   /// 启动 Connect 局域网服务（监听控制通道 + mDNS）。

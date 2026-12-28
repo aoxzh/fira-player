@@ -1,8 +1,11 @@
 import 'dart:async';
 
 import 'package:fira_player/src/features/player/mpv_error_resilience.dart';
+import 'package:fira_player/src/features/player/player_cinema_drawers.dart';
+import 'package:fira_player/src/features/player/player_subtitle_lifecycle.dart';
 import 'package:fira_player/src/features/player/stream_resilience_guard.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:media_kit/media_kit.dart';
 
 void main() {
   group('MpvErrorClassifier', () {
@@ -298,6 +301,26 @@ void main() {
         isFalse,
       );
       expect(state.hasActiveError, isTrue);
+
+      // Resetting state (on retry / SW-decode reopen / kernel switch) prevents
+      // benign non-fatal hwdec/option logs from resurrecting the old fatal error.
+      state.reset();
+      expect(state.hasActiveError, isFalse);
+      expect(
+        state.onError(
+          'AVHWDeviceContext: Failed to create Direct3D device',
+          activelyRendering: false,
+        ),
+        isNull,
+      );
+      expect(
+        state.onError(
+          'Option target-peak was not found',
+          activelyRendering: false,
+        ),
+        isNull,
+      );
+      expect(state.hasActiveError, isFalse);
     });
   });
 
@@ -491,6 +514,94 @@ void main() {
       final s2 = guard.checkActiveStall(currentBitrateKbps: 8000);
       expect(s2.shouldDowngrade, isTrue);
       expect(s2.suggestedBitrateKbps, 4000);
+      expect(
+        suggestLowerQualityPreset(
+          PlayerQualityPreset.original,
+          suggestedBitrateKbps: s2.suggestedBitrateKbps,
+        ),
+        PlayerQualityPreset.p720,
+      );
+      expect(
+        suggestLowerQualityPreset(PlayerQualityPreset.p1080),
+        PlayerQualityPreset.p720,
+      );
+      expect(
+        suggestLowerQualityPreset(PlayerQualityPreset.p720),
+        PlayerQualityPreset.p480,
+      );
+      expect(suggestLowerQualityPreset(PlayerQualityPreset.p480), isNull);
     });
   });
+
+  group('mountSubtitleTrackOnPlayer PGS & mutual-exclusion wiring', () {
+    test('disables unsupported PGS track instead of silently showing blank subtitles', () async {
+      final fakePlayer = _FakeSubtitlePlayer();
+      final props = <String, String>{};
+      final pgsTrack = SubtitleTrack(
+        '3',
+        'English PGS',
+        'en',
+        codec: 'hdmv_pgs_subtitle',
+      );
+
+      final mounted = await mountSubtitleTrackOnPlayer(
+        player: fakePlayer,
+        track: pgsTrack,
+        pgsDecoderAvailable: false,
+        propertySetterOverride: (k, v) async => props[k] = v,
+      );
+
+      expect(mounted.id, 'no');
+      expect(fakePlayer.selectedSubtitle?.id, 'no');
+      expect(props['sid'], 'no');
+      expect(props['sub-visibility'], 'no');
+    });
+
+    test('mounts supported PGS track with native mpv bitmap visibility and enforces text mutual exclusion', () async {
+      final fakePlayer = _FakeSubtitlePlayer();
+      final props = <String, String>{};
+      final pgsTrack = SubtitleTrack(
+        '4',
+        'Blu-ray PGS',
+        'en',
+        codec: 'hdmv_pgs_subtitle',
+      );
+
+      final mountedPgs = await mountSubtitleTrackOnPlayer(
+        player: fakePlayer,
+        track: pgsTrack,
+        pgsDecoderAvailable: true,
+        preferFlutterTextOverlay: true,
+        propertySetterOverride: (k, v) async => props[k] = v,
+      );
+      expect(mountedPgs.id, '4');
+      expect(props['sub-visibility'], 'yes');
+
+      props.clear();
+      final srtTrack = SubtitleTrack('5', 'English SRT', 'en', codec: 'subrip');
+      final mountedSrt = await mountSubtitleTrackOnPlayer(
+        player: fakePlayer,
+        track: srtTrack,
+        preferFlutterTextOverlay: true,
+        propertySetterOverride: (k, v) async => props[k] = v,
+      );
+      expect(mountedSrt.id, '5');
+      expect(props['sub-visibility'], 'no');
+    });
+  });
+}
+
+class _FakeSubtitlePlayer implements Player {
+  SubtitleTrack? selectedSubtitle;
+
+  @override
+  PlatformPlayer? get platform => null;
+
+  @override
+  Future<void> setSubtitleTrack(SubtitleTrack track) async {
+    selectedSubtitle = track;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

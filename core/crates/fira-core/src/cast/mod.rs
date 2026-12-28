@@ -36,6 +36,9 @@ pub const QUERY_CAST_DIRECT_PREFIX: &str = "__fira_query__:cast:direct:";
 /// Zero-FRB `get_setting` query prefix for manually probing a private LAN DLNA renderer IP/URL.
 pub const QUERY_CAST_PROBE_DLNA_PREFIX: &str = "__fira_query__:cast:probe_dlna:";
 
+/// Zero-FRB `get_setting` query key returning the current [`CastPlaybackStateJson`] (including `delivery_mode`).
+pub const QUERY_CAST_STATUS_KEY: &str = "__fira_query__:cast:status";
+
 /// Returns `"direct"` when a cast stream passes through directly to the renderer,
 /// or `"lan_relay"` when proxied through FirePlayer's local LAN HTTP stream hub.
 pub fn delivery_mode_for_uid(uid: &str) -> &'static str {
@@ -85,6 +88,7 @@ pub(crate) struct CastMediaItem {
     pub subtitle: String,
     pub duration_ms: u64,
     pub start_position_ms: u64,
+    pub delivery_mode: &'static str,
 }
 
 /// 当前投放会话的状态快照。
@@ -112,6 +116,8 @@ pub struct CastPlaybackState {
     pub title: String,
     /// 副标题。
     pub subtitle: String,
+    /// 流媒体投送模式：`"direct"`（直连）或 `"lan_relay"`（局域网代理转发）。
+    pub delivery_mode: Option<String>,
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -462,6 +468,7 @@ async fn prepare_media_item(
             subtitle,
             duration_ms: target.duration_ms,
             start_position_ms: position_ms,
+            delivery_mode: "direct",
         };
         return Ok((item, uid));
     }
@@ -503,6 +510,7 @@ async fn prepare_media_item(
         subtitle,
         duration_ms: target.duration_ms,
         start_position_ms: position_ms,
+        delivery_mode: "lan_relay",
     };
     Ok((item, uid))
 }
@@ -716,6 +724,7 @@ async fn prepare_direct_media_item(
                 subtitle,
                 duration_ms: 0,
                 start_position_ms: position_ms,
+                delivery_mode: "direct",
             };
             return Ok((item, uid));
         }
@@ -753,6 +762,7 @@ async fn prepare_direct_media_item(
                 subtitle,
                 duration_ms: 0,
                 start_position_ms: position_ms,
+                delivery_mode: "lan_relay",
             };
             return Ok((item, uid));
         }
@@ -791,6 +801,7 @@ async fn prepare_direct_media_item(
             subtitle,
             duration_ms: 0,
             start_position_ms: position_ms,
+            delivery_mode: "lan_relay",
         };
         return Ok((item, uid));
     }
@@ -833,6 +844,7 @@ async fn prepare_direct_media_item(
             .unwrap_or_default(),
         duration_ms: 0,
         start_position_ms: position_ms,
+        delivery_mode: "lan_relay",
     };
     Ok((item, uid))
 }
@@ -921,7 +933,9 @@ struct CastPlaybackStateJson {
 
 impl From<CastPlaybackState> for CastPlaybackStateJson {
     fn from(s: CastPlaybackState) -> Self {
-        let delivery_mode = Some(delivery_mode_for_uid(&s.item_uid).to_string());
+        let delivery_mode = s
+            .delivery_mode
+            .or_else(|| Some(delivery_mode_for_uid(&s.item_uid).to_string()));
         Self {
             device_id: s.device_id,
             device_name: s.device_name,
@@ -1016,9 +1030,21 @@ impl FiraCore {
     }
 
     /// Zero-FRB `get_setting` query dispatcher for cast queries:
+    /// - `__fira_query__:cast:status`
     /// - `__fira_query__:cast:direct:<json>`
     /// - `__fira_query__:cast:probe_dlna:<json>`
     pub(crate) async fn try_handle_cast_direct_query(&self, key: &str) -> Result<Option<String>> {
+        if key == QUERY_CAST_STATUS_KEY {
+            let status = self.cast_status().await?;
+            let Some(state) = status else {
+                return Ok(Some("null".to_string()));
+            };
+            let dto = CastPlaybackStateJson::from(state);
+            let json = serde_json::to_string(&dto)
+                .map_err(|e| FiraError::internal(format!("encode cast status: {e}")))?;
+            return Ok(Some(json));
+        }
+
         if let Some(raw_json) = key.strip_prefix(QUERY_CAST_PROBE_DLNA_PREFIX) {
             let req: ProbeDlnaQuery = serde_json::from_str(raw_json.trim())
                 .map_err(|e| FiraError::invalid(format!("invalid cast:probe_dlna json: {e}")))?;
@@ -1138,6 +1164,7 @@ impl FiraCore {
             item_uid: uid,
             title: item.title,
             subtitle: item.subtitle,
+            delivery_mode: Some(item.delivery_mode.to_string()),
         };
         let mut guard = self.cast.active.lock().await;
         *guard = Some(ActiveCast {
@@ -1364,6 +1391,7 @@ mod tests {
             item_uid: uid,
             title: item.title,
             subtitle: item.subtitle,
+            delivery_mode: Some(item.delivery_mode.to_string()),
         });
         let encoded = serde_json::to_string(&json).unwrap();
         assert!(encoded.contains("\"delivery_mode\":\"direct\""));
@@ -1769,7 +1797,66 @@ mod tests {
             member_cast.item_id, ep1.id.0,
             "member profile must pick Ep1, not owner's Ep2"
         );
+        assert_eq!(member_cast.delivery_mode, "lan_relay");
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cast_playback_state_json_preserves_explicit_direct_delivery_mode_for_library_uid() {
+        // Library items have UIDs like `tmdb:movie:603` (not `direct-url:...`);
+        // when prepared via direct HTTP pass-through (`!target.via_proxy`), explicit
+        // `delivery_mode = Some("direct")` must override the UID heuristic.
+        let state = CastPlaybackState {
+            device_id: "dlna-1".to_string(),
+            device_name: "Living Room TV".to_string(),
+            kind: CastKind::Dlna,
+            is_playing: true,
+            position_ms: 0,
+            duration_ms: 7_200_000,
+            volume: 0.8,
+            item_id: Some(7),
+            item_uid: "tmdb:movie:603".to_string(),
+            title: "The Matrix".to_string(),
+            subtitle: "1999".to_string(),
+            delivery_mode: Some("direct".to_string()),
+        };
+        let json = CastPlaybackStateJson::from(state);
+        assert_eq!(json.delivery_mode.as_deref(), Some("direct"));
+
+        // When `delivery_mode` is None, falls back to UID heuristic.
+        let fallback_state = CastPlaybackState {
+            device_id: "dlna-1".to_string(),
+            device_name: "Living Room TV".to_string(),
+            kind: CastKind::Dlna,
+            is_playing: true,
+            position_ms: 0,
+            duration_ms: 0,
+            volume: 0.8,
+            item_id: None,
+            item_uid: "direct-file:abc".to_string(),
+            title: "Local Clip".to_string(),
+            subtitle: "MKV".to_string(),
+            delivery_mode: None,
+        };
+        let fallback_json = CastPlaybackStateJson::from(fallback_state);
+        assert_eq!(fallback_json.delivery_mode.as_deref(), Some("lan_relay"));
+    }
+
+    #[tokio::test]
+    async fn cast_status_query_returns_null_when_idle() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_cast_status_query_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let core = FiraCore::open(&dir, None).await.unwrap();
+        let raw = core
+            .get_setting(QUERY_CAST_STATUS_KEY.to_string())
+            .await
+            .unwrap();
+        assert_eq!(raw.as_deref(), Some("null"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

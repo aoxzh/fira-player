@@ -78,14 +78,18 @@ class CommunityUnofficialBadge extends StatelessWidget {
             color: colors.warning,
           ),
           const SizedBox(width: FiraSpacing.xs),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: compact ? 10 : 11,
-              height: 1.15,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.2,
-              color: colors.warning,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: compact ? 10 : 11,
+                height: 1.15,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.2,
+                color: colors.warning,
+              ),
             ),
           ),
         ],
@@ -107,25 +111,63 @@ class CommunitySourceDisclaimerDialog extends StatefulWidget {
 class _CommunitySourceDisclaimerDialogState
     extends State<CommunitySourceDisclaimerDialog> {
   final ScrollController _scrollController = ScrollController();
+  final FocusNode _clauseFocusNode = FocusNode(
+    debugLabel: 'community_disclaimer_clauses',
+  );
+  bool _clausesFocused = false;
+  bool _checkboxFocused = false;
   bool _accepted = false;
 
   @override
   void dispose() {
+    _clauseFocusNode.dispose();
     _scrollController.dispose();
     super.dispose();
   }
 
-  void _scrollBy(double delta) {
-    if (!_scrollController.hasClients) return;
-    final target = (_scrollController.offset + delta).clamp(
-      0.0,
-      _scrollController.position.maxScrollExtent,
-    );
+  /// Attempts to scroll the clauses list by [delta]. Returns `true` if the
+  /// scroll position actually had room to move (so D-Pad Up/Down scrolls
+  /// clauses first and passes focus to the checkbox/actions once at an edge).
+  bool _scrollBy(double delta) {
+    if (!_scrollController.hasClients) return false;
+    final pos = _scrollController.position;
+    final current = pos.pixels;
+    final target = (current + delta).clamp(0.0, pos.maxScrollExtent);
+    if ((target - current).abs() < 1.0) return false;
     _scrollController.animateTo(
       target,
       duration: FiraDurations.fast,
       curve: FiraCurves.standard,
     );
+    return true;
+  }
+
+  KeyEventResult _handleClauseKeyEvent(FocusNode _, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowDown) {
+      return _scrollBy(96)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      return _scrollBy(-96)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.pageDown) {
+      return _scrollBy(180)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.pageUp) {
+      return _scrollBy(-180)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
+    return KeyEventResult.ignored;
   }
 
   List<_ConsentClause> _clauses(BuildContext context) {
@@ -281,20 +323,26 @@ class _CommunitySourceDisclaimerDialogState
           key: const Key('community_source_disclaimer_dialog'),
           maxWidth: 600,
           padding: const EdgeInsets.all(FiraSpacing.lg),
-          title: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.gavel_rounded, size: 20, color: colors.warning),
-              const SizedBox(width: FiraSpacing.sm),
-              Expanded(
-                child: Text(
-                  title,
-                  style: textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Icon(Icons.gavel_rounded, size: 20, color: colors.warning),
+                  const SizedBox(width: FiraSpacing.sm),
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
-              const SizedBox(width: FiraSpacing.xs),
+              const SizedBox(height: FiraSpacing.xs),
               const CommunityUnofficialBadge(compact: true),
             ],
           ),
@@ -311,46 +359,68 @@ class _CommunitySourceDisclaimerDialogState
               ),
               const SizedBox(height: FiraSpacing.md),
               Flexible(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 340),
-                  child: FiraSurfaceCard(
-                    padding: EdgeInsets.zero,
-                    child: Scrollbar(
-                      controller: _scrollController,
-                      thumbVisibility: true,
-                      child: SingleChildScrollView(
-                        key: const Key('community_disclaimer_scroll_view'),
-                        controller: _scrollController,
-                        padding: const EdgeInsets.all(FiraSpacing.md),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            for (var i = 0; i < clauses.length; i++) ...[
-                              if (i > 0) ...[
-                                const SizedBox(height: FiraSpacing.md),
-                                Divider(
-                                  height: 1,
-                                  color: colors.hairlineBorder,
-                                ),
-                                const SizedBox(height: FiraSpacing.md),
-                              ],
-                              Text(
-                                clauses[i].title,
-                                style: textTheme.titleSmall?.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                  color: colors.onSurface,
-                                ),
+                child: FocusTraversalOrder(
+                  order: const NumericFocusOrder(1),
+                  child: Focus(
+                    key: const Key('community_disclaimer_clauses_focus'),
+                    focusNode: _clauseFocusNode,
+                    autofocus: true,
+                    onFocusChange: (f) => setState(() => _clausesFocused = f),
+                    onKeyEvent: _handleClauseKeyEvent,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 340),
+                      child: AnimatedContainer(
+                        duration: FiraDurations.fast,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(FiraRadius.card),
+                          border: Border.all(
+                            color: _clausesFocused
+                                ? colors.accent
+                                : Colors.transparent,
+                            width: _clausesFocused ? 1.5 : 0,
+                          ),
+                        ),
+                        child: FiraSurfaceCard(
+                          padding: EdgeInsets.zero,
+                          child: Scrollbar(
+                            controller: _scrollController,
+                            thumbVisibility: true,
+                            child: SingleChildScrollView(
+                              key: const Key('community_disclaimer_scroll_view'),
+                              controller: _scrollController,
+                              padding: const EdgeInsets.all(FiraSpacing.md),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  for (var i = 0; i < clauses.length; i++) ...[
+                                    if (i > 0) ...[
+                                      const SizedBox(height: FiraSpacing.md),
+                                      Divider(
+                                        height: 1,
+                                        color: colors.hairlineBorder,
+                                      ),
+                                      const SizedBox(height: FiraSpacing.md),
+                                    ],
+                                    Text(
+                                      clauses[i].title,
+                                      style: textTheme.titleSmall?.copyWith(
+                                        fontWeight: FontWeight.w600,
+                                        color: colors.onSurface,
+                                      ),
+                                    ),
+                                    const SizedBox(height: FiraSpacing.xs),
+                                    Text(
+                                      clauses[i].body,
+                                      style: textTheme.bodySmall?.copyWith(
+                                        color: colors.onSurfaceVariant,
+                                        height: 1.5,
+                                      ),
+                                    ),
+                                  ],
+                                ],
                               ),
-                              const SizedBox(height: FiraSpacing.xs),
-                              Text(
-                                clauses[i].body,
-                                style: textTheme.bodySmall?.copyWith(
-                                  color: colors.onSurfaceVariant,
-                                  height: 1.5,
-                                ),
-                              ),
-                            ],
-                          ],
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -359,35 +429,57 @@ class _CommunitySourceDisclaimerDialogState
               ),
               const SizedBox(height: FiraSpacing.md),
               FocusTraversalOrder(
-                order: const NumericFocusOrder(1),
-                child: FiraSurfaceCard(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: FiraSpacing.sm,
-                    vertical: FiraSpacing.xs,
-                  ),
-                  onTap: () => setState(() => _accepted = !_accepted),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Checkbox(
-                        key: const Key('community_disclaimer_checkbox'),
-                        autofocus: true,
-                        value: _accepted,
-                        onChanged: (v) =>
-                            setState(() => _accepted = v ?? false),
+                order: const NumericFocusOrder(2),
+                child: Semantics(
+                  checked: _accepted,
+                  label: checkboxLabel,
+                  child: Material(
+                    color: colors.surfaceElevated,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(FiraRadius.card),
+                      side: BorderSide(
+                        color: _checkboxFocused
+                            ? colors.accent
+                            : colors.hairlineBorder,
+                        width: _checkboxFocused ? 1.5 : 0.75,
                       ),
-                      const SizedBox(width: FiraSpacing.xs),
-                      Expanded(
-                        child: Text(
-                          checkboxLabel,
-                          style: textTheme.bodySmall?.copyWith(
-                            color: colors.onSurface,
-                            fontWeight: FontWeight.w500,
-                            height: 1.35,
-                          ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      key: const Key('community_disclaimer_checkbox'),
+                      onFocusChange: (f) =>
+                          setState(() => _checkboxFocused = f),
+                      onTap: () => setState(() => _accepted = !_accepted),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: FiraSpacing.sm,
+                          vertical: FiraSpacing.xs,
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            ExcludeFocus(
+                              child: Checkbox(
+                                value: _accepted,
+                                onChanged: (v) =>
+                                    setState(() => _accepted = v ?? false),
+                              ),
+                            ),
+                            const SizedBox(width: FiraSpacing.xs),
+                            Expanded(
+                              child: Text(
+                                checkboxLabel,
+                                style: textTheme.bodySmall?.copyWith(
+                                  color: colors.onSurface,
+                                  fontWeight: FontWeight.w500,
+                                  height: 1.35,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -395,7 +487,7 @@ class _CommunitySourceDisclaimerDialogState
           ),
           actions: [
             FocusTraversalOrder(
-              order: const NumericFocusOrder(2),
+              order: const NumericFocusOrder(3),
               child: TextButton(
                 key: const Key('community_disclaimer_cancel_btn'),
                 onPressed: () => Navigator.of(context).pop(false),
@@ -403,7 +495,7 @@ class _CommunitySourceDisclaimerDialogState
               ),
             ),
             FocusTraversalOrder(
-              order: const NumericFocusOrder(3),
+              order: const NumericFocusOrder(4),
               child: FilledButton(
                 key: const Key('community_disclaimer_confirm_btn'),
                 onPressed: _accepted

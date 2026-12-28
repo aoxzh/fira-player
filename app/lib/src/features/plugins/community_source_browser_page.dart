@@ -9,8 +9,10 @@
 
 import 'dart:async';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../bridge/fira_core_service.dart' show activeFamilyProfileProvider;
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
@@ -27,7 +29,11 @@ export 'community_source_browser_widgets.dart'
 
 /// Browse, search, import, and play user-supplied third-party community VOD
 /// feeds with unmistakable unofficial trust isolation.
-class CommunitySourceBrowserPage extends StatefulWidget {
+///
+/// Automatically watches [activeFamilyProfileProvider] and
+/// [communitySourceServiceProvider] when mounted inside a [ProviderScope],
+/// while remaining standalone-testable with explicit [service]/[isKidsMode].
+class CommunitySourceBrowserPage extends StatelessWidget {
   const CommunitySourceBrowserPage({
     super.key,
     this.service,
@@ -42,19 +48,65 @@ class CommunitySourceBrowserPage extends StatefulWidget {
   final CommunityQrImportCallback? onOpenQrImport;
 
   @override
-  State<CommunitySourceBrowserPage> createState() =>
+  Widget build(BuildContext context) {
+    final hasScope =
+        context.findAncestorWidgetOfExactType<UncontrolledProviderScope>() !=
+        null;
+    if (!hasScope) {
+      return _CommunitySourceBrowserPageInner(
+        service: service ?? CommunitySourceService(),
+        isKidsMode: isKidsMode,
+        onPlayStream: onPlayStream,
+        onOpenQrImport: onOpenQrImport,
+      );
+    }
+    return Consumer(
+      builder: (ctx, ref, _) {
+        final CommunitySourceService effectiveService =
+            service ?? ref.watch(communitySourceServiceProvider);
+        final liveKids =
+            ref.watch(activeFamilyProfileProvider).asData?.value.isKids ??
+            false;
+        return _CommunitySourceBrowserPageInner(
+          service: effectiveService,
+          isKidsMode: isKidsMode || liveKids,
+          onPlayStream: onPlayStream,
+          onOpenQrImport: onOpenQrImport,
+        );
+      },
+    );
+  }
+}
+
+class _CommunitySourceBrowserPageInner extends StatefulWidget {
+  const _CommunitySourceBrowserPageInner({
+    required this.service,
+    required this.isKidsMode,
+    this.onPlayStream,
+    this.onOpenQrImport,
+  });
+
+  final CommunitySourceService service;
+  final bool isKidsMode;
+  final CommunityPlayStreamCallback? onPlayStream;
+  final CommunityQrImportCallback? onOpenQrImport;
+
+  @override
+  State<_CommunitySourceBrowserPageInner> createState() =>
       _CommunitySourceBrowserPageState();
 }
 
 class _CommunitySourceBrowserPageState
-    extends State<CommunitySourceBrowserPage> {
+    extends State<_CommunitySourceBrowserPageInner> {
   late CommunitySourceService _service;
   final TextEditingController _searchCtrl = TextEditingController();
 
   bool _initializing = true;
   bool _disclaimerAccepted = false;
+  bool _bridgeEnabled = false;
   bool _loadingFeed = false;
   String? _error;
+  int _feedGen = 0;
 
   List<CommunitySourceDefinition> _sources = const [];
   String? _selectedSourceId;
@@ -67,23 +119,26 @@ class _CommunitySourceBrowserPageState
   @override
   void initState() {
     super.initState();
-    _service = widget.service ?? CommunitySourceService();
+    _service = widget.service;
     unawaited(_hydrate());
   }
 
   @override
-  void didUpdateWidget(covariant CommunitySourceBrowserPage oldWidget) {
+  void didUpdateWidget(covariant _CommunitySourceBrowserPageInner oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.service != widget.service ||
         oldWidget.isKidsMode != widget.isKidsMode) {
-      _service = widget.service ?? CommunitySourceService();
+      _feedGen++;
+      _service = widget.service;
       _initializing = true;
+      _loadingFeed = false;
       unawaited(_hydrate());
     }
   }
 
   @override
   void dispose() {
+    _feedGen++;
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -102,22 +157,38 @@ class _CommunitySourceBrowserPageState
   }
 
   Future<void> _hydrate() async {
+    final gen = ++_feedGen;
     if (!_isAvailable) {
-      if (mounted) setState(() => _initializing = false);
+      if (mounted) {
+        setState(() {
+          _initializing = false;
+          _loadingFeed = false;
+          _page = null;
+          _categories = const [];
+          _error = null;
+        });
+      }
       return;
     }
     final accepted = await _service.hasAcceptedDisclaimer();
-    final sources = accepted
+    final enabled = accepted
+        ? await _service.isEnabled(isKidsMode: widget.isKidsMode)
+        : false;
+    final sources = (accepted && enabled)
         ? await _service.listSources()
         : const <CommunitySourceDefinition>[];
-    if (!mounted) return;
+    if (!mounted || gen != _feedGen) return;
     setState(() {
       _disclaimerAccepted = accepted;
+      _bridgeEnabled = enabled;
       _sources = sources;
       _selectedSourceId = _pickInitialSourceId(sources);
       _initializing = false;
     });
-    if (accepted && _selectedSource != null && _selectedSource!.enabled) {
+    if (accepted &&
+        enabled &&
+        _selectedSource != null &&
+        _selectedSource!.enabled) {
       unawaited(_loadFeed(page: 1));
     }
   }
@@ -139,25 +210,90 @@ class _CommunitySourceBrowserPageState
 
   Future<bool> _ensureDisclaimerAccepted() async {
     if (!_isAvailable) return false;
-    if (_disclaimerAccepted) return true;
-    final accepted = await showCommunitySourceDisclaimerDialog(context);
-    if (!accepted || !mounted) return false;
-    await _service.acceptDisclaimer(isKidsMode: widget.isKidsMode);
+    if (_disclaimerAccepted && _bridgeEnabled) return true;
+    if (!_disclaimerAccepted) {
+      final accepted = await showCommunitySourceDisclaimerDialog(context);
+      if (!accepted || !mounted) return false;
+      await _service.acceptDisclaimer(isKidsMode: widget.isKidsMode);
+    } else {
+      await _service.setEnabled(true, isKidsMode: widget.isKidsMode);
+    }
     final sources = await _service.listSources();
     if (!mounted) return false;
     setState(() {
       _disclaimerAccepted = true;
+      _bridgeEnabled = true;
       _sources = sources;
       _selectedSourceId = _pickInitialSourceId(sources);
     });
+    if (_selectedSource != null && _selectedSource!.enabled) {
+      unawaited(_loadFeed(page: 1));
+    }
     return true;
   }
 
+  Future<bool> _confirmDestructiveAction({
+    required Key confirmButtonKey,
+    required String title,
+    required String body,
+    required String confirmLabel,
+  }) async {
+    final l10n = Localizations.of<AppLocalizations>(context, AppLocalizations);
+    final colors = context.firaColors;
+    final confirmed = await showFiraAdaptiveDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      builder: (ctx) => FiraAdaptiveDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(
+              l10n?.communityDisclaimerCancelBtn ??
+                  pluginText(
+                    ctx,
+                    en: 'Cancel',
+                    zhHans: '取消',
+                    zhHant: '取消',
+                    ja: 'キャンセル',
+                  ),
+            ),
+          ),
+          FilledButton(
+            key: confirmButtonKey,
+            style: FilledButton.styleFrom(
+              backgroundColor: colors.danger,
+              foregroundColor: colors.onAccent,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(confirmLabel),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
+
   Future<void> _revokeConsent() async {
+    final l10n = Localizations.of<AppLocalizations>(context, AppLocalizations);
+    final confirmed = await _confirmDestructiveAction(
+      confirmButtonKey: const Key('community_revoke_confirm_btn'),
+      title:
+          l10n?.communityRevokeTooltip ?? 'Revoke consent & clear sources',
+      body:
+          l10n?.communityRevokeConfirmBody ??
+          'This will disable Community Source Bridge and permanently remove all imported third-party sources. Continue?',
+      confirmLabel: l10n?.communityRevokeConfirmBtn ?? 'Clear All',
+    );
+    if (!confirmed || !mounted) return;
+    _feedGen++;
     await _service.revokeDisclaimerAndClear();
     if (!mounted) return;
     setState(() {
       _disclaimerAccepted = false;
+      _bridgeEnabled = false;
+      _loadingFeed = false;
       _sources = const [];
       _selectedSourceId = null;
       _categories = const [];
@@ -174,7 +310,8 @@ class _CommunitySourceBrowserPageState
 
   Future<void> _loadFeed({int page = 1}) async {
     final source = _selectedSource;
-    if (source == null || !source.enabled) return;
+    if (source == null || !source.enabled || !_bridgeEnabled) return;
+    final gen = ++_feedGen;
     setState(() {
       _loadingFeed = true;
       _error = null;
@@ -194,7 +331,7 @@ class _CommunitySourceBrowserPageState
               page: page,
               isKidsMode: widget.isKidsMode,
             );
-      if (!mounted) return;
+      if (!mounted || gen != _feedGen) return;
       setState(() {
         _page = result;
         if (result.categories.isNotEmpty) {
@@ -203,15 +340,16 @@ class _CommunitySourceBrowserPageState
         _loadingFeed = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || gen != _feedGen) return;
       setState(() {
-        _error = '$e';
+        _error = sanitizeCommunitySourceError(context, e);
         _loadingFeed = false;
       });
     }
   }
 
   Future<void> _selectSource(CommunitySourceDefinition source) async {
+    _feedGen++;
     setState(() {
       _selectedSourceId = source.id;
       _categories = const [];
@@ -219,6 +357,7 @@ class _CommunitySourceBrowserPageState
       _page = null;
       _activeKeyword = '';
       _searchCtrl.clear();
+      _loadingFeed = false;
       _error = null;
     });
     if (source.enabled) {
@@ -235,20 +374,41 @@ class _CommunitySourceBrowserPageState
         updated.enabled &&
         updated.id == _selectedSourceId) {
       await _loadFeed(page: 1);
+    } else if (updated != null &&
+        !updated.enabled &&
+        updated.id == _selectedSourceId) {
+      _feedGen++;
+      setState(() {
+        _loadingFeed = false;
+        _page = null;
+      });
     }
   }
 
   Future<void> _removeSource(CommunitySourceDefinition source) async {
+    final l10n = Localizations.of<AppLocalizations>(context, AppLocalizations);
+    final confirmed = await _confirmDestructiveAction(
+      confirmButtonKey: const Key('community_remove_source_confirm_btn'),
+      title: l10n?.communityRemoveSourceMenu ?? 'Remove Source',
+      body:
+          l10n?.communityRemoveConfirmBody(source.name) ??
+          'Remove "${source.name}" from your Community Source list?',
+      confirmLabel: l10n?.communityRemoveConfirmBtn ?? 'Remove',
+    );
+    if (!confirmed || !mounted) return;
+    _feedGen++;
     await _service.removeSource(source.id);
     final refreshed = await _service.listSources();
     if (!mounted) return;
     setState(() {
       _sources = refreshed;
+      _loadingFeed = false;
       if (_selectedSourceId == source.id) {
         _selectedSourceId = _pickInitialSourceId(refreshed);
         _categories = const [];
         _selectedCategoryId = null;
         _page = null;
+        _error = null;
       }
     });
     if (_selectedSource != null && _selectedSource!.enabled) {
@@ -339,12 +499,12 @@ class _CommunitySourceBrowserPageState
                   icon: const Icon(Icons.arrow_back_rounded),
                 ),
                 title: pageTitle,
-                subtitle: _disclaimerAccepted
+                subtitle: (_disclaimerAccepted && _bridgeEnabled)
                     ? (l10n?.communitySourcesCountSubtitle(_sources.length) ??
                           pluginText(context, en: '${_sources.length} user-imported source(s)', zhHans: '已导入 ${_sources.length} 个用户自选源', zhHant: '已匯入 ${_sources.length} 個使用者自選來源', ja: '${_sources.length} 件のインポート済みソース'))
                     : null,
                 actions: [
-                  if (_isAvailable && _disclaimerAccepted) ...[
+                  if (_isAvailable && _disclaimerAccepted && _bridgeEnabled) ...[
                     FilledButton.icon(
                       key: const Key('community_add_source_btn'),
                       onPressed: () => unawaited(_openAddSourceSheet()),
@@ -379,7 +539,7 @@ class _CommunitySourceBrowserPageState
                   ? const Center(child: CircularProgressIndicator())
                   : !_isAvailable
                   ? _buildUnavailableState(context, gutter)
-                  : !_disclaimerAccepted
+                  : (!_disclaimerAccepted || !_bridgeEnabled)
                   ? _buildConsentGateState(context, gutter)
                   : _buildBrowserBody(context, gutter),
             ),
@@ -582,7 +742,7 @@ class _CommunitySourceBrowserPageState
             ),
         ],
         if (_loadingFeed) const LinearProgressIndicator(minHeight: 2),
-        if (_error != null)
+        if (_error != null && (_page?.items.isNotEmpty ?? false))
           Padding(
             padding: EdgeInsets.symmetric(
               horizontal: gutter,
@@ -591,9 +751,35 @@ class _CommunitySourceBrowserPageState
             child: FiraSurfaceCard(
               isError: true,
               padding: const EdgeInsets.all(FiraSpacing.sm),
-              child: Text(
-                _error!,
-                style: TextStyle(color: colors.danger, fontSize: 12.5),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _error!,
+                      style: TextStyle(color: colors.danger, fontSize: 12.5),
+                    ),
+                  ),
+                  const SizedBox(width: FiraSpacing.sm),
+                  OutlinedButton(
+                    key: const Key('community_feed_retry_btn'),
+                    onPressed: _loadingFeed
+                        ? null
+                        : () => unawaited(_loadFeed(page: _currentPageNumber)),
+                    child: Text(
+                      Localizations.of<AppLocalizations>(
+                            context,
+                            AppLocalizations,
+                          )?.lanPushRetry ??
+                          pluginText(
+                            context,
+                            en: 'Retry',
+                            zhHans: '重试',
+                            zhHant: '重試',
+                            ja: '再試行',
+                          ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -633,6 +819,43 @@ class _CommunitySourceBrowserPageState
 
   Widget _buildPosterGrid(BuildContext context, double gutter) {
     final items = _page?.items ?? const <CommunityVodItem>[];
+    if (_error != null && items.isEmpty && !_loadingFeed) {
+      return Center(
+        key: const Key('community_feed_error_state'),
+        child: Padding(
+          padding: EdgeInsets.all(gutter),
+          child: FiraEmptyState(
+            pose: FiraMascotPose.shocked,
+            title:
+                Localizations.of<AppLocalizations>(
+                  context,
+                  AppLocalizations,
+                )?.communityFeedLoadFailedTitle ??
+                'Failed to Load Feed',
+            body: _error!,
+            mascotSize: 88,
+            primaryAction: FilledButton.icon(
+              key: const Key('community_feed_retry_btn'),
+              onPressed: () => unawaited(_loadFeed(page: _currentPageNumber)),
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: Text(
+                Localizations.of<AppLocalizations>(
+                      context,
+                      AppLocalizations,
+                    )?.lanPushRetry ??
+                    pluginText(
+                      context,
+                      en: 'Retry',
+                      zhHans: '重试',
+                      zhHant: '重試',
+                      ja: '再試行',
+                    ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     if (items.isEmpty && !_loadingFeed) {
       return Center(
         child: FiraEmptyState(
@@ -672,6 +895,7 @@ class _CommunitySourceBrowserPageState
               return CommunityVodPosterCard(
                 key: Key('community_vod_card_${item.id}'),
                 item: item,
+                httpClient: _service.httpClient,
                 onTap: () => unawaited(_openItemDetail(item)),
               );
             },

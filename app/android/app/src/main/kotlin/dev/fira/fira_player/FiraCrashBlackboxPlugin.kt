@@ -3,6 +3,8 @@ package dev.fira.fira_player
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -11,6 +13,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -39,13 +43,17 @@ class FiraCrashBlackboxPlugin(
         private const val MAX_STACK_FRAMES = 32
 
         private val handlerInstalled = AtomicBoolean(false)
+        private val fileLock = Any()
 
         private val urlRegex = Regex(
-            """\b(https?|rtsp|rtmp|smb|webdavs?|ftps?|nfs)://[^\s'"<>)\]]+""",
+            """\b(https?|rtsp|rtmps?|smb|webdavs?|davs?|sftp|ftps?|nfs|wss?|file|fira)://[^\s'"<>)\]]+""",
             RegexOption.IGNORE_CASE,
         )
+        private val cookieHeaderRegex = Regex(
+            """(?i)(["']?(?:set-)?cookie["']?\s*[:=]\s*["']?)[^\r\n"'}]+""",
+        )
         private val authHeaderRegex = Regex(
-            """(?i)\b(authorization|proxy-authorization|cookie|set-cookie|x-emby-token|x-plex-token|x-media-browser-token)\s*[:=]\s*(?:(?:bearer|basic)\s+)?[^\s"',;&}]+""",
+            """(?i)\b(authorization|proxy-authorization|x-emby-token|x-plex-token|x-media-browser-token)\s*[:=]\s*(?:(?:bearer|basic)\s+)?[^\s"',;&}]+""",
         )
         private val bearerRegex = Regex(
             """(?i)\b(bearer|basic)\s+[A-Za-z0-9\-._~+/=]{6,}""",
@@ -55,6 +63,9 @@ class FiraCrashBlackboxPlugin(
         )
         private val jwtRegex = Regex(
             """\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}\b""",
+        )
+        private val prefixedTokenRegex = Regex(
+            """(?i)\b(?:sk|pk|gh[pousr]|pat)[-_][A-Za-z0-9_-]{16,}\b""",
         )
         private val hexTokenRegex = Regex(
             """(?<![A-Za-z0-9_/-])[A-Fa-f0-9]{32,}(?![A-Za-z0-9_/-])""",
@@ -75,7 +86,7 @@ class FiraCrashBlackboxPlugin(
             """/(?:storage/emulated/\d+|sdcard|data/user/\d+/[^/\s'"<>)]+|data/data/[^/\s'"<>)]+)""",
         )
         private val winUserPathRegex = Regex(
-            """[A-Za-z]:\\Users\\[^\\\s'"<>)]+""",
+            """[A-Za-z]:[/\\]Users[/\\][^/\\\s'"<>)]+""",
             RegexOption.IGNORE_CASE,
         )
 
@@ -103,11 +114,13 @@ class FiraCrashBlackboxPlugin(
         fun sanitize(raw: String): String {
             if (raw.isEmpty()) return raw
             var out = raw
+            out = cookieHeaderRegex.replace(out) { m -> "${m.groupValues[1]}[REDACTED]" }
             out = authHeaderRegex.replace(out) { m -> "${m.groupValues[1]}=[REDACTED]" }
             out = bearerRegex.replace(out) { m -> "${m.groupValues[1]} [REDACTED]" }
             out = urlRegex.replace(out) { m -> "${m.groupValues[1].lowercase(Locale.ROOT)}://[REDACTED]" }
             out = secretKvRegex.replace(out) { m -> "${m.groupValues[1]}[REDACTED]" }
             out = jwtRegex.replace(out, "[TOKEN_REDACTED]")
+            out = prefixedTokenRegex.replace(out, "[TOKEN_REDACTED]")
             out = emailRegex.replace(out, "[EMAIL_REDACTED]")
             out = winUserPathRegex.replace(out, "[USER_PATH]")
             out = unixUserPathRegex.replace(out, "[USER_PATH]")
@@ -154,13 +167,15 @@ class FiraCrashBlackboxPlugin(
             }
             sb.appendLine()
 
-            val file = crashLogFile(context)
-            if (file.exists() && file.length() >= MAX_CRASH_LOG_BYTES) {
-                val backup = File(file.parentFile, "$CRASH_LOG_FILE.1")
-                if (backup.exists()) backup.delete()
-                file.renameTo(backup)
+            synchronized(fileLock) {
+                val file = crashLogFile(context)
+                if (file.exists() && file.length() >= MAX_CRASH_LOG_BYTES) {
+                    val backup = File(file.parentFile, "$CRASH_LOG_FILE.1")
+                    if (backup.exists()) backup.delete()
+                    file.renameTo(backup)
+                }
+                file.appendText(sb.toString(), Charsets.UTF_8)
             }
-            file.appendText(sb.toString(), Charsets.UTF_8)
         }
 
         private fun exitReasonLabel(reason: Int): String = when (reason) {
@@ -181,32 +196,66 @@ class FiraCrashBlackboxPlugin(
         }
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "FiraCrashBlackbox-IO").apply { isDaemon = true }
+    }
+    private val disposed = AtomicBoolean(false)
+
+    fun dispose() {
+        if (disposed.compareAndSet(false, true)) {
+            ioExecutor.shutdown()
+        }
+    }
+
+    private fun <T> runOffMainThread(
+        method: String,
+        fallback: T,
+        result: MethodChannel.Result,
+        task: () -> T,
+    ) {
+        if (disposed.get()) {
+            result.success(fallback)
+            return
+        }
+        try {
+            ioExecutor.execute {
+                val value = try {
+                    task()
+                } catch (t: Throwable) {
+                    Log.w(TAG, "$method failed", t)
+                    fallback
+                }
+                mainHandler.post {
+                    try {
+                        result.success(value)
+                    } catch (_: Throwable) {
+                        // Ignore if Flutter engine detached while work was in flight.
+                    }
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            result.success(fallback)
+        }
+    }
+
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
-            "getExitHistory" -> {
-                try {
-                    result.success(readHistoricalExitReasons())
-                } catch (t: Throwable) {
-                    Log.w(TAG, "getExitHistory failed", t)
-                    result.success(emptyList<Map<String, Any?>>())
-                }
-            }
-            "getNativeCrashLog" -> {
-                try {
-                    result.success(readNativeCrashLog())
-                } catch (t: Throwable) {
-                    Log.w(TAG, "getNativeCrashLog failed", t)
-                    result.success(null)
-                }
-            }
-            "clearNativeCrashLog" -> {
-                try {
-                    result.success(clearNativeCrashLog())
-                } catch (t: Throwable) {
-                    Log.w(TAG, "clearNativeCrashLog failed", t)
-                    result.success(false)
-                }
-            }
+            "getExitHistory" -> runOffMainThread(
+                method = "getExitHistory",
+                fallback = emptyList<Map<String, Any?>>(),
+                result = result,
+            ) { readHistoricalExitReasons() }
+            "getNativeCrashLog" -> runOffMainThread<String?>(
+                method = "getNativeCrashLog",
+                fallback = null,
+                result = result,
+            ) { readNativeCrashLog() }
+            "clearNativeCrashLog" -> runOffMainThread(
+                method = "clearNativeCrashLog",
+                fallback = false,
+                result = result,
+            ) { clearNativeCrashLog() }
             else -> result.notImplemented()
         }
     }
@@ -234,19 +283,23 @@ class FiraCrashBlackboxPlugin(
     }
 
     private fun readNativeCrashLog(): String? {
-        val file = crashLogFile(context)
-        if (!file.exists()) return null
-        val raw = file.readText(Charsets.UTF_8)
+        val raw = synchronized(fileLock) {
+            val file = crashLogFile(context)
+            if (!file.exists()) return null
+            file.readText(Charsets.UTF_8)
+        }
         if (raw.isEmpty()) return null
         val sliced = if (raw.length > MAX_READ_CHARS) raw.takeLast(MAX_READ_CHARS) else raw
         return sanitize(sliced)
     }
 
     private fun clearNativeCrashLog(): Boolean {
-        val file = crashLogFile(context)
-        val backup = File(file.parentFile, "$CRASH_LOG_FILE.1")
-        if (file.exists()) file.delete()
-        if (backup.exists()) backup.delete()
+        synchronized(fileLock) {
+            val file = crashLogFile(context)
+            val backup = File(file.parentFile, "$CRASH_LOG_FILE.1")
+            if (file.exists()) file.delete()
+            if (backup.exists()) backup.delete()
+        }
         return true
     }
 }

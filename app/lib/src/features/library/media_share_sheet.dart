@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 //
-// 纯 Flutter 轻量二维码生成器（ISO/IEC 18004 Byte Mode, EC Level L, Versions 1–6，零外部依赖）
+// 纯 Flutter 轻量二维码生成器（ISO/IEC 18004 Byte Mode, EC Level L, Versions 1–10，零外部依赖）
 // 与 `fira://` 影片分享弹窗（GAP-10b）：支持复制 `fira://item/<id>` / `fira://play?tmdb=<id>` 并扫码直达。
 
 import 'dart:convert';
@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../platform/fira_deep_link.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
@@ -34,40 +35,77 @@ class FiraQrMatrix {
   }
 }
 
-/// 纯 Dart ISO/IEC 18004 二维码编码器（Byte 模式 · 纠错等级 L · Version 1–6，最大 134 字节）。
+/// Maximum UTF-8 byte payload supported by [FiraQrEncoder] (ISO/IEC 18004 V10-L).
+const int kFiraQrMaxBytes = 271;
+
+/// Raised by [FiraQrEncoder.encode] when a payload exceeds [kFiraQrMaxBytes].
+class FiraQrCapacityException implements Exception {
+  const FiraQrCapacityException(this.byteLength, [this.maxBytes = kFiraQrMaxBytes]);
+
+  final int byteLength;
+  final int maxBytes;
+
+  @override
+  String toString() =>
+      'FiraQrCapacityException: payload ($byteLength bytes) exceeds QR V10-L capacity ($maxBytes bytes).';
+}
+
+/// 纯 Dart ISO/IEC 18004 二维码编码器（Byte 模式 · 纠错等级 L · Version 1–10，最大 271 字节）。
 abstract final class FiraQrEncoder {
-  // Version 1..6 EC Level L table: (dataCodewords, ecCodewordsPerBlock, numBlocks, alignmentCenters)
-  static const List<(int, int, int, List<int>)> _versionTable = [
-    (19, 7, 1, []), // V1: 21x21, max 17 bytes
-    (34, 10, 1, [6, 18]), // V2: 25x25, max 32 bytes
-    (55, 15, 1, [6, 22]), // V3: 29x29, max 53 bytes
-    (80, 20, 1, [6, 26]), // V4: 33x33, max 78 bytes
-    (108, 26, 1, [6, 30]), // V5: 37x37, max 106 bytes
-    (136, 18, 2, [6, 34]), // V6: 41x41, max 134 bytes (2 blocks of 68 data + 18 EC)
+  // Version 1..10 EC Level L table:
+  // (totalDataCw, ecCwPerBlock, group1Blocks, group1DataCw, group2Blocks, group2DataCw, alignmentCenters)
+  static const List<(int, int, int, int, int, int, List<int>)> _versionTable = [
+    (19, 7, 1, 19, 0, 0, []), // V1: 21x21, max 17 bytes
+    (34, 10, 1, 34, 0, 0, [6, 18]), // V2: 25x25, max 32 bytes
+    (55, 15, 1, 55, 0, 0, [6, 22]), // V3: 29x29, max 53 bytes
+    (80, 20, 1, 80, 0, 0, [6, 26]), // V4: 33x33, max 78 bytes
+    (108, 26, 1, 108, 0, 0, [6, 30]), // V5: 37x37, max 106 bytes
+    (136, 18, 2, 68, 0, 0, [6, 34]), // V6: 41x41, max 134 bytes
+    (156, 20, 2, 78, 0, 0, [6, 22, 38]), // V7: 45x45, max 154 bytes
+    (194, 24, 2, 97, 0, 0, [6, 24, 42]), // V8: 49x49, max 192 bytes
+    (232, 30, 2, 116, 0, 0, [6, 26, 46]), // V9: 53x53, max 230 bytes
+    (274, 18, 2, 68, 2, 69, [6, 28, 50]), // V10: 57x57, max 271 bytes (16-bit len)
   ];
 
-  /// 将 UTF-8 字符串编码为标准可扫描的 [FiraQrMatrix]。
+  /// Attempts to encode [input] into a [FiraQrMatrix], returning `null` if the
+  /// UTF-8 byte length exceeds [kFiraQrMaxBytes] (never silently truncates).
+  static FiraQrMatrix? tryEncode(String input) {
+    final bytes = utf8.encode(input);
+    if (bytes.length > kFiraQrMaxBytes) return null;
+    return encode(input);
+  }
+
+  /// 将 UTF-8 字符串编码为标准可扫描的 [FiraQrMatrix]；超出 [kFiraQrMaxBytes] 时抛出 [FiraQrCapacityException]。
   static FiraQrMatrix encode(String input) {
     final bytes = utf8.encode(input);
     var version = 0;
     for (var v = 1; v <= _versionTable.length; v++) {
-      final (dataCw, _, _, _) = _versionTable[v - 1];
-      // Byte mode header: 4 bits mode + 8 bits length = 12 bits -> capacity = dataCw - 2 bytes.
-      if (bytes.length <= dataCw - 2) {
+      final (dataCw, _, _, _, _, _, _) = _versionTable[v - 1];
+      // ISO/IEC 18004 Table 3: Byte mode count indicator is 8 bits for V1-V9
+      // (overhead = 12 bits -> max dataCw - 2 bytes) and 16 bits for V10+
+      // (overhead = 20 bits -> max dataCw - 3 bytes).
+      final maxBytesForVersion = v >= 10 ? dataCw - 3 : dataCw - 2;
+      if (bytes.length <= maxBytesForVersion) {
         version = v;
         break;
       }
     }
     if (version == 0) {
-      // Truncate safely to Version 6 max capacity so UI never crashes on huge strings.
-      return encode(utf8.decode(bytes.sublist(0, 134), allowMalformed: true));
+      throw FiraQrCapacityException(bytes.length, kFiraQrMaxBytes);
     }
 
-    final (dataCw, ecPerBlock, numBlocks, alignCenters) =
-        _versionTable[version - 1];
+    final (
+      dataCw,
+      ecPerBlock,
+      g1Blocks,
+      g1DataCw,
+      g2Blocks,
+      g2DataCw,
+      alignCenters,
+    ) = _versionTable[version - 1];
     final size = 17 + version * 4;
 
-    // 1. Build bit stream (Mode 0100 = Byte, 8-bit length, payload, terminator, pad bytes).
+    // 1. Build bit stream (Mode 0100 = Byte, 8/16-bit length, payload, terminator, pad bytes).
     final bits = <int>[];
     void appendBits(int value, int count) {
       for (var i = count - 1; i >= 0; i--) {
@@ -76,7 +114,7 @@ abstract final class FiraQrEncoder {
     }
 
     appendBits(0x4, 4); // Byte mode
-    appendBits(bytes.length, 8);
+    appendBits(bytes.length, version >= 10 ? 16 : 8);
     for (final b in bytes) {
       appendBits(b, 8);
     }
@@ -101,24 +139,31 @@ abstract final class FiraQrEncoder {
       padToggle = !padToggle;
     }
 
-    // 2. Split into blocks (1 block for V1..V5, 2 equal blocks for V6) & compute Reed-Solomon EC.
-    final blockDataSize = dataCw ~/ numBlocks;
+    // 2. Split into EC blocks (supporting uneven group1/group2 blocks such as V10) & compute RS EC.
     final dataBlocks = <List<int>>[];
     final ecBlocks = <List<int>>[];
-    for (var b = 0; b < numBlocks; b++) {
-      final block = dataCodewords.sublist(
-        b * blockDataSize,
-        (b + 1) * blockDataSize,
-      );
+    var offset = 0;
+    for (var b = 0; b < g1Blocks; b++) {
+      final block = dataCodewords.sublist(offset, offset + g1DataCw);
+      offset += g1DataCw;
+      dataBlocks.add(block);
+      ecBlocks.add(_rsCompute(block, ecPerBlock));
+    }
+    for (var b = 0; b < g2Blocks; b++) {
+      final block = dataCodewords.sublist(offset, offset + g2DataCw);
+      offset += g2DataCw;
       dataBlocks.add(block);
       ecBlocks.add(_rsCompute(block, ecPerBlock));
     }
 
     // 3. Interleave data & EC codewords.
     final finalCodewords = <int>[];
-    for (var i = 0; i < blockDataSize; i++) {
+    final maxDataBlockLen = g2Blocks > 0 ? g2DataCw : g1DataCw;
+    for (var i = 0; i < maxDataBlockLen; i++) {
       for (final block in dataBlocks) {
-        finalCodewords.add(block[i]);
+        if (i < block.length) {
+          finalCodewords.add(block[i]);
+        }
       }
     }
     for (var i = 0; i < ecPerBlock; i++) {
@@ -168,7 +213,7 @@ abstract final class FiraQrEncoder {
       setFunc(i, 6, i.isEven);
     }
 
-    // Alignment patterns (V2..V6)
+    // Alignment patterns (V2..V10)
     for (final cy in alignCenters) {
       for (final cx in alignCenters) {
         final overlapsFinder =
@@ -197,6 +242,22 @@ abstract final class FiraQrEncoder {
       setFunc(size - 1 - i, 8, false);
     }
     setFunc(size - 8, 8, true); // Dark module
+
+    // Write 18-bit BCH(18, 6) Version Information for Versions 7..10.
+    if (version >= 7) {
+      var rem = version;
+      for (var i = 0; i < 12; i++) {
+        rem = (rem << 1) ^ (((rem >> 11) & 1) * 0x1F25);
+      }
+      final versionBits = (version << 12) | rem;
+      for (var i = 0; i < 18; i++) {
+        final bit = ((versionBits >> i) & 1) != 0;
+        final a = size - 11 + (i % 3);
+        final b = i ~/ 3;
+        setFunc(b, a, bit); // Top-right 6x3 block
+        setFunc(a, b, bit); // Bottom-left 3x6 block
+      }
+    }
 
     // 5. Place data bits in standard upward/downward zigzag columns.
     var bitIdx = 0;
@@ -387,7 +448,7 @@ abstract final class FiraQrEncoder {
   }
 }
 
-/// 纯 Flutter 自绘高对比二维码视图（含 4-module 标准静区）。
+/// 纯 Flutter 自绘高对比二维码视图（严格遵循 ISO/IEC 18004 4-module 纯白 `#FFFFFF` 静区）。
 class FiraQrCodeView extends StatelessWidget {
   const FiraQrCodeView({
     super.key,
@@ -395,23 +456,63 @@ class FiraQrCodeView extends StatelessWidget {
     this.dimension = 204,
   });
 
+  /// ISO/IEC 18004 standard minimum quiet zone width in modules.
+  static const int quietZoneModules = 4;
+
   final String data;
   final double dimension;
 
   @override
   Widget build(BuildContext context) {
-    final matrix = FiraQrEncoder.encode(data);
+    final matrix = FiraQrEncoder.tryEncode(data);
+    final colors = context.firaColors;
+    if (matrix == null) {
+      return Container(
+        key: const Key('fira_qr_overflow_error'),
+        width: dimension,
+        height: dimension,
+        padding: const EdgeInsets.all(FiraSpacing.md),
+        decoration: BoxDecoration(
+          color: colors.surfaceVariant,
+          borderRadius: BorderRadius.circular(FiraRadius.card),
+          border: Border.all(color: colors.warning, width: 0.75),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              Icons.qr_code_2_rounded,
+              size: 32,
+              color: colors.warning,
+            ),
+            const SizedBox(height: FiraSpacing.sm),
+            Text(
+              Localizations.of<AppLocalizations>(
+                    context,
+                    AppLocalizations,
+                  )?.qrPayloadTooLongError ??
+                  'Link is too long for a QR code. Use Copy instead.',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: colors.onSurface,
+                height: 1.35,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     return Container(
       width: dimension,
       height: dimension,
-      padding: const EdgeInsets.all(FiraSpacing.sm),
       decoration: BoxDecoration(
-        color: FiraPalette.cinemaWhiteButton,
+        color: FiraPalette.lightSurface, // Pure #FFFFFF for maximum QR scanner contrast
         borderRadius: BorderRadius.circular(FiraRadius.card),
-        border: Border.all(color: context.firaColors.hairlineBorder),
+        border: Border.all(color: colors.hairlineBorder),
       ),
+      clipBehavior: Clip.antiAlias,
       child: CustomPaint(
-        size: Size.square(dimension - FiraSpacing.sm * 2),
+        size: Size.square(dimension),
         painter: _FiraQrPainter(matrix: matrix),
       ),
     );
@@ -425,11 +526,16 @@ class _FiraQrPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    const quietZone = 2;
+    const quietZone = FiraQrCodeView.quietZoneModules;
     final totalModules = matrix.size + quietZone * 2;
     final moduleSize = size.shortestSide / totalModules;
     final offsetX = (size.width - moduleSize * totalModules) / 2;
     final offsetY = (size.height - moduleSize * totalModules) / 2;
+
+    final bgPaint = Paint()
+      ..color = FiraPalette.lightSurface
+      ..style = PaintingStyle.fill;
+    canvas.drawRect(Offset.zero & size, bgPaint);
 
     final darkPaint = Paint()
       ..color = FiraPalette.oledBackground

@@ -59,9 +59,10 @@ const Map<SettingsFilterSection, List<String>> _kSectionKeywords = {
   ],
   SettingsFilterSection.sync: [
     'sync', 'webdav', 'icloud', 'backup', 'restore', 'progress', 'cloud',
-    'auto sync', '同步', '云同步', '备份', '恢复', '观看进度', '网盘',
-    '雲端同步', '備份', '還原', '觀看進度', '雲碟',
-    '同期', 'クラウド同期', '視聴履歴', '進捗', '自動同期',
+    'auto sync', 'lan', 'p2p', 'wifi', 'wi-fi', 'lan sync', '同步', '云同步',
+    '局域网', '局域网同步', '备份', '恢复', '观看进度', '网盘',
+    '雲端同步', '區網', '區網同步', '備份', '還原', '觀看進度', '雲碟',
+    '同期', 'クラウド同期', 'ローカル同期', '視聴履歴', '進捗', '自動同期',
   ],
   SettingsFilterSection.scrobbler: [
     'scrobbler', 'trakt', 'simkl', 'bangumi', 'anilist', 'watch history',
@@ -71,9 +72,10 @@ const Map<SettingsFilterSection, List<String>> _kSectionKeywords = {
   ],
   SettingsFilterSection.connect: [
     'connect', 'remote', 'remote control', 'lan', 'pair', 'device',
-    '互联', '远程控制', '局域网', '配对', '多端',
-    '互聯', '遠端遙控', '區網', '配對', '裝置',
-    'コネクト', 'リモート操作', 'ペアリング', 'デバイス', 'ローカル接続',
+    'qr', 'qr code', 'push', 'phone', 'lan push', 'phone push',
+    '互联', '远程控制', '局域网', '配对', '多端', '扫码', '二维码', '手机推送',
+    '互聯', '遠端遙控', '區網', '配對', '裝置', '掃碼', '二維碼', '手機推送',
+    'コネクト', 'リモート操作', 'ペアリング', 'デバイス', 'ローカル接続', 'スマホ送信',
   ],
   SettingsFilterSection.dlna: [
     'dlna', 'upnp', 'cast', 'receiver', 'renderer', 'airplay',
@@ -90,12 +92,13 @@ const Map<SettingsFilterSection, List<String>> _kSectionKeywords = {
     'atmos', 'dts', 'deband', 'loudnorm', 'deinterlace', 'mpv', 'mpv.conf',
     'speed', 'background', 'quality', 'cinema', 'max quality',
     'cellular', 'mobile data', 'metered', '4g', '5g', 'lte', 'data guard',
+    'p5', 'profile 5', 'ipt', 'dovi', 'dovi p5', 'low ram', 'low-ram',
     '播放', '引擎', '画质', '硬解', '硬件解码', '色域映射', '亮度', '帧率',
     '缓存', '缓冲', '字幕', '直通', '源码', '去色带', '响度', '反交错',
-    '倍速', '后台', '超分', '着色器', '影院', '最高画质', '蜂窝', '流量', '移动网络',
-    '畫質', '硬體解碼', '色調映射', '幀率', '快取', '緩衝', '音訊直通', '著色器',
+    '倍速', '后台', '超分', '着色器', '影院', '最高画质', '蜂窝', '流量', '移动网络', '低内存',
+    '畫質', '硬體解碼', '色調映射', '幀率', '快取', '緩衝', '音訊直通', '著色器', '低記憶體',
     '再生', '画質', 'ハードウェアデコード', 'トーンマッピング', 'フレームレート',
-    'シェーダー', 'パススルー', 'オーディオ', 'モバイルデータ', '通信量',
+    'シェーダー', 'パススルー', 'オーディオ', 'モバイルデータ', '通信量', '省メモリ',
   ],
   SettingsFilterSection.keyboardShortcuts: [
     'shortcuts', 'shortcut', 'hotkeys', 'hotkey', 'keyboard', 'keybind',
@@ -141,11 +144,13 @@ const Map<SettingsFilterSection, List<String>> _kSectionKeywords = {
   ],
   SettingsFilterSection.about: [
     'about', 'update', 'check update', 'version', 'changelog', 'release',
-    'logs', 'diagnostic', 'export', 'license', 'mpl', 'lgpl', 'mascot',
+    'logs', 'diagnostic', 'crash', 'blackbox', 'crash log', 'exit info',
+    'export', 'license', 'mpl', 'lgpl', 'mascot',
     'brand', 'github', '关于', '更新', '检查更新', '版本', '日志', '诊断',
-    '导出', '开源', '协议', '吉祥物', '品牌',
-    '關於', '檢查更新', '日誌', '診斷', '開源', '授權',
-    'について', 'バージョン', 'アップデート', '更新確認', 'ログ', '診断', 'ライセンス',
+    '崩溃', '崩溃日志', '黑匣子', '导出', '开源', '协议', '吉祥物', '品牌',
+    '關於', '檢查更新', '日誌', '診斷', '崩潰', '崩潰日誌', '黑盒子', '開源', '授權',
+    'について', 'バージョン', 'アップデート', '更新確認', 'ログ', '診断',
+    'クラッシュ', 'ブラックボックス', 'ライセンス',
   ],
 };
 
@@ -170,40 +175,113 @@ bool matchesSettingsFilter({
 bool isChineseLanguageCode(String languageCode) =>
     languageCode.toLowerCase().startsWith('zh');
 
-String settingsQuickSearchHint(String languageCode) =>
-    switch (languageCode.toLowerCase()) {
-      'ja' => '設定を検索（HDR、Anime4K、キャッシュ、OLED、同期、プロキシ…）',
-      final c when c.startsWith('zh') =>
-        '筛选设置（HDR、Anime4K、硬解、缓存、存储、OLED、同步、代理…）',
-      _ => 'Filter settings (HDR, Anime4K, hwdec, cache, storage, OLED, sync...)',
-    };
+bool _isTraditionalChineseTag(
+  String languageTag, {
+  String? scriptCode,
+  String? countryCode,
+}) {
+  final norm = languageTag.toLowerCase().replaceAll('_', '-');
+  if (!norm.startsWith('zh')) return false;
+  if (scriptCode?.toLowerCase() == 'hant') return true;
+  final cc = countryCode?.toUpperCase();
+  if (cc == 'TW' || cc == 'HK' || cc == 'MO') return true;
+  return norm.contains('-hant') ||
+      norm.endsWith('-tw') ||
+      norm.endsWith('-hk') ||
+      norm.endsWith('-mo');
+}
 
-String settingsQuickSearchCountLabel(String languageCode, int count) =>
-    switch (languageCode.toLowerCase()) {
-      'ja' => '$count 件の設定が一致',
-      final c when c.startsWith('zh') => '匹配 $count 项设置',
-      _ => '$count matching ${count == 1 ? 'section' : 'sections'}',
-    };
+String _pickSearchIndexLocale(
+  String languageTag, {
+  String? scriptCode,
+  String? countryCode,
+  required String en,
+  required String zhHans,
+  required String zhHant,
+  required String ja,
+}) {
+  final norm = languageTag.toLowerCase().replaceAll('_', '-');
+  if (norm == 'ja' || norm.startsWith('ja-')) return ja;
+  if (norm.startsWith('zh')) {
+    return _isTraditionalChineseTag(
+          norm,
+          scriptCode: scriptCode,
+          countryCode: countryCode,
+        )
+        ? zhHant
+        : zhHans;
+  }
+  return en;
+}
 
-String settingsQuickSearchEmptyTitle(String languageCode, String query) =>
-    switch (languageCode.toLowerCase()) {
-      'ja' => '「$query」に一致する設定が見つかりません',
-      final c when c.startsWith('zh') => '未找到与“$query”相关的设置',
-      _ => 'No settings match "$query"',
-    };
+String settingsQuickSearchHint(
+  String languageCode, {
+  String? scriptCode,
+  String? countryCode,
+}) => _pickSearchIndexLocale(
+  languageCode,
+  scriptCode: scriptCode,
+  countryCode: countryCode,
+  ja: '設定を検索（HDR、Anime4K、キャッシュ、OLED、同期、プロキシ…）',
+  zhHans: '筛选设置（HDR、Anime4K、硬解、缓存、存储、OLED、同步、代理…）',
+  zhHant: '篩選設定（HDR、Anime4K、硬解、快取、儲存、OLED、同步、代理…）',
+  en: 'Filter settings (HDR, Anime4K, hwdec, cache, storage, OLED, sync...)',
+);
 
-String settingsQuickSearchEmptyBody(String languageCode) =>
-    switch (languageCode.toLowerCase()) {
-      'ja' => 'HDR、Anime4K、キャッシュ、OLED、同期、プロキシなどで検索してみてください。',
-      final c when c.startsWith('zh') =>
-        '试试搜索 HDR、Anime4K、硬解、缓存、存储、AFR、OLED、同步、代理或蓝光。',
-      _ =>
-        'Try searching for HDR, Anime4K, hwdec, cache, storage, AFR, OLED, sync, or Blu-ray.',
-    };
+String settingsQuickSearchCountLabel(
+  String languageCode,
+  int count, {
+  String? scriptCode,
+  String? countryCode,
+}) => _pickSearchIndexLocale(
+  languageCode,
+  scriptCode: scriptCode,
+  countryCode: countryCode,
+  ja: '$count 件の設定が一致',
+  zhHans: '匹配 $count 项设置',
+  zhHant: '符合 $count 項設定',
+  en: '$count matching ${count == 1 ? 'section' : 'sections'}',
+);
 
-String settingsQuickSearchResetLabel(String languageCode) =>
-    switch (languageCode.toLowerCase()) {
-      'ja' => 'フィルターをクリア',
-      final c when c.startsWith('zh') => '清除筛选',
-      _ => 'Clear filter',
-    };
+String settingsQuickSearchEmptyTitle(
+  String languageCode,
+  String query, {
+  String? scriptCode,
+  String? countryCode,
+}) => _pickSearchIndexLocale(
+  languageCode,
+  scriptCode: scriptCode,
+  countryCode: countryCode,
+  ja: '「$query」に一致する設定が見つかりません',
+  zhHans: '未找到与“$query”相关的设置',
+  zhHant: '找不到與「$query」相關的設定',
+  en: 'No settings match "$query"',
+);
+
+String settingsQuickSearchEmptyBody(
+  String languageCode, {
+  String? scriptCode,
+  String? countryCode,
+}) => _pickSearchIndexLocale(
+  languageCode,
+  scriptCode: scriptCode,
+  countryCode: countryCode,
+  ja: 'HDR、Anime4K、キャッシュ、OLED、同期、プロキシなどで検索してみてください。',
+  zhHans: '试试搜索 HDR、Anime4K、硬解、缓存、存储、AFR、OLED、同步、代理或蓝光。',
+  zhHant: '試試搜尋 HDR、Anime4K、硬解、快取、儲存、AFR、OLED、同步、代理或藍光。',
+  en: 'Try searching for HDR, Anime4K, hwdec, cache, storage, AFR, OLED, sync, or Blu-ray.',
+);
+
+String settingsQuickSearchResetLabel(
+  String languageCode, {
+  String? scriptCode,
+  String? countryCode,
+}) => _pickSearchIndexLocale(
+  languageCode,
+  scriptCode: scriptCode,
+  countryCode: countryCode,
+  ja: 'フィルターをクリア',
+  zhHans: '清除筛选',
+  zhHant: '清除篩選',
+  en: 'Clear filter',
+);

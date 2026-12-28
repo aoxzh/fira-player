@@ -297,16 +297,18 @@ abstract final class FiraDeviceProfileClient {
           : await _channel.invokeMapMethod<Object?, Object?>('getDeviceProfile');
       if (raw != null && raw.isNotEmpty) {
         final parsed = FiraDeviceProfile.fromMap(raw, isAndroid: true);
-        if (invokeOverride == null) _cachedProfile = parsed;
+        if (invokeOverride == null && parsed.probed) {
+          _cachedProfile = parsed;
+        }
         return parsed;
       }
     } catch (_) {
       // MissingPluginException or test environment -> safe fallback.
     }
 
-    final fallback = FiraDeviceProfile.fallback(isAndroid: true);
-    if (invokeOverride == null) _cachedProfile = fallback;
-    return fallback;
+    // Do not permanently cache an unprobed Android fallback so transient boot
+    // or channel-attach failures can recover on a subsequent probe().
+    return FiraDeviceProfile.fallback(isAndroid: true);
   }
 
   /// Applies [profile]'s adaptive `ImageCache` limits to [imageCacheOverride]

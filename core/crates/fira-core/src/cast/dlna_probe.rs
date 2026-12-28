@@ -225,6 +225,11 @@ pub fn is_virtual_or_vpn_interface(name: &str) -> bool {
         || lower.contains("zerotier")
         || lower.contains("docker")
         || lower.contains("loopback")
+        || lower.contains("vethernet")
+        || lower.contains("hyper-v")
+        || lower.contains("virtualbox")
+        || lower.contains("vmware")
+        || lower.contains("wsl")
 }
 
 fn is_common_physical_interface(name: &str) -> bool {
@@ -283,6 +288,77 @@ pub fn score_lan_interface(candidate: &LanInterfaceCandidate, target: Ipv4Addr) 
     score
 }
 
+/// Enumerates local RFC1918 private LAN IPv4 interfaces from the operating system.
+pub fn enumerate_lan_ipv4_interfaces() -> Vec<LanInterfaceCandidate> {
+    let Ok(ifaces) = if_addrs::get_if_addrs() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for iface in ifaces {
+        if iface.is_loopback() {
+            continue;
+        }
+        if let if_addrs::IfAddr::V4(v4) = iface.addr {
+            if is_private_lan_ipv4(v4.ip) {
+                let prefix_len = u32::from(v4.netmask).count_ones() as u8;
+                out.push(LanInterfaceCandidate {
+                    name: iface.name,
+                    ip: v4.ip,
+                    prefix_len,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Scores a candidate LAN IPv4 interface for general local LAN hosting (when no
+/// specific target peer IP is known), preferring physical RFC1918 NICs over VPN,
+/// container, or virtual adapters and using `default_route_hint` only as a tie-breaker.
+pub fn score_local_lan_interface(
+    candidate: &LanInterfaceCandidate,
+    default_route_hint: Option<Ipv4Addr>,
+) -> i32 {
+    if !is_private_lan_ipv4(candidate.ip) {
+        return -10_000;
+    }
+
+    let mut score = 100;
+
+    if is_virtual_or_vpn_interface(&candidate.name) {
+        score -= 700;
+    } else if is_common_physical_interface(&candidate.name) {
+        score += 80;
+    }
+
+    match candidate.ip.octets() {
+        [192, 168, _, _] => score += 40,
+        [10, _, _, _] => score += 20,
+        _ => score += 10,
+    }
+
+    // Gentle tie-breaker when multiple physical interfaces are up (never overrides VPN penalty).
+    if default_route_hint == Some(candidate.ip) {
+        score += 60;
+    }
+
+    score
+}
+
+/// Picks the best local RFC1918 IPv4 address for hosting a LAN server (e.g. QR phone push),
+/// tolerating offline LANs (`default_route_hint = None`) and VPN default routes.
+pub fn select_best_local_lan_ipv4(
+    candidates: &[LanInterfaceCandidate],
+    default_route_hint: Option<Ipv4Addr>,
+) -> Option<Ipv4Addr> {
+    candidates
+        .iter()
+        .filter(|c| is_private_lan_ipv4(c.ip))
+        .max_by_key(|c| score_local_lan_interface(c, default_route_hint))
+        .map(|c| c.ip)
+        .or_else(|| default_route_hint.filter(|&ip| is_private_lan_ipv4(ip)))
+}
+
 /// Picks the highest-scoring private LAN IPv4 address for reaching `target`.
 pub fn select_best_lan_ipv4(
     candidates: &[LanInterfaceCandidate],
@@ -295,9 +371,13 @@ pub fn select_best_lan_ipv4(
         .map(|c| c.ip)
 }
 
-/// Selects the best local private LAN IPv4 address for reaching `target` via the OS
-/// routing table without sending any network packets.
+/// Selects the best local private LAN IPv4 address for reaching `target` by scoring
+/// enumerated local interfaces first, falling back to the OS routing table probe.
 pub fn select_lan_ipv4_for_target(target: Ipv4Addr) -> Option<Ipv4Addr> {
+    let candidates = enumerate_lan_ipv4_interfaces();
+    if let Some(best) = select_best_lan_ipv4(&candidates, target) {
+        return Some(best);
+    }
     let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
     sock.connect(SocketAddr::new(IpAddr::V4(target), 80)).ok()?;
     let ip = match sock.local_addr().ok()?.ip() {
@@ -863,5 +943,62 @@ mod tests {
         let body = read_body_limited(resp, &url, 8192).await.unwrap();
         assert_eq!(&body, b"<root>ok</root>");
         server.await.unwrap();
+    }
+
+    #[test]
+    fn select_best_local_lan_ipv4_prefers_physical_nic_offline_and_behind_vpn() {
+        let candidates = vec![
+            LanInterfaceCandidate {
+                name: "wg0".into(),
+                ip: Ipv4Addr::new(10, 8, 0, 2),
+                prefix_len: 24,
+            },
+            LanInterfaceCandidate {
+                name: "vEthernet (WSL)".into(),
+                ip: Ipv4Addr::new(172, 24, 16, 1),
+                prefix_len: 20,
+            },
+            LanInterfaceCandidate {
+                name: "Wi-Fi".into(),
+                ip: Ipv4Addr::new(192, 168, 50, 12),
+                prefix_len: 24,
+            },
+        ];
+
+        // Even when default route points through WireGuard (10.8.0.2), physical Wi-Fi wins.
+        assert_eq!(
+            select_best_local_lan_ipv4(&candidates, Some(Ipv4Addr::new(10, 8, 0, 2))),
+            Some(Ipv4Addr::new(192, 168, 50, 12))
+        );
+
+        // Offline LAN (no default route hint at all): still picks physical Wi-Fi.
+        assert_eq!(
+            select_best_local_lan_ipv4(&candidates, None),
+            Some(Ipv4Addr::new(192, 168, 50, 12))
+        );
+
+        // Behind Tailscale CGNAT (100.64.0.10): non-RFC1918 route hint ignored, physical Wi-Fi wins.
+        assert_eq!(
+            select_best_local_lan_ipv4(&candidates, Some(Ipv4Addr::new(100, 64, 0, 10))),
+            Some(Ipv4Addr::new(192, 168, 50, 12))
+        );
+
+        // Tie-breaker picks the default-route physical NIC when two physical NICs exist.
+        let dual_nic = vec![
+            LanInterfaceCandidate {
+                name: "eth0".into(),
+                ip: Ipv4Addr::new(192, 168, 1, 10),
+                prefix_len: 24,
+            },
+            LanInterfaceCandidate {
+                name: "wlan0".into(),
+                ip: Ipv4Addr::new(192, 168, 2, 20),
+                prefix_len: 24,
+            },
+        ];
+        assert_eq!(
+            select_best_local_lan_ipv4(&dual_nic, Some(Ipv4Addr::new(192, 168, 2, 20))),
+            Some(Ipv4Addr::new(192, 168, 2, 20))
+        );
     }
 }

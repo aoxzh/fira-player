@@ -163,6 +163,33 @@ List<PlayerQualityPreset> availableQualityPresetsForSource({
       : const <PlayerQualityPreset>[PlayerQualityPreset.original];
 }
 
+/// Maps the current [PlayerQualityPreset] and an optional target bitrate ceiling
+/// (e.g. from `StreamStallDowngradeGuard`) to the next lower transcode preset,
+/// returning `null` if already at the lowest rung.
+PlayerQualityPreset? suggestLowerQualityPreset(
+  PlayerQualityPreset current, {
+  int? suggestedBitrateKbps,
+}) {
+  if (current == PlayerQualityPreset.p480) return null;
+  if (suggestedBitrateKbps != null && suggestedBitrateKbps > 0) {
+    final lowerCandidates = PlayerQualityPreset.values.where(
+      (p) =>
+          p != PlayerQualityPreset.original &&
+          p.index > current.index &&
+          (p.maxBitrateKbps ?? 0) <= suggestedBitrateKbps,
+    );
+    if (lowerCandidates.isNotEmpty) {
+      return lowerCandidates.first;
+    }
+  }
+  return switch (current) {
+    PlayerQualityPreset.original => PlayerQualityPreset.p1080,
+    PlayerQualityPreset.p1080 => PlayerQualityPreset.p720,
+    PlayerQualityPreset.p720 => PlayerQualityPreset.p480,
+    PlayerQualityPreset.p480 => null,
+  };
+}
+
 /// Queries Rust `fira-core` for transcodability and playback stream metadata.
 Future<FiraPlaybackStreamInfo?> queryPlaybackStreamInfo({
   required FiraCoreService core,

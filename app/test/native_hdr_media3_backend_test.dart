@@ -364,6 +364,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const Key('playback_engine_advanced_tile')),
+      );
+      await tester.tap(find.byKey(const Key('playback_engine_advanced_tile')));
+      await tester.pumpAndSettle();
       expect(find.text('再生エンジンとネイティブ HDR 出力'), findsOneWidget);
     });
   });

@@ -258,9 +258,13 @@ class _MediaDetailEpisodesSectionState
                 if (episodes.isNotEmpty && watchedCount > 0)
                   FiraMetaTag(
                     key: const Key('season_watched_progress_tag'),
-                    label: zh
-                        ? '已看 $watchedCount/${episodes.length}'
-                        : '$watchedCount/${episodes.length} watched',
+                    label: _t(
+                      locale,
+                      en: '$watchedCount/${episodes.length} watched',
+                      zhHans: '已看 $watchedCount/${episodes.length}',
+                      zhHant: '已看 $watchedCount/${episodes.length}',
+                      ja: '$watchedCount/${episodes.length} 視聴済み',
+                    ),
                     tone: watchedCount == episodes.length
                         ? FiraMetaTagTone.success
                         : FiraMetaTagTone.neutral,
@@ -358,9 +362,13 @@ class _MediaDetailEpisodesSectionState
                     ChoiceChip(
                       key: const Key('episode_filter_all'),
                       label: Text(
-                        zh
-                            ? '全部 (${episodes.length})'
-                            : 'All (${episodes.length})',
+                        _t(
+                          locale,
+                          en: 'All (${episodes.length})',
+                          zhHans: '全部 (${episodes.length})',
+                          zhHant: '全部 (${episodes.length})',
+                          ja: 'すべて (${episodes.length})',
+                        ),
                       ),
                       selected: _filter == _EpisodeFilterMode.all,
                       onSelected: (_) => setState(() {
@@ -372,9 +380,13 @@ class _MediaDetailEpisodesSectionState
                     ChoiceChip(
                       key: const Key('episode_filter_unwatched'),
                       label: Text(
-                        zh
-                            ? '未观看 ($unwatchedCount)'
-                            : 'Unwatched ($unwatchedCount)',
+                        _t(
+                          locale,
+                          en: 'Unwatched ($unwatchedCount)',
+                          zhHans: '未观看 ($unwatchedCount)',
+                          zhHant: '未觀看 ($unwatchedCount)',
+                          ja: '未視聴 ($unwatchedCount)',
+                        ),
                       ),
                       selected: _filter == _EpisodeFilterMode.unwatched,
                       onSelected: (_) => setState(() {
@@ -499,9 +511,13 @@ class _MediaDetailEpisodesSectionState
                       const SizedBox(width: FiraSpacing.sm),
                       Expanded(
                         child: Text(
-                          zh
-                              ? '本季所有分集均已观看'
-                              : 'All episodes in this season are watched.',
+                          _t(
+                            locale,
+                            en: 'All episodes in this season are watched.',
+                            zhHans: '本季所有分集均已观看',
+                            zhHant: '本季所有分集均已觀看',
+                            ja: 'このシーズンの全エピソードを視聴済みです。',
+                          ),
                           style: textTheme.bodyMedium?.copyWith(
                             color: colors.onSurfaceVariant,
                           ),
@@ -515,7 +531,15 @@ class _MediaDetailEpisodesSectionState
                           _userPickedRange = false;
                           _activeRangeIndex = _computeDefaultRangeIndex();
                         }),
-                        child: Text(zh ? '显示全部' : 'Show All'),
+                        child: Text(
+                          _t(
+                            locale,
+                            en: 'Show All',
+                            zhHans: '显示全部',
+                            zhHant: '顯示全部',
+                            ja: 'すべて表示',
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -564,11 +588,29 @@ class _MediaDetailEpisodesSectionState
                   builder: (context, constraints) {
                     const spacing = FiraSpacing.lg;
                     final layoutPlan = analyzeEpisodeTitleLayout(pagedEpisodes);
+                    final textScale =
+                        MediaQuery.textScalerOf(context).scale(14.0) / 14.0;
                     if (layoutPlan.mode ==
                         EpisodeAdaptiveLayoutMode.wideTitleCards) {
                       final wideCols = layoutPlan.recommendedColumns(
                         constraints.maxWidth,
                         isTv: isTv,
+                      );
+                      final hasAnyInProgress = pagedEpisodes.any(
+                        (e) => e.progressFraction > 0.01 && !e.isWatched,
+                      );
+                      final baseFontSize = isTv ? 15.0 : 13.0;
+                      final titleBlockHeight =
+                          layoutPlan.recommendedTitleMaxLines *
+                          baseFontSize *
+                          1.48 *
+                          textScale;
+                      final wideMainAxisExtent = math.max(
+                        isTv ? 112.0 : 100.0,
+                        (FiraSpacing.md * 2) +
+                            math.max(FiraSizes.touchTargetMin, titleBlockHeight) +
+                            (hasAnyInProgress ? (FiraSpacing.xs + 10.0) : 0.0) +
+                            12.0,
                       );
                       return GridView.builder(
                         key: const Key('episode_wide_title_grid_view'),
@@ -579,7 +621,7 @@ class _MediaDetailEpisodesSectionState
                           crossAxisCount: wideCols,
                           crossAxisSpacing: spacing,
                           mainAxisSpacing: FiraSpacing.md,
-                          mainAxisExtent: isTv ? 108.0 : 96.0,
+                          mainAxisExtent: wideMainAxisExtent,
                         ),
                         itemBuilder: (context, idx) {
                           final ep = pagedEpisodes[idx];
@@ -619,8 +661,10 @@ class _MediaDetailEpisodesSectionState
                     final cardWidth =
                         (constraints.maxWidth - spacing * (cols - 1)) / cols;
                     final mediaHeight = cardWidth * 9 / 16;
-                    final textScale =
-                        MediaQuery.textScalerOf(context).scale(14.0) / 14.0;
+                    final cardTitleMaxLines = math.max(
+                      1,
+                      layoutPlan.recommendedTitleMaxLines,
+                    );
                     final hasOverview = pagedEpisodes.any(
                       (e) =>
                           e.overview != null && e.overview!.trim().isNotEmpty,
@@ -633,12 +677,12 @@ class _MediaDetailEpisodesSectionState
                     );
                     final footerHeight =
                         (FiraSpacing.md * 2) +
-                        (26.0 * textScale) +
+                        ((22.0 * cardTitleMaxLines + 6.0) * textScale) +
                         (hasOverview
                             ? (46.0 * textScale + FiraSpacing.xs + 2)
                             : 0.0) +
                         (hasBadges ? (30.0 * textScale + FiraSpacing.sm) : 0.0) +
-                        12.0;
+                        14.0;
                     final mainAxisExtent = mediaHeight + footerHeight;
 
                     return GridView.builder(
@@ -665,6 +709,7 @@ class _MediaDetailEpisodesSectionState
                           episode: ep,
                           fallbackIndex: fallbackIdx,
                           zh: zh,
+                          maxTitleLines: cardTitleMaxLines,
                           seriesBackdropPath: widget.seriesBackdropPath,
                           onTap: () => widget.onPlayEpisode(ep, episodes),
                           onToggleWatched: widget.onToggleEpisodeWatched != null

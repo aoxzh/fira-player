@@ -4705,7 +4705,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get lanSyncSubtitle =>
-      'Automatically discover FirePlayer devices on the same Wi-Fi to merge watch history and resume positions without a NAS or server.';
+      'Automatically discover Fira Player devices on the same Wi-Fi to merge watch history and resume positions without a NAS or server.';
 
   @override
   String get lanSyncEnable => 'Enable LAN progress sync';
@@ -4726,7 +4726,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get lanSyncNoPeers =>
-      'Listening on local Wi-Fi… Open FirePlayer on another device on the same network.';
+      'Listening on local Wi-Fi… Open Fira Player on another device on the same network.';
 
   @override
   String get lanSyncSyncNow => 'Sync Now';
@@ -4741,7 +4741,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get playerDoviShaderFallbackDesc =>
-      'Apply portable IPT-PQ-c2 color mapping on vo=gpu when gpu-next is unavailable (excludes HDR10, HLG, P7/P8, and 8-bit).';
+      'Fixes purple/green tint on Dolby Vision Profile 5 streams on devices without gpu-next.';
 
   @override
   String get playerLowRamProfileBadge => 'Low-RAM Adaptive Profile';
@@ -4808,14 +4808,14 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get communityConsentGateBody =>
-      'FirePlayer ships zero built-in feeds or subscriptions. Enable this neutral parser only if you intend to import your own community-authored JSON/XML sources.';
+      'Fira Player ships zero built-in feeds or subscriptions. Enable this neutral parser only if you intend to import your own community-authored JSON/XML sources.';
 
   @override
   String get communityReviewDisclaimerBtn => 'Review Disclaimer & Enable';
 
   @override
   String get communityUnofficialBannerBody =>
-      'User-supplied third-party feeds · Not affiliated with, verified, or hosted by FirePlayer.';
+      'User-supplied third-party feeds · Not affiliated with, verified, or hosted by Fira Player.';
 
   @override
   String communitySearchHint(String name) {
@@ -4892,7 +4892,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get communityDisclaimerClause1Body =>
-      'FirePlayer only provides a neutral, generic protocol parser for community-authored JSON/XML VOD feeds and subscription manifests. FirePlayer does not host, index, proxy, or cache third-party media streams.';
+      'Fira Player only provides a neutral, generic protocol parser for community-authored JSON/XML VOD feeds and subscription manifests. Fira Player does not host, index, proxy, or cache third-party media streams.';
 
   @override
   String get communityDisclaimerClause2Title =>
@@ -4900,7 +4900,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get communityDisclaimerClause2Body =>
-      'All rules, feeds, subscriptions, metadata, and playback URLs come exclusively from community or user-supplied sources. They are NOT official, NOT affiliated with, NOT verified, and NOT endorsed by FirePlayer.';
+      'All rules, feeds, subscriptions, metadata, and playback URLs come exclusively from community or user-supplied sources. They are NOT official, NOT affiliated with, NOT verified, and NOT endorsed by Fira Player.';
 
   @override
   String get communityDisclaimerClause3Title =>
@@ -4908,7 +4908,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get communityDisclaimerClause3Body =>
-      'FirePlayer ships with zero built-in community sources or default subscriptions. This bridge is disabled by default, unavailable on App Store builds, blocked in Kids Mode, and can be revoked at any time to clear all imported sources.';
+      'Fira Player ships with zero built-in community sources or default subscriptions. This bridge is disabled by default, unavailable on App Store builds, blocked in Kids Mode, and can be revoked at any time to clear all imported sources.';
 
   @override
   String get communityDisclaimerClause4Title =>
@@ -4920,11 +4920,208 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get communityDisclaimerAcceptCheckbox =>
-      'I understand all community sources are unofficial third-party content not provided by FirePlayer, and I accept full legal & copyright responsibility.';
+      'I understand all community sources are unofficial third-party content not provided by Fira Player, and I accept full legal & copyright responsibility.';
 
   @override
   String get communityDisclaimerCancelBtn => 'Cancel';
 
   @override
   String get communityDisclaimerConfirmBtn => 'Accept & Enable';
+
+  @override
+  String get commonCancel => 'Cancel';
+
+  @override
+  String get pluginsGenericActionFailed =>
+      'Operation failed. Please try again.';
+
+  @override
+  String get communityQrUnsupportedKind =>
+      'Unsupported QR payload type for Community Sources.';
+
+  @override
+  String get communityStreamBlockedSsrf =>
+      'Blocked unsafe or private-network stream URL.';
+
+  @override
+  String get communityErrSsrfBlocked =>
+      'Blocked unsafe or private-network URL by security policy.';
+
+  @override
+  String get communityErrInvalidUrl =>
+      'Invalid URL format. Please enter a valid http/https address.';
+
+  @override
+  String get communityErrTimeout =>
+      'Connection timed out. Please try again later.';
+
+  @override
+  String get communityErrResponseTooLarge =>
+      'Remote feed response exceeded the 4 MiB safety limit.';
+
+  @override
+  String get communityErrRedirectLimit =>
+      'Too many HTTP redirects from remote source.';
+
+  @override
+  String get communityErrParseError =>
+      'Unable to parse feed or manifest format.';
+
+  @override
+  String get communityErrDisclaimerRequired =>
+      'Please review and accept the disclaimer first.';
+
+  @override
+  String get communityErrUnavailable =>
+      'Community Source Bridge is currently unavailable or disabled.';
+
+  @override
+  String get communityErrHttpError =>
+      'Unable to reach the remote community source.';
+
+  @override
+  String get communityErrGeneric =>
+      'Operation failed. Please check the source and try again.';
+
+  @override
+  String get communityApiUrlLabel => 'API URL (https://...)';
+
+  @override
+  String get communitySubManifestUrlLabel =>
+      'Subscription Manifest URL (https://...)';
+
+  @override
+  String get communityRevokeConfirmBody =>
+      'This will disable Community Source Bridge and permanently remove all imported third-party sources. Continue?';
+
+  @override
+  String get communityRevokeConfirmBtn => 'Clear All';
+
+  @override
+  String communityRemoveConfirmBody(String name) {
+    return 'Remove \"$name\" from your Community Source list?';
+  }
+
+  @override
+  String get communityRemoveConfirmBtn => 'Remove';
+
+  @override
+  String get communityFeedLoadFailedTitle => 'Failed to Load Feed';
+
+  @override
+  String get castManualProbeFooterTitle => 'Connect Manually by IP / UPnP URL';
+
+  @override
+  String castManualFoundToast(String name, String host) {
+    return 'Found $name ($host)';
+  }
+
+  @override
+  String get lanPushKidsBlocked => 'LAN phone push is disabled in Kids Mode.';
+
+  @override
+  String get lanPushInvalidStreamScheme =>
+      'Rejected invalid stream URL scheme.';
+
+  @override
+  String get lanPushIptvImported => 'IPTV playlist imported from phone.';
+
+  @override
+  String lanPushIptvFailed(String error) {
+    return 'IPTV import failed: $error';
+  }
+
+  @override
+  String lanPushSubtitleSaved(String fileName) {
+    return 'Subtitle saved: $fileName';
+  }
+
+  @override
+  String lanPushSubtitleFailed(String error) {
+    return 'Subtitle save failed: $error';
+  }
+
+  @override
+  String get lanPushServerUrlCopied =>
+      'Server URL copied. Paste it in Sources to connect.';
+
+  @override
+  String get lanPushTmdbSaved => 'TMDB API key saved.';
+
+  @override
+  String lanPushTmdbFailed(String error) {
+    return 'Failed to save TMDB key: $error';
+  }
+
+  @override
+  String get lanPushKindStreamUrl => 'Stream URL';
+
+  @override
+  String get lanPushKindIptvUrl => 'IPTV URL';
+
+  @override
+  String get lanPushKindIptvPlaylist => 'IPTV Playlist';
+
+  @override
+  String get lanPushKindCommunitySource => 'Community Source';
+
+  @override
+  String get lanPushKindSubtitle => 'Subtitle';
+
+  @override
+  String get lanPushKindServerUrl => 'Server URL';
+
+  @override
+  String get lanPushKindTmdbKey => 'TMDB Key';
+
+  @override
+  String get lanPushSessionExpired => 'QR session expired for security.';
+
+  @override
+  String get lanPushRegenerateBtn => 'Regenerate QR';
+
+  @override
+  String lanPushExpiresIn(String time) {
+    return 'Expires in $time';
+  }
+
+  @override
+  String get deepLinkProfileRestricted =>
+      'This title is restricted or unavailable for the active profile.';
+
+  @override
+  String get deepLinkKidsBlockedOpenUrl =>
+      'External URL playback is disabled in Kids Mode.';
+
+  @override
+  String get deepLinkKidsBlockedRuleImport =>
+      'Rule plugin import is disabled in Kids Mode.';
+
+  @override
+  String get deepLinkAppStoreBlockedRuleImport =>
+      'Rule plugins are disabled in App Store builds.';
+
+  @override
+  String get crashBlackboxClearConfirmTitle => 'Clear Diagnostic Logs?';
+
+  @override
+  String get crashBlackboxClearConfirmBody =>
+      'This permanently deletes local crash breadcrumbs, render snapshots, and diagnostic logs.';
+
+  @override
+  String get crashBlackboxExitHistoryTitle => 'Android Exit History';
+
+  @override
+  String get crashBlackboxRenderSnapshotTitle => 'mpv Render Snapshot';
+
+  @override
+  String get engineAdvancedTuningTitle => 'Advanced Engine Tuning';
+
+  @override
+  String get engineAdvancedTuningSubtitle =>
+      'Hardware decoding, HDR tone mapping, passthrough, cache & mpv.conf';
+
+  @override
+  String get qrPayloadTooLongError =>
+      'Link is too long for a QR code. Use Copy instead.';
 }

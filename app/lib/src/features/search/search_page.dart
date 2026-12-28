@@ -33,6 +33,7 @@ export 'search_profile_helper.dart'
         kMaxRecentSearchQueries,
         kSearchBarMaxWidth,
         recordRecentSearchQuery,
+        resolveRecentSearchQueriesSettingKey,
         resolveSearchGridMaxExtent,
         searchRecentQueriesSettingKey;
 export 'search_tv_and_remote_widgets.dart'
@@ -79,6 +80,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   bool _useSystemIme = false;
   bool _focused = false;
   int _searchGen = 0;
+  int _recentLoadGen = 0;
+  String? _recentQueriesKey;
   String? _error;
 
   @override
@@ -102,85 +105,90 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     unawaited(_loadRecentQueries());
   }
 
-  Future<void> _loadRecentQueries() async {
+  Future<String> _resolveRecentKey([FiraUserProfile? override]) async {
+    if (override != null) return resolveRecentSearchQueriesSettingKey(override);
+    FiraUserProfile? profile = ref.read(activeFamilyProfileProvider).asData?.value;
+    if (profile == null) {
+      try {
+        profile = await ref.read(firaCoreProvider).getActiveProfile();
+      } catch (_) {}
+    }
+    return resolveRecentSearchQueriesSettingKey(profile);
+  }
+
+  Future<void> _loadRecentQueries({FiraUserProfile? profileOverride}) async {
+    final loadGen = ++_recentLoadGen;
     try {
-      final saved = await ref
-          .read(firaCoreProvider)
-          .getSetting(searchRecentQueriesSettingKey);
-      if (!mounted) return;
-      final decoded = decodeRecentSearchQueries(saved);
-      if (decoded.isNotEmpty) {
-        setState(() => _recentQueries = decoded);
-      }
+      final key = await _resolveRecentKey(profileOverride);
+      _recentQueriesKey = key;
+      final saved = await ref.read(firaCoreProvider).getSetting(key);
+      if (!mounted || loadGen != _recentLoadGen) return;
+      setState(() => _recentQueries = decodeRecentSearchQueries(saved));
+    } catch (_) {}
+  }
+
+  Future<void> _persistRecentQueries(List<String> next) async {
+    if (mounted) setState(() => _recentQueries = next);
+    try {
+      final key = await _resolveRecentKey();
+      _recentQueriesKey = key;
+      await ref.read(firaCoreProvider).setSetting(key, jsonEncode(next));
     } catch (_) {}
   }
 
   Future<void> _saveRecentQuery(String query) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return;
-    final next = recordRecentSearchQuery(_recentQueries, trimmed);
-    if (mounted) setState(() => _recentQueries = next);
-    try {
-      await ref
-          .read(firaCoreProvider)
-          .setSetting(searchRecentQueriesSettingKey, jsonEncode(next));
-    } catch (_) {}
+    await _persistRecentQueries(
+      recordRecentSearchQuery(_recentQueries, trimmed),
+    );
   }
 
-  Future<void> _removeRecentQuery(String query) async {
-    final next = _recentQueries
+  Future<void> _removeRecentQuery(String query) => _persistRecentQueries(
+    _recentQueries
         .where((q) => q.toLowerCase() != query.toLowerCase())
-        .toList(growable: false);
-    if (mounted) setState(() => _recentQueries = next);
-    try {
-      await ref
-          .read(firaCoreProvider)
-          .setSetting(searchRecentQueriesSettingKey, jsonEncode(next));
-    } catch (_) {}
-  }
+        .toList(growable: false),
+  );
 
-  Future<void> _clearRecentQueries() async {
-    if (mounted) setState(() => _recentQueries = const []);
-    try {
-      await ref
-          .read(firaCoreProvider)
-          .setSetting(searchRecentQueriesSettingKey, '[]');
-    } catch (_) {}
-  }
+  Future<void> _clearRecentQueries() => _persistRecentQueries(const []);
 
   void _onFocusChanged() {
     if (!mounted || _focused == _focusNode.hasFocus) return;
     setState(() => _focused = _focusNode.hasFocus);
   }
 
-  void _onQueryChanged(String value) {
-    _debounce?.cancel();
-    // Always bump generation immediately so in-flight responses from earlier
-    // queries cannot race and overwrite state during the debounce window.
-    _searchGen++;
-    final q = value.trim();
-    if (q.isEmpty) {
-      setState(() {
-        _results = const [];
-        _matchedCollections = const [];
-        _matchedPeople = const [];
-        _remoteGroups = const [];
-        _filter = _SearchKindFilter.all;
-        _searching = false;
-        _searchingRemote = false;
-        _error = null;
-      });
-      return;
-    }
+  void _resetResultsState({bool searching = false}) {
+    _results = const [];
+    _matchedCollections = const [];
+    _matchedPeople = const [];
+    _remoteGroups = const [];
+    _searching = searching;
+    _searchingRemote = false;
+  }
+
+  void _beginSearching() {
     setState(() {
       _searching = true;
       _searchingRemote = false;
       _remoteGroups = const [];
       _error = null;
     });
-    _debounce = Timer(const Duration(milliseconds: 120), () {
-      unawaited(_runSearch(q));
-    });
+  }
+
+  void _onQueryChanged(String value) {
+    _debounce?.cancel();
+    _searchGen++;
+    final q = value.trim();
+    if (q.isEmpty) {
+      setState(() {
+        _resetResultsState();
+        _filter = _SearchKindFilter.all;
+        _error = null;
+      });
+      return;
+    }
+    _beginSearching();
+    _debounce = Timer(const Duration(milliseconds: 120), () => unawaited(_runSearch(q)));
   }
 
   void _onSubmitted(String value) {
@@ -188,12 +196,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     if (q.isEmpty) return;
     _debounce?.cancel();
     unawaited(_saveRecentQuery(q));
-    setState(() {
-      _searching = true;
-      _searchingRemote = false;
-      _remoteGroups = const [];
-      _error = null;
-    });
+    _beginSearching();
     unawaited(_runSearch(q));
   }
 
@@ -493,10 +496,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     );
   }
 
-  Future<void> _openRemoteItem(
-    FiraSource source,
-    FiraDirectMediaItem item,
-  ) async {
+  Future<void> _openRemoteItem(FiraSource source, FiraDirectMediaItem item) async {
     final q = _controller.text.trim();
     if (q.isNotEmpty) unawaited(_saveRecentQuery(q));
     await Navigator.of(context).push(
@@ -510,13 +510,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     );
   }
 
-  Future<void> _openRemoteServer(FiraSource source) async {
-    await Navigator.of(context).push(
-      FiraCinemaPageRoute<void>(
-        builder: (_) => DirectServerBrowserPage(source: source),
-      ),
-    );
-  }
+  Future<void> _openRemoteServer(FiraSource source) => Navigator.of(context).push(
+    FiraCinemaPageRoute<void>(builder: (_) => DirectServerBrowserPage(source: source)),
+  );
 
   @override
   void dispose() {
@@ -695,31 +691,28 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       }
     });
 
-    // Reload profile-scoped search results immediately when switching profiles.
+    // Reload profile-scoped search results & recent queries when switching profiles.
     ref.listen<AsyncValue<FiraUserProfile>>(activeFamilyProfileProvider, (
       prev,
       next,
     ) {
+      final nextProfile = next.asData?.value;
+      if (nextProfile != null) {
+        final nextKey = resolveRecentSearchQueriesSettingKey(nextProfile);
+        if (_recentQueriesKey != nextKey) {
+          setState(() => _recentQueries = const []);
+          unawaited(_loadRecentQueries(profileOverride: nextProfile));
+        }
+      }
       final prevId = prev?.asData?.value.id;
-      final nextId = next.asData?.value.id;
+      final nextId = nextProfile?.id;
       if (prevId != null && nextId != null && prevId != nextId) {
         final q = _controller.text.trim();
         if (q.isNotEmpty) {
-          setState(() {
-            _results = const [];
-            _matchedCollections = const [];
-            _matchedPeople = const [];
-            _remoteGroups = const [];
-            _searching = true;
-          });
+          setState(() => _resetResultsState(searching: true));
           unawaited(_runSearch(q));
         } else if (_results.isNotEmpty) {
-          setState(() {
-            _results = const [];
-            _matchedCollections = const [];
-            _matchedPeople = const [];
-            _remoteGroups = const [];
-          });
+          setState(_resetResultsState);
         }
       }
     });
@@ -845,24 +838,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       _SearchKindFilter.remote => remoteHits,
       _ => filtered.length,
     };
-    final isTraditionalZh =
-        locale.scriptCode == 'Hant' ||
-        locale.countryCode == 'TW' ||
-        locale.countryCode == 'HK';
-    final resultSummaryLabel = _filter == _SearchKindFilter.all
-        ? switch (locale.languageCode) {
-            'ja' => '$totalCount 件の結果',
-            'zh' => isTraditionalZh ? '共找到 $totalCount 筆結果' : '共找到 $totalCount 条结果',
-            _ => '$totalCount results',
-          }
-        : switch (locale.languageCode) {
-            'ja' => '$activeFilteredCount / $totalCount 件を表示',
-            'zh' =>
-              isTraditionalZh
-                  ? '顯示 $activeFilteredCount / $totalCount 筆'
-                  : '显示 $activeFilteredCount / $totalCount 条',
-            _ => 'Showing $activeFilteredCount of $totalCount',
-          };
+    final resultSummaryLabel = formatSearchResultSummaryLabel(
+      languageCode: locale.languageCode,
+      scriptCode: locale.scriptCode,
+      countryCode: locale.countryCode,
+      isAllFilter: _filter == _SearchKindFilter.all,
+      totalCount: totalCount,
+      activeFilteredCount: activeFilteredCount,
+    );
     final remoteChipLabel = searchLocalizedText(
       locale,
       en: 'Remote Servers',
@@ -893,11 +876,25 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           },
           onSwitchToDpadKeyboard: () => _toggleTvSystemIme(false),
         ),
-        if (query.isNotEmpty)
-          PinyinSuggestionBar(
-            suggestions: buildLocalPinyinSuggestions(query: query, libraryResults: filtered, recentHistory: _recentQueries),
-            onSelectSuggestion: (item) => _applyRecentQuery(item.query),
-          ),
+        PinyinSuggestionBar(
+          suggestions: query.isEmpty
+              ? const []
+              : buildLocalPinyinSuggestions(
+                  query: query,
+                  libraryResults:
+                      (_filter == _SearchKindFilter.people ||
+                          _filter == _SearchKindFilter.remote)
+                      ? _results
+                      : filtered,
+                  recentHistory: _recentQueries,
+                  visibleLibraryIds:
+                      (_filter == _SearchKindFilter.people ||
+                          _filter == _SearchKindFilter.remote)
+                      ? const <int>{}
+                      : filtered.map((e) => e.id).toSet(),
+                ),
+          onSelectSuggestion: (item) => _applyRecentQuery(item.query),
+        ),
         FiraAnimatedSwitch(
           alignment: constrainSearchBar
               ? Alignment.center

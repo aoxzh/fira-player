@@ -121,14 +121,23 @@ impl FiraCore {
             FiraError::invalid(format!("invalid stats:remove_history json payload: {e}"))
         })?;
         let pid = match cmd.profile_id {
-            Some(id) if id > 0 => Some(id),
-            _ => Some(self.get_active_profile().await?.id),
+            Some(id) if id > 0 => id,
+            _ => self.get_active_profile().await?.id,
         };
+        let is_owner = self
+            .library
+            .get_profile(pid)
+            .await
+            .map(|p| p.uid == fira_library::DEFAULT_OWNER_PROFILE_UID)
+            .unwrap_or(false);
         let removed = self
             .library
-            .remove_watch_history_entry(pid, &cmd.item_uid)
+            .remove_watch_history_entry(Some(pid), &cmd.item_uid)
             .await?;
         if removed {
+            if is_owner {
+                let _ = self.lan_sync_record_tombstone(&cmd.item_uid).await;
+            }
             let _ = self.events.send(CoreEvent::LibraryChanged {
                 scope: LibraryScope::Catalog,
             });

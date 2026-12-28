@@ -22,6 +22,7 @@ import 'player_features.dart';
 import 'player_subtitle_lifecycle.dart';
 import 'player_track_selection.dart';
 import 'series_skip_preferences.dart';
+import 'subtitle_pgs_probe.dart';
 import 'subtitle_style_sheet.dart';
 import 'subtitle_tools.dart';
 import 'video_player_hud.dart';
@@ -243,6 +244,8 @@ Future<(double audioDelay, double subDelay)?> restorePlayerTrackPref({
   SubtitleStyleConfig? subtitleStyle,
   ValueChanged<SubtitleTrack>? onSubtitleApplied,
   Future<void> Function(String key, String value)? propertySetterOverride,
+  bool? pgsDecoderAvailable,
+  ValueChanged<SubtitleTrack>? onPgsUnsupported,
 }) async {
   final legacyPref = await FiraMediaTrackPreference.load(core, itemUid);
   final seriesMem = await PlayerTrackMemory.load(
@@ -313,13 +316,36 @@ Future<(double audioDelay, double subDelay)?> restorePlayerTrackPref({
     }
   }
 
+  var cachedPgsSupport = pgsDecoderAvailable;
   Future<void> applySub(SubtitleTrack sub) async {
     try {
+      final isPgs = isPgsSubtitleTrack(
+        codec: sub.codec,
+        filePathOrUri: sub.uri ? sub.id : null,
+        title: sub.title,
+      );
+      if (isPgs && cachedPgsSupport == null) {
+        cachedPgsSupport = await MpvEngineConfigurator.probePgsDecoderSupport(
+          player,
+        );
+      }
+      final decision = resolveSubtitleRenderDecision(
+        hasSelectedSubtitle: sub.id != 'no',
+        codec: sub.codec,
+        filePathOrUri: sub.uri ? sub.id : null,
+        isPgsOverride: isPgs,
+        pgsDecoderAvailable: cachedPgsSupport,
+        preferFlutterTextOverlay: false,
+      );
+      if (decision.pgsUnsupportedWarning) {
+        onPgsUnsupported?.call(sub);
+      }
       final mounted = await mountSubtitleTrackOnPlayer(
         player: player,
         track: sub,
         subtitleStyle: subtitleStyle,
         propertySetterOverride: propertySetterOverride,
+        renderDecision: decision,
       );
       onSubtitleApplied?.call(mounted);
     } catch (_) {}

@@ -2400,7 +2400,7 @@
   "crashBlackboxClearLogs": "Clear Logs",
   "crashBlackboxClearedToast": "Local diagnostic logs cleared.",
   "lanSyncTitle": "LAN Watch-Progress Sync",
-  "lanSyncSubtitle": "Automatically discover FirePlayer devices on the same Wi-Fi to merge watch history and resume positions without a NAS or server.",
+  "lanSyncSubtitle": "Automatically discover Fira Player devices on the same Wi-Fi to merge watch history and resume positions without a NAS or server.",
   "lanSyncEnable": "Enable LAN progress sync",
   "lanSyncPrivacyNote": "Progress Only · Zero Credentials",
   "lanSyncPeersOnline": "{count, plural, =1{1 device online} other{{count} devices online}}",
@@ -2411,7 +2411,7 @@
       }
     }
   },
-  "lanSyncNoPeers": "Listening on local Wi-Fi… Open FirePlayer on another device on the same network.",
+  "lanSyncNoPeers": "Listening on local Wi-Fi… Open Fira Player on another device on the same network.",
   "lanSyncSyncNow": "Sync Now",
   "lanSyncMergedToast": "LAN sync complete · merged {merged} updates from {peers} devices",
   "@lanSyncMergedToast": {
@@ -2425,7 +2425,7 @@
     }
   },
   "playerDoviShaderFallback": "Dolby Vision P5 Fallback Shader",
-  "playerDoviShaderFallbackDesc": "Apply portable IPT-PQ-c2 color mapping on vo=gpu when gpu-next is unavailable (excludes HDR10, HLG, P7/P8, and 8-bit).",
+  "playerDoviShaderFallbackDesc": "Fixes purple/green tint on Dolby Vision Profile 5 streams on devices without gpu-next.",
   "playerLowRamProfileBadge": "Low-RAM Adaptive Profile",
   "playerPgsUnsupportedHint": "This build lacks a PGS bitmap subtitle decoder; select a text subtitle track instead.",
   "playerLinkRefreshedToast": "Stream link expired — refreshed automatically.",
@@ -2457,9 +2457,9 @@
   "communityUnavailableAppStoreTitle": "Unavailable on App Store Build",
   "communityUnavailableAppStoreBody": "Community Source Bridge is disabled in App Store distribution builds.",
   "communityConsentGateTitle": "Disabled by Default · Informed Consent Required",
-  "communityConsentGateBody": "FirePlayer ships zero built-in feeds or subscriptions. Enable this neutral parser only if you intend to import your own community-authored JSON/XML sources.",
+  "communityConsentGateBody": "Fira Player ships zero built-in feeds or subscriptions. Enable this neutral parser only if you intend to import your own community-authored JSON/XML sources.",
   "communityReviewDisclaimerBtn": "Review Disclaimer & Enable",
-  "communityUnofficialBannerBody": "User-supplied third-party feeds · Not affiliated with, verified, or hosted by FirePlayer.",
+  "communityUnofficialBannerBody": "User-supplied third-party feeds · Not affiliated with, verified, or hosted by Fira Player.",
   "communitySearchHint": "Search inside {name}...",
   "@communitySearchHint": {
     "placeholders": {
@@ -2489,14 +2489,119 @@
   "communityDisclaimerTitle": "Community Source Bridge Disclaimer",
   "communityDisclaimerIntro": "Please read carefully before enabling or importing any external community source.",
   "communityDisclaimerClause1Title": "1. Neutral Protocol Parser Only",
-  "communityDisclaimerClause1Body": "FirePlayer only provides a neutral, generic protocol parser for community-authored JSON/XML VOD feeds and subscription manifests. FirePlayer does not host, index, proxy, or cache third-party media streams.",
+  "communityDisclaimerClause1Body": "Fira Player only provides a neutral, generic protocol parser for community-authored JSON/XML VOD feeds and subscription manifests. Fira Player does not host, index, proxy, or cache third-party media streams.",
   "communityDisclaimerClause2Title": "2. Strictly Unofficial Third-Party Origin",
-  "communityDisclaimerClause2Body": "All rules, feeds, subscriptions, metadata, and playback URLs come exclusively from community or user-supplied sources. They are NOT official, NOT affiliated with, NOT verified, and NOT endorsed by FirePlayer.",
+  "communityDisclaimerClause2Body": "All rules, feeds, subscriptions, metadata, and playback URLs come exclusively from community or user-supplied sources. They are NOT official, NOT affiliated with, NOT verified, and NOT endorsed by Fira Player.",
   "communityDisclaimerClause3Title": "3. Zero Bundled Content & Strict Gating",
-  "communityDisclaimerClause3Body": "FirePlayer ships with zero built-in community sources or default subscriptions. This bridge is disabled by default, unavailable on App Store builds, blocked in Kids Mode, and can be revoked at any time to clear all imported sources.",
+  "communityDisclaimerClause3Body": "Fira Player ships with zero built-in community sources or default subscriptions. This bridge is disabled by default, unavailable on App Store builds, blocked in Kids Mode, and can be revoked at any time to clear all imported sources.",
   "communityDisclaimerClause4Title": "4. User Legal & Copyright Responsibility",
   "communityDisclaimerClause4Body": "You are solely responsible for verifying that every source you import and every stream you play complies with applicable copyright, licensing, and local laws in your jurisdiction.",
-  "communityDisclaimerAcceptCheckbox": "I understand all community sources are unofficial third-party content not provided by FirePlayer, and I accept full legal & copyright responsibility.",
+  "communityDisclaimerAcceptCheckbox": "I understand all community sources are unofficial third-party content not provided by Fira Player, and I accept full legal & copyright responsibility.",
   "communityDisclaimerCancelBtn": "Cancel",
-  "communityDisclaimerConfirmBtn": "Accept & Enable"
+  "communityDisclaimerConfirmBtn": "Accept & Enable",
+  "commonCancel": "Cancel",
+  "pluginsGenericActionFailed": "Operation failed. Please try again.",
+  "communityQrUnsupportedKind": "Unsupported QR payload type for Community Sources.",
+  "communityStreamBlockedSsrf": "Blocked unsafe or private-network stream URL.",
+  "communityErrSsrfBlocked": "Blocked unsafe or private-network URL by security policy.",
+  "communityErrInvalidUrl": "Invalid URL format. Please enter a valid http/https address.",
+  "communityErrTimeout": "Connection timed out. Please try again later.",
+  "communityErrResponseTooLarge": "Remote feed response exceeded the 4 MiB safety limit.",
+  "communityErrRedirectLimit": "Too many HTTP redirects from remote source.",
+  "communityErrParseError": "Unable to parse feed or manifest format.",
+  "communityErrDisclaimerRequired": "Please review and accept the disclaimer first.",
+  "communityErrUnavailable": "Community Source Bridge is currently unavailable or disabled.",
+  "communityErrHttpError": "Unable to reach the remote community source.",
+  "communityErrGeneric": "Operation failed. Please check the source and try again.",
+  "communityApiUrlLabel": "API URL (https://...)",
+  "communitySubManifestUrlLabel": "Subscription Manifest URL (https://...)",
+  "communityRevokeConfirmBody": "This will disable Community Source Bridge and permanently remove all imported third-party sources. Continue?",
+  "communityRevokeConfirmBtn": "Clear All",
+  "communityRemoveConfirmBody": "Remove \"{name}\" from your Community Source list?",
+  "@communityRemoveConfirmBody": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "communityRemoveConfirmBtn": "Remove",
+  "communityFeedLoadFailedTitle": "Failed to Load Feed",
+  "castManualProbeFooterTitle": "Connect Manually by IP / UPnP URL",
+  "castManualFoundToast": "Found {name} ({host})",
+  "@castManualFoundToast": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "lanPushKidsBlocked": "LAN phone push is disabled in Kids Mode.",
+  "lanPushInvalidStreamScheme": "Rejected invalid stream URL scheme.",
+  "lanPushIptvImported": "IPTV playlist imported from phone.",
+  "lanPushIptvFailed": "IPTV import failed: {error}",
+  "@lanPushIptvFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "lanPushSubtitleSaved": "Subtitle saved: {fileName}",
+  "@lanPushSubtitleSaved": {
+    "placeholders": {
+      "fileName": {
+        "type": "String"
+      }
+    }
+  },
+  "lanPushSubtitleFailed": "Subtitle save failed: {error}",
+  "@lanPushSubtitleFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "lanPushServerUrlCopied": "Server URL copied. Paste it in Sources to connect.",
+  "lanPushTmdbSaved": "TMDB API key saved.",
+  "lanPushTmdbFailed": "Failed to save TMDB key: {error}",
+  "@lanPushTmdbFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "lanPushKindStreamUrl": "Stream URL",
+  "lanPushKindIptvUrl": "IPTV URL",
+  "lanPushKindIptvPlaylist": "IPTV Playlist",
+  "lanPushKindCommunitySource": "Community Source",
+  "lanPushKindSubtitle": "Subtitle",
+  "lanPushKindServerUrl": "Server URL",
+  "lanPushKindTmdbKey": "TMDB Key",
+  "lanPushSessionExpired": "QR session expired for security.",
+  "lanPushRegenerateBtn": "Regenerate QR",
+  "lanPushExpiresIn": "Expires in {time}",
+  "@lanPushExpiresIn": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "deepLinkProfileRestricted": "This title is restricted or unavailable for the active profile.",
+  "deepLinkKidsBlockedOpenUrl": "External URL playback is disabled in Kids Mode.",
+  "deepLinkKidsBlockedRuleImport": "Rule plugin import is disabled in Kids Mode.",
+  "deepLinkAppStoreBlockedRuleImport": "Rule plugins are disabled in App Store builds.",
+  "crashBlackboxClearConfirmTitle": "Clear Diagnostic Logs?",
+  "crashBlackboxClearConfirmBody": "This permanently deletes local crash breadcrumbs, render snapshots, and diagnostic logs.",
+  "crashBlackboxExitHistoryTitle": "Android Exit History",
+  "crashBlackboxRenderSnapshotTitle": "mpv Render Snapshot",
+  "engineAdvancedTuningTitle": "Advanced Engine Tuning",
+  "engineAdvancedTuningSubtitle": "Hardware decoding, HDR tone mapping, passthrough, cache & mpv.conf",
+  "qrPayloadTooLongError": "Link is too long for a QR code. Use Copy instead."
 }

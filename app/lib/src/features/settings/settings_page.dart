@@ -255,7 +255,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     ];
 
     final uiLocale = Localizations.localeOf(context);
-    final langCode = uiLocale.languageCode;
+    final langCode = uiLocale.toLanguageTag();
     final query = _searchQuery.trim();
     final isFiltering = query.isNotEmpty;
 
@@ -666,16 +666,30 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                     : l10n.settingsBangumiTokenBtn,
                               ),
                             ),
-                            FilledButton.tonalIcon(
-                              onPressed: () => showEnrichReviewSheet(context),
-                              icon: const Icon(
-                                Icons.fact_check_outlined,
-                                size: 17,
+                            if (pendingCount > 0)
+                              FilledButton.icon(
+                                key: const Key('settings_review_queue_btn'),
+                                onPressed: () => showEnrichReviewSheet(context),
+                                icon: const Icon(
+                                  Icons.fact_check_outlined,
+                                  size: 17,
+                                ),
+                                label: Text(
+                                  l10n.settingsReviewQueueBtn(pendingCount),
+                                ),
+                              )
+                            else
+                              OutlinedButton.icon(
+                                key: const Key('settings_review_queue_btn'),
+                                onPressed: () => showEnrichReviewSheet(context),
+                                icon: const Icon(
+                                  Icons.fact_check_outlined,
+                                  size: 17,
+                                ),
+                                label: Text(
+                                  l10n.settingsReviewQueueBtn(pendingCount),
+                                ),
                               ),
-                              label: Text(
-                                l10n.settingsReviewQueueBtn(pendingCount),
-                              ),
-                            ),
                           ],
                         ),
                         const SizedBox(height: FiraSpacing.lg),

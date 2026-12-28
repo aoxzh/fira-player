@@ -38,6 +38,7 @@ import 'bluray_runtime.dart';
 import 'danmaku_engine.dart';
 import 'desktop_platform_bridge.dart';
 import 'disc_menu_interactive_layer.dart';
+import 'dovi_p5_fallback_shader.dart';
 import 'live_thumbnail_preview.dart';
 import 'media_kit_lazy_init.dart';
 import 'mpv_error_resilience.dart';
@@ -65,6 +66,8 @@ import 'player_track_selection.dart';
 import 'player_unified_drawer.dart';
 import 'player_video_dsp.dart';
 import 'series_skip_preferences.dart';
+import 'stream_resilience_guard.dart';
+import 'subtitle_pgs_probe.dart';
 import 'subtitle_style_sheet.dart';
 import 'syncplay_sheet.dart';
 import 'video_player_hud.dart';
@@ -76,6 +79,7 @@ part 'video_player_page_native_backend.dart';
 part 'video_player_page_ergonomics.dart';
 part 'video_player_page_mobile_system.dart';
 part 'video_player_page_v042.dart';
+part 'video_player_page_resilience.dart';
 
 class VideoPlayerPage extends ConsumerStatefulWidget {
   const VideoPlayerPage({
@@ -365,27 +369,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     }));
     _subs.add(_player.stream.buffer.listen((v) { if (!_teardown.isDisposed && !_isMedia3Active) _bufferVN.value = v; }));
     _subs.add(_player.stream.log.listen(_handlePlayerLogForBluray));
-    _subs.add(_player.stream.error.listen((e) {
-      if (!_teardown.isDisposed && !_isMedia3Active && e.trim().isNotEmpty) {
-        final msg = e.trim();
-        unawaited(AppDiagnosticLog.instance.error('Player', 'libmpv error: $msg'));
-        // If native bd://menu or dvd://menu failed before video started and a
-        // Rust BDMV fallback stream exists, recover seamlessly instead of black-screening.
-        final fallbackUri = widget.opticalDisc?.fallbackPlayableUri;
-        if (_discMenuInteractive &&
-            !_discFallbackAttempted &&
-            fallbackUri != null &&
-            fallbackUri.isNotEmpty &&
-            (_videoWidth ?? 0) <= 0) {
-          _discFallbackAttempted = true;
-          unawaited(_fallbackFromNativeDiscMenu(fallbackUri));
-          return;
-        }
-        final nextErr = _errorSelfHeal.onError(msg, activelyRendering: _playing && _positionVN.value > const Duration(milliseconds: 500) && (_videoWidth ?? 0) > 0);
-        if (nextErr != null) _playbackErrorVN.value = nextErr;
-      }
-    }));
-    _subs.add(_player.stream.buffering.listen((v) { if (!_teardown.isDisposed && !_isMedia3Active) { _bufferingVN.value = v; _errorSelfHeal.notifyBufferingChanged(v); } }));
+    _subs.add(_player.stream.error.listen(_handleMpvStreamError));
+    _subs.add(_player.stream.buffering.listen((v) { if (!_teardown.isDisposed && !_isMedia3Active) _onResilienceBufferingChanged(v, isMedia3: false); }));
     _subs.add(_player.stream.completed.listen((done) {
       if (done && mounted && !_teardown.isDisposed && !_isMedia3Active && !_playbackEndedVN.value && !_sleepTimer.handleEpisodeCompleted()) _handlePlaybackCompleted();
     }));
@@ -473,7 +458,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
 
   void _onPositionUpdate(Duration pos) {
     if (_teardown.isDisposed) return;
-    if (_errorSelfHeal.onPositionTick(position: pos, isPlaying: _playing, isBuffering: _bufferingVN.value, hasVideoFrame: (_videoWidth ?? 0) > 0, playbackSpeed: _speed)) { _playbackErrorVN.value = null; }
+    if (!_isMedia3Active && _errorSelfHeal.onPositionTick(position: pos, isPlaying: _playing, isBuffering: _bufferingVN.value, hasVideoFrame: (_videoWidth ?? 0) > 0, playbackSpeed: _speed)) { _playbackErrorVN.value = null; }
     if (_abRepeat.shouldLoop(pos)) {
       final now = DateTime.now();
       if (now.difference(_lastAbSeekAt) >= const Duration(milliseconds: 350)) {

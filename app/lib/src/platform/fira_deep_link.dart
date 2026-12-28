@@ -43,24 +43,15 @@ final RegExp _tmdbUidPattern = RegExp(
 
 /// 深度链接拒绝原因（用于安全校验与 UI 提示）。
 enum FiraDeepLinkRejection {
-  empty,
-  tooLong,
-  controlCharacters,
-  invalidScheme,
-  unknownRoute,
-  invalidId,
-  emptyQuery,
-  unsafeUrlScheme,
-  blockedHost,
-  credentialsNotAllowed,
-  malformedUri,
+  empty, tooLong, controlCharacters, invalidScheme, unknownRoute,
+  invalidId, emptyQuery, unsafeUrlScheme, blockedHost,
+  credentialsNotAllowed, malformedUri,
 }
 
 /// 已通过安全校验的 `fira://` 深度链接动作。
 @immutable
 sealed class FiraDeepLink {
   const FiraDeepLink();
-
   String toUriString();
 }
 
@@ -68,23 +59,19 @@ sealed class FiraDeepLink {
 @immutable
 final class FiraDeepLinkPlayTmdb extends FiraDeepLink {
   const FiraDeepLinkPlayTmdb({required this.tmdbId, this.mediaType});
-
   final int tmdbId;
   final String? mediaType;
 
   @override
   String toUriString() => buildFiraPlayTmdbDeepLink(tmdbId, mediaType: mediaType);
-
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is FiraDeepLinkPlayTmdb &&
           tmdbId == other.tmdbId &&
           mediaType == other.mediaType;
-
   @override
   int get hashCode => Object.hash(tmdbId, mediaType);
-
   @override
   String toString() => 'FiraDeepLinkPlayTmdb(tmdbId: $tmdbId, mediaType: $mediaType)';
 }
@@ -93,20 +80,15 @@ final class FiraDeepLinkPlayTmdb extends FiraDeepLink {
 @immutable
 final class FiraDeepLinkItem extends FiraDeepLink {
   const FiraDeepLinkItem({required this.itemId});
-
   final int itemId;
 
   @override
   String toUriString() => buildFiraItemDeepLink(itemId);
-
   @override
   bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is FiraDeepLinkItem && itemId == other.itemId;
-
+      identical(this, other) || other is FiraDeepLinkItem && itemId == other.itemId;
   @override
   int get hashCode => itemId.hashCode;
-
   @override
   String toString() => 'FiraDeepLinkItem(itemId: $itemId)';
 }
@@ -115,20 +97,14 @@ final class FiraDeepLinkItem extends FiraDeepLink {
 @immutable
 final class FiraDeepLinkSearch extends FiraDeepLink {
   const FiraDeepLinkSearch({required this.query});
-
   final String query;
-
   @override
   String toUriString() => buildFiraSearchDeepLink(query);
-
   @override
   bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is FiraDeepLinkSearch && query == other.query;
-
+      identical(this, other) || other is FiraDeepLinkSearch && query == other.query;
   @override
   int get hashCode => query.hashCode;
-
   @override
   String toString() => 'FiraDeepLinkSearch(query: $query)';
 }
@@ -137,20 +113,16 @@ final class FiraDeepLinkSearch extends FiraDeepLink {
 @immutable
 final class FiraDeepLinkOpenUrl extends FiraDeepLink {
   const FiraDeepLinkOpenUrl({required this.url});
-
   final Uri url;
 
   @override
   String toUriString() => buildFiraOpenUrlDeepLink(url.toString());
-
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is FiraDeepLinkOpenUrl && url.toString() == other.url.toString();
-
   @override
   int get hashCode => url.toString().hashCode;
-
   @override
   String toString() => 'FiraDeepLinkOpenUrl(url: $url)';
 }
@@ -164,7 +136,6 @@ final class FiraDeepLinkRuleImport extends FiraDeepLink {
     this.previewId,
     this.previewDomains = const [],
   });
-
   final String shareCode;
   final String? previewName;
   final String? previewId;
@@ -172,18 +143,14 @@ final class FiraDeepLinkRuleImport extends FiraDeepLink {
 
   @override
   String toUriString() => shareCode;
-
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is FiraDeepLinkRuleImport && shareCode == other.shareCode;
-
   @override
   int get hashCode => shareCode.hashCode;
-
   @override
-  String toString() =>
-      'FiraDeepLinkRuleImport(id: $previewId, name: $previewName)';
+  String toString() => 'FiraDeepLinkRuleImport(id: $previewId, name: $previewName)';
 }
 
 /// 深度链接解析与校验结果。
@@ -463,97 +430,23 @@ String deepLinkLocalized(
 }
 
 /// 返回深度链接动作的可读描述（用于命令面板预览与提示）。
-String describeFiraDeepLink(Locale locale, FiraDeepLink link) {
-  return switch (link) {
-    FiraDeepLinkPlayTmdb(:final tmdbId) => deepLinkLocalized(
-      locale,
-      en: 'Play TMDB #$tmdbId',
-      zhHans: '播放 TMDB #$tmdbId',
-      zhHant: '播放 TMDB #$tmdbId',
-      ja: 'TMDB #$tmdbId を再生',
-    ),
-    FiraDeepLinkItem(:final itemId) => deepLinkLocalized(
-      locale,
-      en: 'Open Library Item #$itemId',
-      zhHans: '打开片库条目 #$itemId',
-      zhHant: '開啟片庫項目 #$itemId',
-      ja: 'ライブラリ項目 #$itemId を開く',
-    ),
-    FiraDeepLinkSearch(:final query) => deepLinkLocalized(
-      locale,
-      en: 'Search "$query"',
-      zhHans: '搜索「$query」',
-      zhHant: '搜尋「$query」',
-      ja: '「$query」を検索',
-    ),
-    FiraDeepLinkOpenUrl(:final url) => deepLinkLocalized(
-      locale,
-      en: 'Open HTTPS Stream (${url.host})',
-      zhHans: '打开 HTTPS 链接（${url.host}）',
-      zhHant: '開啟 HTTPS 連結（${url.host}）',
-      ja: 'HTTPS ストリームを開く（${url.host}）',
-    ),
-    FiraDeepLinkRuleImport(:final previewName, :final previewId) =>
-      deepLinkLocalized(
-        locale,
-        en: 'Import Rule Plugin (${previewName ?? previewId ?? "Rule"})',
-        zhHans: '导入声明式规则插件（${previewName ?? previewId ?? "规则"}）',
-        zhHant: '匯入宣告式規則外掛（${previewName ?? previewId ?? "規則"}）',
-        ja: 'ルールプラグインをインポート（${previewName ?? previewId ?? "ルール"}）',
-      ),
-  };
-}
+String describeFiraDeepLink(Locale locale, FiraDeepLink link) => switch (link) {
+  FiraDeepLinkPlayTmdb(:final tmdbId) => deepLinkLocalized(locale, en: 'Play TMDB #$tmdbId', zhHans: '播放 TMDB #$tmdbId', zhHant: '播放 TMDB #$tmdbId', ja: 'TMDB #$tmdbId を再生'),
+  FiraDeepLinkItem(:final itemId) => deepLinkLocalized(locale, en: 'Open Library Item #$itemId', zhHans: '打开片库条目 #$itemId', zhHant: '開啟片庫項目 #$itemId', ja: 'ライブラリ項目 #$itemId を開く'),
+  FiraDeepLinkSearch(:final query) => deepLinkLocalized(locale, en: 'Search "$query"', zhHans: '搜索「$query」', zhHant: '搜尋「$query」', ja: '「$query」を検索'),
+  FiraDeepLinkOpenUrl(:final url) => deepLinkLocalized(locale, en: 'Open HTTPS Stream (${url.host})', zhHans: '打开 HTTPS 链接（${url.host}）', zhHant: '開啟 HTTPS 連結（${url.host}）', ja: 'HTTPS ストリームを開く（${url.host}）'),
+  FiraDeepLinkRuleImport(:final previewName, :final previewId) => deepLinkLocalized(locale, en: 'Import Rule Plugin (${previewName ?? previewId ?? "Rule"})', zhHans: '导入声明式规则插件（${previewName ?? previewId ?? "规则"}）', zhHant: '匯入宣告式規則外掛（${previewName ?? previewId ?? "規則"}）', ja: 'ルールプラグインをインポート（${previewName ?? previewId ?? "ルール"}）'),
+};
 
 /// 返回深度链接拒绝原因的友好四语文案。
-String describeFiraDeepLinkRejection(
-  Locale locale,
-  FiraDeepLinkRejection rejection,
-) {
-  return switch (rejection) {
-    FiraDeepLinkRejection.unsafeUrlScheme => deepLinkLocalized(
-      locale,
-      en: 'Only https:// URLs are allowed for fira://open.',
-      zhHans: 'fira://open 仅允许安全的 https:// 链接。',
-      zhHant: 'fira://open 僅允許安全的 https:// 連結。',
-      ja: 'fira://open では安全な https:// URL のみ許可されます。',
-    ),
-    FiraDeepLinkRejection.blockedHost => deepLinkLocalized(
-      locale,
-      en: 'Blocked local or unsafe host in fira://open URL.',
-      zhHans: '已拦截本地或高风险主机地址。',
-      zhHant: '已攔截本機或高風險主機位址。',
-      ja: 'ローカルまたは安全でないホストがブロックされました。',
-    ),
-    FiraDeepLinkRejection.credentialsNotAllowed => deepLinkLocalized(
-      locale,
-      en: 'Embedded credentials in URLs are not allowed.',
-      zhHans: '不允许在链接中嵌入账号密码凭据。',
-      zhHant: '不允許在連結中嵌入帳號密碼憑證。',
-      ja: 'URL に認証情報を含めることはできません。',
-    ),
-    FiraDeepLinkRejection.invalidId => deepLinkLocalized(
-      locale,
-      en: 'Invalid media or TMDB ID.',
-      zhHans: '无效的影片或 TMDB ID。',
-      zhHant: '無效的影片或 TMDB ID。',
-      ja: '無効なメディアまたは TMDB ID です。',
-    ),
-    FiraDeepLinkRejection.emptyQuery => deepLinkLocalized(
-      locale,
-      en: 'Search query cannot be empty.',
-      zhHans: '搜索关键词不能为空。',
-      zhHant: '搜尋關鍵字不能為空。',
-      ja: '検索キーワードを入力してください。',
-    ),
-    _ => deepLinkLocalized(
-      locale,
-      en: 'Invalid fira:// deep link format.',
-      zhHans: '无效的 fira:// 深度链接格式。',
-      zhHant: '無效的 fira:// 深度連結格式。',
-      ja: '無効な fira:// ディープリンク形式です。',
-    ),
-  };
-}
+String describeFiraDeepLinkRejection(Locale locale, FiraDeepLinkRejection rejection) => switch (rejection) {
+  FiraDeepLinkRejection.unsafeUrlScheme => deepLinkLocalized(locale, en: 'Only https:// URLs are allowed for fira://open.', zhHans: 'fira://open 仅允许安全的 https:// 链接。', zhHant: 'fira://open 僅允許安全的 https:// 連結。', ja: 'fira://open では安全な https:// URL のみ許可されます。'),
+  FiraDeepLinkRejection.blockedHost => deepLinkLocalized(locale, en: 'Blocked local or unsafe host in fira://open URL.', zhHans: '已拦截本地或高风险主机地址。', zhHant: '已攔截本機或高風險主機位址。', ja: 'ローカルまたは安全でないホストがブロックされました。'),
+  FiraDeepLinkRejection.credentialsNotAllowed => deepLinkLocalized(locale, en: 'Embedded credentials in URLs are not allowed.', zhHans: '不允许在链接中嵌入账号密码凭据。', zhHant: '不允許在連結中嵌入帳號密碼憑證。', ja: 'URL に認証情報を含めることはできません。'),
+  FiraDeepLinkRejection.invalidId => deepLinkLocalized(locale, en: 'Invalid media or TMDB ID.', zhHans: '无效的影片或 TMDB ID。', zhHant: '無效的影片或 TMDB ID。', ja: '無効なメディアまたは TMDB ID です。'),
+  FiraDeepLinkRejection.emptyQuery => deepLinkLocalized(locale, en: 'Search query cannot be empty.', zhHans: '搜索关键词不能为空。', zhHant: '搜尋關鍵字不能為空。', ja: '検索キーワードを入力してください。'),
+  _ => deepLinkLocalized(locale, en: 'Invalid fira:// deep link format.', zhHans: '无效的 fira:// 深度链接格式。', zhHant: '無效的 fira:// 深度連結格式。', ja: '無効な fira:// ディープリンク形式です。'),
+};
 
 /// 平台级 `fira://` 深度链接监听器（桥接原生 `MethodChannel('dev.fira.player/deep_link')`）。
 class FiraDeepLinkListener {
@@ -702,6 +595,7 @@ Future<bool> dispatchFiraDeepLink(
 }) async {
   final core = ref.read(firaCoreProvider);
   final locale = Localizations.localeOf(context);
+  final l10n = Localizations.of<AppLocalizations>(context, AppLocalizations);
   unawaited(
     AppDiagnosticLog.instance.info('DeepLink', 'Dispatching ${link.toUriString()}'),
   );
@@ -713,20 +607,52 @@ Future<bool> dispatchFiraDeepLink(
       ..showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  FiraUserProfile? activeProfile;
+  try {
+    activeProfile = await ref.read(activeFamilyProfileProvider.future);
+  } catch (_) {
+    activeProfile = ref.read(activeFamilyProfileProvider).asData?.value;
+  }
+  final isKids = activeProfile?.isKids ?? false;
+  final isProfileRestricted =
+      activeProfile != null &&
+      (activeProfile.isKids || activeProfile.maxRating != null);
+
   switch (link) {
     case FiraDeepLinkItem(:final itemId):
       FiraMediaDetail? detail;
-      try {
-        detail = await core.getMediaDetail(itemId);
-      } catch (_) {}
-      if (detail == null) {
+      if (isProfileRestricted) {
+        FiraMediaItem? allowedItem;
         try {
-          final all = await core.listMedia(limit: 500);
-          final found = all.where((m) => m.id == itemId).firstOrNull;
-          if (found != null) {
-            detail = FiraMediaDetail(summary: found);
-          }
+          final scoped = await core.listMediaForProfile(
+            profileId: activeProfile.id,
+            limit: 500,
+          );
+          allowedItem = scoped.where((m) => m.id == itemId).firstOrNull;
         } catch (_) {}
+        if (!context.mounted) return false;
+        if (allowedItem == null) {
+          showSnack(
+            l10n?.deepLinkProfileRestricted ??
+                'This title is restricted or unavailable for the active profile.',
+          );
+          return false;
+        }
+        try {
+          detail = await core.getMediaDetail(itemId);
+        } catch (_) {}
+        detail ??= FiraMediaDetail(summary: allowedItem);
+      } else {
+        try {
+          detail = await core.getMediaDetail(itemId);
+        } catch (_) {}
+        if (detail == null) {
+          try {
+            final all = await core.listMedia(limit: 500);
+            final found = all.where((m) => m.id == itemId).firstOrNull;
+            if (found != null) detail = FiraMediaDetail(summary: found);
+          } catch (_) {}
+        }
       }
       if (!context.mounted) return false;
       if (detail == null) {
@@ -758,7 +684,12 @@ Future<bool> dispatchFiraDeepLink(
     case FiraDeepLinkPlayTmdb(:final tmdbId):
       FiraMediaItem? matched;
       try {
-        final all = await core.listMedia(limit: 500);
+        final all = isProfileRestricted
+            ? await core.listMediaForProfile(
+                profileId: activeProfile.id,
+                limit: 500,
+              )
+            : await core.listMedia(limit: 500);
         for (final item in all) {
           if (extractTmdbIdFromMediaItem(item) == tmdbId) {
             matched = item;
@@ -766,7 +697,13 @@ Future<bool> dispatchFiraDeepLink(
           }
         }
         if (matched == null) {
-          final searched = await core.searchMedia('$tmdbId', limit: 20);
+          final searched = isProfileRestricted
+              ? await core.searchMediaForProfile(
+                  activeProfile.id,
+                  '$tmdbId',
+                  limit: 20,
+                )
+              : await core.searchMedia('$tmdbId', limit: 20);
           for (final item in searched) {
             if (extractTmdbIdFromMediaItem(item) == tmdbId) {
               matched = item;
@@ -789,11 +726,8 @@ Future<bool> dispatchFiraDeepLink(
         return false;
       }
       FiraPlaybackTarget? target;
-      int activeProfileId = 1;
-      try {
-        final profile = await ref.read(activeFamilyProfileProvider.future);
-        if (profile.id > 0) activeProfileId = profile.id;
-      } catch (_) {}
+      final activeProfileId =
+          (activeProfile != null && activeProfile.id > 0) ? activeProfile.id : 1;
       try {
         final resolved = await core.resolvePlayback(matched.id);
         if (resolved != null) {
@@ -842,7 +776,13 @@ Future<bool> dispatchFiraDeepLink(
       }
       List<FiraMediaItem> initialHits = const [];
       try {
-        initialHits = await core.searchMedia(query, limit: 50);
+        initialHits = isProfileRestricted
+            ? await core.searchMediaForProfile(
+                activeProfile.id,
+                query,
+                limit: 50,
+              )
+            : await core.searchMedia(query, limit: 50);
       } catch (_) {}
       if (!context.mounted) return false;
       final l10n = AppLocalizations.of(context);
@@ -858,23 +798,34 @@ Future<bool> dispatchFiraDeepLink(
       return true;
 
     case FiraDeepLinkOpenUrl(:final url):
+      if (isKids) {
+        showSnack(
+          l10n?.deepLinkKidsBlockedOpenUrl ??
+              'External URL playback is disabled in Kids Mode.',
+        );
+        return false;
+      }
       if (onOpenUrlForTest != null) {
         onOpenUrlForTest(url);
         return true;
       }
+      if (!context.mounted) return false;
       return showOpenUrlPlaybackDialog(context, initialUrl: url.toString());
 
     case FiraDeepLinkRuleImport():
-      final isAppStore = ref.read(communityAppStoreChannelProvider);
+      if (isKids) {
+        showSnack(
+          l10n?.deepLinkKidsBlockedRuleImport ??
+              'Rule plugin import is disabled in Kids Mode.',
+        );
+        return false;
+      }
+      final isAppStore =
+          kFiraIsAppStoreBuild || ref.read(communityAppStoreChannelProvider);
       if (isAppStore) {
         showSnack(
-          deepLinkLocalized(
-            locale,
-            en: 'Rule plugins are disabled in App Store builds.',
-            zhHans: '应用商店版本不支持导入社区规则插件。',
-            zhHant: '應用程式商店版本不支援匯入社群規則外掛。',
-            ja: 'アプリストア版ではルールプラグインのインポートは無効です。',
-          ),
+          l10n?.deepLinkAppStoreBlockedRuleImport ??
+              'Rule plugins are disabled in App Store builds.',
         );
         return false;
       }
@@ -882,6 +833,7 @@ Future<bool> dispatchFiraDeepLink(
         onImportRuleForTest(link);
         return true;
       }
+      if (!context.mounted) return false;
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(

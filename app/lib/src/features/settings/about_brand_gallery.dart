@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
+import '../../layout/tv_focus.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
@@ -283,7 +284,9 @@ class AboutBrandGalleryDrawer extends StatelessWidget {
             children: [
               for (var i = 0; i < icons.length; i++)
                 _GalleryTile(
+                  key: Key('about_brand_icon_tile_$i'),
                   selected: i == selectedIconIndex,
+                  semanticLabel: icons[i].$2,
                   duration: duration,
                   onTap: () => onSelectIcon(i),
                   child: Column(
@@ -338,7 +341,9 @@ class AboutBrandGalleryDrawer extends StatelessWidget {
             children: [
               for (final pose in FiraMascotPose.values)
                 _GalleryTile(
+                  key: Key('about_mascot_pose_tile_${pose.name}'),
                   selected: pose == selectedPose,
+                  semanticLabel: _poseMeta(pose, l10n).$1,
                   duration: duration,
                   onTap: () => onSelectPose(pose),
                   child: SizedBox(
@@ -402,43 +407,90 @@ class AboutBrandGalleryDrawer extends StatelessWidget {
   }
 }
 
-class _GalleryTile extends StatelessWidget {
+class _GalleryTile extends StatefulWidget {
   const _GalleryTile({
+    super.key,
     required this.selected,
+    required this.semanticLabel,
     required this.duration,
     required this.onTap,
     required this.child,
   });
 
   final bool selected;
+  final String semanticLabel;
   final Duration duration;
   final VoidCallback onTap;
   final Widget child;
 
   @override
+  State<_GalleryTile> createState() => _GalleryTileState();
+}
+
+class _GalleryTileState extends State<_GalleryTile> {
+  bool _focused = false;
+
+  @override
   Widget build(BuildContext context) {
     final colors = context.firaColors;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(FiraRadius.md),
-      child: AnimatedContainer(
-        duration: duration,
-        curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.symmetric(
-          horizontal: FiraSpacing.sm + 2,
-          vertical: FiraSpacing.sm,
+    final isTv = context.uiProfile.isTv;
+
+    final tileBox = AnimatedContainer(
+      duration: widget.duration,
+      curve: Curves.easeOutCubic,
+      padding: const EdgeInsets.symmetric(
+        horizontal: FiraSpacing.sm + 2,
+        vertical: FiraSpacing.sm,
+      ),
+      decoration: BoxDecoration(
+        color: widget.selected
+            ? colors.accent.withValues(alpha: 0.12)
+            : colors.surfaceElevated,
+        borderRadius: BorderRadius.circular(FiraRadius.md),
+        border: Border.all(
+          color: _focused || widget.selected
+              ? colors.accent
+              : colors.hairlineBorder,
+          width: _focused ? 1.8 : (widget.selected ? 1.2 : 0.75),
         ),
-        decoration: BoxDecoration(
-          color: selected
-              ? colors.accent.withValues(alpha: 0.12)
-              : colors.surfaceElevated,
-          borderRadius: BorderRadius.circular(FiraRadius.md),
-          border: Border.all(
-            color: selected ? colors.accent : colors.hairlineBorder,
-            width: selected ? 1.2 : 0.75,
-          ),
+      ),
+      child: widget.child,
+    );
+
+    if (isTv) {
+      return Semantics(
+        selected: widget.selected,
+        button: true,
+        label: widget.semanticLabel,
+        child: TvFocusableCard(
+          onActivate: widget.onTap,
+          borderRadius: FiraRadius.md,
+          focusedScale: 1.05,
+          semanticLabel: widget.semanticLabel,
+          onFocusChange: (focused) {
+            if (mounted && _focused != focused) {
+              setState(() => _focused = focused);
+            }
+          },
+          child: tileBox,
         ),
-        child: child,
+      );
+    }
+
+    return Semantics(
+      selected: widget.selected,
+      button: true,
+      label: widget.semanticLabel,
+      child: InkWell(
+        onTap: widget.onTap,
+        onFocusChange: (focused) {
+          if (mounted && _focused != focused) {
+            setState(() => _focused = focused);
+          }
+        },
+        borderRadius: BorderRadius.circular(FiraRadius.md),
+        focusColor: colors.accent.withValues(alpha: 0.12),
+        child: tileBox,
       ),
     );
   }

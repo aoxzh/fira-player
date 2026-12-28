@@ -36,15 +36,34 @@ class PinyinSuggestionItem {
   final String? subtitle;
 }
 
+bool _containsCjkOrKana(String text) {
+  for (final r in text.runes) {
+    if ((r >= 0x3040 && r <= 0x30FF) ||
+        (r >= 0x3400 && r <= 0x4DBF) ||
+        (r >= 0x4E00 && r <= 0x9FFF) ||
+        (r >= 0xF900 && r <= 0xFAFF) ||
+        (r >= 0xAC00 && r <= 0xD7AF)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /// Builds deduplicated local suggestion capsules from local Rust search results
 /// and local search history. Performs zero network requests.
+///
+/// When [visibleLibraryIds] is provided, non-CJK library titles that already
+/// contain a non-CJK [query] verbatim AND are currently visible in the results
+/// grid are suppressed so the bar does not duplicate visible cards right below.
 List<PinyinSuggestionItem> buildLocalPinyinSuggestions({
   required String query,
   required List<FiraMediaItem> libraryResults,
   required List<String> recentHistory,
+  Set<int> visibleLibraryIds = const <int>{},
   int maxItems = 10,
 }) {
   final needle = query.trim().toLowerCase();
+  final queryHasCjk = _containsCjkOrKana(needle);
   final out = <PinyinSuggestionItem>[];
   final seen = <String>{};
 
@@ -54,6 +73,13 @@ List<PinyinSuggestionItem> buildLocalPinyinSuggestions({
     if (title.isEmpty) continue;
     final key = title.toLowerCase();
     if (needle.isNotEmpty && key == needle) continue;
+    if (!queryHasCjk &&
+        needle.isNotEmpty &&
+        visibleLibraryIds.contains(item.id) &&
+        !_containsCjkOrKana(title) &&
+        key.contains(needle)) {
+      continue;
+    }
     if (!seen.add(key)) continue;
     out.add(
       PinyinSuggestionItem(
@@ -107,39 +133,46 @@ class PinyinSuggestionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (suggestions.isEmpty) return const SizedBox.shrink();
-
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final isTv = context.uiProfile.isTv;
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
     final l10n = Localizations.of<AppLocalizations>(context, AppLocalizations);
     final resolvedLabel =
         label ?? l10n?.searchPinyinSuggestionsLabel ?? 'Local Suggestions';
 
-    return Semantics(
-      container: true,
-      label: resolvedLabel,
-      child: SizedBox(
-        key: const Key('pinyin_suggestion_bar'),
-        height: isTv ? 44 : 38,
-        child: ListView.separated(
-          scrollDirection: Axis.horizontal,
-          padding: padding,
-          itemCount: suggestions.length,
-          separatorBuilder: (_, _) => const SizedBox(width: FiraSpacing.xs + 2),
-          itemBuilder: (context, index) {
-            final item = suggestions[index];
-            return _PinyinSuggestionCapsule(
-              item: item,
-              isTv: isTv,
-              index: index,
-              colors: colors,
-              textTheme: textTheme,
-              onActivate: () => onSelectSuggestion(item),
-            );
-          },
-        ),
-      ),
+    return AnimatedSize(
+      duration: disableAnim ? Duration.zero : FiraDurations.fast,
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topCenter,
+      child: suggestions.isEmpty
+          ? const SizedBox.shrink()
+          : Semantics(
+              container: true,
+              label: resolvedLabel,
+              child: SizedBox(
+                key: const Key('pinyin_suggestion_bar'),
+                height: isTv ? 48 : 46,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: padding,
+                  itemCount: suggestions.length,
+                  separatorBuilder: (_, _) =>
+                      const SizedBox(width: FiraSpacing.xs + 2),
+                  itemBuilder: (context, index) {
+                    final item = suggestions[index];
+                    return _PinyinSuggestionCapsule(
+                      item: item,
+                      isTv: isTv,
+                      index: index,
+                      colors: colors,
+                      textTheme: textTheme,
+                      onActivate: () => onSelectSuggestion(item),
+                    );
+                  },
+                ),
+              ),
+            ),
     );
   }
 }
@@ -176,9 +209,10 @@ class _PinyinSuggestionCapsule extends StatelessWidget {
       useGoldRing: isTv,
       semanticLabel: item.label,
       child: Container(
+        constraints: const BoxConstraints(minHeight: 44),
         padding: EdgeInsets.symmetric(
           horizontal: isTv ? FiraSpacing.md : FiraSpacing.sm + 4,
-          vertical: FiraSpacing.xs + 2,
+          vertical: FiraSpacing.sm,
         ),
         decoration: BoxDecoration(
           color: colors.surfaceElevated,

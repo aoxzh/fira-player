@@ -4576,7 +4576,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get lanPushSubtitle =>
-      '同じ Wi-Fi 上のスマホでスキャンし、URL・字幕・サーバー住所・TMDB キーを送信できます。';
+      '同じ Wi-Fi 上のスマホでスキャンし、URL・字幕・サーバーアドレス・TMDB キーを送信できます。';
 
   @override
   String get lanPushScanHint =>
@@ -4623,7 +4623,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get lanSyncSubtitle =>
-      '同じ Wi-Fi 上の FirePlayer 端末を自動検出し、NAS やサーバー不要で視聴履歴と再生位置を統合します。';
+      '同じ Wi-Fi 上の Fira Player 端末を自動検出し、NAS やサーバー不要で視聴履歴と再生位置を統合します。';
 
   @override
   String get lanSyncEnable => 'LAN 再生履歴同期を有効にする';
@@ -4638,7 +4638,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get lanSyncNoPeers =>
-      'ローカル Wi-Fi で待機中… 同じネットワーク上の別端末で FirePlayer を開いてください。';
+      'ローカル Wi-Fi で待機中… 同じネットワーク上の別端末で Fira Player を開いてください。';
 
   @override
   String get lanSyncSyncNow => '今すぐ同期';
@@ -4653,7 +4653,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get playerDoviShaderFallbackDesc =>
-      'gpu-next が利用できない場合、vo=gpu で IPT-PQ-c2 色空間変換を適用します（HDR10・HLG・P7/P8・8-bit は自動除外）。';
+      'gpu-next 非対応端末で Dolby Vision Profile 5 の紫・緑かぶりを補正します。';
 
   @override
   String get playerLowRamProfileBadge => '低メモリ自動最適化プロファイル';
@@ -4717,14 +4717,14 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get communityConsentGateBody =>
-      'FirePlayer には初期フィードや購読リストは含まれません。ご自身でコミュニティ作成の JSON/XML ソースをインポートする場合のみ有効化してください。';
+      'Fira Player には初期フィードや購読リストは含まれません。ご自身でコミュニティ作成の JSON/XML ソースをインポートする場合のみ有効化してください。';
 
   @override
   String get communityReviewDisclaimerBtn => '免責事項を確認して有効化';
 
   @override
   String get communityUnofficialBannerBody =>
-      'ユーザー提供のサードパーティソース · FirePlayer とは無関係であり、検証・ホストされていません。';
+      'ユーザー提供のサードパーティソース · Fira Player とは無関係であり、検証・ホストされていません。';
 
   @override
   String communitySearchHint(String name) {
@@ -4798,21 +4798,21 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get communityDisclaimerClause1Body =>
-      'FirePlayer はコミュニティ作成の汎用 JSON/XML VOD フィードおよび購読マニフェストを解析する中立的なパーサーのみを提供し、第三者のメディア配信をホスト・索引・中継・キャッシュしません。';
+      'Fira Player はコミュニティ作成の汎用 JSON/XML VOD フィードおよび購読マニフェストを解析する中立的なパーサーのみを提供し、第三者のメディア配信をホスト・索引・中継・キャッシュしません。';
 
   @override
   String get communityDisclaimerClause2Title => '2. すべて非公式のサードパーティ・コミュニティ提供';
 
   @override
   String get communityDisclaimerClause2Body =>
-      'すべてのルール、フィード、購読リスト、メタデータおよび再生 URL はコミュニティまたはユーザー自身の提供によるものであり、FirePlayer の公式機能ではなく、提携・検証・推奨されたものではありません。';
+      'すべてのルール、フィード、購読リスト、メタデータおよび再生 URL はコミュニティまたはユーザー自身の提供によるものであり、Fira Player の公式機能ではなく、提携・検証・推奨されたものではありません。';
 
   @override
   String get communityDisclaimerClause3Title => '3. プリインストールソースなし・厳格な制限';
 
   @override
   String get communityDisclaimerClause3Body =>
-      'FirePlayer には初期設定のコミュニティソースや購読リストは一切含まれません。本機能は初期状態で無効であり、App Store 版およびキッズモードでは利用できません。いつでも同意を撤回し全ソースを削除できます。';
+      'Fira Player には初期設定のコミュニティソースや購読リストは一切含まれません。本機能は初期状態で無効であり、App Store 版およびキッズモードでは利用できません。いつでも同意を撤回し全ソースを削除できます。';
 
   @override
   String get communityDisclaimerClause4Title => '4. 法令・著作権遵守に関するユーザー責任';
@@ -4823,11 +4823,192 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get communityDisclaimerAcceptCheckbox =>
-      'すべてのコミュニティソースが FirePlayer とは無関係な非公式サードパーティ製であることを理解し、法令・著作権上の全責任を負うことに同意します。';
+      'すべてのコミュニティソースが Fira Player とは無関係な非公式サードパーティ製であることを理解し、法令・著作権上の全責任を負うことに同意します。';
 
   @override
   String get communityDisclaimerCancelBtn => 'キャンセル';
 
   @override
   String get communityDisclaimerConfirmBtn => '同意して有効化';
+
+  @override
+  String get commonCancel => 'キャンセル';
+
+  @override
+  String get pluginsGenericActionFailed => '操作に失敗しました。しばらくしてから再試行してください。';
+
+  @override
+  String get communityQrUnsupportedKind =>
+      'この QR データ種別はコミュニティソースのインポートに対応していません。';
+
+  @override
+  String get communityStreamBlockedSsrf =>
+      '安全でない、またはプライベートネットワークの再生 URL をブロックしました。';
+
+  @override
+  String get communityErrSsrfBlocked =>
+      'セキュリティポリシーにより安全でない、またはプライベートネットワークの URL をブロックしました。';
+
+  @override
+  String get communityErrInvalidUrl =>
+      'URL 形式が無効です。正しい http/https アドレスを入力してください。';
+
+  @override
+  String get communityErrTimeout => '接続がタイムアウトしました。しばらくしてから再試行してください。';
+
+  @override
+  String get communityErrResponseTooLarge => 'リモートフィードの応答が 4 MiB の安全上限を超えました。';
+
+  @override
+  String get communityErrRedirectLimit => 'リモートソースのリダイレクト回数が多すぎます。';
+
+  @override
+  String get communityErrParseError => 'フィードまたはマニフェスト形式を解析できませんでした。';
+
+  @override
+  String get communityErrDisclaimerRequired => '最初に免責事項を確認して同意してください。';
+
+  @override
+  String get communityErrUnavailable => 'コミュニティソースブリッジは現在利用できないか無効になっています。';
+
+  @override
+  String get communityErrHttpError => 'リモートコミュニティソースに接続できませんでした。';
+
+  @override
+  String get communityErrGeneric => '操作に失敗しました。ソースを確認して再試行してください。';
+
+  @override
+  String get communityApiUrlLabel => 'API URL (https://...)';
+
+  @override
+  String get communitySubManifestUrlLabel => '購読マニフェスト URL (https://...)';
+
+  @override
+  String get communityRevokeConfirmBody =>
+      'コミュニティソースブリッジを無効化し、インポート済みのすべてのサードパーティソースを完全に削除します。続行しますか？';
+
+  @override
+  String get communityRevokeConfirmBtn => 'すべて削除';
+
+  @override
+  String communityRemoveConfirmBody(String name) {
+    return '「$name」をコミュニティソース一覧から削除しますか？';
+  }
+
+  @override
+  String get communityRemoveConfirmBtn => '削除';
+
+  @override
+  String get communityFeedLoadFailedTitle => 'フィードの読み込みに失敗しました';
+
+  @override
+  String get castManualProbeFooterTitle => 'IP / UPnP URL で手動接続';
+
+  @override
+  String castManualFoundToast(String name, String host) {
+    return '$name（$host）を検出しました';
+  }
+
+  @override
+  String get lanPushKidsBlocked => 'キッズモードでは LAN スマホ送信は無効です。';
+
+  @override
+  String get lanPushInvalidStreamScheme => '無効なストリーム URL スキームのため拒否されました。';
+
+  @override
+  String get lanPushIptvImported => 'スマホから IPTV プレイリストをインポートしました。';
+
+  @override
+  String lanPushIptvFailed(String error) {
+    return 'IPTV のインポートに失敗しました: $error';
+  }
+
+  @override
+  String lanPushSubtitleSaved(String fileName) {
+    return '字幕を保存しました: $fileName';
+  }
+
+  @override
+  String lanPushSubtitleFailed(String error) {
+    return '字幕の保存に失敗しました: $error';
+  }
+
+  @override
+  String get lanPushServerUrlCopied => 'サーバーアドレスをコピーしました。ソース画面に貼り付けて接続してください。';
+
+  @override
+  String get lanPushTmdbSaved => 'TMDB API キーを保存しました。';
+
+  @override
+  String lanPushTmdbFailed(String error) {
+    return 'TMDB キーの保存に失敗しました: $error';
+  }
+
+  @override
+  String get lanPushKindStreamUrl => 'ストリーム URL';
+
+  @override
+  String get lanPushKindIptvUrl => 'IPTV URL';
+
+  @override
+  String get lanPushKindIptvPlaylist => 'IPTV プレイリスト';
+
+  @override
+  String get lanPushKindCommunitySource => 'コミュニティソース';
+
+  @override
+  String get lanPushKindSubtitle => '字幕';
+
+  @override
+  String get lanPushKindServerUrl => 'サーバーアドレス';
+
+  @override
+  String get lanPushKindTmdbKey => 'TMDB キー';
+
+  @override
+  String get lanPushSessionExpired => 'セキュリティのため QR セッションの有効期限が切れました。';
+
+  @override
+  String get lanPushRegenerateBtn => 'QR を再生成';
+
+  @override
+  String lanPushExpiresIn(String time) {
+    return '有効期限まで $time';
+  }
+
+  @override
+  String get deepLinkProfileRestricted => 'このタイトルは現在のプロフィールでは制限されているか利用できません。';
+
+  @override
+  String get deepLinkKidsBlockedOpenUrl => 'キッズモードでは外部 URL の再生は無効です。';
+
+  @override
+  String get deepLinkKidsBlockedRuleImport => 'キッズモードではルールプラグインのインポートは無効です。';
+
+  @override
+  String get deepLinkAppStoreBlockedRuleImport =>
+      'アプリストア版ではルールプラグインのインポートは無効です。';
+
+  @override
+  String get crashBlackboxClearConfirmTitle => '診断ログを消去しますか？';
+
+  @override
+  String get crashBlackboxClearConfirmBody =>
+      'ローカルのクラッシュ履歴、レンダリング情報、診断ログを完全に削除します。';
+
+  @override
+  String get crashBlackboxExitHistoryTitle => 'Android プロセス終了履歴';
+
+  @override
+  String get crashBlackboxRenderSnapshotTitle => 'mpv レンダリング情報';
+
+  @override
+  String get engineAdvancedTuningTitle => '高度なエンジン調整';
+
+  @override
+  String get engineAdvancedTuningSubtitle =>
+      'ハードウェアデコード、HDRトーンマッピング、パススルー、キャッシュ、mpv.conf';
+
+  @override
+  String get qrPayloadTooLongError => 'リンクが長すぎて QR コードを生成できません。コピーを使用してください。';
 }

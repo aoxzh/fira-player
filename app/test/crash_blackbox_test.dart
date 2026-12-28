@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fira_player/src/bridge/app_diagnostic_log.dart';
 import 'package:fira_player/src/bridge/fira_core_service.dart';
 import 'package:fira_player/src/features/settings/crash_blackbox.dart';
 import 'package:fira_player/src/features/settings/crash_diagnostics_sheet.dart';
@@ -80,6 +81,43 @@ void main() {
       // Timestamps and Rust module paths remain readable.
       expect(clean, contains('2026-12-28T16:07:44.123Z'));
       expect(clean, contains('fira_core::lan_push'));
+    });
+
+    test('redacts SFTP/WebDAV/WS/RTMPS/file/fira URLs, forward-slash Windows paths, and multi-cookie headers', () {
+      final winForwardHome = ['C:', 'Users', 'Alice'].join('/');
+      final sample =
+          'sftp://alice:s3cr3t@nas.local:22/media/movie.mkv '
+          'dav://bob:pw@webdav.local/share davs://bob:pw@webdav.local/secure '
+          'rtmps://live.example.com/app/stream_key_999 '
+          'ws://127.0.0.1:8080/sync?token=abc wss://sync.example.com/room/1 '
+          'file:///$winForwardHome/Videos/clip.mkv '
+          'fira://rule/import?payload=secret123 '
+          'path=$winForwardHome/Downloads/movie.mkv\n'
+          'Cookie: theme=dark; PHPSESSID=super_secret_session_999; csrf=tok_456\n'
+          'Set-Cookie: sid=another_secret_777; Path=/; HttpOnly; Secure\n'
+          'Host: clean-line';
+
+      final clean = CrashBlackboxSanitizer.sanitize(sample);
+      expect(clean, isNot(contains('s3cr3t')));
+      expect(clean, isNot(contains('nas.local')));
+      expect(clean, isNot(contains('webdav.local')));
+      expect(clean, isNot(contains('stream_key_999')));
+      expect(clean, isNot(contains('sync.example.com')));
+      expect(clean, isNot(contains('secret123')));
+      expect(clean, isNot(contains('Alice')));
+      expect(clean, isNot(contains('super_secret_session_999')));
+      expect(clean, isNot(contains('tok_456')));
+      expect(clean, isNot(contains('another_secret_777')));
+      expect(clean, contains('sftp://[REDACTED]'));
+      expect(clean, contains('dav://[REDACTED]'));
+      expect(clean, contains('davs://[REDACTED]'));
+      expect(clean, contains('rtmps://[REDACTED]'));
+      expect(clean, contains('ws://[REDACTED]'));
+      expect(clean, contains('wss://[REDACTED]'));
+      expect(clean, contains('file://[REDACTED]'));
+      expect(clean, contains('fira://[REDACTED]'));
+      expect(clean, contains('path=[USER_PATH]/Downloads/movie.mkv'));
+      expect(clean, contains('Host: clean-line'));
     });
   });
 
@@ -193,6 +231,194 @@ void main() {
       expect(clearedNative, isTrue);
       expect(box.breadcrumbs, isEmpty);
       expect(box.lastRenderSnapshot, isNull);
+    });
+
+    test('clearAllLogs removes/truncates fira-core.log and fira-core.log.1', () async {
+      await box.beginSession(appVersion: '0.5.0');
+      final coreLog = File(
+        '${tempDir.path}${Platform.pathSeparator}${AppDiagnosticLog.coreLogFileName}',
+      );
+      final coreLog1 = File(
+        '${tempDir.path}${Platform.pathSeparator}${AppDiagnosticLog.coreLogFileName}.1',
+      );
+      final appLog = File(
+        '${tempDir.path}${Platform.pathSeparator}${AppDiagnosticLog.appLogFileName}',
+      );
+      await coreLog.writeAsString('2026-12-28 rust core log line\n');
+      await coreLog1.writeAsString('2026-12-27 rotated core log\n');
+      await appLog.writeAsString('2026-12-28 app log line\n');
+
+      final before = await box.collectReport(includeNativeChannel: false);
+      expect(before.combinedLogTail, contains('rust core log line'));
+
+      await box.clearAllLogs();
+      expect(coreLog.existsSync() ? coreLog.readAsStringSync() : '', isEmpty);
+      expect(coreLog1.existsSync() ? coreLog1.readAsStringSync() : '', isEmpty);
+      expect(appLog.existsSync() ? appLog.readAsStringSync() : '', isEmpty);
+
+      final after = await box.collectReport(includeNativeChannel: false);
+      expect(after.combinedLogTail, isEmpty);
+    });
+
+    test('onAppPaused disarms dirty flag and onAppResumed re-arms it', () async {
+      await box.beginSession(appVersion: '0.5.0');
+      final flag = File(
+        '${tempDir.path}${Platform.pathSeparator}${CrashBlackbox.dirtyFlagFileName}',
+      );
+      expect(flag.existsSync(), isTrue);
+      expect(box.isFlagArmed, isTrue);
+
+      // App goes to background (`paused`) -> dirty flag is cleared immediately.
+      await box.onAppPaused();
+      expect(flag.existsSync(), isFalse);
+      expect(box.isFlagArmed, isFalse);
+
+      // Process killed in background without `detached` -> next boot is NORMAL.
+      final afterBackgroundKill = CrashBlackbox();
+      afterBackgroundKill.setDirectoryOverride(tempDir);
+      expect(
+        await afterBackgroundKill.beginSession(appVersion: '0.5.0'),
+        CrashExitStatus.normal,
+      );
+
+      // Resuming from pause re-arms the flag so a foreground crash is still caught.
+      await afterBackgroundKill.onAppPaused();
+      expect(flag.existsSync(), isFalse);
+      await afterBackgroundKill.onAppResumed();
+      expect(flag.existsSync(), isTrue);
+      expect(afterBackgroundKill.isFlagArmed, isTrue);
+
+      final afterForegroundCrash = CrashBlackbox();
+      afterForegroundCrash.setDirectoryOverride(tempDir);
+      expect(
+        await afterForegroundCrash.beginSession(appVersion: '0.5.0'),
+        CrashExitStatus.abnormal,
+      );
+    });
+
+    test('reconciles dirty flag against Android API 30+ ApplicationExitInfo USER_REQUESTED/USER_STOPPED', () async {
+      final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+      final startedIso = DateTime.fromMillisecondsSinceEpoch(
+        nowMs - 5000,
+        isUtc: true,
+      ).toIso8601String();
+
+      expect(
+        CrashBlackbox.reconcileExitStatusWithAndroidHistory(
+          dirtyFlagStatus: CrashExitStatus.abnormal,
+          previousSessionStartedAtIso: startedIso,
+          exitHistory: [
+            AndroidExitRecord(
+              reason: 'USER_REQUESTED',
+              reasonCode: 10,
+              status: 0,
+              importance: 100,
+              pssKb: 100,
+              rssKb: 200,
+              timestampMs: nowMs,
+            ),
+          ],
+        ),
+        CrashExitStatus.normal,
+      );
+
+      expect(
+        CrashBlackbox.reconcileExitStatusWithAndroidHistory(
+          dirtyFlagStatus: CrashExitStatus.abnormal,
+          previousSessionStartedAtIso: startedIso,
+          exitHistory: [
+            AndroidExitRecord(
+              reason: 'USER_STOPPED',
+              reasonCode: 11,
+              status: 0,
+              importance: 100,
+              pssKb: 100,
+              rssKb: 200,
+              timestampMs: nowMs,
+            ),
+          ],
+        ),
+        CrashExitStatus.normal,
+      );
+
+      // Genuine CRASH_NATIVE or LOW_MEMORY stays abnormal.
+      expect(
+        CrashBlackbox.reconcileExitStatusWithAndroidHistory(
+          dirtyFlagStatus: CrashExitStatus.abnormal,
+          previousSessionStartedAtIso: startedIso,
+          exitHistory: [
+            AndroidExitRecord(
+              reason: 'CRASH_NATIVE',
+              reasonCode: 5,
+              status: 11,
+              importance: 100,
+              pssKb: 100,
+              rssKb: 200,
+              timestampMs: nowMs,
+            ),
+          ],
+        ),
+        CrashExitStatus.abnormal,
+      );
+
+      // Stale USER_REQUESTED predating previous session does NOT exonerate a newer dirty flag.
+      expect(
+        CrashBlackbox.reconcileExitStatusWithAndroidHistory(
+          dirtyFlagStatus: CrashExitStatus.abnormal,
+          previousSessionStartedAtIso: startedIso,
+          exitHistory: [
+            AndroidExitRecord(
+              reason: 'USER_REQUESTED',
+              reasonCode: 10,
+              status: 0,
+              importance: 100,
+              pssKb: 100,
+              rssKb: 200,
+              timestampMs: nowMs - 300000,
+            ),
+          ],
+        ),
+        CrashExitStatus.abnormal,
+      );
+    });
+
+    test('AppDiagnosticLog.getLogDir does not permanently cache pre-Rust fallback dir', () async {
+      final fallbackRoot = await Directory.systemTemp.createTemp('fira_fallback_');
+      final rustLogsDir = await Directory.systemTemp.createTemp('fira_rust_logs_');
+      var rustReady = false;
+      var rustCalls = 0;
+
+      AppDiagnosticLog.instance.setLogDirResolversForTest(
+        rustLogDirProvider: () async {
+          rustCalls++;
+          if (!rustReady) throw StateError('Rust not initialized yet');
+          return rustLogsDir.path;
+        },
+        fallbackSupportDirProvider: () async => fallbackRoot,
+      );
+      addTearDown(() async {
+        AppDiagnosticLog.instance.setLogDirResolversForTest();
+        if (fallbackRoot.existsSync()) await fallbackRoot.delete(recursive: true);
+        if (rustLogsDir.existsSync()) await rustLogsDir.delete(recursive: true);
+      });
+
+      // Before Rust init: returns fallback dir, does NOT cache it.
+      final first = await AppDiagnosticLog.instance.getLogDir();
+      expect(first?.path, '${fallbackRoot.path}${Platform.pathSeparator}logs');
+      expect(AppDiagnosticLog.instance.cachedLogDirForTest, isNull);
+      expect(rustCalls, 1);
+
+      // Once Rust initializes: resolves and permanently caches Rust log dir.
+      rustReady = true;
+      final second = await AppDiagnosticLog.instance.getLogDir();
+      expect(second?.path, rustLogsDir.path);
+      expect(AppDiagnosticLog.instance.cachedLogDirForTest?.path, rustLogsDir.path);
+      expect(rustCalls, 2);
+
+      // Subsequent calls return cached Rust log dir without re-invoking Rust.
+      final third = await AppDiagnosticLog.instance.getLogDir();
+      expect(third?.path, rustLogsDir.path);
+      expect(rustCalls, 2);
     });
 
     testWidgets('CrashDiagnosticsSheet shows abnormal badge, exit info, and QR export', (tester) async {

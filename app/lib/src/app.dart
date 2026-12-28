@@ -95,12 +95,19 @@ class _FiraAppState extends ConsumerState<FiraApp> with WidgetsBindingObserver {
             .onAppResumed(ref.read(firaCoreProvider)),
       );
       ref.read(autoSyncControllerProvider.notifier).onAppResumed();
+      if (CrashBlackbox.instance.isSessionStarted) {
+        unawaited(CrashBlackbox.instance.onAppResumed());
+      }
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       ref.read(appLifecycleBackgroundedProvider.notifier).setBackgrounded(true);
       ref.read(networkEnvironmentMonitorProvider).onAppPaused();
       ref.read(nsfwVaultUnlockedProvider.notifier).lock();
       FiraMemoryBudget.trimImageCacheOnBackground();
+      if (state == AppLifecycleState.paused &&
+          CrashBlackbox.instance.isSessionStarted) {
+        unawaited(CrashBlackbox.instance.onAppPaused());
+      }
     } else if (state == AppLifecycleState.detached &&
         CrashBlackbox.instance.isSessionStarted) {
       unawaited(CrashBlackbox.instance.endSessionCleanly());

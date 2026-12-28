@@ -66,10 +66,10 @@ class EpisodeLayoutPlan {
 }
 
 /// Threshold above which the 75th-percentile title triggers wide multi-line cards.
-const int kLongTitleP75WidthThreshold = 22;
+const int kLongTitleP75WidthThreshold = 36;
 
-/// Threshold above which the longest title triggers wide multi-line cards.
-const int kLongTitleMaxWidthThreshold = 28;
+/// Legacy threshold constant retained for callers inspecting single-title width.
+const int kLongTitleMaxWidthThreshold = 56;
 
 /// Computes visual column width of [text] using East Asian width rules:
 /// CJK / Hangul / Hiragana / Katakana / fullwidth = 2, ASCII / narrow = 1.
@@ -132,9 +132,9 @@ EpisodeLayoutPlan analyzeEpisodeTitleStrings(List<String> titles) {
   final p75Index = ((widths.length - 1) * 0.75).round();
   final p75W = widths[p75Index];
 
-  final hasLongTitles =
-      p75W >= kLongTitleP75WidthThreshold ||
-      maxW >= kLongTitleMaxWidthThreshold;
+  // Require the 75th-percentile title width to cross the threshold so a single
+  // moderately long episode title never drops 16:9 stills for the whole season.
+  final hasLongTitles = p75W >= kLongTitleP75WidthThreshold;
 
   if (hasLongTitles) {
     return EpisodeLayoutPlan(
@@ -193,10 +193,29 @@ class WideTitleEpisodeCard extends StatelessWidget {
   final ValueChanged<Offset>? onSecondaryTapUp;
   final VoidCallback? onLongPress;
 
+  static String _watchedToggleLabel(Locale locale, {required bool isWatched}) {
+    final lang = locale.languageCode.toLowerCase();
+    final isHant =
+        locale.scriptCode == 'Hant' ||
+        locale.countryCode == 'TW' ||
+        locale.countryCode == 'HK';
+    if (lang == 'ja') {
+      return isWatched ? '未視聴にする' : '視聴済みにする';
+    }
+    if (lang == 'zh') {
+      if (isHant) {
+        return isWatched ? '標記為未看' : '標記為已看';
+      }
+      return isWatched ? '标记为未看' : '标记为已看';
+    }
+    return isWatched ? 'Mark Unwatched' : 'Mark Watched';
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
+    final locale = Localizations.localeOf(context);
     final epNo = episode.episodeNo ?? fallbackIndex;
     final seasonNo = episode.seasonNo;
     final epCode = 'E${epNo.toString().padLeft(2, '0')}';
@@ -205,6 +224,10 @@ class WideTitleEpisodeCard extends StatelessWidget {
         : epCode;
     final progress = episode.progressFraction.clamp(0.0, 1.0);
     final inProgress = progress > 0.01 && !episode.isWatched;
+    final watchedTooltip = _watchedToggleLabel(
+      locale,
+      isWatched: episode.isWatched,
+    );
 
     return TvFocusableCard(
       key: Key('episode_wide_title_card_${episode.id}'),
@@ -277,17 +300,36 @@ class WideTitleEpisodeCard extends StatelessWidget {
                   ),
                   if (onToggleWatched != null) ...[
                     const SizedBox(width: FiraSpacing.xs),
-                    InkResponse(
-                      radius: 16,
-                      onTap: onToggleWatched,
-                      child: Icon(
-                        episode.isWatched
-                            ? Icons.check_circle_rounded
-                            : Icons.check_circle_outline_rounded,
-                        size: 18,
-                        color: episode.isWatched
-                            ? colors.flameGold
-                            : colors.onSurfaceVariant,
+                    ExcludeFocus(
+                      excluding: isTv,
+                      child: Semantics(
+                        button: true,
+                        toggled: episode.isWatched,
+                        label: watchedTooltip,
+                        child: Tooltip(
+                          message: watchedTooltip,
+                          child: SizedBox(
+                            key: Key('wide_episode_toggle_watched_${episode.id}'),
+                            width: FiraSizes.touchTargetMin,
+                            height: FiraSizes.touchTargetMin,
+                            child: InkResponse(
+                              radius: 24,
+                              canRequestFocus: !isTv,
+                              onTap: onToggleWatched,
+                              child: Center(
+                                child: Icon(
+                                  episode.isWatched
+                                      ? Icons.check_circle_rounded
+                                      : Icons.check_circle_outline_rounded,
+                                  size: 20,
+                                  color: episode.isWatched
+                                      ? colors.flameGold
+                                      : colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ],

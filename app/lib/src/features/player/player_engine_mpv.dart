@@ -13,6 +13,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'device_memory_profile.dart';
 import 'dovi_p5_fallback_shader.dart';
+import 'dovi_p5_mpv_applier.dart';
 import 'player_engine.dart';
 import 'player_pro_controls.dart';
 import 'player_video_dsp.dart';
@@ -142,8 +143,8 @@ class MpvEngineConfigurator {
       await subtitleStyle.applyToPlayer(player, ensureVisible: false);
     }
     if (_isAndroid) {
-      await applyAndroidDolbyVisionProfile5Fix(player, settings: settings);
-    } else if (settings.enableDoviP5ShaderFallback) {
+      await applyDolbyVisionProfile5Fix(player, settings: settings);
+    } else {
       await applyPortableDoviP5ShaderFallback(player, settings: settings);
     }
   }
@@ -622,8 +623,27 @@ class MpvEngineConfigurator {
   /// `gpu-next` is unavailable, falls back to the portable clean-room GLSL
   /// shader ([DoviP5FallbackShader]) if enabled.
   ///
+  /// Cross-platform post-open Dolby Vision Profile 5 remediation.
+  static Future<DoviP5FixResult> applyDolbyVisionProfile5Fix(
+    Player player, {
+    required PlayerEngineSettings settings,
+    bool? isAndroidOverride,
+    MpvPropertyGetter? getPropertyOverride,
+    MpvPropertySetter? setPropertyOverride,
+    Future<void> Function(List<String> args)? commandOverride,
+    Directory? shaderCacheDirOverride,
+  }) => DoviP5MpvApplier.applyFix(
+    player,
+    settings: settings,
+    isAndroidOverride: isAndroidOverride,
+    getPropertyOverride: getPropertyOverride,
+    setPropertyOverride: setPropertyOverride,
+    commandOverride: commandOverride,
+    shaderCacheDirOverride: shaderCacheDirOverride,
+  );
+
   /// Returns `true` when either the `gpu-next` fix or the portable GLSL shader
-  /// fallback was newly applied during this call.
+  /// fallback was newly applied on Android during this call.
   static Future<bool> applyAndroidDolbyVisionProfile5Fix(
     Player player, {
     required PlayerEngineSettings settings,
@@ -635,187 +655,25 @@ class MpvEngineConfigurator {
   }) async {
     final isAndroid = isAndroidOverride ?? _isAndroid;
     if (!isAndroid) return false;
-    final hasOverrides =
-        getPropertyOverride != null ||
-        setPropertyOverride != null ||
-        commandOverride != null;
-    if (!hasOverrides && player.platform is! NativePlayer) return false;
-
-    Future<String?> prop(String name) => _getMpvProperty(
+    final res = await DoviP5MpvApplier.applyFix(
       player,
-      name,
+      settings: settings,
+      isAndroidOverride: true,
       getPropertyOverride: getPropertyOverride,
+      setPropertyOverride: setPropertyOverride,
+      commandOverride: commandOverride,
+      shaderCacheDirOverride: shaderCacheDirOverride,
     );
-
-    final dvProfile = int.tryParse(
-      await prop('current-tracks/video/dolby-vision-profile') ?? '',
-    );
-    if (dvProfile != 5) return false;
-
-    final hwCurrent = await prop('hwdec-current');
-    final voCurrent = await prop('current-vo');
-    final customProps = parseCustomMpvConf(settings.customMpvConf);
-    final preferGpuOnly =
-        settings.androidVideoRenderer == FiraAndroidVideoRenderer.gpu;
-
-    var appliedFix = false;
-    if (!preferGpuOnly &&
-        needsAndroidDolbyVisionProfile5Fix(
-          isAndroid: true,
-          dolbyVisionProfile: dvProfile,
-          hwdecCurrent: hwCurrent,
-          voCurrent: voCurrent,
-          customMpvConf: settings.customMpvConf,
-        )) {
-      if (!customProps.containsKey('vo') &&
-          voCurrent != null &&
-          voCurrent.isNotEmpty &&
-          voCurrent.toLowerCase() != 'gpu-next') {
-        await _setMpvProperty(
-          player,
-          'gpu-api',
-          'vulkan,opengl',
-          setPropertyOverride: setPropertyOverride,
-        );
-        await _setMpvProperty(
-          player,
-          'vo',
-          'gpu-next',
-          setPropertyOverride: setPropertyOverride,
-        );
-        if (voCurrent.toLowerCase() == 'mediacodec_embed') {
-          await _setMpvProperty(
-            player,
-            'vid',
-            'auto',
-            setPropertyOverride: setPropertyOverride,
-          );
-        }
-        appliedFix = true;
-      }
-      if (settings.hdrToneMapping != FiraHdrToneMapping.passthrough &&
-          !customProps.containsKey('target-colorspace-hint')) {
-        await _setMpvProperty(
-          player,
-          'target-colorspace-hint',
-          'no',
-          setPropertyOverride: setPropertyOverride,
-        );
-      }
-      if (!customProps.containsKey('hwdec')) {
-        await _setMpvProperty(
-          player,
-          'vd-lavc-threads',
-          '0',
-          setPropertyOverride: setPropertyOverride,
-        );
-        await _setMpvProperty(
-          player,
-          'hwdec',
-          'no',
-          setPropertyOverride: setPropertyOverride,
-        );
-        appliedFix = true;
-      }
-    }
-
-    // Re-check effective VO: if user forced `vo=gpu`, device lacks `gpu-next`,
-    // or VO stayed on `gpu`/`libmpv`, fall back to the portable DoVi P5 GLSL shader.
-    final effectiveVo = (await prop('current-vo')) ?? voCurrent;
-    final voLower = (effectiveVo ?? '').trim().toLowerCase();
-    final needsPortableShader =
-        preferGpuOnly || (voLower.isNotEmpty && voLower != 'gpu-next');
-    if (needsPortableShader) {
-      if (!customProps.containsKey('hwdec') &&
-          (hwCurrent ?? '').trim().toLowerCase() != 'no') {
-        await _setMpvProperty(
-          player,
-          'vd-lavc-threads',
-          '0',
-          setPropertyOverride: setPropertyOverride,
-        );
-        await _setMpvProperty(
-          player,
-          'hwdec',
-          'no',
-          setPropertyOverride: setPropertyOverride,
-        );
-      }
-      final shaderApplied = await applyPortableDoviP5ShaderFallback(
-        player,
-        settings: settings,
-        dolbyVisionProfileOverride: dvProfile,
-        voCurrentOverride: effectiveVo,
-        getPropertyOverride: getPropertyOverride,
-        setPropertyOverride: setPropertyOverride,
-        commandOverride: commandOverride,
-        shaderCacheDirOverride: shaderCacheDirOverride,
-      );
-      if (shaderApplied) return true;
-      // Only enable `gpu-dumb-mode=yes` on Android SW `vo=gpu` when the DoVi P5
-      // GLSL shader is NOT active (since `gpu-dumb-mode=yes` disables FBOs and
-      // ignores `--glsl-shaders` in libmpv).
-      if (!settings.enableDoviP5ShaderFallback &&
-          voLower == 'gpu' &&
-          !customProps.containsKey('gpu-dumb-mode')) {
-        await _setMpvProperty(
-          player,
-          'gpu-dumb-mode',
-          'yes',
-          setPropertyOverride: setPropertyOverride,
-        );
-      }
-    }
-
-    return appliedFix;
+    return res == DoviP5FixResult.libplaceboGpuNext ||
+        res == DoviP5FixResult.portableGlslShader;
   }
 
-  static List<String> _parseMpvShaderList(String? raw) {
-    final trimmed = raw?.trim() ?? '';
-    if (trimmed.isEmpty) return const [];
-    if (trimmed.startsWith('[')) {
-      try {
-        final decoded = jsonDecode(trimmed);
-        if (decoded is List) {
-          return decoded
-              .map((e) => e?.toString().trim() ?? '')
-              .where((s) => s.isNotEmpty)
-              .toList(growable: false);
-        }
-      } catch (_) {}
-    }
-    if (trimmed.contains(';')) {
-      return trimmed
-          .split(';')
-          .map((s) => s.trim())
-          .where((s) => s.isNotEmpty)
-          .toList(growable: false);
-    }
-    final hasWindowsDrive = RegExp(r'^[a-zA-Z]:[\\/]').hasMatch(trimmed);
-    if (!hasWindowsDrive && trimmed.contains(':')) {
-      return trimmed
-          .split(':')
-          .map((s) => s.trim())
-          .where((s) => s.isNotEmpty)
-          .toList(growable: false);
-    }
-    return [trimmed];
-  }
-
-  static String _normalizeShaderPath(String path) =>
-      path.trim().replaceAll('\\', '/');
-
-  /// Evaluates strict DoVi Profile 5 guardrails and attaches the portable
-  /// clean-room `//!HOOK MAIN` IPT-PQ-c2 -> BT.709 GLSL shader when `vo=gpu`
-  /// / OpenGL ES / ANGLE is active and `gpu-next` is unavailable.
-  ///
-  /// Idempotent on repeated calls: deduplicates against existing `glsl-shaders`
-  /// and removes stale DoVi P5 shader entries before appending so IPT-PQ-c2
-  /// conversion is never stacked twice. Also disables `gpu-dumb-mode` (unless
-  /// explicitly pinned in `customMpvConf`) so `vo=gpu` executes custom shaders.
+  /// Evaluates strict DoVi Profile 5 guardrails and attaches (or cleans up)
+  /// the portable clean-room `//!HOOK MAIN` IPT-PQ-c2 -> BT.709 GLSL shader.
   static Future<bool> applyPortableDoviP5ShaderFallback(
     Player player, {
     required PlayerEngineSettings settings,
+    bool? isAndroidOverride,
     int? dolbyVisionProfileOverride,
     String? voCurrentOverride,
     MpvPropertyGetter? getPropertyOverride,
@@ -823,118 +681,18 @@ class MpvEngineConfigurator {
     Future<void> Function(List<String> args)? commandOverride,
     Directory? shaderCacheDirOverride,
   }) async {
-    if (!settings.enableDoviP5ShaderFallback) return false;
-    final hasOverrides =
-        getPropertyOverride != null ||
-        setPropertyOverride != null ||
-        commandOverride != null;
-    if (!hasOverrides && player.platform is! NativePlayer) return false;
-
-    Future<String?> prop(String name) => _getMpvProperty(
+    final res = await DoviP5MpvApplier.applyPortableShaderDetailed(
       player,
-      name,
+      settings: settings,
+      isAndroidOverride: isAndroidOverride,
+      dolbyVisionProfileOverride: dolbyVisionProfileOverride,
+      voCurrentOverride: voCurrentOverride,
       getPropertyOverride: getPropertyOverride,
-    );
-
-    final dvProfile =
-        dolbyVisionProfileOverride ??
-        int.tryParse(
-          await prop('current-tracks/video/dolby-vision-profile') ?? '',
-        );
-    final voCurrent = voCurrentOverride ?? await prop('current-vo');
-    final colorMatrix = await prop('video-params/colormatrix');
-    final videoPrimaries = await prop('video-params/primaries');
-    final videoGamma = await prop('video-params/gamma');
-    final pixelFormat = await prop('video-params/pixelformat');
-
-    final eligibility = DoviP5FallbackShader.evaluateEligibility(
-      enabled: settings.enableDoviP5ShaderFallback,
-      dolbyVisionProfile: dvProfile,
-      voCurrent: voCurrent,
-      colorMatrix: colorMatrix,
-      videoPrimaries: videoPrimaries,
-      videoGamma: videoGamma,
-      pixelFormat: pixelFormat,
-    );
-    if (!eligibility.shouldApply) return false;
-
-    final peakNits = switch (settings.hdrBrightnessPreset) {
-      FiraHdrBrightnessPreset.vivid => 150.0,
-      FiraHdrBrightnessPreset.bright => 203.0,
-      FiraHdrBrightnessPreset.natural => 250.0,
-      FiraHdrBrightnessPreset.raw => 203.0,
-    };
-    final shaderPath = await DoviP5FallbackShader.materializeShaderFile(
-      options: DoviP5ShaderOptions(
-        targetPeakNits: peakNits,
-        inputMatrix: eligibility.assumedInputMatrix,
-      ),
-      cacheDir: shaderCacheDirOverride,
-    );
-    if (shaderPath == null || shaderPath.isEmpty) return false;
-
-    // Ensure `gpu-dumb-mode=no` so `vo=gpu` executes custom `--glsl-shaders`
-    // (respecting explicit user override in `customMpvConf`).
-    final customProps = parseCustomMpvConf(settings.customMpvConf);
-    if (!customProps.containsKey('gpu-dumb-mode')) {
-      await _setMpvProperty(
-        player,
-        'gpu-dumb-mode',
-        'no',
-        setPropertyOverride: setPropertyOverride,
-      );
-    }
-
-    // Deduplicate against currently attached shaders to avoid double-mapping.
-    final rawExisting = await prop('glsl-shaders');
-    final existingShaders = _parseMpvShaderList(rawExisting);
-    final targetNorm = _normalizeShaderPath(shaderPath);
-    if (existingShaders.any((p) => _normalizeShaderPath(p) == targetNorm)) {
-      return false;
-    }
-
-    Future<bool> runCmd(List<String> args) async {
-      if (commandOverride != null) {
-        try {
-          await commandOverride(args);
-          return true;
-        } catch (_) {
-          return false;
-        }
-      }
-      final platform = player.platform;
-      if (platform is NativePlayer) {
-        try {
-          await platform.command(args);
-          return true;
-        } catch (_) {
-          return false;
-        }
-      }
-      return false;
-    }
-
-    // Remove any previously attached DoVi P5 shader variant (or best-effort
-    // remove `shaderPath` when `glsl-shaders` property could not be queried).
-    final staleDoviShaders = existingShaders
-        .where((p) => _normalizeShaderPath(p).contains('fira_dovi_p5_'))
-        .toList(growable: false);
-    for (final stale in staleDoviShaders) {
-      await runCmd(['change-list', 'glsl-shaders', 'remove', stale]);
-    }
-    if (rawExisting == null) {
-      await runCmd(['change-list', 'glsl-shaders', 'remove', shaderPath]);
-    }
-
-    if (await runCmd(['change-list', 'glsl-shaders', 'append', shaderPath])) {
-      return true;
-    }
-    return _setMpvProperty(
-      player,
-      'glsl-shaders',
-      shaderPath,
       setPropertyOverride: setPropertyOverride,
+      commandOverride: commandOverride,
+      shaderCacheDirOverride: shaderCacheDirOverride,
     );
+    return res == DoviP5FixResult.portableGlslShader;
   }
 
   /// Probes `libmpv`'s runtime `decoder-list` property to determine whether

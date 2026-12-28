@@ -2,12 +2,24 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fira_player/src/bridge/fira_core_service.dart'
+    show activeFamilyProfileProvider;
+import 'package:fira_player/src/bridge/fira_library_bridge_ext.dart'
+    show FiraUserProfile;
+import 'package:fira_player/src/features/anime/community_sources_consent.dart'
+    show communityAppStoreChannelProvider;
 import 'package:fira_player/src/features/plugins/community_source_browser_page.dart';
+import 'package:fira_player/src/features/plugins/community_source_entry_card.dart';
 import 'package:fira_player/src/features/plugins/community_source_service.dart';
 import 'package:fira_player/src/features/plugins/community_vod_feed_parser.dart';
+import 'package:fira_player/src/layout/tv_focus.dart';
 import 'package:fira_player/src/theme/theme.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+
+class _RealHttpOverrides extends HttpOverrides {}
 
 /// Deterministic public DNS resolver returning a public IPv4 address for
 /// `*.example.invalid` test hosts without making real network calls.
@@ -645,5 +657,349 @@ void main() {
         expect(playedSource, 'Example Community');
       },
     );
+
+    test('SSRF hardening: pins validated IP, fails closed on null remoteAddress, rejects unsafe posters & episodes', () async {
+      // 1. Fail closed when requireRemoteAddress == true and remoteAddress == null.
+      final strictClient = CommunityHardenedHttpClient(
+        ssrfGuard: CommunitySsrfGuard(dnsLookup: _fakePublicDns),
+        requireRemoteAddress: true,
+        transport: (_, {required headers, required timeout}) async =>
+            _okTextResponse('{"code":1,"list":[]}'),
+      );
+      await expectLater(
+        strictClient.getText('https://strict.example.invalid/feed'),
+        throwsA(
+          isA<CommunitySourceException>().having(
+            (e) => e.code,
+            'code',
+            CommunitySourceErrorCode.ssrfBlocked,
+          ),
+        ),
+      );
+
+      // 2. Real HttpServer test proving HttpClient.connectionFactory pins validated IP
+      //    without secondary DNS lookup and preserves original Host header.
+      await HttpOverrides.runWithHttpOverrides(() async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        try {
+          String? capturedHost;
+          server.listen((req) async {
+            capturedHost = req.headers.value(HttpHeaders.hostHeader);
+            req.response
+              ..statusCode = 200
+              ..write('{"code":1,"list":[]}');
+            await req.response.close();
+          });
+
+          final pinnedClient = CommunityHardenedHttpClient(
+            ssrfGuard: CommunitySsrfGuard(
+              dnsLookup: (_) async => [InternetAddress.loopbackIPv4],
+              allowLoopbackForTest: true,
+            ),
+          );
+          final body = await pinnedClient.getText(
+            'http://rebind.example.invalid:${server.port}/vod',
+          );
+          expect(body, '{"code":1,"list":[]}');
+          expect(capturedHost, 'rebind.example.invalid:${server.port}');
+        } finally {
+          await server.close(force: true);
+        }
+      }, _RealHttpOverrides());
+
+      // 3. Feed parser rejects non-public/obfuscated/userinfo URLs for posters & episodes.
+      final unsafeFeed = jsonEncode({
+        'code': 1,
+        'list': [
+          {
+            'vod_id': 1,
+            'vod_name': 'Unsafe Poster & Episodes',
+            'vod_pic': 'http://169.254.169.254/latest/meta-data/',
+            'vod_play_from': 'Main',
+            'vod_play_url':
+                'Loop\$http://127.0.0.1/a.m3u8#Obf\$http://2130706433/b.m3u8#Cred\$https://u:p@cdn.example.invalid/c.m3u8#Zone\$http://[fe80::1%25eth0]/d.m3u8#Ok\$https://cdn.example.invalid/ok.m3u8',
+          },
+        ],
+      });
+      final parsed = CommunityVodFeedParser.parseJsonFeed(unsafeFeed);
+      expect(parsed.items.single.posterUrl, isNull);
+      expect(parsed.items.single.routes.single.episodes, hasLength(1));
+      expect(
+        parsed.items.single.routes.single.episodes.single.url,
+        'https://cdn.example.invalid/ok.m3u8',
+      );
+
+      // 4. Multiline episodes with '#' in titles are not split on '#'.
+      final multiline = CommunityVodFeedParser.parsePlayRoutes(
+        playFrom: 'Main',
+        playUrl:
+            'Ep #1\$https://cdn.example.invalid/1.m3u8\nEp #2\$https://cdn.example.invalid/2.m3u8',
+      );
+      expect(multiline.single.episodes, hasLength(2));
+      expect(multiline.single.episodes[0].title, 'Ep #1');
+      expect(multiline.single.episodes[1].title, 'Ep #2');
+
+      // 5. XML _extractTags skips CDATA and comments during opening scan.
+      const xmlWithCdata = '''
+      <rss><list page="1" pagecount="1">
+        <!-- <video><id>999</id><name>Commented Out</name></video> -->
+        <video>
+          <id>7</id>
+          <name><![CDATA[Real <video> Title]]></name>
+          <des><![CDATA[<name>Fake Inside CDATA</name>]]></des>
+          <pic>http://127.0.0.1/ssrf.jpg</pic>
+        </video>
+      </list></rss>
+      ''';
+      final xmlPage = CommunityVodFeedParser.parseXmlFeed(xmlWithCdata);
+      expect(xmlPage.items, hasLength(1));
+      expect(xmlPage.items.single.id, '7');
+      expect(xmlPage.items.single.title, 'Real <video> Title');
+      expect(xmlPage.items.single.posterUrl, isNull);
+    });
+
+    test('setEnabled(false) blocks _requireReady, external import wraps parseError, FNV-1a UID deterministic, provider respects App Store channel', () async {
+      final service = CommunitySourceService(
+        store: MemoryCommunitySourceStore(),
+        httpClient: CommunityHardenedHttpClient(
+          ssrfGuard: CommunitySsrfGuard(dnsLookup: _fakePublicDns),
+          transport: (_, {required headers, required timeout}) async =>
+              _okTextResponse('{"code":1,"list":[]}'),
+        ),
+        isAppStoreBuildOverride: false,
+      );
+      await service.acceptDisclaimer();
+      final src = await service.importSingleSource(
+        name: 'Feed',
+        apiUrl: 'https://feed.example.invalid/vod',
+      );
+
+      // Disabling master toggle MUST block browse/import via _requireReady().
+      await service.setEnabled(false);
+      await expectLater(
+        service.browse(src),
+        throwsA(
+          isA<CommunitySourceException>().having(
+            (e) => e.code,
+            'code',
+            CommunitySourceErrorCode.unavailable,
+          ),
+        ),
+      );
+      // Re-enabling works cleanly without deadlock.
+      await service.setEnabled(true);
+      expect((await service.browse(src)).items, isEmpty);
+
+      // Invalid manifest JSON wraps FormatException into CommunitySourceException(parseError).
+      await expectLater(
+        service.importFromExternalPayload('{"sources":[]}'),
+        throwsA(
+          isA<CommunitySourceException>().having(
+            (e) => e.code,
+            'code',
+            CommunitySourceErrorCode.parseError,
+          ),
+        ),
+      );
+
+      // Deterministic FNV-1a UID & QR payload kind filter.
+      final uid1 = communityStreamItemUid('https://cdn.example.invalid/a.m3u8');
+      final uid2 = communityStreamItemUid('https://cdn.example.invalid/a.m3u8');
+      expect(uid1, equals(uid2));
+      expect(uid1, startsWith('community:'));
+      expect(isAcceptedCommunityQrPayloadKind('community_source'), isTrue);
+      expect(isAcceptedCommunityQrPayloadKind('server_url'), isTrue);
+      expect(isAcceptedCommunityQrPayloadKind('tmdb_key'), isFalse);
+      expect(isAcceptedCommunityQrPayloadKind('subtitle_file'), isFalse);
+
+      // communitySourceServiceProvider wired to communityAppStoreChannelProvider.
+      final container = ProviderContainer(
+        overrides: [communityAppStoreChannelProvider.overrideWithValue(true)],
+      );
+      addTearDown(container.dispose);
+      expect(
+        container.read(communitySourceServiceProvider).isAvailable(isKidsMode: false),
+        isFalse,
+      );
+    });
+
+    testWidgets(
+      'browser guards destructive revoke with confirmation, shows single error with Retry, drops stale feed, wraps poster in TvFocusableCard, and validates episode SSRF',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 860);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        var failFeed = true;
+        final slowSource1 = Completer<CommunityHttpRawResponse>();
+        var dnsToPrivate = false;
+        final service = CommunitySourceService(
+          store: MemoryCommunitySourceStore(),
+          httpClient: CommunityHardenedHttpClient(
+            ssrfGuard: CommunitySsrfGuard(
+              dnsLookup: (host) async => dnsToPrivate
+                  ? [InternetAddress('169.254.169.254')]
+                  : [InternetAddress('93.184.216.34')],
+            ),
+            transport: (uri, {required headers, required timeout}) async {
+              if (uri.host == 'slow.example.invalid') {
+                return slowSource1.future;
+              }
+              if (failFeed) {
+                return const CommunityHttpRawResponse(
+                  statusCode: 500,
+                  headers: {},
+                  byteStream: Stream<List<int>>.empty(),
+                );
+              }
+              return _okTextResponse(
+                jsonEncode({
+                  'code': 1,
+                  'list': [
+                    {
+                      'vod_id': 9,
+                      'vod_name': 'Fast Film',
+                      'vod_remarks': '4K',
+                      'vod_play_from': 'Main',
+                      'vod_play_url': 'Ep 1\$https://rebind-ep.example.invalid/1.m3u8',
+                    },
+                  ],
+                }),
+              );
+            },
+          ),
+          isAppStoreBuildOverride: false,
+        );
+        await service.acceptDisclaimer();
+        await service.importSingleSource(
+          id: 'fast',
+          name: 'Fast Feed',
+          apiUrl: 'https://fast.example.invalid/vod',
+        );
+        await service.importSingleSource(
+          id: 'slow',
+          name: 'Slow Feed',
+          apiUrl: 'https://slow.example.invalid/vod',
+        );
+
+        String? playedUrl;
+        var currentProfile = FiraUserProfile.defaultOwner;
+        final container = ProviderContainer(
+          overrides: [
+            activeFamilyProfileProvider.overrideWith((_) async => currentProfile),
+          ],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: wrapApp(
+              CommunitySourceBrowserPage(
+                service: service,
+                onPlayStream: ({
+                  required String title,
+                  required String url,
+                  required String sourceName,
+                }) => playedUrl = url,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Feed error shows single error state with Retry (NOT "No Videos Found").
+        expect(find.byKey(const Key('community_feed_error_state')), findsOneWidget);
+        expect(find.byKey(const Key('community_feed_retry_btn')), findsOneWidget);
+        expect(find.text('No Videos Found'), findsNothing);
+
+        // Retry succeeds -> TvFocusableCard rendered.
+        failFeed = false;
+        await tester.tap(find.byKey(const Key('community_feed_retry_btn')));
+        await tester.pumpAndSettle();
+        expect(find.byType(TvFocusableCard), findsOneWidget);
+
+        // Stale feed race: select slow source, switch back to fast, then complete slow -> fast stays!
+        await tester.tap(find.byKey(const Key('community_source_pill_slow')));
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('community_source_pill_fast')));
+        await tester.pumpAndSettle();
+        slowSource1.complete(
+          _okTextResponse(
+            jsonEncode({
+              'code': 1,
+              'list': [
+                {'vod_id': 99, 'vod_name': 'Stale Clobber Film'},
+              ],
+            }),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Fast Film'), findsOneWidget);
+        expect(find.text('Stale Clobber Film'), findsNothing);
+
+        // Open detail & simulate DNS rebinding to metadata IP at episode play time -> blocked!
+        await tester.tap(find.byKey(const Key('community_vod_card_9')));
+        await tester.pumpAndSettle();
+        dnsToPrivate = true;
+        await tester.tap(find.byKey(const Key('community_episode_btn_0_0')));
+        await tester.pumpAndSettle();
+        expect(playedUrl, isNull);
+        expect(find.byKey(const Key('community_detail_retry_btn')), findsOneWidget);
+        Navigator.of(tester.element(find.byKey(const Key('community_detail_retry_btn')))).pop();
+        await tester.pumpAndSettle();
+
+        // Revoke-All requires confirmation dialog before clearing.
+        await tester.tap(find.byKey(const Key('community_revoke_btn')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('community_revoke_confirm_btn')), findsOneWidget);
+        expect((await service.listSources()).length, 2); // NOT cleared yet
+        await tester.tap(find.byKey(const Key('community_revoke_confirm_btn')));
+        await tester.pumpAndSettle();
+        expect(await service.listSources(), isEmpty);
+
+        // Live Kids Mode switch via activeFamilyProfileProvider immediately blocks browser!
+        currentProfile = const FiraUserProfile(
+          id: 2,
+          uid: 'kids',
+          name: 'Kids',
+          avatarColor: '#34C759',
+          isKids: true,
+          maxRating: 'PG',
+          hasPin: false,
+        );
+        container.invalidate(activeFamilyProfileProvider);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('community_unavailable_state')), findsOneWidget);
+      },
+    );
+
+    testWidgets('disclaimer dialog scrolls clauses with D-Pad arrowDown', (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final service = CommunitySourceService(
+        store: MemoryCommunitySourceStore(),
+        isAppStoreBuildOverride: false,
+      );
+      await tester.pumpWidget(
+        wrapApp(CommunitySourceBrowserPage(service: service)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('community_open_disclaimer_btn')));
+      await tester.pumpAndSettle();
+
+      final scrollView = tester.widget<SingleChildScrollView>(
+        find.byKey(const Key('community_disclaimer_scroll_view')),
+      );
+      final before = scrollView.controller!.offset;
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(scrollView.controller!.offset, greaterThan(before));
+    });
   });
 }

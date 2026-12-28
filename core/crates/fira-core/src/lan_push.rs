@@ -58,6 +58,9 @@ pub const MAX_DIAGNOSTICS_BYTES: usize = 512 * 1024;
 /// Maximum queued payloads held in memory before oldest entries are evicted.
 pub const MAX_QUEUED_PAYLOADS: usize = 64;
 
+/// Maximum aggregate bytes held in `LanPushManager::queue` across all queued payloads (16 MiB).
+pub const MAX_QUEUED_BYTES: usize = 16 * 1024 * 1024;
+
 /// Default session lifetime in milliseconds (10 minutes).
 pub const DEFAULT_SESSION_TTL_MS: i64 = 10 * 60 * 1000;
 
@@ -96,12 +99,14 @@ impl LanPushMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LanPushKind {
-    /// Direct HTTP/HTTPS stream URL.
+    /// Direct stream URL (`http`, `https`, `rtsp`, `rtmp`, `rtmps`, `rtp`, `udp`).
     StreamUrl,
     /// User-owned IPTV playlist URL (gated by `allow_iptv`).
     IptvUrl,
     /// User-owned IPTV M3U/TXT inline playlist content (gated by `allow_iptv`).
     IptvText,
+    /// Community VOD source URL (`http`/`https`/`fira://`) or JSON manifest (gated by `allow_community_source`).
+    CommunitySource,
     /// External subtitle file content (`.srt`, `.ass`, `.ssa`, `.vtt`).
     SubtitleFile,
     /// WebDAV / Jellyfin / Emby / Plex server base URL.
@@ -116,6 +121,7 @@ impl LanPushKind {
             Self::StreamUrl => "stream_url",
             Self::IptvUrl => "iptv_url",
             Self::IptvText => "iptv_text",
+            Self::CommunitySource => "community_source",
             Self::SubtitleFile => "subtitle_file",
             Self::ServerUrl => "server_url",
             Self::TmdbKey => "tmdb_key",
@@ -124,6 +130,10 @@ impl LanPushKind {
 
     fn is_iptv(self) -> bool {
         matches!(self, Self::IptvUrl | Self::IptvText)
+    }
+
+    fn is_community_source(self) -> bool {
+        matches!(self, Self::CommunitySource)
     }
 }
 
@@ -154,6 +164,9 @@ pub struct LanPushStartRequest {
     /// App Store builds should pass `false`.
     #[serde(default = "default_true")]
     pub allow_iptv: bool,
+    /// Whether the `community_source` push kind is enabled (defaults to `false`).
+    #[serde(default)]
+    pub allow_community_source: bool,
     /// Optional TTL override in milliseconds (clamped to 10s..=30m).
     #[serde(default)]
     pub ttl_ms: Option<i64>,
@@ -172,6 +185,9 @@ pub struct LanPushSessionInfo {
     pub mode: String,
     /// Whether IPTV push kinds are accepted by this session.
     pub allow_iptv: bool,
+    /// Whether `community_source` push kind is accepted by this session.
+    #[serde(default)]
+    pub allow_community_source: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -186,6 +202,7 @@ struct PushRequestBody {
 struct ServerState {
     mode: LanPushMode,
     allow_iptv: bool,
+    allow_community_source: bool,
     allow_loopback: bool,
     expires_at_ms: i64,
     revoked: Arc<AtomicBool>,
@@ -324,6 +341,7 @@ impl LanPushManager {
         let state = ServerState {
             mode: req.mode,
             allow_iptv: req.allow_iptv,
+            allow_community_source: req.allow_community_source,
             allow_loopback,
             expires_at_ms,
             revoked: revoked.clone(),
@@ -367,6 +385,7 @@ impl LanPushManager {
             port,
             mode: req.mode.as_str().to_string(),
             allow_iptv: req.allow_iptv,
+            allow_community_source: req.allow_community_source,
         };
         if let Ok(encoded) = serde_json::to_string(&info) {
             if let Ok(mut slot) = self.start_result.lock() {
@@ -505,13 +524,27 @@ fn encode_base64url_nopad(input: &[u8]) -> String {
     out
 }
 
-fn detect_lan_ipv4() -> Option<Ipv4Addr> {
+fn probe_default_route_ipv4() -> Option<Ipv4Addr> {
     let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
     sock.connect("8.8.8.8:80").ok()?;
     match sock.local_addr().ok()?.ip() {
         IpAddr::V4(ip) if is_allowed_peer_ip(IpAddr::V4(ip), false) => Some(ip),
         _ => None,
     }
+}
+
+fn detect_lan_ipv4() -> Option<Ipv4Addr> {
+    let candidates = crate::cast::dlna_probe::enumerate_lan_ipv4_interfaces();
+    let route_hint = probe_default_route_ipv4();
+    crate::cast::dlna_probe::select_best_local_lan_ipv4(&candidates, route_hint).or(route_hint)
+}
+
+fn payload_byte_size(payload: &LanPushPayload) -> usize {
+    payload
+        .kind
+        .len()
+        .saturating_add(payload.value.len())
+        .saturating_add(payload.file_name.as_ref().map_or(0, String::len))
 }
 
 fn truncate_utf8(mut s: String, max_bytes: usize) -> String {
@@ -629,9 +662,13 @@ async fn handle_root(
         LanPushMode::Diagnostics => apply_security_headers(
             Html(render_diagnostics_html(&state.diagnostics_markdown)).into_response(),
         ),
-        LanPushMode::Push => {
-            apply_security_headers(Html(render_push_html(state.allow_iptv)).into_response())
-        }
+        LanPushMode::Push => apply_security_headers(
+            Html(render_push_html(
+                state.allow_iptv,
+                state.allow_community_source,
+            ))
+            .into_response(),
+        ),
     }
 }
 
@@ -693,6 +730,9 @@ async fn handle_push(
     if req.kind.is_iptv() && !state.allow_iptv {
         return error_response(StatusCode::FORBIDDEN, "iptv_push_disabled");
     }
+    if req.kind.is_community_source() && !state.allow_community_source {
+        return error_response(StatusCode::FORBIDDEN, "community_source_push_disabled");
+    }
     let validated = match validate_push_payload(req.kind, req.value, req.file_name) {
         Ok(v) => v,
         Err(code) => return error_response(StatusCode::BAD_REQUEST, code),
@@ -706,8 +746,14 @@ async fn handle_push(
         file_name: validated.1,
     };
     if let Ok(mut q) = state.queue.lock() {
-        while q.len() >= MAX_QUEUED_PAYLOADS {
-            q.pop_front();
+        let incoming_bytes = payload_byte_size(&payload);
+        let mut queued_bytes: usize = q.iter().map(payload_byte_size).sum();
+        while q.len() >= MAX_QUEUED_PAYLOADS
+            || (!q.is_empty() && queued_bytes.saturating_add(incoming_bytes) > MAX_QUEUED_BYTES)
+        {
+            if let Some(evicted) = q.pop_front() {
+                queued_bytes = queued_bytes.saturating_sub(payload_byte_size(&evicted));
+            }
         }
         q.push_back(payload);
     }
@@ -732,13 +778,51 @@ fn validate_push_payload(
 ) -> std::result::Result<(String, Option<String>), &'static str> {
     let file_name = raw_file_name.and_then(|name| sanitize_file_name(&name));
     match kind {
-        LanPushKind::StreamUrl | LanPushKind::IptvUrl => {
+        LanPushKind::StreamUrl => {
+            let trimmed = raw_value.trim();
+            if trimmed.is_empty() || trimmed.len() > MAX_URL_BYTES {
+                return Err("invalid_url");
+            }
+            validate_stream_url(trimmed)?;
+            Ok((trimmed.to_string(), file_name))
+        }
+        LanPushKind::IptvUrl => {
             let trimmed = raw_value.trim();
             if trimmed.is_empty() || trimmed.len() > MAX_URL_BYTES {
                 return Err("invalid_url");
             }
             validate_http_url(trimmed)?;
             Ok((trimmed.to_string(), file_name))
+        }
+        LanPushKind::CommunitySource => {
+            let trimmed = raw_value.trim();
+            if trimmed.is_empty() {
+                return Err("empty_community_source");
+            }
+            if raw_value.len() > MAX_PAYLOAD_BYTES {
+                return Err("payload_too_large");
+            }
+            if trimmed.starts_with('{') || trimmed.starts_with('[') {
+                serde_json::from_str::<serde_json::Value>(trimmed)
+                    .map_err(|_| "invalid_community_source")?;
+                return Ok((trimmed.to_string(), file_name));
+            }
+            if trimmed.len() > MAX_URL_BYTES {
+                return Err("invalid_community_source");
+            }
+            let parsed = Url::parse(trimmed).map_err(|_| "invalid_community_source")?;
+            match parsed.scheme() {
+                "http" | "https" if parsed.host_str().is_some() => {
+                    Ok((trimmed.to_string(), file_name))
+                }
+                "fira"
+                    if parsed.host_str().is_some_and(|h| !h.is_empty())
+                        || !parsed.path().trim_matches('/').is_empty() =>
+                {
+                    Ok((trimmed.to_string(), file_name))
+                }
+                _ => Err("invalid_community_source"),
+            }
         }
         LanPushKind::ServerUrl => {
             let trimmed = raw_value.trim();
@@ -777,6 +861,18 @@ fn validate_push_payload(
             }
             Ok((trimmed.to_string(), None))
         }
+    }
+}
+
+fn validate_stream_url(raw: &str) -> std::result::Result<(), &'static str> {
+    let parsed = Url::parse(raw).map_err(|_| "invalid_url")?;
+    match parsed.scheme() {
+        "http" | "https" | "rtsp" | "rtmp" | "rtmps" | "rtp" | "udp"
+            if parsed.host_str().is_some() =>
+        {
+            Ok(())
+        }
+        _ => Err("unsupported_url_scheme"),
     }
 }
 
@@ -879,28 +975,45 @@ fn render_diagnostics_html(markdown: &str) -> String {
     )
 }
 
-fn render_push_html(allow_iptv: bool) -> String {
+fn render_push_html(allow_iptv: bool, allow_community_source: bool) -> String {
     let iptv_options = if allow_iptv {
         r#"<option value="iptv_url">IPTV Playlist URL</option>
         <option value="iptv_text">IPTV M3U / TXT Content</option>"#
     } else {
         ""
     };
-    let iptv_note = if allow_iptv {
-        "Supports Stream URL, IPTV M3U/TXT, External Subtitles, Server URL, or TMDB API Key."
+    let community_option = if allow_community_source {
+        r#"<option value="community_source">Community Source (URL / fira:// / JSON)</option>"#
     } else {
-        "Supports Stream URL, External Subtitles, Server URL, or TMDB API Key."
+        ""
     };
-    let file_accept = if allow_iptv {
-        ".srt,.ass,.ssa,.vtt,.m3u,.m3u8,.txt"
-    } else {
-        ".srt,.ass,.ssa,.vtt"
-    };
-    let show_file_expr = if allow_iptv {
-        "(k === 'subtitle_file' || k === 'iptv_text')"
-    } else {
-        "(k === 'subtitle_file')"
-    };
+    let mut note_items = vec!["Stream URL"];
+    if allow_iptv {
+        note_items.push("IPTV M3U/TXT");
+    }
+    if allow_community_source {
+        note_items.push("Community Source");
+    }
+    note_items.push("External Subtitles");
+    note_items.push("Server URL");
+    note_items.push("TMDB API Key");
+    let iptv_note = format!("Supports {}.", note_items.join(", "));
+    let mut accept_exts = vec![".srt", ".ass", ".ssa", ".vtt"];
+    if allow_iptv {
+        accept_exts.extend([".m3u", ".m3u8", ".txt"]);
+    }
+    if allow_community_source {
+        accept_exts.push(".json");
+    }
+    let file_accept = accept_exts.join(",");
+    let mut file_kinds = vec!["k === 'subtitle_file'"];
+    if allow_iptv {
+        file_kinds.push("k === 'iptv_text'");
+    }
+    if allow_community_source {
+        file_kinds.push("k === 'community_source'");
+    }
+    let show_file_expr = format!("({})", file_kinds.join(" || "));
     format!(
         r#"<!DOCTYPE html>
 <html lang="en">
@@ -934,8 +1047,9 @@ fn render_push_html(allow_iptv: bool) -> String {
   <form id="pushForm">
     <label for="kind">Type</label>
     <select id="kind">
-      <option value="stream_url">Stream URL (HTTP/HTTPS)</option>
+      <option value="stream_url">Stream URL (HTTP/HTTPS/RTSP/RTMP)</option>
       {iptv_options}
+      {community_option}
       <option value="subtitle_file">External Subtitle (.srt / .ass / .vtt)</option>
       <option value="server_url">Media / NAS Server URL</option>
       <option value="tmdb_key">TMDB API Key</option>
@@ -1040,6 +1154,7 @@ impl crate::FiraCore {
                         mode: LanPushMode::Push,
                         diagnostics_markdown: None,
                         allow_iptv: true,
+                        allow_community_source: false,
                         ttl_ms: None,
                     }
                 } else {
@@ -1156,6 +1271,7 @@ mod tests {
                 mode: LanPushMode::Push,
                 diagnostics_markdown: None,
                 allow_iptv: true,
+                allow_community_source: false,
                 ttl_ms: None,
             })
             .await
@@ -1232,6 +1348,7 @@ mod tests {
                 mode: LanPushMode::Push,
                 diagnostics_markdown: None,
                 allow_iptv: true,
+                allow_community_source: false,
                 ttl_ms: None,
             })
             .await
@@ -1260,6 +1377,7 @@ mod tests {
                 mode: LanPushMode::Push,
                 diagnostics_markdown: None,
                 allow_iptv: false,
+                allow_community_source: false,
                 ttl_ms: None,
             })
             .await
@@ -1318,6 +1436,7 @@ mod tests {
                 mode: LanPushMode::Diagnostics,
                 diagnostics_markdown: Some(xss.to_string()),
                 allow_iptv: false,
+                allow_community_source: false,
                 ttl_ms: None,
             })
             .await
@@ -1361,6 +1480,7 @@ mod tests {
         let state = ServerState {
             mode: LanPushMode::Push,
             allow_iptv: true,
+            allow_community_source: false,
             allow_loopback: true,
             expires_at_ms: current_unix_ms() + 60_000,
             revoked: Arc::new(AtomicBool::new(false)),
@@ -1385,5 +1505,193 @@ mod tests {
             authorize_request(&state, lan_peer, &headers, &query),
             Ok(())
         );
+    }
+
+    #[tokio::test]
+    async fn community_source_gating_validation_and_stream_scheme_parity() {
+        let mgr = LanPushManager::new();
+
+        // 1. Default allow_community_source = false rejects community_source with 403 and hides HTML option.
+        let session_off = mgr
+            .start_for_test(LanPushStartRequest {
+                mode: LanPushMode::Push,
+                diagnostics_markdown: None,
+                allow_iptv: false,
+                allow_community_source: false,
+                ttl_ms: None,
+            })
+            .await
+            .unwrap();
+        assert!(!session_off.allow_community_source);
+        let token_off = extract_token(&session_off.url);
+        let client = reqwest::Client::new();
+        let html_off = client
+            .get(&session_off.url)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(!html_off.contains("community_source"));
+
+        let blocked = client
+            .post(format!("http://127.0.0.1:{}/api/push", session_off.port))
+            .header("X-Fira-Push-Token", &token_off)
+            .json(&serde_json::json!({
+                "kind": "community_source",
+                "value": "fira://source/import?url=https://example.com/feed.json"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(blocked.status(), StatusCode::FORBIDDEN);
+
+        // 2. Stream URL scheme parity with Dart: http/https/rtsp/rtmp/rtmps/rtp/udp accepted; ftp/file rejected.
+        for ok_url in [
+            "http://192.168.1.5/live.ts",
+            "https://cdn.example.com/stream.m3u8",
+            "rtsp://192.168.1.10:554/stream1",
+            "rtmp://live.example.com/app/key",
+            "rtmps://live.example.com/app/key",
+            "rtp://239.0.0.1:5004",
+            "udp://239.0.0.1:1234",
+        ] {
+            let resp = client
+                .post(format!("http://127.0.0.1:{}/api/push", session_off.port))
+                .header("X-Fira-Push-Token", &token_off)
+                .json(&serde_json::json!({ "kind": "stream_url", "value": ok_url }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "expected OK for {ok_url}");
+        }
+        for bad_url in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "ftp://host/a.mp4",
+        ] {
+            let resp = client
+                .post(format!("http://127.0.0.1:{}/api/push", session_off.port))
+                .header("X-Fira-Push-Token", &token_off)
+                .json(&serde_json::json!({ "kind": "stream_url", "value": bad_url }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::BAD_REQUEST,
+                "expected 400 for {bad_url}"
+            );
+        }
+        let _ = mgr.drain_queue();
+
+        // 3. allow_community_source = true exposes HTML option and accepts http/https/fira:// and JSON manifest.
+        let session_on = mgr
+            .start_for_test(LanPushStartRequest {
+                mode: LanPushMode::Push,
+                diagnostics_markdown: None,
+                allow_iptv: false,
+                allow_community_source: true,
+                ttl_ms: None,
+            })
+            .await
+            .unwrap();
+        assert!(session_on.allow_community_source);
+        let token_on = extract_token(&session_on.url);
+        let html_on = client
+            .get(&session_on.url)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(html_on.contains("community_source"));
+
+        for valid_src in [
+            "https://example.com/community-feed.json",
+            "http://example.com/vod",
+            "fira://rule/import?url=https://example.com/r.json",
+            r#"{"name":"Demo","api":"https://example.com/api.php/provide/vod/"}"#,
+        ] {
+            let resp = client
+                .post(format!("http://127.0.0.1:{}/api/push", session_on.port))
+                .header("X-Fira-Push-Token", &token_on)
+                .json(&serde_json::json!({
+                    "kind": "community_source",
+                    "value": valid_src
+                }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "expected OK for {valid_src}");
+        }
+        for invalid_src in ["", "   ", "{not-json", "javascript:alert(1)"] {
+            let resp = client
+                .post(format!("http://127.0.0.1:{}/api/push", session_on.port))
+                .header("X-Fira-Push-Token", &token_on)
+                .json(&serde_json::json!({
+                    "kind": "community_source",
+                    "value": invalid_src
+                }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::BAD_REQUEST,
+                "expected 400 for {invalid_src}"
+            );
+        }
+        let drained = mgr.drain_queue();
+        assert_eq!(drained.len(), 4);
+        assert!(drained.iter().all(|p| p.kind == "community_source"));
+        mgr.stop().await;
+    }
+
+    #[tokio::test]
+    async fn queue_enforces_aggregate_16_mib_byte_cap() {
+        let mgr = LanPushManager::new();
+        let session = mgr
+            .start_for_test(LanPushStartRequest {
+                mode: LanPushMode::Push,
+                diagnostics_markdown: None,
+                allow_iptv: true,
+                allow_community_source: false,
+                ttl_ms: None,
+            })
+            .await
+            .unwrap();
+        let token = extract_token(&session.url);
+        let client = reqwest::Client::new();
+
+        // Push five 5 MiB subtitle payloads (25 MiB total); queue must evict oldest to stay <= 16 MiB.
+        let five_mib = "x".repeat(5 * 1024 * 1024);
+        for i in 0..5 {
+            let resp = client
+                .post(format!("http://127.0.0.1:{}/api/push", session.port))
+                .header("X-Fira-Push-Token", &token)
+                .json(&serde_json::json!({
+                    "kind": "subtitle_file",
+                    "value": five_mib,
+                    "file_name": format!("sub_{i}.srt"),
+                }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+        }
+
+        let drained = mgr.drain_queue();
+        let total_bytes: usize = drained.iter().map(payload_byte_size).sum();
+        assert!(
+            total_bytes <= MAX_QUEUED_BYTES,
+            "queued bytes {total_bytes} exceeded MAX_QUEUED_BYTES ({MAX_QUEUED_BYTES})"
+        );
+        assert_eq!(drained.len(), 3, "only 3 x 5 MiB fits under 16 MiB cap");
+        assert_eq!(drained[0].file_name.as_deref(), Some("sub_2.srt"));
+        assert_eq!(drained[2].file_name.as_deref(), Some("sub_4.srt"));
+        mgr.stop().await;
     }
 }

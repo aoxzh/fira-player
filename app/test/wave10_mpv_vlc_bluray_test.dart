@@ -410,6 +410,18 @@ video-sync=display-resample
         expect(steppedForward, isTrue);
 
         expect(
+          find.byKey(const Key('playback_engine_advanced_tile')),
+          findsOneWidget,
+        );
+        await tester.ensureVisible(
+          find.byKey(const Key('playback_engine_advanced_tile')),
+        );
+        await tester.tap(
+          find.byKey(const Key('playback_engine_advanced_tile')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
           find.byKey(const Key('settings_custom_mpv_conf_input')),
           findsOneWidget,
         );

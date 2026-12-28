@@ -231,8 +231,14 @@ void main() {
         );
         expect(constrained.constraints.maxWidth, 920);
 
-        // Tap Uninstall -> confirmation dialog must appear before calling uninstall
-        await tester.ensureVisible(find.text('Uninstall'));
+        // Open overflow menu and tap Uninstall -> confirmation dialog must appear before calling uninstall
+        await tester.ensureVisible(
+          find.byKey(const Key('plugin_item_more_org.fira.demo')),
+        );
+        await tester.tap(
+          find.byKey(const Key('plugin_item_more_org.fira.demo')),
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Uninstall'));
         await tester.pumpAndSettle();
         expect(fake.calls, isEmpty);

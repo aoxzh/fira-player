@@ -171,6 +171,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('视频引擎 · 4K HDR 与硬解调优'), findsOneWidget);
+    await tester.ensureVisible(
+      find.byKey(const Key('playback_engine_advanced_tile')),
+    );
+    await tester.tap(find.byKey(const Key('playback_engine_advanced_tile')));
+    await tester.pumpAndSettle();
     expect(find.text('150 MB'), findsOneWidget);
     expect(find.text('256 MB'), findsOneWidget);
     expect(find.text('512 MB'), findsOneWidget);

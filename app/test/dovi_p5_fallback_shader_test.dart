@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fira_player/src/features/player/anime4k_shaders.dart';
 import 'package:fira_player/src/features/player/dovi_p5_fallback_shader.dart';
 import 'package:fira_player/src/features/player/player_engine.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -316,11 +317,38 @@ void main() {
         );
         expect(customSetProps.containsKey('gpu-dumb-mode'), isFalse);
 
-        // 2. When vo=gpu-next is active, fallback shader is NOT attached.
+        // 2. When vo=gpu-next becomes active on a player that previously had
+        //    the portable shader attached, the stale shader is removed and NOT re-attached.
+        final gpuNextCleanupCommands = <List<String>>[];
+        final appliedNextOnExisting =
+            await MpvEngineConfigurator.applyPortableDoviP5ShaderFallback(
+              fakePlayer,
+              settings: const PlayerEngineSettings(
+                enableDoviP5ShaderFallback: true,
+              ),
+              getPropertyOverride: (key) async => switch (key) {
+                'current-tracks/video/dolby-vision-profile' => '5',
+                'current-vo' => 'gpu-next',
+                'video-params/pixelformat' => 'p010',
+                _ => null,
+              },
+              commandOverride: (args) async => gpuNextCleanupCommands.add(args),
+              shaderCacheDirOverride: tmp,
+            );
+        expect(appliedNextOnExisting, isFalse);
+        expect(
+          gpuNextCleanupCommands.every(
+            (c) => c.length == 4 && c[2] == 'remove',
+          ),
+          isTrue,
+        );
+
+        // 2b. On a fresh player with vo=gpu-next, zero shader commands are issued.
+        final freshPlayer = _DummyPlayer();
         final gpuNextCommands = <List<String>>[];
         final appliedNext =
             await MpvEngineConfigurator.applyPortableDoviP5ShaderFallback(
-              fakePlayer,
+              freshPlayer,
               settings: const PlayerEngineSettings(
                 enableDoviP5ShaderFallback: true,
               ),
@@ -336,10 +364,10 @@ void main() {
         expect(appliedNext, isFalse);
         expect(gpuNextCommands, isEmpty);
 
-        // 3. When toggle is disabled, fallback shader is NOT attached.
+        // 3. When toggle is disabled on a fresh player, fallback shader is NOT attached.
         final disabledApplied =
             await MpvEngineConfigurator.applyPortableDoviP5ShaderFallback(
-              fakePlayer,
+              freshPlayer,
               settings: const PlayerEngineSettings(
                 enableDoviP5ShaderFallback: false,
               ),
@@ -372,6 +400,227 @@ void main() {
         PlayerEngineSettings.fromJson(const {}).enableDoviP5ShaderFallback,
         isTrue,
       );
+    });
+
+    test('desktop post-open DoVi P5 evaluation attaches portable shader and cleans up on disable or SDR switch', () async {
+      final tmp = await Directory.systemTemp.createTemp('fira_dovi_lifecycle_');
+      final fakePlayer = _DummyPlayer();
+      try {
+        final attached = <String>[];
+        final setProps = <String, String>{};
+        Future<void> handleCmd(List<String> args) async {
+          if (args.length == 4 && args[2] == 'append') {
+            attached.add(args[3]);
+          } else if (args.length == 4 && args[2] == 'remove') {
+            attached.remove(args[3]);
+          } else if (args.length == 4 && args[2] == 'set') {
+            attached
+              ..clear()
+              ..addAll(DoviP5FallbackShader.parseMpvShaderList(args[3]));
+          } else if (args.length == 4 && args[2] == 'clr') {
+            attached.clear();
+          }
+        }
+
+        // 1. Desktop (non-Android) post-open DoVi P5 on vo=gpu -> attaches portable shader.
+        final desktopRes = await MpvEngineConfigurator.applyDolbyVisionProfile5Fix(
+          fakePlayer,
+          settings: const PlayerEngineSettings(enableDoviP5ShaderFallback: true),
+          isAndroidOverride: false,
+          getPropertyOverride: (key) async => switch (key) {
+            'current-tracks/video/dolby-vision-profile' => '5',
+            'current-vo' => 'gpu',
+            'video-params/colormatrix' => 'dolbyvision',
+            'video-params/pixelformat' => 'yuv420p10le',
+            'glsl-shaders' => attached.join(';'),
+            _ => null,
+          },
+          setPropertyOverride: (k, v) async => setProps[k] = v,
+          commandOverride: handleCmd,
+          shaderCacheDirOverride: tmp,
+        );
+        expect(desktopRes, DoviP5FixResult.portableGlslShader);
+        expect(attached, hasLength(1));
+        expect(DoviP5FallbackShader.isDoviP5ShaderPath(attached.single), isTrue);
+
+        // 2. Switching to an SDR stream explicitly removes the stale DoVi P5 shader
+        //    while leaving unrelated user shaders intact.
+        attached.add('/shaders/Anime4K_Restore_CNN_S.glsl');
+        final sdrCleanupRes =
+            await MpvEngineConfigurator.applyDolbyVisionProfile5Fix(
+              fakePlayer,
+              settings: const PlayerEngineSettings(
+                enableDoviP5ShaderFallback: true,
+              ),
+              isAndroidOverride: false,
+              getPropertyOverride: (key) async => switch (key) {
+                'current-tracks/video/dolby-vision-profile' => '',
+                'current-vo' => 'gpu',
+                'video-params/colormatrix' => 'bt.709',
+                'video-params/pixelformat' => 'yuv420p',
+                'glsl-shaders' => attached.join(';'),
+                _ => null,
+              },
+              setPropertyOverride: (k, v) async => setProps[k] = v,
+              commandOverride: handleCmd,
+              shaderCacheDirOverride: tmp,
+            );
+        expect(sdrCleanupRes, DoviP5FixResult.cleanedUp);
+        expect(attached, ['/shaders/Anime4K_Restore_CNN_S.glsl']);
+        expect(setProps['gpu-dumb-mode'], isNot('yes'));
+
+        // 3. Android SW vo=gpu: attach shader -> sets gpu-dumb-mode=no;
+        //    then disabling toggle removes shader AND restores gpu-dumb-mode=yes.
+        attached.clear();
+        setProps.clear();
+        final androidAttach =
+            await MpvEngineConfigurator.applyDolbyVisionProfile5Fix(
+              fakePlayer,
+              settings: const PlayerEngineSettings(
+                androidVideoRenderer: FiraAndroidVideoRenderer.gpu,
+                hwdecMode: FiraHwdecMode.software,
+                enableDoviP5ShaderFallback: true,
+              ),
+              isAndroidOverride: true,
+              getPropertyOverride: (key) async => switch (key) {
+                'current-tracks/video/dolby-vision-profile' => '5',
+                'hwdec-current' => 'no',
+                'current-vo' => 'gpu',
+                'video-params/colormatrix' => 'dolbyvision',
+                'video-params/pixelformat' => 'p010',
+                'glsl-shaders' => attached.join(';'),
+                _ => null,
+              },
+              setPropertyOverride: (k, v) async => setProps[k] = v,
+              commandOverride: handleCmd,
+              shaderCacheDirOverride: tmp,
+            );
+        expect(androidAttach, DoviP5FixResult.portableGlslShader);
+        expect(setProps['gpu-dumb-mode'], 'no');
+        expect(attached, hasLength(1));
+
+        setProps.clear();
+        final androidDisable =
+            await MpvEngineConfigurator.applyDolbyVisionProfile5Fix(
+              fakePlayer,
+              settings: const PlayerEngineSettings(
+                androidVideoRenderer: FiraAndroidVideoRenderer.gpu,
+                hwdecMode: FiraHwdecMode.software,
+                enableDoviP5ShaderFallback: false,
+              ),
+              isAndroidOverride: true,
+              getPropertyOverride: (key) async => switch (key) {
+                'current-tracks/video/dolby-vision-profile' => '5',
+                'hwdec-current' => 'no',
+                'current-vo' => 'gpu',
+                'glsl-shaders' => attached.join(';'),
+                _ => null,
+              },
+              setPropertyOverride: (k, v) async => setProps[k] = v,
+              commandOverride: handleCmd,
+              shaderCacheDirOverride: tmp,
+            );
+        expect(androidDisable, DoviP5FixResult.cleanedUp);
+        expect(attached, isEmpty);
+        expect(setProps['gpu-dumb-mode'], 'yes');
+      } finally {
+        await tmp.delete(recursive: true);
+      }
+    });
+
+    test('switching to vo=gpu-next never synchronously stacks portable DoVi P5 shader in the same call', () async {
+      final tmp = await Directory.systemTemp.createTemp('fira_dovi_gpunext_');
+      final fakePlayer = _DummyPlayer();
+      try {
+        final setProps = <String, String>{};
+        final commands = <List<String>>[];
+        // Simulate async VO reinit: current-vo STILL returns 'gpu' throughout this call.
+        final res = await MpvEngineConfigurator.applyDolbyVisionProfile5Fix(
+          fakePlayer,
+          settings: const PlayerEngineSettings(
+            androidVideoRenderer: FiraAndroidVideoRenderer.auto,
+            enableDoviP5ShaderFallback: true,
+          ),
+          isAndroidOverride: true,
+          getPropertyOverride: (key) async => switch (key) {
+            'current-tracks/video/dolby-vision-profile' => '5',
+            'hwdec-current' => 'mediacodec-copy',
+            'current-vo' => 'gpu',
+            'video-params/colormatrix' => 'dolbyvision',
+            'video-params/pixelformat' => 'p010',
+            'glsl-shaders' => '',
+            _ => null,
+          },
+          setPropertyOverride: (k, v) async => setProps[k] = v,
+          commandOverride: (args) async => commands.add(args),
+          shaderCacheDirOverride: tmp,
+        );
+
+        expect(res, DoviP5FixResult.libplaceboGpuNext);
+        expect(setProps['vo'], 'gpu-next');
+        expect(setProps['hwdec'], 'no');
+        expect(
+          commands.any((c) => c.length >= 3 && c[2] == 'append'),
+          isFalse,
+          reason: 'Must not stack portable GLSL shader right after requesting vo=gpu-next',
+        );
+      } finally {
+        await tmp.delete(recursive: true);
+      }
+    });
+
+    test('FiraShaderManager preserves active DoVi P5 shader across preset/off/custom shader changes', () async {
+      final fakePlayer = _DummyPlayer();
+      const doviPath = '/tmp/fira_dovi_shaders/fira_dovi_p5_bt2020_203nits.glsl';
+      DoviP5FallbackShader.setActiveShaderPathFor(fakePlayer, doviPath);
+      final currentShaders = <String>[doviPath];
+      final commands = <List<String>>[];
+
+      Future<void> exec(List<String> args) async {
+        commands.add(args);
+        if (args.length == 4 && args[2] == 'set') {
+          currentShaders
+            ..clear()
+            ..addAll(DoviP5FallbackShader.parseMpvShaderList(args[3]));
+        } else if (args.length == 4 && args[2] == 'clr') {
+          currentShaders.clear();
+        }
+      }
+
+      // Applying custom shader places preserved DoVi P5 shader FIRST.
+      await FiraShaderManager.applyCustomShaderChain(
+        fakePlayer,
+        shaderPaths: const ['/shaders/Anime4K_Restore_CNN_M.glsl'],
+        onlySub4k: false,
+        getPropertyOverride: (_) async => currentShaders.join(';'),
+        commandOverride: exec,
+      );
+      expect(currentShaders, [
+        doviPath,
+        '/shaders/Anime4K_Restore_CNN_M.glsl',
+      ]);
+
+      // Turning user shader preset OFF preserves DoVi P5 shader (never issues clr).
+      await FiraShaderManager.applyToPlayer(
+        fakePlayer,
+        preset: FiraShaderPreset.off,
+        getPropertyOverride: (_) async => currentShaders.join(';'),
+        commandOverride: exec,
+      );
+      expect(currentShaders, [doviPath]);
+      expect(commands.last[2], 'set');
+
+      // 4K bypass of custom shader chain still preserves DoVi P5 shader.
+      await FiraShaderManager.applyCustomShaderChain(
+        fakePlayer,
+        shaderPaths: const ['/shaders/Anime4K_Restore_CNN_M.glsl'],
+        onlySub4k: true,
+        videoWidth: 3840,
+        videoHeight: 2160,
+        getPropertyOverride: (_) async => currentShaders.join(';'),
+        commandOverride: exec,
+      );
+      expect(currentShaders, [doviPath]);
     });
   });
 }

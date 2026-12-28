@@ -22,6 +22,24 @@ import '../sources/lan_push_qr_dialog.dart'
 import 'community_source_browser_page.dart';
 import 'community_source_disclaimer_dialog.dart'
     show CommunityUnofficialBadge;
+import 'community_source_service.dart'
+    show CommunitySourceService, communitySourceServiceProvider;
+
+/// Deterministic 32-bit FNV-1a hex UID for community stream URLs so resume and
+/// bookmark identity remain stable across Dart VM restarts (unlike `hashCode`).
+String communityStreamItemUid(String url) {
+  var hash = 0x811c9dc5;
+  for (final unit in url.trim().codeUnits) {
+    hash ^= unit;
+    hash = (hash * 0x01000193) & 0xffffffff;
+  }
+  return 'community:${hash.toRadixString(16).padLeft(8, '0')}';
+}
+
+/// Allowed `lan_push` payload kinds accepted by the Community Source Bridge QR
+/// import dialog.
+bool isAcceptedCommunityQrPayloadKind(String kind) =>
+    kind == 'community_source' || kind == 'server_url' || kind == 'stream_url';
 
 /// Entry card launching [CommunitySourceBrowserPage] from `PluginsPage`.
 ///
@@ -57,63 +75,118 @@ class CommunitySourceEntryCard extends ConsumerWidget {
           subtitle:
               l10n?.communityUnofficialBannerBody ??
               'User-supplied third-party feeds · Not affiliated with, verified, or hosted by FirePlayer.',
-          trailing: const CommunityUnofficialBadge(compact: true),
-          onTap: () => unawaited(
-            Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => CommunitySourceBrowserPage(
-                  isKidsMode: isKids,
-                  onPlayStream: ({
-                    required String title,
-                    required String url,
-                    required String sourceName,
-                  }) {
-                    final target = FiraPlaybackTarget(
-                      itemId: 0,
-                      itemUid: 'community:${url.hashCode}',
-                      title: title,
-                      subtitle: sourceName,
-                      uri: url,
-                      viaProxy: false,
-                      container: url.toLowerCase().contains('.m3u8')
-                          ? 'hls'
-                          : 'mp4',
-                      sizeBytes: 0,
-                      resumePositionMs: 0,
-                      durationMs: 0,
-                    );
-                    unawaited(
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => VideoPlayerPage(target: target),
+          badge: const CommunityUnofficialBadge(compact: true),
+          onTap: () {
+            final service = ref.read(communitySourceServiceProvider);
+            unawaited(
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => CommunitySourceBrowserPage(
+                    service: service,
+                    isKidsMode: isKids,
+                    onPlayStream: ({
+                      required String title,
+                      required String url,
+                      required String sourceName,
+                    }) {
+                      unawaited(
+                        _launchValidatedStream(
+                          context: context,
+                          service: service,
+                          title: title,
+                          url: url,
+                          sourceName: sourceName,
                         ),
-                      ),
-                    );
-                  },
-                  onOpenQrImport: (ctx) {
-                    final core = ref.read(firaCoreProvider);
-                    return showDialog<String>(
-                      context: ctx,
-                      barrierDismissible: true,
-                      builder: (dialogCtx) => LanPushQrDialog(
-                        core: core,
-                        mode: LanPushDialogMode.push,
-                        allowIptv: false,
-                        onPayloadReceived: (payload) {
-                          if (dialogCtx.mounted &&
-                              payload.value.trim().isNotEmpty) {
-                            Navigator.of(dialogCtx).pop(payload.value.trim());
-                          }
-                        },
-                      ),
-                    );
-                  },
+                      );
+                    },
+                    onOpenQrImport: (ctx) {
+                      final core = ref.read(firaCoreProvider);
+                      return showDialog<String>(
+                        context: ctx,
+                        barrierDismissible: true,
+                        builder: (dialogCtx) => LanPushQrDialog(
+                          core: core,
+                          mode: LanPushDialogMode.push,
+                          allowIptv: false,
+                          allowCommunitySource: true,
+                          onPayloadReceived: (payload) {
+                            if (!dialogCtx.mounted) return;
+                            final trimmed = payload.value.trim();
+                            if (trimmed.isEmpty) return;
+                            if (!isAcceptedCommunityQrPayloadKind(
+                              payload.kind,
+                            )) {
+                              ScaffoldMessenger.maybeOf(dialogCtx)?.showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    Localizations.of<AppLocalizations>(
+                                          dialogCtx,
+                                          AppLocalizations,
+                                        )?.communityQrUnsupportedKind ??
+                                        'Unsupported QR payload type for Community Sources.',
+                                  ),
+                                ),
+                              );
+                              return;
+                            }
+                            Navigator.of(dialogCtx).pop(trimmed);
+                          },
+                        ),
+                      );
+                    },
+                  ),
                 ),
               ),
-            ),
-          ),
+            );
+          },
         ),
       ),
     );
+  }
+
+  static Future<void> _launchValidatedStream({
+    required BuildContext context,
+    required CommunitySourceService service,
+    required String title,
+    required String url,
+    required String sourceName,
+  }) async {
+    try {
+      final validated = await service.httpClient.ssrfGuard.validateUrlString(
+        url,
+      );
+      if (!context.mounted) return;
+      final safeUrl = validated.toString();
+      final target = FiraPlaybackTarget(
+        itemId: 0,
+        itemUid: communityStreamItemUid(safeUrl),
+        title: title,
+        subtitle: sourceName,
+        uri: safeUrl,
+        viaProxy: false,
+        container: safeUrl.toLowerCase().contains('.m3u8') ? 'hls' : 'mp4',
+        sizeBytes: 0,
+        resumePositionMs: 0,
+        durationMs: 0,
+      );
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => VideoPlayerPage(target: target),
+        ),
+      );
+    } catch (_) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            Localizations.of<AppLocalizations>(
+                  context,
+                  AppLocalizations,
+                )?.communityStreamBlockedSsrf ??
+                'Blocked unsafe or private-network stream URL.',
+          ),
+        ),
+      );
+    }
   }
 }

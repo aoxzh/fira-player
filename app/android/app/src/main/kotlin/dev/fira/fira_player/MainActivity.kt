@@ -86,6 +86,9 @@ class MainActivity : FlutterActivity() {
     private var media3MethodChannel: MethodChannel? = null
     private var media3EventChannel: EventChannel? = null
     private var media3Controller: FiraMedia3Controller? = null
+    private var deviceProfileChannel: MethodChannel? = null
+    private var crashBlackboxChannel: MethodChannel? = null
+    private var crashBlackboxPlugin: FiraCrashBlackboxPlugin? = null
     private var displayCapabilitiesChannel: MethodChannel? = null
     private var displayCapabilityProbe: FiraDisplayCapabilityProbe? = null
     private var frameRateController: FiraFrameRateController? = null
@@ -304,14 +307,17 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        FiraDeviceProfilePlugin.register(
+        deviceProfileChannel = FiraDeviceProfilePlugin.register(
             flutterEngine.dartExecutor.binaryMessenger,
             applicationContext,
         )
-        MethodChannel(
+        val blackbox = FiraCrashBlackboxPlugin(applicationContext).also {
+            crashBlackboxPlugin = it
+        }
+        crashBlackboxChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             FiraCrashBlackboxPlugin.METHOD_CHANNEL,
-        ).setMethodCallHandler(FiraCrashBlackboxPlugin(applicationContext))
+        ).also { it.setMethodCallHandler(blackbox) }
         val media3 = FiraMedia3Controller(
             activity = this,
             onVideoSurfaceRecreated = { frameRateController?.reapplyVideoSurfaceFrameRate() },
@@ -1056,6 +1062,12 @@ class MainActivity : FlutterActivity() {
         media3EventChannel = null
         media3Controller?.dispose()
         media3Controller = null
+        deviceProfileChannel?.setMethodCallHandler(null)
+        deviceProfileChannel = null
+        crashBlackboxChannel?.setMethodCallHandler(null)
+        crashBlackboxChannel = null
+        crashBlackboxPlugin?.dispose()
+        crashBlackboxPlugin = null
         displayCapabilitiesChannel?.setMethodCallHandler(null)
         displayCapabilitiesChannel = null
         displayCapabilityProbe = null
@@ -1462,6 +1474,12 @@ class MainActivity : FlutterActivity() {
         media3EventChannel = null
         media3Controller?.dispose()
         media3Controller = null
+        deviceProfileChannel?.setMethodCallHandler(null)
+        deviceProfileChannel = null
+        crashBlackboxChannel?.setMethodCallHandler(null)
+        crashBlackboxChannel = null
+        crashBlackboxPlugin?.dispose()
+        crashBlackboxPlugin = null
         displayCapabilitiesChannel?.setMethodCallHandler(null)
         displayCapabilitiesChannel = null
         displayCapabilityProbe = null

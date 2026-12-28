@@ -4570,7 +4570,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get lanSyncSubtitle =>
-      '自动发现同一 Wi-Fi 下的 FirePlayer 设备，无需 NAS 或服务器即可合并观影记录与续播进度。';
+      '自动发现同一 Wi-Fi 下的 Fira Player 设备，无需 NAS 或服务器即可合并观影记录与续播进度。';
 
   @override
   String get lanSyncEnable => '启用局域网进度同步';
@@ -4584,7 +4584,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get lanSyncNoPeers => '正在监听本地 Wi-Fi… 请在同一网络下的另一台设备上打开 FirePlayer。';
+  String get lanSyncNoPeers => '正在监听本地 Wi-Fi… 请在同一网络下的另一台设备上打开 Fira Player。';
 
   @override
   String get lanSyncSyncNow => '立即同步';
@@ -4595,11 +4595,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get playerDoviShaderFallback => '杜比视界 P5 便携着色器回退';
+  String get playerDoviShaderFallback => '杜比视界 P5 通用着色器回退';
 
   @override
   String get playerDoviShaderFallbackDesc =>
-      '当 gpu-next 不可用时，在 vo=gpu 上启用便携 IPT-PQ-c2 色彩映射（自动排除 HDR10、HLG、P7/P8 与 8-bit 片源）。';
+      '在不支持 gpu-next 的设备上修复杜比视界 Profile 5 紫绿偏色。';
 
   @override
   String get playerLowRamProfileBadge => '低内存自适应档位';
@@ -4659,14 +4659,14 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get communityConsentGateBody =>
-      'FirePlayer 零内置任何点播源或订阅列表。仅当您希望自行导入第三方社区编写的通用 JSON/XML 源时再启用此中立解析器。';
+      'Fira Player 零内置任何点播源或订阅列表。仅当您希望自行导入第三方社区编写的通用 JSON/XML 源时再启用此中立解析器。';
 
   @override
   String get communityReviewDisclaimerBtn => '阅读免责声明并启用';
 
   @override
   String get communityUnofficialBannerBody =>
-      '用户自备第三方社区源 · 与 FirePlayer 无关，非官方审核或托管内容。';
+      '用户自备第三方社区源 · 与 Fira Player 无关，非官方审核或托管内容。';
 
   @override
   String communitySearchHint(String name) {
@@ -4739,21 +4739,21 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get communityDisclaimerClause1Body =>
-      'FirePlayer 仅提供用于解析社区编写的通用 JSON/XML 点播源与订阅清单的中立协议解析器，不托管、不索引、不代理也不缓存任何第三方媒体流。';
+      'Fira Player 仅提供用于解析社区编写的通用 JSON/XML 点播源与订阅清单的中立协议解析器，不托管、不索引、不代理也不缓存任何第三方媒体流。';
 
   @override
   String get communityDisclaimerClause2Title => '2. 全部来源均来自第三方社区（非官方）';
 
   @override
   String get communityDisclaimerClause2Body =>
-      '所有规则、点播源、订阅清单、元数据及播放地址均完全由社区或用户自行提供，并非官方内容，与 FirePlayer 没有任何关联，也不代表 FirePlayer 的认可或担保。';
+      '所有规则、点播源、订阅清单、元数据及播放地址均完全由社区或用户自行提供，并非官方内容，与 Fira Player 没有任何关联，也不代表 Fira Player 的认可或担保。';
 
   @override
   String get communityDisclaimerClause3Title => '3. 零内置源与严格访问隔离';
 
   @override
   String get communityDisclaimerClause3Body =>
-      'FirePlayer 不内置任何社区源或默认订阅列表。该桥接模块默认关闭，在 App Store 版本中完全不可用，在儿童模式下自动屏蔽，且您可随时撤回同意并一键清空所有已导入源。';
+      'Fira Player 不内置任何社区源或默认订阅列表。该桥接模块默认关闭，在 App Store 版本中完全不可用，在儿童模式下自动屏蔽，且您可随时撤回同意并一键清空所有已导入源。';
 
   @override
   String get communityDisclaimerClause4Title => '4. 用户自行承担法律与版权合规责任';
@@ -4764,13 +4764,187 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get communityDisclaimerAcceptCheckbox =>
-      '我已了解所有社区源均为非官方第三方内容，与 FirePlayer 无关，并愿自行承担全部法律与版权合规责任。';
+      '我已了解所有社区源均为非官方第三方内容，与 Fira Player 无关，并愿自行承担全部法律与版权合规责任。';
 
   @override
   String get communityDisclaimerCancelBtn => '取消';
 
   @override
   String get communityDisclaimerConfirmBtn => '同意并启用';
+
+  @override
+  String get commonCancel => '取消';
+
+  @override
+  String get pluginsGenericActionFailed => '操作失败，请稍后重试。';
+
+  @override
+  String get communityQrUnsupportedKind => '该二维码数据类型不适用于社区源导入。';
+
+  @override
+  String get communityStreamBlockedSsrf => '已拦截不安全或内网播放地址。';
+
+  @override
+  String get communityErrSsrfBlocked => '安全策略已拦截不安全或内网地址。';
+
+  @override
+  String get communityErrInvalidUrl => '链接格式无效，请输入合法的 http/https 地址。';
+
+  @override
+  String get communityErrTimeout => '连接超时，请稍后重试。';
+
+  @override
+  String get communityErrResponseTooLarge => '远端源返回内容超出 4 MiB 安全上限。';
+
+  @override
+  String get communityErrRedirectLimit => '远端源重定向次数过多。';
+
+  @override
+  String get communityErrParseError => '无法解析该点播源或订阅清单格式。';
+
+  @override
+  String get communityErrDisclaimerRequired => '请先阅读并同意免责声明。';
+
+  @override
+  String get communityErrUnavailable => '通用社区源桥接当前不可用或已停用。';
+
+  @override
+  String get communityErrHttpError => '无法连接远端社区源，请检查网络或地址。';
+
+  @override
+  String get communityErrGeneric => '操作失败，请检查社区源配置后重试。';
+
+  @override
+  String get communityApiUrlLabel => '接口地址（https://...）';
+
+  @override
+  String get communitySubManifestUrlLabel => '订阅清单地址（https://...）';
+
+  @override
+  String get communityRevokeConfirmBody =>
+      '此操作将关闭通用社区源桥接，并永久清空全部已导入的第三方源。确认继续？';
+
+  @override
+  String get communityRevokeConfirmBtn => '确认清空';
+
+  @override
+  String communityRemoveConfirmBody(String name) {
+    return '确认从社区源列表中删除「$name」？';
+  }
+
+  @override
+  String get communityRemoveConfirmBtn => '删除';
+
+  @override
+  String get communityFeedLoadFailedTitle => '加载社区源失败';
+
+  @override
+  String get castManualProbeFooterTitle => '通过局域网 IP / UPnP 地址手动连接';
+
+  @override
+  String castManualFoundToast(String name, String host) {
+    return '已发现 $name（$host）';
+  }
+
+  @override
+  String get lanPushKidsBlocked => '儿童模式下已禁用局域网手机推送。';
+
+  @override
+  String get lanPushInvalidStreamScheme => '已拒绝不支持的流媒体协议链接。';
+
+  @override
+  String get lanPushIptvImported => '已从手机导入 IPTV 播放列表。';
+
+  @override
+  String lanPushIptvFailed(String error) {
+    return 'IPTV 导入失败：$error';
+  }
+
+  @override
+  String lanPushSubtitleSaved(String fileName) {
+    return '字幕已保存：$fileName';
+  }
+
+  @override
+  String lanPushSubtitleFailed(String error) {
+    return '字幕保存失败：$error';
+  }
+
+  @override
+  String get lanPushServerUrlCopied => '服务器地址已复制，请在片源页面粘贴连接。';
+
+  @override
+  String get lanPushTmdbSaved => 'TMDB API 密钥已保存。';
+
+  @override
+  String lanPushTmdbFailed(String error) {
+    return '保存 TMDB 密钥失败：$error';
+  }
+
+  @override
+  String get lanPushKindStreamUrl => '流媒体链接';
+
+  @override
+  String get lanPushKindIptvUrl => 'IPTV 链接';
+
+  @override
+  String get lanPushKindIptvPlaylist => 'IPTV 播放列表';
+
+  @override
+  String get lanPushKindCommunitySource => '社区源';
+
+  @override
+  String get lanPushKindSubtitle => '字幕文件';
+
+  @override
+  String get lanPushKindServerUrl => '服务器地址';
+
+  @override
+  String get lanPushKindTmdbKey => 'TMDB 密钥';
+
+  @override
+  String get lanPushSessionExpired => '安全起见，二维码会话已过期。';
+
+  @override
+  String get lanPushRegenerateBtn => '重新生成二维码';
+
+  @override
+  String lanPushExpiresIn(String time) {
+    return '剩余有效时间 $time';
+  }
+
+  @override
+  String get deepLinkProfileRestricted => '该影片受当前家庭档案分级限制或不可访问。';
+
+  @override
+  String get deepLinkKidsBlockedOpenUrl => '儿童模式下禁止打开外部网络链接。';
+
+  @override
+  String get deepLinkKidsBlockedRuleImport => '儿童模式下禁止导入规则插件。';
+
+  @override
+  String get deepLinkAppStoreBlockedRuleImport => '应用商店版本不支持导入社区规则插件。';
+
+  @override
+  String get crashBlackboxClearConfirmTitle => '清空诊断日志？';
+
+  @override
+  String get crashBlackboxClearConfirmBody => '此操作将永久删除本地崩溃记录、渲染快照与诊断日志。';
+
+  @override
+  String get crashBlackboxExitHistoryTitle => 'Android 进程退出记录';
+
+  @override
+  String get crashBlackboxRenderSnapshotTitle => 'mpv 渲染快照';
+
+  @override
+  String get engineAdvancedTuningTitle => '高级引擎调优';
+
+  @override
+  String get engineAdvancedTuningSubtitle => '硬件解码、HDR 色调映射、源码直通、缓冲与 mpv.conf';
+
+  @override
+  String get qrPayloadTooLongError => '链接过长，无法生成二维码，请直接复制链接。';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -9343,7 +9517,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get lanSyncSubtitle =>
-      '自動探索同一 Wi-Fi 下的 FirePlayer 裝置，無需 NAS 或伺服器即可合併觀影紀錄與續播進度。';
+      '自動偵測同一 Wi-Fi 下的 Fira Player 裝置，無需 NAS 或伺服器即可合併觀影紀錄與續播進度。';
 
   @override
   String get lanSyncEnable => '啟用區域網路進度同步';
@@ -9353,11 +9527,11 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String lanSyncPeersOnline(int count) {
-    return '已探索 $count 台線上裝置';
+    return '已找到 $count 台線上裝置';
   }
 
   @override
-  String get lanSyncNoPeers => '正在監聽本機 Wi-Fi… 請在同一網路下的另一台裝置上開啟 FirePlayer。';
+  String get lanSyncNoPeers => '正在監聽本機 Wi-Fi… 請在同一網路下的另一台裝置上開啟 Fira Player。';
 
   @override
   String get lanSyncSyncNow => '立即同步';
@@ -9368,11 +9542,11 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   }
 
   @override
-  String get playerDoviShaderFallback => '杜比視界 P5 攜帶式著色器回退';
+  String get playerDoviShaderFallback => '杜比視界 P5 跨平台著色器回退';
 
   @override
   String get playerDoviShaderFallbackDesc =>
-      '當 gpu-next 無法使用時，於 vo=gpu 啟用攜帶式 IPT-PQ-c2 色彩對應（自動排除 HDR10、HLG、P7/P8 與 8-bit 來源）。';
+      '在不支援 gpu-next 的裝置上修正杜比視界 Profile 5 紫綠偏色。';
 
   @override
   String get playerLowRamProfileBadge => '低記憶體自適應設定檔';
@@ -9432,14 +9606,14 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get communityConsentGateBody =>
-      'FirePlayer 零內建任何隨選來源或訂閱清單。僅當您希望自行匯入第三方社群編寫的通用 JSON/XML 來源時再啟用此中立解析器。';
+      'Fira Player 零內建任何隨選來源或訂閱清單。僅當您希望自行匯入第三方社群編寫的通用 JSON/XML 來源時再啟用此中立解析器。';
 
   @override
   String get communityReviewDisclaimerBtn => '閱讀免責聲明並啟用';
 
   @override
   String get communityUnofficialBannerBody =>
-      '使用者自備第三方社群來源 · 與 FirePlayer 無關，非官方審核或託管內容。';
+      '使用者自備第三方社群來源 · 與 Fira Player 無關，非官方審核或託管內容。';
 
   @override
   String communitySearchHint(String name) {
@@ -9512,21 +9686,21 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get communityDisclaimerClause1Body =>
-      'FirePlayer 僅提供用於解析社群編寫的通用 JSON/XML 隨選來源與訂閱清單的中立協定解析器，不託管、不索引、不代理亦不快取任何第三方媒體串流。';
+      'Fira Player 僅提供用於解析社群編寫的通用 JSON/XML 隨選來源與訂閱清單的中立協定解析器，不託管、不索引、不代理亦不快取任何第三方媒體串流。';
 
   @override
   String get communityDisclaimerClause2Title => '2. 全部來源均來自第三方社群（非官方）';
 
   @override
   String get communityDisclaimerClause2Body =>
-      '所有規則、隨選來源、訂閱清單、中繼資料與播放網址皆完全由社群或使用者自行提供，並非官方內容，與 FirePlayer 無任何關聯，亦不代表 FirePlayer 之認可或擔保。';
+      '所有規則、隨選來源、訂閱清單、中繼資料與播放網址皆完全由社群或使用者自行提供，並非官方內容，與 Fira Player 無任何關聯，亦不代表 Fira Player 之認可或擔保。';
 
   @override
   String get communityDisclaimerClause3Title => '3. 零內建來源與嚴格存取隔離';
 
   @override
   String get communityDisclaimerClause3Body =>
-      'FirePlayer 不內建任何社群來源或預設訂閱清單。此橋接模組預設關閉，於 App Store 版本完全隱藏不可用，於兒童模式自動封鎖，且您可隨時撤回同意並一鍵清除所有已匯入來源。';
+      'Fira Player 不內建任何社群來源或預設訂閱清單。此橋接模組預設關閉，於 App Store 版本完全隱藏不可用，於兒童模式自動封鎖，且您可隨時撤回同意並一鍵清除所有已匯入來源。';
 
   @override
   String get communityDisclaimerClause4Title => '4. 使用者自行承擔法律與著作權合規責任';
@@ -9537,13 +9711,187 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get communityDisclaimerAcceptCheckbox =>
-      '我已瞭解所有社群來源均為非官方第三方內容，與 FirePlayer 無關，並願自行承擔全部法律與著作權合規責任。';
+      '我已瞭解所有社群來源均為非官方第三方內容，與 Fira Player 無關，並願自行承擔全部法律與著作權合規責任。';
 
   @override
   String get communityDisclaimerCancelBtn => '取消';
 
   @override
   String get communityDisclaimerConfirmBtn => '同意並啟用';
+
+  @override
+  String get commonCancel => '取消';
+
+  @override
+  String get pluginsGenericActionFailed => '操作失敗，請稍後重試。';
+
+  @override
+  String get communityQrUnsupportedKind => '此 QR Code 資料類型不適用於社群來源匯入。';
+
+  @override
+  String get communityStreamBlockedSsrf => '已攔截不安全或內網播放位址。';
+
+  @override
+  String get communityErrSsrfBlocked => '安全策略已攔截不安全或內網位址。';
+
+  @override
+  String get communityErrInvalidUrl => '連結格式無效，請輸入合法的 http/https 位址。';
+
+  @override
+  String get communityErrTimeout => '連線逾時，請稍後重試。';
+
+  @override
+  String get communityErrResponseTooLarge => '遠端來源回傳內容超出 4 MiB 安全上限。';
+
+  @override
+  String get communityErrRedirectLimit => '遠端來源重新導向次數過多。';
+
+  @override
+  String get communityErrParseError => '無法解析此隨選來源或訂閱清單格式。';
+
+  @override
+  String get communityErrDisclaimerRequired => '請先閱讀並同意免責聲明。';
+
+  @override
+  String get communityErrUnavailable => '通用社群來源橋接目前無法使用或已停用。';
+
+  @override
+  String get communityErrHttpError => '無法連線至遠端社群來源，請檢查網路或位址。';
+
+  @override
+  String get communityErrGeneric => '操作失敗，請檢查社群來源設定後重試。';
+
+  @override
+  String get communityApiUrlLabel => '介面網址（https://...）';
+
+  @override
+  String get communitySubManifestUrlLabel => '訂閱清單網址（https://...）';
+
+  @override
+  String get communityRevokeConfirmBody =>
+      '此操作將關閉通用社群來源橋接，並永久清除全部已匯入的第三方來源。確定繼續？';
+
+  @override
+  String get communityRevokeConfirmBtn => '確認清除';
+
+  @override
+  String communityRemoveConfirmBody(String name) {
+    return '確定從社群來源清單中移除「$name」？';
+  }
+
+  @override
+  String get communityRemoveConfirmBtn => '移除';
+
+  @override
+  String get communityFeedLoadFailedTitle => '載入社群來源失敗';
+
+  @override
+  String get castManualProbeFooterTitle => '透過區網 IP / UPnP 位址手動連線';
+
+  @override
+  String castManualFoundToast(String name, String host) {
+    return '已找到 $name（$host）';
+  }
+
+  @override
+  String get lanPushKidsBlocked => '兒童模式下已停用區域網路手機推送。';
+
+  @override
+  String get lanPushInvalidStreamScheme => '已拒絕不支援的串流協定連結。';
+
+  @override
+  String get lanPushIptvImported => '已從手機匯入 IPTV 播放清單。';
+
+  @override
+  String lanPushIptvFailed(String error) {
+    return 'IPTV 匯入失敗：$error';
+  }
+
+  @override
+  String lanPushSubtitleSaved(String fileName) {
+    return '字幕已儲存：$fileName';
+  }
+
+  @override
+  String lanPushSubtitleFailed(String error) {
+    return '字幕儲存失敗：$error';
+  }
+
+  @override
+  String get lanPushServerUrlCopied => '伺服器位址已複製，請在片源頁面貼上連線。';
+
+  @override
+  String get lanPushTmdbSaved => 'TMDB API 金鑰已儲存。';
+
+  @override
+  String lanPushTmdbFailed(String error) {
+    return '儲存 TMDB 金鑰失敗：$error';
+  }
+
+  @override
+  String get lanPushKindStreamUrl => '串流連結';
+
+  @override
+  String get lanPushKindIptvUrl => 'IPTV 連結';
+
+  @override
+  String get lanPushKindIptvPlaylist => 'IPTV 播放清單';
+
+  @override
+  String get lanPushKindCommunitySource => '社群來源';
+
+  @override
+  String get lanPushKindSubtitle => '字幕檔案';
+
+  @override
+  String get lanPushKindServerUrl => '伺服器位址';
+
+  @override
+  String get lanPushKindTmdbKey => 'TMDB 金鑰';
+
+  @override
+  String get lanPushSessionExpired => '基於安全考量，QR Code 工作階段已過期。';
+
+  @override
+  String get lanPushRegenerateBtn => '重新產生 QR Code';
+
+  @override
+  String lanPushExpiresIn(String time) {
+    return '剩餘有效時間 $time';
+  }
+
+  @override
+  String get deepLinkProfileRestricted => '此影片受目前家庭檔案分級限制或無法存取。';
+
+  @override
+  String get deepLinkKidsBlockedOpenUrl => '兒童模式下禁止開啟外部網路連結。';
+
+  @override
+  String get deepLinkKidsBlockedRuleImport => '兒童模式下禁止匯入規則外掛。';
+
+  @override
+  String get deepLinkAppStoreBlockedRuleImport => '應用程式商店版本不支援匯入社群規則外掛。';
+
+  @override
+  String get crashBlackboxClearConfirmTitle => '清除診斷日誌？';
+
+  @override
+  String get crashBlackboxClearConfirmBody => '此操作將永久刪除本機崩潰紀錄、渲染快照與診斷日誌。';
+
+  @override
+  String get crashBlackboxExitHistoryTitle => 'Android 處理程序退出紀錄';
+
+  @override
+  String get crashBlackboxRenderSnapshotTitle => 'mpv 算繪快照';
+
+  @override
+  String get engineAdvancedTuningTitle => '進階引擎調校';
+
+  @override
+  String get engineAdvancedTuningSubtitle => '硬體解碼、HDR 色調映射、音訊直通、快取與 mpv.conf';
+
+  @override
+  String get qrPayloadTooLongError => '連結過長，無法產生 QR Code，請直接複製連結。';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -14022,7 +14370,7 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get libraryNewCustomLibrary => '建立自訂媒體庫';
 
   @override
-  String get navPodcasts => '播客';
+  String get navPodcasts => 'Podcast';
 
   @override
   String get navDiscover => '探索';
@@ -14115,7 +14463,7 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get lanSyncSubtitle =>
-      '自動探索同一 Wi-Fi 下的 FirePlayer 裝置，無需 NAS 或伺服器即可合併觀影紀錄與續播進度。';
+      '自動偵測同一 Wi-Fi 下的 Fira Player 裝置，無需 NAS 或伺服器即可合併觀影紀錄與續播進度。';
 
   @override
   String get lanSyncEnable => '啟用區域網路進度同步';
@@ -14125,11 +14473,11 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String lanSyncPeersOnline(int count) {
-    return '已探索 $count 台線上裝置';
+    return '已找到 $count 台線上裝置';
   }
 
   @override
-  String get lanSyncNoPeers => '正在監聽本機 Wi-Fi… 請在同一網路下的另一台裝置上開啟 FirePlayer。';
+  String get lanSyncNoPeers => '正在監聽本機 Wi-Fi… 請在同一網路下的另一台裝置上開啟 Fira Player。';
 
   @override
   String get lanSyncSyncNow => '立即同步';
@@ -14140,11 +14488,11 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   }
 
   @override
-  String get playerDoviShaderFallback => '杜比視界 P5 攜帶式著色器回退';
+  String get playerDoviShaderFallback => '杜比視界 P5 跨平台著色器回退';
 
   @override
   String get playerDoviShaderFallbackDesc =>
-      '當 gpu-next 無法使用時，於 vo=gpu 啟用攜帶式 IPT-PQ-c2 色彩對應（自動排除 HDR10、HLG、P7/P8 與 8-bit 來源）。';
+      '在不支援 gpu-next 的裝置上修正杜比視界 Profile 5 紫綠偏色。';
 
   @override
   String get playerLowRamProfileBadge => '低記憶體自適應設定檔';
@@ -14204,14 +14552,14 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get communityConsentGateBody =>
-      'FirePlayer 零內建任何隨選來源或訂閱清單。僅當您希望自行匯入第三方社群編寫的通用 JSON/XML 來源時再啟用此中立解析器。';
+      'Fira Player 零內建任何隨選來源或訂閱清單。僅當您希望自行匯入第三方社群編寫的通用 JSON/XML 來源時再啟用此中立解析器。';
 
   @override
   String get communityReviewDisclaimerBtn => '閱讀免責聲明並啟用';
 
   @override
   String get communityUnofficialBannerBody =>
-      '使用者自備第三方社群來源 · 與 FirePlayer 無關，非官方審核或託管內容。';
+      '使用者自備第三方社群來源 · 與 Fira Player 無關，非官方審核或託管內容。';
 
   @override
   String communitySearchHint(String name) {
@@ -14284,21 +14632,21 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get communityDisclaimerClause1Body =>
-      'FirePlayer 僅提供用於解析社群編寫的通用 JSON/XML 隨選來源與訂閱清單的中立協定解析器，不託管、不索引、不代理亦不快取任何第三方媒體串流。';
+      'Fira Player 僅提供用於解析社群編寫的通用 JSON/XML 隨選來源與訂閱清單的中立協定解析器，不託管、不索引、不代理亦不快取任何第三方媒體串流。';
 
   @override
   String get communityDisclaimerClause2Title => '2. 全部來源均來自第三方社群（非官方）';
 
   @override
   String get communityDisclaimerClause2Body =>
-      '所有規則、隨選來源、訂閱清單、中繼資料與播放網址皆完全由社群或使用者自行提供，並非官方內容，與 FirePlayer 無任何關聯，亦不代表 FirePlayer 之認可或擔保。';
+      '所有規則、隨選來源、訂閱清單、中繼資料與播放網址皆完全由社群或使用者自行提供，並非官方內容，與 Fira Player 無任何關聯，亦不代表 Fira Player 之認可或擔保。';
 
   @override
   String get communityDisclaimerClause3Title => '3. 零內建來源與嚴格存取隔離';
 
   @override
   String get communityDisclaimerClause3Body =>
-      'FirePlayer 不內建任何社群來源或預設訂閱清單。此橋接模組預設關閉，於 App Store 版本完全隱藏不可用，於兒童模式自動封鎖，且您可隨時撤回同意並一鍵清除所有已匯入來源。';
+      'Fira Player 不內建任何社群來源或預設訂閱清單。此橋接模組預設關閉，於 App Store 版本完全隱藏不可用，於兒童模式自動封鎖，且您可隨時撤回同意並一鍵清除所有已匯入來源。';
 
   @override
   String get communityDisclaimerClause4Title => '4. 使用者自行承擔法律與著作權合規責任';
@@ -14309,11 +14657,185 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get communityDisclaimerAcceptCheckbox =>
-      '我已瞭解所有社群來源均為非官方第三方內容，與 FirePlayer 無關，並願自行承擔全部法律與著作權合規責任。';
+      '我已瞭解所有社群來源均為非官方第三方內容，與 Fira Player 無關，並願自行承擔全部法律與著作權合規責任。';
 
   @override
   String get communityDisclaimerCancelBtn => '取消';
 
   @override
   String get communityDisclaimerConfirmBtn => '同意並啟用';
+
+  @override
+  String get commonCancel => '取消';
+
+  @override
+  String get pluginsGenericActionFailed => '操作失敗，請稍後重試。';
+
+  @override
+  String get communityQrUnsupportedKind => '此 QR Code 資料類型不適用於社群來源匯入。';
+
+  @override
+  String get communityStreamBlockedSsrf => '已攔截不安全或內網播放位址。';
+
+  @override
+  String get communityErrSsrfBlocked => '安全原則已攔截不安全或內網位址。';
+
+  @override
+  String get communityErrInvalidUrl => '連結格式無效，請輸入有效的 http/https 位址。';
+
+  @override
+  String get communityErrTimeout => '連線逾時，請稍後重試。';
+
+  @override
+  String get communityErrResponseTooLarge => '遠端來源回傳內容超出 4 MiB 安全上限。';
+
+  @override
+  String get communityErrRedirectLimit => '遠端來源重新導向次數過多。';
+
+  @override
+  String get communityErrParseError => '無法解析此隨選來源或訂閱清單格式。';
+
+  @override
+  String get communityErrDisclaimerRequired => '請先閱讀並同意免責聲明。';
+
+  @override
+  String get communityErrUnavailable => '通用社群來源橋接目前無法使用或已停用。';
+
+  @override
+  String get communityErrHttpError => '無法連線至遠端社群來源，請檢查網路或位址。';
+
+  @override
+  String get communityErrGeneric => '操作失敗，請檢查社群來源設定後重試。';
+
+  @override
+  String get communityApiUrlLabel => '介面網址（https://...）';
+
+  @override
+  String get communitySubManifestUrlLabel => '訂閱清單網址（https://...）';
+
+  @override
+  String get communityRevokeConfirmBody =>
+      '此操作將關閉通用社群來源橋接，並永久清除全部已匯入的第三方來源。確定繼續？';
+
+  @override
+  String get communityRevokeConfirmBtn => '確認清除';
+
+  @override
+  String communityRemoveConfirmBody(String name) {
+    return '確定從社群來源清單中移除「$name」？';
+  }
+
+  @override
+  String get communityRemoveConfirmBtn => '移除';
+
+  @override
+  String get communityFeedLoadFailedTitle => '載入社群來源失敗';
+
+  @override
+  String get castManualProbeFooterTitle => '透過區網 IP / UPnP 位址手動連線';
+
+  @override
+  String castManualFoundToast(String name, String host) {
+    return '已找到 $name（$host）';
+  }
+
+  @override
+  String get lanPushKidsBlocked => '兒童模式下已停用區域網路手機推送。';
+
+  @override
+  String get lanPushInvalidStreamScheme => '已拒絕不支援的串流協定連結。';
+
+  @override
+  String get lanPushIptvImported => '已從手機匯入 IPTV 播放清單。';
+
+  @override
+  String lanPushIptvFailed(String error) {
+    return 'IPTV 匯入失敗：$error';
+  }
+
+  @override
+  String lanPushSubtitleSaved(String fileName) {
+    return '字幕已儲存：$fileName';
+  }
+
+  @override
+  String lanPushSubtitleFailed(String error) {
+    return '字幕儲存失敗：$error';
+  }
+
+  @override
+  String get lanPushServerUrlCopied => '伺服器位址已複製，請在片源頁面貼上連線。';
+
+  @override
+  String get lanPushTmdbSaved => 'TMDB API 金鑰已儲存。';
+
+  @override
+  String lanPushTmdbFailed(String error) {
+    return '儲存 TMDB 金鑰失敗：$error';
+  }
+
+  @override
+  String get lanPushKindStreamUrl => '串流連結';
+
+  @override
+  String get lanPushKindIptvUrl => 'IPTV 連結';
+
+  @override
+  String get lanPushKindIptvPlaylist => 'IPTV 播放清單';
+
+  @override
+  String get lanPushKindCommunitySource => '社群來源';
+
+  @override
+  String get lanPushKindSubtitle => '字幕檔案';
+
+  @override
+  String get lanPushKindServerUrl => '伺服器位址';
+
+  @override
+  String get lanPushKindTmdbKey => 'TMDB 金鑰';
+
+  @override
+  String get lanPushSessionExpired => '基於安全考量，QR Code 工作階段已過期。';
+
+  @override
+  String get lanPushRegenerateBtn => '重新產生 QR Code';
+
+  @override
+  String lanPushExpiresIn(String time) {
+    return '剩餘有效時間 $time';
+  }
+
+  @override
+  String get deepLinkProfileRestricted => '此影片受目前家庭檔案分級限制或無法存取。';
+
+  @override
+  String get deepLinkKidsBlockedOpenUrl => '兒童模式下禁止開啟外部網路連結。';
+
+  @override
+  String get deepLinkKidsBlockedRuleImport => '兒童模式下禁止匯入規則外掛。';
+
+  @override
+  String get deepLinkAppStoreBlockedRuleImport => '應用程式商店版本不支援匯入社群規則外掛。';
+
+  @override
+  String get crashBlackboxClearConfirmTitle => '清除診斷日誌？';
+
+  @override
+  String get crashBlackboxClearConfirmBody => '此操作將永久刪除本機崩潰紀錄、渲染快照與診斷日誌。';
+
+  @override
+  String get crashBlackboxExitHistoryTitle => 'Android 處理程序退出紀錄';
+
+  @override
+  String get crashBlackboxRenderSnapshotTitle => 'mpv 算繪快照';
+
+  @override
+  String get engineAdvancedTuningTitle => '進階引擎調校';
+
+  @override
+  String get engineAdvancedTuningSubtitle => '硬體解碼、HDR 色調映射、音訊直通、快取與 mpv.conf';
+
+  @override
+  String get qrPayloadTooLongError => '連結過長，無法產生 QR Code，請直接複製連結。';
 }
