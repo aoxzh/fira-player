@@ -27,8 +27,10 @@ use fira_vfs::{Vfs, VfsPath};
 use futures_util::StreamExt;
 use moka::sync::Cache;
 use ring::rand::{SecureRandom, SystemRandom};
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
@@ -36,6 +38,8 @@ use tokio::sync::mpsc;
 
 /// 每个流令牌的有效期（12 小时）。
 const TOKEN_TTL: Duration = Duration::from_secs(12 * 3600);
+/// 代理令牌表最大常驻容量（超过后按 LRU 淘汰最久未访问令牌，避免长时播放/蓝光切轨造成 VFS/字幕句柄泄漏）。
+pub const MAX_PROXY_TOKENS: usize = 64;
 /// 每次从 VFS 拉取的顺序大流分块大小（桌面 2 MiB 解锁 4K REMUX 100+ Mbps 高 BDP 吞吐；移动端 1 MiB 兼顾流畅度与内存峰值）。
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 const READ_CHUNK_SIZE: u64 = 2 * 1024 * 1024;
@@ -212,12 +216,128 @@ struct RegisteredStream {
     size: u64,
     content_type: &'static str,
     created_at: Instant,
+    last_accessed_seq: u64,
+}
+
+/// Bounded LRU token table for [`LoopbackStreamProxy`].
+struct TokenTable {
+    map: HashMap<String, RegisteredStream>,
+    access_seq: u64,
+    max_tokens: usize,
+}
+
+impl TokenTable {
+    fn with_capacity(max_tokens: usize) -> Self {
+        Self {
+            map: HashMap::new(),
+            access_seq: 0,
+            max_tokens: max_tokens.max(1),
+        }
+    }
+
+    fn get(&self, token: &str) -> Option<&RegisteredStream> {
+        self.map.get(token)
+    }
+
+    fn touch_and_clone(&mut self, token: &str) -> Option<RegisteredStream> {
+        let valid = self
+            .map
+            .get(token)
+            .is_some_and(|e| e.created_at.elapsed() < TOKEN_TTL);
+        if !valid {
+            self.map.remove(token);
+            return None;
+        }
+        self.access_seq = self.access_seq.saturating_add(1);
+        let seq = self.access_seq;
+        let entry = self.map.get_mut(token)?;
+        entry.last_accessed_seq = seq;
+        Some(entry.clone())
+    }
+
+    fn insert_bounded(&mut self, token: String, mut entry: RegisteredStream) -> u64 {
+        let now = Instant::now();
+        self.map
+            .retain(|_, v| now.duration_since(v.created_at) < TOKEN_TTL);
+        let mut evicted = 0u64;
+        if !self.map.contains_key(&token) {
+            while self.map.len() >= self.max_tokens {
+                if let Some(lru_key) = self
+                    .map
+                    .iter()
+                    .min_by_key(|(_, v)| v.last_accessed_seq)
+                    .map(|(k, _)| k.clone())
+                {
+                    self.map.remove(&lru_key);
+                    evicted = evicted.saturating_add(1);
+                } else {
+                    break;
+                }
+            }
+        }
+        self.access_seq = self.access_seq.saturating_add(1);
+        entry.last_accessed_seq = self.access_seq;
+        self.map.insert(token, entry);
+        evicted
+    }
+
+    fn remove(&mut self, token: &str) -> bool {
+        self.map.remove(token).is_some()
+    }
+
+    fn active_count(&self) -> usize {
+        let now = Instant::now();
+        self.map
+            .values()
+            .filter(|v| now.duration_since(v.created_at) < TOKEN_TTL)
+            .count()
+    }
+}
+
+/// Lock-free runtime counters for loopback stream proxy diagnostics (C1).
+#[derive(Default)]
+struct ProxyMetrics {
+    cache_hits: AtomicU64,
+    cache_misses: AtomicU64,
+    bytes_served: AtomicU64,
+    evicted_tokens: AtomicU64,
+    read_errors: AtomicU64,
+}
+
+/// Live loopback stream proxy diagnostics snapshot (C1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProxyDiagnosticsSnapshot {
+    /// Number of currently active (non-expired) registered stream tokens.
+    pub active_tokens: usize,
+    /// Maximum bounded LRU token capacity.
+    pub max_tokens: usize,
+    /// Total tokens evicted due to the LRU token capacity cap.
+    pub evicted_tokens: u64,
+    /// Total hot-block cache hits across VFS and Blu-ray/ISO Concat streams.
+    pub cache_hits: u64,
+    /// Total hot-block cache misses across VFS and Blu-ray/ISO Concat streams.
+    pub cache_misses: u64,
+    /// Hot-block cache hit rate percentage (`0.0..=100.0`).
+    pub cache_hit_rate_pct: f64,
+    /// Approximate resident bytes in the lock-free hot-block cache.
+    pub cache_weighted_bytes: u64,
+    /// Configured hot-block cache byte ceiling.
+    pub cache_capacity_bytes: u64,
+    /// Total payload bytes served through the loopback proxy.
+    pub bytes_served: u64,
+    /// Total stream/upstream read errors recorded.
+    pub read_errors: u64,
+    /// Active failover backend index (`0`, `1`, ...) for the queried stream URI when backed by `FailoverVfs`.
+    pub failover_index: Option<usize>,
+    /// Backing kind for the queried stream URI (`"vfs"`, `"concat"`, `"http"`, `"hls"`, `"memory"`), if matched.
+    pub stream_backing: Option<String>,
 }
 
 #[derive(Clone)]
 struct ProxyState {
-    tokens: Arc<Mutex<HashMap<String, RegisteredStream>>>,
+    tokens: Arc<Mutex<TokenTable>>,
     block_cache: BlockCache,
+    metrics: Arc<ProxyMetrics>,
     rng: Arc<SystemRandom>,
     http_no_redirect: reqwest::Client,
     http_follow_redirect: reqwest::Client,
@@ -310,11 +430,17 @@ pub struct LoopbackStreamProxy {
 impl LoopbackStreamProxy {
     /// 启动回环代理服务器（绑定 `127.0.0.1:0`，不对外网暴露）。
     pub async fn start() -> Result<Self> {
+        Self::start_with_max_tokens(MAX_PROXY_TOKENS).await
+    }
+
+    /// 启动回环代理服务器并指定令牌表最大 LRU 容量。
+    pub(crate) async fn start_with_max_tokens(max_tokens: usize) -> Result<Self> {
         let listener = NoDelayTcpListener(TcpListener::bind("127.0.0.1:0").await?);
         let addr = listener.0.local_addr()?;
         let state = ProxyState {
-            tokens: Arc::new(Mutex::new(HashMap::new())),
+            tokens: Arc::new(Mutex::new(TokenTable::with_capacity(max_tokens))),
             block_cache: build_block_cache(),
+            metrics: Arc::new(ProxyMetrics::default()),
             rng: Arc::new(SystemRandom::new()),
             http_no_redirect: build_pooled_http_client(reqwest::redirect::Policy::none(), false)?,
             http_follow_redirect: build_pooled_http_client(
@@ -361,6 +487,84 @@ impl LoopbackStreamProxy {
     /// 代理监听的本地地址。
     pub fn local_addr(&self) -> SocketAddr {
         self.addr
+    }
+
+    /// 显式释放指定回环代理 URL 或令牌，及时回收底层 VFS/ISO/HLS 句柄。
+    pub fn release_stream_url(&self, uri_or_token: &str) -> bool {
+        let Some(token) = extract_proxy_token(uri_or_token) else {
+            return false;
+        };
+        self.state
+            .tokens
+            .lock()
+            .map(|mut table| table.remove(&token))
+            .unwrap_or(false)
+    }
+
+    /// 返回当前未过期的活跃代理令牌数。
+    pub fn active_token_count(&self) -> usize {
+        self.state
+            .tokens
+            .lock()
+            .map(|table| table.active_count())
+            .unwrap_or(0)
+    }
+
+    /// 采集回环代理热块缓存命中率、吞吐、令牌与故障转移索引诊断快照。
+    pub fn diagnostics_snapshot(&self, uri_or_token: Option<&str>) -> ProxyDiagnosticsSnapshot {
+        self.state.block_cache.run_pending_tasks();
+        let target_token = uri_or_token.and_then(extract_proxy_token);
+
+        let (active_tokens, max_tokens, failover_index, stream_backing) = self
+            .state
+            .tokens
+            .lock()
+            .map(|table| {
+                let active = table.active_count();
+                let max_t = table.max_tokens;
+                let (fo, backing) = target_token
+                    .as_deref()
+                    .and_then(|tok| table.get(tok))
+                    .filter(|e| e.created_at.elapsed() < TOKEN_TTL)
+                    .map(|entry| match &entry.backing {
+                        StreamBacking::Vfs { vfs, .. } => {
+                            (vfs.active_failover_index(), Some("vfs".to_string()))
+                        }
+                        StreamBacking::Concat { vfs, .. } => {
+                            (vfs.active_failover_index(), Some("concat".to_string()))
+                        }
+                        StreamBacking::Http { .. } => (None, Some("http".to_string())),
+                        StreamBacking::Hls { .. } => (None, Some("hls".to_string())),
+                        StreamBacking::Memory { .. } => (None, Some("memory".to_string())),
+                    })
+                    .unwrap_or((None, None));
+                (active, max_t, fo, backing)
+            })
+            .unwrap_or((0, MAX_PROXY_TOKENS, None, None));
+
+        let cache_hits = self.state.metrics.cache_hits.load(Ordering::Relaxed);
+        let cache_misses = self.state.metrics.cache_misses.load(Ordering::Relaxed);
+        let total_lookups = cache_hits.saturating_add(cache_misses);
+        let cache_hit_rate_pct = if total_lookups == 0 {
+            0.0
+        } else {
+            ((cache_hits as f64) * 1000.0 / (total_lookups as f64)).round() / 10.0
+        };
+
+        ProxyDiagnosticsSnapshot {
+            active_tokens,
+            max_tokens,
+            evicted_tokens: self.state.metrics.evicted_tokens.load(Ordering::Relaxed),
+            cache_hits,
+            cache_misses,
+            cache_hit_rate_pct,
+            cache_weighted_bytes: self.state.block_cache.weighted_size(),
+            cache_capacity_bytes: CACHE_MAX_BYTES,
+            bytes_served: self.state.metrics.bytes_served.load(Ordering::Relaxed),
+            read_errors: self.state.metrics.read_errors.load(Ordering::Relaxed),
+            failover_index,
+            stream_backing,
+        }
     }
 
     /// 为指定 VFS 视频文件签发回环播放地址。
@@ -721,22 +925,27 @@ impl LoopbackStreamProxy {
     fn insert_stream(&self, prefix: &str, spec: &TokenSpec<'_>) -> Result<String> {
         let token = random_hex_token(&self.state.rng)?;
         {
-            let mut map = self
+            let mut table = self
                 .state
                 .tokens
                 .lock()
                 .map_err(|_| FiraError::internal("stream proxy token map poisoned"))?;
-            let now = Instant::now();
-            map.retain(|_, v| now.duration_since(v.created_at) < TOKEN_TTL);
-            map.insert(
+            let evicted = table.insert_bounded(
                 token.clone(),
                 RegisteredStream {
                     backing: spec.backing.clone(),
                     size: spec.size,
                     content_type: spec.content_type,
-                    created_at: now,
+                    created_at: Instant::now(),
+                    last_accessed_seq: 0,
                 },
             );
+            if evicted > 0 {
+                self.state
+                    .metrics
+                    .evicted_tokens
+                    .fetch_add(evicted, Ordering::Relaxed);
+            }
         }
         let encoded_name = percent_encoding::utf8_percent_encode(
             spec.file_name,
@@ -746,6 +955,32 @@ impl LoopbackStreamProxy {
             "http://127.0.0.1:{}/{prefix}/{token}/{encoded_name}",
             self.addr.port()
         ))
+    }
+}
+
+/// Extracts the proxy stream token from either a loopback proxy URL
+/// (`http://127.0.0.1:<port>/(stream|sub|hls)/<token>/...`) or a raw hex token string.
+fn extract_proxy_token(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(parsed) = reqwest::Url::parse(trimmed) {
+        let mut segs = parsed.path_segments()?;
+        let kind = segs.next()?;
+        if matches!(kind, "stream" | "sub" | "hls") {
+            let tok = segs.next()?.trim();
+            if !tok.is_empty() {
+                return Some(tok.to_string());
+            }
+        }
+        return None;
+    }
+    let clean = trimmed.split(['?', '#', '/']).next().unwrap_or_default();
+    if !clean.is_empty() && clean.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(clean.to_string())
+    } else {
+        None
     }
 }
 
@@ -894,12 +1129,10 @@ async fn handle_stream(
     headers: HeaderMap,
 ) -> Response {
     let entry = {
-        let Ok(map) = state.tokens.lock() else {
+        let Ok(mut table) = state.tokens.lock() else {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         };
-        map.get(&token)
-            .filter(|e| e.created_at.elapsed() < TOKEN_TTL)
-            .cloned()
+        table.touch_and_clone(&token)
     };
 
     let Some(entry) = entry else {
@@ -1024,14 +1257,29 @@ async fn handle_stream(
             total_size,
             token,
             state.block_cache.clone(),
+            Arc::clone(&state.metrics),
         ),
-        StreamBacking::Concat { vfs, segments } => concat_vfs_body(vfs, segments, start, end),
+        StreamBacking::Concat { vfs, segments } => concat_vfs_body(
+            vfs,
+            segments,
+            start,
+            end,
+            total_size,
+            token,
+            state.block_cache.clone(),
+            Arc::clone(&state.metrics),
+        ),
         StreamBacking::Memory { bytes } => {
             let s = usize::try_from(start).unwrap_or(0).min(bytes.len());
             let e_excl = usize::try_from(end.saturating_add(1))
                 .unwrap_or(bytes.len())
                 .min(bytes.len());
-            Body::from(bytes.slice(s..e_excl))
+            let slice = bytes.slice(s..e_excl);
+            state
+                .metrics
+                .bytes_served
+                .fetch_add(slice.len() as u64, Ordering::Relaxed);
+            Body::from(slice)
         }
         StreamBacking::Http { .. } | StreamBacking::Hls { .. } => {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response()
@@ -1153,6 +1401,7 @@ async fn read_full_range(
     Ok(Bytes::from(out))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn vfs_body(
     vfs: Arc<dyn Vfs>,
     path: VfsPath,
@@ -1161,6 +1410,7 @@ fn vfs_body(
     total_size: u64,
     token: String,
     block_cache: BlockCache,
+    metrics: Arc<ProxyMetrics>,
 ) -> Body {
     let plan = plan_vfs_chunks(start, end, total_size);
     // 启动并发流水线预读任务：
@@ -1173,6 +1423,7 @@ fn vfs_body(
             let path = path.clone();
             let token = token.clone();
             let block_cache = block_cache.clone();
+            let metrics = Arc::clone(&metrics);
             async move {
                 match item {
                     VfsPlanItem::CachedBlock {
@@ -1185,8 +1436,10 @@ fn vfs_body(
                         let key = (token, block_idx);
                         let expected_block_len = block_end.saturating_sub(block_start);
                         let block = if let Some(hit) = block_cache.get(&key) {
+                            metrics.cache_hits.fetch_add(1, Ordering::Relaxed);
                             hit
                         } else {
+                            metrics.cache_misses.fetch_add(1, Ordering::Relaxed);
                             match read_full_range(&vfs, &path, block_start, block_end).await {
                                 Ok(b) => {
                                     // 仅在读满完整对齐块（达到 `block_end`）时入缓存，避免截断/短读污染热块缓存。
@@ -1230,6 +1483,7 @@ fn vfs_body(
                         // 下游（如 mpv Seek 中断旧连接）已关闭，立即优雅退出并取消在途预读。
                         break;
                     }
+                    metrics.bytes_served.fetch_add(got, Ordering::Relaxed);
                     // 若顺序直读分块出现合法短读，补齐该块剩余字节避免跳过数据。
                     if let VfsPlanItem::Direct { req_start, req_end } = item {
                         let expected = req_end.saturating_sub(req_start);
@@ -1252,9 +1506,11 @@ fn vfs_body(
                                         if tx.send(Ok(extra)).await.is_err() {
                                             return;
                                         }
+                                        metrics.bytes_served.fetch_add(n, Ordering::Relaxed);
                                         rem_start = rem_start.saturating_add(n);
                                     }
                                     Err(err) => {
+                                        metrics.read_errors.fetch_add(1, Ordering::Relaxed);
                                         tracing::debug!(target: "fira_core::stream_proxy", error = %err, "vfs short-read fill failed");
                                         let _ = tx
                                             .send(Err(std::io::Error::other(err.to_string())))
@@ -1270,6 +1526,7 @@ fn vfs_body(
                     }
                 }
                 Err(err) => {
+                    metrics.read_errors.fetch_add(1, Ordering::Relaxed);
                     tracing::debug!(target: "fira_core::stream_proxy", error = %err, "vfs chunk read failed");
                     let _ = tx.send(Err(std::io::Error::other(err.to_string()))).await;
                     break;
@@ -1282,6 +1539,58 @@ fn vfs_body(
         rx.recv().await.map(|item| (item, rx))
     });
     Body::from_stream(stream)
+}
+
+/// 跨虚拟拼接段精确读取 `[start, end)`（遇到短读自动循环补齐，遇到片段提前 EOF 立即连同已读前缀报错，
+/// 供 Blu-ray / ISO Concat 热块缓存与跨片段顺序预读共用）。
+async fn read_concat_full_range(
+    vfs: &Arc<dyn Vfs>,
+    segments: &[ConcatSegment],
+    start: u64,
+    end: u64,
+) -> std::result::Result<Bytes, (Option<Bytes>, std::io::Error)> {
+    let want = end.saturating_sub(start);
+    if want == 0 {
+        return Ok(Bytes::new());
+    }
+    let items = plan_concat_chunks(segments, start, end.saturating_sub(1));
+    let mut out = Vec::with_capacity(usize::try_from(want).unwrap_or(0));
+    for item in items {
+        let mut rem_start = item.local_start;
+        while rem_start < item.local_end {
+            let chunk = match vfs
+                .read_range(&item.path, rem_start..item.local_end)
+                .await
+            {
+                Ok(c) => c,
+                Err(e) => {
+                    let prefix = (!out.is_empty()).then(|| Bytes::from(out));
+                    return Err((prefix, std::io::Error::other(e.to_string())));
+                }
+            };
+            if chunk.is_empty() {
+                let prefix = (!out.is_empty()).then(|| Bytes::from(out));
+                return Err((
+                    prefix,
+                    std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        format!(
+                            "concat segment '{}' ended early at offset {} (expected up to {})",
+                            item.path.as_str(),
+                            rem_start,
+                            item.local_end
+                        ),
+                    ),
+                ));
+            }
+            let take = chunk.len().min(
+                usize::try_from(item.local_end.saturating_sub(rem_start)).unwrap_or(chunk.len()),
+            );
+            out.extend_from_slice(&chunk[..take]);
+            rem_start = rem_start.saturating_add(take as u64);
+        }
+    }
+    Ok(Bytes::from(out))
 }
 
 #[derive(Clone)]
@@ -1323,22 +1632,74 @@ fn plan_concat_chunks(segments: &[ConcatSegment], start: u64, end: u64) -> Vec<C
     plan
 }
 
+#[allow(clippy::too_many_arguments)]
 fn concat_vfs_body(
     vfs: Arc<dyn Vfs>,
     segments: Arc<[ConcatSegment]>,
     start: u64,
     end: u64,
+    total_size: u64,
+    token: String,
+    block_cache: BlockCache,
+    metrics: Arc<ProxyMetrics>,
 ) -> Body {
-    let plan = plan_concat_chunks(&segments, start, end);
+    let plan = plan_vfs_chunks(start, end, total_size);
     let (tx, rx) = mpsc::channel::<std::result::Result<Bytes, std::io::Error>>(PREFETCH_SLOTS);
     tokio::spawn(async move {
         let mut pipelined = futures_util::stream::iter(plan.into_iter().map(|item| {
             let vfs = Arc::clone(&vfs);
+            let segments = Arc::clone(&segments);
+            let token = token.clone();
+            let block_cache = block_cache.clone();
+            let metrics = Arc::clone(&metrics);
             async move {
-                let res = vfs
-                    .read_range(&item.path, item.local_start..item.local_end)
-                    .await;
-                (item, res)
+                match item {
+                    VfsPlanItem::CachedBlock {
+                        block_idx,
+                        block_start,
+                        block_end,
+                        slice_start,
+                        slice_len,
+                    } => {
+                        let key = (token, block_idx);
+                        let expected_block_len = block_end.saturating_sub(block_start);
+                        let block = if let Some(hit) = block_cache.get(&key) {
+                            metrics.cache_hits.fetch_add(1, Ordering::Relaxed);
+                            hit
+                        } else {
+                            metrics.cache_misses.fetch_add(1, Ordering::Relaxed);
+                            match read_concat_full_range(&vfs, &segments, block_start, block_end)
+                                .await
+                            {
+                                Ok(b) => {
+                                    if !b.is_empty() && (b.len() as u64) == expected_block_len {
+                                        block_cache.insert(key, b.clone());
+                                    }
+                                    b
+                                }
+                                Err((partial, err)) => {
+                                    let sliced_partial = partial.and_then(|p| {
+                                        if slice_start >= p.len() {
+                                            None
+                                        } else {
+                                            let take = slice_len.min(p.len() - slice_start);
+                                            (take > 0).then(|| p.slice(slice_start..slice_start + take))
+                                        }
+                                    });
+                                    return Err((sliced_partial, err));
+                                }
+                            }
+                        };
+                        if slice_start >= block.len() {
+                            return Ok(Bytes::new());
+                        }
+                        let take = slice_len.min(block.len() - slice_start);
+                        Ok(block.slice(slice_start..slice_start + take))
+                    }
+                    VfsPlanItem::Direct { req_start, req_end } => {
+                        read_concat_full_range(&vfs, &segments, req_start, req_end).await
+                    }
+                }
             }
         }))
         .buffered(VFS_PIPELINE_DEPTH);
@@ -1349,99 +1710,33 @@ fn concat_vfs_body(
                 _ = tx.closed() => break,
                 item = pipelined.next() => item,
             };
-            let Some((item, res)) = next_item else {
+            let Some(res) = next_item else {
                 break;
             };
-            let expected = item.local_end.saturating_sub(item.local_start);
             match res {
-                Ok(chunk) if chunk.is_empty() => {
-                    // 片段提前 EOF 时绝不跳过字节（否则实际发送字节数少于 Content-Length，导致错位/挂起）。
-                    tracing::warn!(
-                        target: "fira_core::stream_proxy",
-                        segment = %item.path.as_str(),
-                        local_start = item.local_start,
-                        expected_end = item.local_end,
-                        "concat vfs segment returned unexpected early EOF"
-                    );
-                    let _ = tx
-                        .send(Err(std::io::Error::new(
-                            std::io::ErrorKind::UnexpectedEof,
-                            format!(
-                                "concat segment '{}' ended early at offset {} (expected up to {})",
-                                item.path.as_str(),
-                                item.local_start,
-                                item.local_end
-                            ),
-                        )))
-                        .await;
-                    break;
-                }
+                Ok(chunk) if chunk.is_empty() => break,
                 Ok(chunk) => {
                     let n = chunk.len() as u64;
                     if tx.send(Ok(chunk)).await.is_err() {
                         break;
                     }
-                    // 若片段返回短读，继续按精确偏移补齐；遇到提前 EOF 立即报错中止。
-                    if n < expected {
-                        let mut rem_start = item.local_start.saturating_add(n);
-                        while rem_start < item.local_end {
-                            let fill = tokio::select! {
-                                biased;
-                                _ = tx.closed() => return,
-                                r = vfs.read_range(&item.path, rem_start..item.local_end) => r,
-                            };
-                            match fill {
-                                Ok(extra) if extra.is_empty() => {
-                                    tracing::warn!(
-                                        target: "fira_core::stream_proxy",
-                                        segment = %item.path.as_str(),
-                                        local_start = rem_start,
-                                        expected_end = item.local_end,
-                                        "concat vfs segment returned unexpected early EOF"
-                                    );
-                                    let _ = tx
-                                        .send(Err(std::io::Error::new(
-                                            std::io::ErrorKind::UnexpectedEof,
-                                            format!(
-                                                "concat segment '{}' ended early at offset {} (expected up to {})",
-                                                item.path.as_str(),
-                                                rem_start,
-                                                item.local_end
-                                            ),
-                                        )))
-                                        .await;
-                                    return;
-                                }
-                                Ok(extra) => {
-                                    let extra_n = extra.len() as u64;
-                                    if tx.send(Ok(extra)).await.is_err() {
-                                        return;
-                                    }
-                                    rem_start = rem_start.saturating_add(extra_n);
-                                }
-                                Err(err) => {
-                                    tracing::debug!(
-                                        target: "fira_core::stream_proxy",
-                                        segment = %item.path.as_str(),
-                                        error = %err,
-                                        "concat vfs segment short-read fill failed"
-                                    );
-                                    let _ =
-                                        tx.send(Err(std::io::Error::other(err.to_string()))).await;
-                                    return;
-                                }
-                            }
-                        }
-                    }
+                    metrics.bytes_served.fetch_add(n, Ordering::Relaxed);
                 }
-                Err(err) => {
-                    tracing::debug!(
+                Err((partial, err)) => {
+                    if let Some(prefix) = partial {
+                        let n = prefix.len() as u64;
+                        if tx.send(Ok(prefix)).await.is_err() {
+                            break;
+                        }
+                        metrics.bytes_served.fetch_add(n, Ordering::Relaxed);
+                    }
+                    metrics.read_errors.fetch_add(1, Ordering::Relaxed);
+                    tracing::warn!(
                         target: "fira_core::stream_proxy",
-                        segment = %item.path.as_str(),
                         error = %err,
-                        "concat vfs segment read failed"
+                        "concat vfs stream read failed"
                     );
-                    let _ = tx.send(Err(std::io::Error::other(err.to_string()))).await;
+                    let _ = tx.send(Err(err)).await;
                     break;
                 }
             }
@@ -1789,12 +2084,10 @@ async fn handle_hls_sub(
     headers: HeaderMap,
 ) -> Response {
     let entry = {
-        let Ok(map) = state.tokens.lock() else {
+        let Ok(mut table) = state.tokens.lock() else {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         };
-        map.get(&token)
-            .filter(|e| e.created_at.elapsed() < TOKEN_TTL)
-            .cloned()
+        table.touch_and_clone(&token)
     };
 
     let Some(entry) = entry else {
@@ -3340,7 +3633,16 @@ mod tests {
                 size: 16,
             },
         ]);
-        let body = concat_vfs_body(vfs, segments, 0, 31);
+        let body = concat_vfs_body(
+            vfs,
+            segments,
+            0,
+            31,
+            32,
+            "eof_test".to_string(),
+            build_block_cache(),
+            Arc::new(ProxyMetrics::default()),
+        );
         let mut stream = body.into_data_stream();
 
         let first = stream
@@ -4367,5 +4669,177 @@ mod tests {
             verified_hls = true;
         }
         assert!(verified_hls, "expected StreamBacking::Hls");
+    }
+
+    #[tokio::test]
+    async fn concat_stream_uses_hot_block_cache_across_segment_boundary() {
+        use std::sync::atomic::AtomicUsize;
+
+        struct CountingMemoryVfs {
+            files: HashMap<String, Bytes>,
+            read_calls: Arc<AtomicUsize>,
+        }
+
+        #[async_trait::async_trait]
+        impl Vfs for CountingMemoryVfs {
+            fn kind(&self) -> fira_types::SourceKind {
+                fira_types::SourceKind::Local
+            }
+
+            fn capabilities(&self) -> fira_vfs::VfsCapabilities {
+                fira_vfs::VfsCapabilities {
+                    writable: false,
+                    watch: false,
+                    reliable_dir_mtime: false,
+                    suggested_concurrency: 2,
+                }
+            }
+
+            async fn list_dir(&self, _dir: &VfsPath) -> Result<Vec<fira_vfs::DirEntry>> {
+                Ok(Vec::new())
+            }
+
+            async fn stat(&self, path: &VfsPath) -> Result<fira_vfs::FileMeta> {
+                let data = self
+                    .files
+                    .get(path.as_str())
+                    .ok_or_else(|| FiraError::not_found(path.as_str()))?;
+                Ok(fira_vfs::FileMeta {
+                    kind: fira_vfs::EntryKind::File,
+                    size: data.len() as u64,
+                    mtime_ms: 0,
+                })
+            }
+
+            async fn read_range(&self, path: &VfsPath, range: std::ops::Range<u64>) -> Result<Bytes> {
+                self.read_calls.fetch_add(1, Ordering::SeqCst);
+                let data = self
+                    .files
+                    .get(path.as_str())
+                    .ok_or_else(|| FiraError::not_found(path.as_str()))?;
+                let s = (range.start as usize).min(data.len());
+                let e = (range.end as usize).min(data.len());
+                Ok(data.slice(s..e))
+            }
+
+            async fn write_atomic(&self, _path: &VfsPath, _data: Bytes) -> Result<()> {
+                Err(FiraError::unsupported("read-only"))
+            }
+
+            async fn create_dir_all(&self, _path: &VfsPath) -> Result<()> {
+                Err(FiraError::unsupported("read-only"))
+            }
+        }
+
+        let mut files = HashMap::new();
+        files.insert("seg1.m2ts".to_string(), Bytes::from(vec![b'A'; 180 * 1024]));
+        files.insert("seg2.m2ts".to_string(), Bytes::from(vec![b'B'; 180 * 1024]));
+        let read_calls = Arc::new(AtomicUsize::new(0));
+        let vfs: Arc<dyn Vfs> = Arc::new(CountingMemoryVfs {
+            files,
+            read_calls: Arc::clone(&read_calls),
+        });
+
+        let proxy = LoopbackStreamProxy::start().await.expect("proxy");
+        let uri = proxy
+            .register_concat_video(
+                vfs,
+                vec![
+                    (VfsPath::parse("seg1.m2ts").unwrap(), None),
+                    (VfsPath::parse("seg2.m2ts").unwrap(), None),
+                ],
+                Some("00001.m2ts".to_string()),
+            )
+            .await
+            .expect("register concat");
+
+        let client = reqwest::Client::new();
+        // Range straddling the 180 KiB boundary between seg1 and seg2 inside block 0 (0..256 KiB).
+        let r1 = client
+            .get(&uri)
+            .header(header::RANGE, "bytes=184310-184330")
+            .send()
+            .await
+            .expect("first range");
+        assert_eq!(r1.status(), StatusCode::PARTIAL_CONTENT);
+        let b1 = r1.bytes().await.expect("b1");
+        assert_eq!(b1.len(), 21);
+        assert!(b1[..10].iter().all(|&b| b == b'A'));
+        assert!(b1[10..].iter().all(|&b| b == b'B'));
+        let calls_after_first = read_calls.load(Ordering::SeqCst);
+        assert!(calls_after_first >= 2);
+
+        // Repeat same boundary seek: must be served 100% from hot-block cache with 0 extra VFS reads!
+        let r2 = client
+            .get(&uri)
+            .header(header::RANGE, "bytes=184310-184330")
+            .send()
+            .await
+            .expect("second range");
+        assert_eq!(r2.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(r2.bytes().await.expect("b2"), b1);
+        assert_eq!(
+            read_calls.load(Ordering::SeqCst),
+            calls_after_first,
+            "second boundary seek must hit hot-block cache with 0 extra VFS reads"
+        );
+
+        let snap = proxy.diagnostics_snapshot(Some(&uri));
+        assert_eq!(snap.stream_backing.as_deref(), Some("concat"));
+        assert_eq!(snap.cache_misses, 1);
+        assert_eq!(snap.cache_hits, 1);
+        assert_eq!(snap.cache_hit_rate_pct, 50.0);
+        assert_eq!(snap.bytes_served, 42);
+    }
+
+    #[tokio::test]
+    async fn bounded_lru_token_cap_evicts_least_recently_used_and_supports_release() {
+        let dir = std::env::temp_dir().join(format!("fira-proxy-lru-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["a.mkv", "b.mkv", "c.mkv"] {
+            std::fs::write(dir.join(name), format!("DATA-{name}")).unwrap();
+        }
+        let vfs: Arc<dyn Vfs> = Arc::new(fira_vfs::LocalVfs::new(&dir).unwrap());
+        let proxy = LoopbackStreamProxy::start_with_max_tokens(2)
+            .await
+            .expect("proxy");
+
+        let url_a = proxy
+            .register_video(Arc::clone(&vfs), VfsPath::parse("a.mkv").unwrap(), None)
+            .await
+            .unwrap();
+        let url_b = proxy
+            .register_video(Arc::clone(&vfs), VfsPath::parse("b.mkv").unwrap(), None)
+            .await
+            .unwrap();
+        assert_eq!(proxy.active_token_count(), 2);
+
+        // Touch `url_a` so `url_b` becomes least recently used.
+        let client = reqwest::Client::new();
+        let resp_a = client.head(&url_a).send().await.unwrap();
+        assert_eq!(resp_a.status(), StatusCode::OK);
+
+        // Registering `url_c` must evict `url_b`, keeping `url_a` and `url_c` alive.
+        let url_c = proxy
+            .register_video(Arc::clone(&vfs), VfsPath::parse("c.mkv").unwrap(), None)
+            .await
+            .unwrap();
+        assert_eq!(proxy.active_token_count(), 2);
+        assert_eq!(client.head(&url_b).send().await.unwrap().status(), StatusCode::NOT_FOUND);
+        assert_eq!(client.head(&url_a).send().await.unwrap().status(), StatusCode::OK);
+        assert_eq!(client.head(&url_c).send().await.unwrap().status(), StatusCode::OK);
+
+        let snap = proxy.diagnostics_snapshot(Some(&url_a));
+        assert_eq!(snap.max_tokens, 2);
+        assert_eq!(snap.active_tokens, 2);
+        assert_eq!(snap.evicted_tokens, 1);
+
+        // Explicit release on stop drops token immediately.
+        assert!(proxy.release_stream_url(&url_a));
+        assert!(!proxy.release_stream_url(&url_a));
+        assert_eq!(proxy.active_token_count(), 1);
+        assert_eq!(client.head(&url_a).send().await.unwrap().status(), StatusCode::NOT_FOUND);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

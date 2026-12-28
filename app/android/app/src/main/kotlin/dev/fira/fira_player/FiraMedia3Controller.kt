@@ -310,9 +310,8 @@ class FiraMedia3Controller(
     // Chapter extraction state (ID3 CHAP + background MKV EBML SeekHead/Chapters probe).
     private var hasEmittedChaptersForCurrentMedia: Boolean = false
     private var chapterProbeGeneration: Long = 0L
-    private val chapterProbeExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "fira-media3-chapters").apply { isDaemon = true }
-    }
+    private val executorLock = Any()
+    private var chapterProbeExecutor: java.util.concurrent.ExecutorService? = null
 
     // Aspect ratio & video geometry state (zoom + horizontal/vertical mirror + 2D pan).
     private var naturalVideoAspectRatio: Float? = null
@@ -323,8 +322,39 @@ class FiraMedia3Controller(
     private var videoPanX: Float = 0f
     private var videoPanY: Float = 0f
     private var aspectLayoutListener: View.OnLayoutChangeListener? = null
-    private val screenshotExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "fira-media3-screenshot").apply { isDaemon = true }
+    private var screenshotExecutor: java.util.concurrent.ExecutorService? = null
+
+    private fun getOrCreateChapterProbeExecutor(): java.util.concurrent.ExecutorService =
+        synchronized(executorLock) {
+            val existing = chapterProbeExecutor
+            if (existing != null && !existing.isShutdown) {
+                existing
+            } else {
+                Executors.newSingleThreadExecutor { runnable ->
+                    Thread(runnable, "fira-media3-chapters").apply { isDaemon = true }
+                }.also { chapterProbeExecutor = it }
+            }
+        }
+
+    private fun getOrCreateScreenshotExecutor(): java.util.concurrent.ExecutorService =
+        synchronized(executorLock) {
+            val existing = screenshotExecutor
+            if (existing != null && !existing.isShutdown) {
+                existing
+            } else {
+                Executors.newSingleThreadExecutor { runnable ->
+                    Thread(runnable, "fira-media3-screenshot").apply { isDaemon = true }
+                }.also { screenshotExecutor = it }
+            }
+        }
+
+    private fun shutdownBackgroundExecutors() {
+        synchronized(executorLock) {
+            chapterProbeExecutor?.shutdownNow()
+            chapterProbeExecutor = null
+            screenshotExecutor?.shutdownNow()
+            screenshotExecutor = null
+        }
     }
 
     // Subtitle style & runtime external subtitle sideloading state.
@@ -440,6 +470,7 @@ class FiraMedia3Controller(
                 mainHandler.post {
                     hasEmittedCompleted = false
                     subtitleDelayScheduler.clearPendingAndResetHistory(clearView = true)
+                    player?.setSeekParameters(SeekParameters.DEFAULT)
                     player?.seekTo(posMs.coerceAtLeast(0L))
                     result.success(true)
                 }
@@ -459,8 +490,18 @@ class FiraMedia3Controller(
                 val mode = call.argument<String>("mode")
                 mainHandler.post {
                     audioChannelMode = FiraMedia3ChannelModeHelper.normalizeMode(mode)
-                    FiraMedia3ChannelModeHelper.configureProcessor(channelMixingProcessor, audioChannelMode)
+                    val needsReconfigure = FiraMedia3ChannelModeHelper.configureProcessor(
+                        channelMixingProcessor,
+                        audioChannelMode,
+                    )
                     applyAudioOffloadPreferencesInternal()
+                    if (needsReconfigure) {
+                        val exo = player
+                        if (exo != null && exo.playbackState != Player.STATE_IDLE) {
+                            // Nudge audio sink pipeline cleanly when output channel count changes (e.g. 5.1 <-> 2.0).
+                            exo.seekTo(exo.currentPosition.coerceAtLeast(0L))
+                        }
+                    }
                     result.success(true)
                 }
             }
@@ -1109,6 +1150,7 @@ class FiraMedia3Controller(
                 ).also { currentExternalSubtitles.add(it) }
                 initialSelectedSubId = targetSpec.id
                 pendingSelectExternalSubtitleId = targetSpec.id
+                indexLocalExternalSubtitleCuesAsync(targetSpec.uri)
             }
 
             val mediaSource = buildCurrentMediaSource(selectedExternalSubId = initialSelectedSubId) ?: return false
@@ -1280,6 +1322,11 @@ class FiraMedia3Controller(
                 // Zero-reload path: if this external subtitle is already mounted in ExoPlayer's
                 // active track list, switch to it instantly via TrackSelectionOverride!
                 if (selectLoadedExternalSubtitleWithoutReload(existing.id)) {
+                    subtitleDelayScheduler.clearPendingAndResetHistory(
+                        clearView = true,
+                        clearCueIndex = true,
+                    )
+                    indexLocalExternalSubtitleCuesAsync(existing.uri)
                     return true
                 }
             }
@@ -1384,13 +1431,16 @@ class FiraMedia3Controller(
             !trimmed.contains("://") -> File(trimmed)
             else -> null
         } ?: return
-        chapterProbeExecutor.execute {
-            try {
-                if (localFile.isFile && localFile.canRead()) {
-                    subtitleDelayScheduler.loadExternalSubtitleCues(localFile, replaceExisting = true)
+        try {
+            getOrCreateChapterProbeExecutor().execute {
+                try {
+                    if (localFile.isFile && localFile.canRead()) {
+                        subtitleDelayScheduler.loadExternalSubtitleCues(localFile, replaceExisting = true)
+                    }
+                } catch (_: Throwable) {
                 }
-            } catch (_: Throwable) {
             }
+        } catch (_: Throwable) {
         }
     }
 
@@ -1487,19 +1537,22 @@ class FiraMedia3Controller(
         allowInsecureTls: Boolean,
     ) {
         val gen = ++chapterProbeGeneration
-        chapterProbeExecutor.execute {
-            val probed = FiraMedia3ChapterExtractor.probeMatroskaChapters(
-                rawUri = rawUri,
-                headers = headers,
-                allowInsecureTls = allowInsecureTls,
-            )
-            if (probed.isEmpty()) return@execute
-            mainHandler.post {
-                if (!isInitialized || gen != chapterProbeGeneration || hasEmittedChaptersForCurrentMedia) {
-                    return@post
+        try {
+            getOrCreateChapterProbeExecutor().execute {
+                val probed = FiraMedia3ChapterExtractor.probeMatroskaChapters(
+                    rawUri = rawUri,
+                    headers = headers,
+                    allowInsecureTls = allowInsecureTls,
+                )
+                if (probed.isEmpty()) return@execute
+                mainHandler.post {
+                    if (!isInitialized || gen != chapterProbeGeneration || hasEmittedChaptersForCurrentMedia) {
+                        return@post
+                    }
+                    emitChaptersSnapshot(probed)
                 }
-                emitChaptersSnapshot(probed)
             }
+        } catch (_: Throwable) {
         }
     }
 
@@ -1613,22 +1666,29 @@ class FiraMedia3Controller(
                 bitmap,
                 { copyResult ->
                     if (copyResult == PixelCopy.SUCCESS) {
-                        screenshotExecutor.execute {
-                            try {
-                                val baos = ByteArrayOutputStream()
-                                val compressed = bitmap.compress(Bitmap.CompressFormat.PNG, 100, baos)
-                                if (compressed) {
-                                    replySuccess(baos.toByteArray())
-                                } else {
-                                    replyError("PNG_ENCODE_FAILED", "Failed to encode screenshot PNG")
-                                }
-                            } catch (t: Throwable) {
-                                replyError("PNG_ENCODE_FAILED", t.message ?: "PNG encoding error")
-                            } finally {
-                                if (!bitmap.isRecycled) {
-                                    bitmap.recycle()
+                        try {
+                            getOrCreateScreenshotExecutor().execute {
+                                try {
+                                    val baos = ByteArrayOutputStream()
+                                    val compressed = bitmap.compress(Bitmap.CompressFormat.PNG, 100, baos)
+                                    if (compressed) {
+                                        replySuccess(baos.toByteArray())
+                                    } else {
+                                        replyError("PNG_ENCODE_FAILED", "Failed to encode screenshot PNG")
+                                    }
+                                } catch (t: Throwable) {
+                                    replyError("PNG_ENCODE_FAILED", t.message ?: "PNG encoding error")
+                                } finally {
+                                    if (!bitmap.isRecycled) {
+                                        bitmap.recycle()
+                                    }
                                 }
                             }
+                        } catch (t: Throwable) {
+                            if (!bitmap.isRecycled) {
+                                bitmap.recycle()
+                            }
+                            replyError("PNG_ENCODE_FAILED", t.message ?: "Screenshot executor unavailable")
                         }
                     } else {
                         if (!bitmap.isRecycled) {
@@ -2196,6 +2256,7 @@ class FiraMedia3Controller(
     fun dispose() {
         isInitialized = false
         chapterProbeGeneration++
+        shutdownBackgroundExecutors()
         mainHandler.removeCallbacks(positionPoller)
         subtitleDelayScheduler.clearPendingAndResetHistory(clearView = false)
         subtitleParserFactory.negativeOffsetUs = 0L

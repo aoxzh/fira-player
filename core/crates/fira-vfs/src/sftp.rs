@@ -46,6 +46,14 @@ pub const AUTH_KEY: &str = "key";
 /// 默认 SFTP 端口（跑在 SSH 上）。
 const DEFAULT_PORT: u16 = 22;
 
+/// SFTP TCP 建连与 SSH/SFTP 握手超时（8 秒），防止黑洞内网 IP 阻断 `FailoverVfs`。
+pub const SFTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// SSH 心跳间隔（20 秒）与静默断连检测超时（90 秒）。
+const SFTP_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(20);
+const SFTP_KEEPALIVE_MAX: usize = 3;
+const SFTP_INACTIVITY_TIMEOUT: Duration = Duration::from_secs(90);
+
 /// 默认单次 `SSH_FXP_READ` 分片上限（128 KiB，遵守服务器 `limits@openssh.com` 与包长上限）。
 const MAX_READ_CHUNK: u32 = 128 * 1024;
 
@@ -265,15 +273,36 @@ impl SftpVfs {
         }
     }
 
-    /// 建立 SSH 会话 + `RawSftpSession` 子系统。
+    /// 建立 SSH 会话 + `RawSftpSession` 子系统（受 [`SFTP_CONNECT_TIMEOUT`] 与 SSH 保活超时保护）。
     async fn open_session(&self) -> Result<SftpConn> {
+        tokio::time::timeout(SFTP_CONNECT_TIMEOUT, self.open_session_inner())
+            .await
+            .map_err(|_| {
+                FiraError::new(
+                    ErrorCode::Network,
+                    format!(
+                        "SFTP: 连接 {}:{} 超时（>{}s）",
+                        self.target.host,
+                        self.target.port,
+                        SFTP_CONNECT_TIMEOUT.as_secs()
+                    ),
+                )
+            })?
+    }
+
+    async fn open_session_inner(&self) -> Result<SftpConn> {
         tracing::debug!(
             target: "vfs::sftp",
             host = %self.target.host,
             port = self.target.port,
             "建立 SFTP 会话"
         );
-        let config = Arc::new(russh::client::Config::default());
+        let config = Arc::new(russh::client::Config {
+            inactivity_timeout: Some(SFTP_INACTIVITY_TIMEOUT),
+            keepalive_interval: Some(SFTP_KEEPALIVE_INTERVAL),
+            keepalive_max: SFTP_KEEPALIVE_MAX,
+            ..russh::client::Config::default()
+        });
         let verifier = HostKeyVerifier {
             host: self.target.host.clone(),
             port: self.target.port,

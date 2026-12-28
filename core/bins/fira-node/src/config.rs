@@ -13,6 +13,7 @@
 //! - `FIRA_NODE_HWACCEL` (default: `auto`; `auto|vaapi|qsv|nvenc|videotoolbox|none`)
 //! - `FIRA_NODE_SCAN_INTERVAL_SECS` (default: `3600`; `0` disables periodic scans)
 //! - `FIRA_NODE_TRANSCODE_IDLE_SECS` (default: `300`)
+//! - `FIRA_NODE_TRANSCODE_MAX_SESSIONS` (default: `4`)
 //! - `FIRA_NODE_AUTO_ENRICH` (default: `true`; `true|false|1|0`)
 //! - `FIRA_NODE_ENRICH_LIMIT` (default: `50`)
 //! - `FIRA_NODE_AUTO_TRICKPLAY` (default: `true`; `true|false|1|0`)
@@ -21,7 +22,7 @@
 //! - `FIRA_NODE_TMDB_API_KEY` (optional TMDB key for headless enrichment; never logged)
 //! - `FIRA_NODE_BANGUMI_TOKEN` (optional Bangumi token for headless enrichment; never logged)
 
-use crate::transcode::HwAccelKind;
+use crate::transcode::{HwAccelKind, DEFAULT_MAX_CONCURRENT_SESSIONS};
 use std::fmt;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -37,6 +38,8 @@ pub const DEFAULT_FFMPEG_PATH: &str = "ffmpeg";
 pub const DEFAULT_SCAN_INTERVAL_SECS: u64 = 3600;
 /// Default idle timeout for transcode sessions in seconds (5 minutes).
 pub const DEFAULT_TRANSCODE_IDLE_SECS: u64 = 300;
+/// Default maximum concurrent transcode sessions per node.
+pub const DEFAULT_TRANSCODE_MAX_SESSIONS: usize = DEFAULT_MAX_CONCURRENT_SESSIONS;
 /// Default maximum items auto-enriched per scan pass.
 pub const DEFAULT_ENRICH_BATCH_LIMIT: u32 = 50;
 /// Default interval between generated Trickplay thumbnails in seconds.
@@ -76,6 +79,8 @@ pub struct NodeConfig {
     pub scan_interval_secs: u64,
     /// Idle duration in seconds after which inactive HLS transcode sessions are reaped.
     pub transcode_idle_secs: u64,
+    /// Maximum concurrent active FFmpeg HLS transcode sessions allowed.
+    pub transcode_max_sessions: usize,
     /// Automatically run `fira-enrich` metadata enrichment after library scans (`NOD-02`).
     pub auto_enrich: bool,
     /// Maximum number of un-enriched items processed per scan pass.
@@ -103,6 +108,7 @@ impl fmt::Debug for NodeConfig {
             .field("hwaccel", &self.hwaccel)
             .field("scan_interval_secs", &self.scan_interval_secs)
             .field("transcode_idle_secs", &self.transcode_idle_secs)
+            .field("transcode_max_sessions", &self.transcode_max_sessions)
             .field("auto_enrich", &self.auto_enrich)
             .field("enrich_batch_limit", &self.enrich_batch_limit)
             .field("auto_trickplay", &self.auto_trickplay)
@@ -163,6 +169,13 @@ impl NodeConfig {
                     .parse::<u64>()
                     .map_err(|e| format!("invalid FIRA_NODE_TRANSCODE_IDLE_SECS '{raw}': {e}"))?,
                 None => DEFAULT_TRANSCODE_IDLE_SECS,
+            };
+        let mut transcode_max_sessions =
+            match get_env("FIRA_NODE_TRANSCODE_MAX_SESSIONS").and_then(normalize_non_empty) {
+                Some(raw) => raw.parse::<usize>().map_err(|e| {
+                    format!("invalid FIRA_NODE_TRANSCODE_MAX_SESSIONS '{raw}': {e}")
+                })?,
+                None => DEFAULT_TRANSCODE_MAX_SESSIONS,
             };
         let mut auto_enrich = match get_env("FIRA_NODE_AUTO_ENRICH").and_then(normalize_non_empty) {
             Some(raw) => parse_bool_flag(&raw, "FIRA_NODE_AUTO_ENRICH")?,
@@ -239,6 +252,12 @@ impl NodeConfig {
                         .parse::<u64>()
                         .map_err(|e| format!("invalid --transcode-idle-secs '{raw}': {e}"))?;
                 }
+                "--transcode-max-sessions" => {
+                    let raw = next_value(args, &mut idx, "--transcode-max-sessions")?;
+                    transcode_max_sessions = raw
+                        .parse::<usize>()
+                        .map_err(|e| format!("invalid --transcode-max-sessions '{raw}': {e}"))?;
+                }
                 "--auto-enrich" => {
                     auto_enrich = true;
                 }
@@ -301,6 +320,7 @@ impl NodeConfig {
             hwaccel,
             scan_interval_secs,
             transcode_idle_secs,
+            transcode_max_sessions: transcode_max_sessions.max(1),
             auto_enrich,
             enrich_batch_limit,
             auto_trickplay,
@@ -328,6 +348,7 @@ impl NodeConfig {
            --hwaccel <MODE>               auto|vaapi|qsv|nvenc|videotoolbox|none (env: FIRA_NODE_HWACCEL)\n\
            --scan-interval-secs <SECS>    Periodic scan interval, 0 disables (env: FIRA_NODE_SCAN_INTERVAL_SECS)\n\
            --transcode-idle-secs <SECS>   Idle transcode reaper threshold (env: FIRA_NODE_TRANSCODE_IDLE_SECS)\n\
+           --transcode-max-sessions <N>   Max concurrent transcode sessions (env: FIRA_NODE_TRANSCODE_MAX_SESSIONS, default: 4)\n\
            --auto-enrich / --no-auto-enrich       Toggle post-scan metadata enrichment (env: FIRA_NODE_AUTO_ENRICH)\n\
            --enrich-limit <N>                     Max items enriched per scan (env: FIRA_NODE_ENRICH_LIMIT)\n\
            --auto-trickplay / --no-auto-trickplay Toggle post-scan Trickplay BIF generation (env: FIRA_NODE_AUTO_TRICKPLAY)\n\

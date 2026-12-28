@@ -331,7 +331,7 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
     }
     DispatchQueue.main.async { [weak self] in
       guard let self = self else { return }
-      if let channel = self.fileDropChannel {
+      if self.launchChannelsReady, let channel = self.fileDropChannel {
         channel.invokeMethod("onFilesDropped", arguments: paths)
       } else {
         self.pendingInitialOpenedFiles.append(contentsOf: paths)

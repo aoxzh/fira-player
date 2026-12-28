@@ -1,5 +1,7 @@
 // 影院播放器实时媒体信息 HUD、手势反馈胶囊与屏幕锁解锁悬浮组件。
 
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
@@ -71,6 +73,77 @@ String formatTransferBytesPerSec(double bytesPerSec) {
   return '${bytesPerSec.round()} B/s';
 }
 
+/// Live loopback stream proxy diagnostics parsed from `__fira_query__:playback:proxy_stats:`.
+@immutable
+class FiraProxyDiagnostics {
+  const FiraProxyDiagnostics({
+    required this.activeTokens,
+    required this.maxTokens,
+    required this.evictedTokens,
+    required this.cacheHits,
+    required this.cacheMisses,
+    required this.cacheHitRatePct,
+    required this.cacheWeightedBytes,
+    required this.cacheCapacityBytes,
+    required this.bytesServed,
+    required this.readErrors,
+    this.failoverIndex,
+    this.streamBacking,
+  });
+
+  final int activeTokens;
+  final int maxTokens;
+  final int evictedTokens;
+  final int cacheHits;
+  final int cacheMisses;
+  final double cacheHitRatePct;
+  final int cacheWeightedBytes;
+  final int cacheCapacityBytes;
+  final int bytesServed;
+  final int readErrors;
+  final int? failoverIndex;
+  final String? streamBacking;
+
+  static FiraProxyDiagnostics? tryFromJson(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return null;
+      return FiraProxyDiagnostics(
+        activeTokens: (decoded['active_tokens'] as num?)?.toInt() ?? 0,
+        maxTokens: (decoded['max_tokens'] as num?)?.toInt() ?? 64,
+        evictedTokens: (decoded['evicted_tokens'] as num?)?.toInt() ?? 0,
+        cacheHits: (decoded['cache_hits'] as num?)?.toInt() ?? 0,
+        cacheMisses: (decoded['cache_misses'] as num?)?.toInt() ?? 0,
+        cacheHitRatePct: (decoded['cache_hit_rate_pct'] as num?)?.toDouble() ?? 0.0,
+        cacheWeightedBytes: (decoded['cache_weighted_bytes'] as num?)?.toInt() ?? 0,
+        cacheCapacityBytes: (decoded['cache_capacity_bytes'] as num?)?.toInt() ?? 0,
+        bytesServed: (decoded['bytes_served'] as num?)?.toInt() ?? 0,
+        readErrors: (decoded['read_errors'] as num?)?.toInt() ?? 0,
+        failoverIndex: (decoded['failover_index'] as num?)?.toInt(),
+        streamBacking: decoded['stream_backing']?.toString(),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String formatSummary({required bool zh}) {
+    final parts = <String>[
+      if (streamBacking != null && streamBacking!.isNotEmpty)
+        streamBacking!.toUpperCase(),
+      '${zh ? '命中' : 'Hit'} ${cacheHitRatePct.toStringAsFixed(1)}%'
+          '${cacheWeightedBytes > 0 ? ' (${formatPlayerBytes(cacheWeightedBytes)})' : ''}',
+      '$activeTokens/$maxTokens ${zh ? '令牌' : 'tok'}',
+      if (bytesServed > 0) formatPlayerBytes(bytesServed),
+      if (failoverIndex != null)
+        '${zh ? '节点' : 'Node'} #${failoverIndex! + 1}',
+      if (readErrors > 0) '${zh ? '错误' : 'Err'} $readErrors',
+    ];
+    return parts.join(' · ');
+  }
+}
+
 /// 影院播放器实时媒体信息 HUD 玻璃态浮窗。
 ///
 /// 展示传输链路（127.0.0.1 Range Proxy / Local Direct）、硬件解码器状态、容器与体积、
@@ -87,6 +160,7 @@ class VideoPlayerStatsHud extends StatelessWidget {
     this.activeTrack = const Track(),
     this.telemetry,
     this.afrStatus,
+    this.proxyDiagnostics,
     this.streamInfo,
     this.versionLabel,
     this.qualityPreset,
@@ -107,6 +181,7 @@ class VideoPlayerStatsHud extends StatelessWidget {
   final Track activeTrack;
   final FiraLivePlaybackTelemetry? telemetry;
   final FiraAfrStatus? afrStatus;
+  final FiraProxyDiagnostics? proxyDiagnostics;
   final FiraPlaybackStreamInfo? streamInfo;
   final String? versionLabel;
   final PlayerQualityPreset? qualityPreset;
@@ -385,6 +460,11 @@ class VideoPlayerStatsHud extends StatelessWidget {
                 label: zh ? '缓冲' : 'Buffer',
                 value: bufferSummary,
               ),
+              if (proxyDiagnostics != null)
+                _HudMetricRow(
+                  label: zh ? '代理' : 'Proxy',
+                  value: proxyDiagnostics!.formatSummary(zh: zh),
+                ),
               _HudMetricRow(
                 label: zh ? '进度' : 'Time',
                 value:

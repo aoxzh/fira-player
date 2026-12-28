@@ -727,10 +727,10 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
   void _resetPlaybackSpeed() => _setPlaybackSpeed(1.0, showFeedback: true);
 
   void _adjustSubDelayBy(double deltaSec) {
-    final next = ((_subDelaySec + deltaSec) * 100).round() / 100.0;
-    _update(() => _subDelaySec = next);
-    unawaited(MpvEngineConfigurator.setDelays(_player, subDelaySec: next));
-    _saveTrackPreferences();
+    final next = (((_subDelaySec + deltaSec) * 100).round() / 100.0)
+        .clamp(-10.0, 10.0)
+        .toDouble();
+    _setSubDelaySec(next);
     final ms = (next * 1000).round();
     _showTransient(FiraTransientFeedback(
       icon: Icons.subtitles_rounded,

@@ -14,6 +14,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../../bridge/app_diagnostic_log.dart';
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_library_bridge_ext.dart';
 import '../../bridge/fira_player_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
@@ -92,6 +93,7 @@ class VideoPlayerPage extends ConsumerStatefulWidget {
     this.onPreviousChannel,
     this.onNextChannel,
     this.fullscreenController,
+    this.alwaysOnTopController,
     this.teardownCoordinator,
     this.androidPipController,
     this.platformSessionController,
@@ -122,6 +124,7 @@ class VideoPlayerPage extends ConsumerStatefulWidget {
   final VoidCallback? onPreviousChannel;
   final VoidCallback? onNextChannel;
   final DesktopFullscreenController? fullscreenController;
+  final DesktopAlwaysOnTopController? alwaysOnTopController;
   final PlayerTeardownCoordinator? teardownCoordinator;
   final AndroidPipController? androidPipController;
   final PlayerPlatformSessionController? platformSessionController;
@@ -558,6 +561,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
           _player,
           _audioEnhance,
           includeLoudnorm: engineSettings.audioLoudnorm,
+          channelMode: engineSettings.audioChannelMode,
         ));
       }
       if (isOptical) unawaited(_attachDiscMenuActiveObserver());
@@ -625,6 +629,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
 
   void _stopAndSilenceSync() {
     _cancelTimersAndSubs();
+    if (_v042.streamRecorder.isRecording) {
+      unawaited(_v042.streamRecorder.stop(_player));
+    }
     unawaited(_disposeNativeBackends());
     unawaited(_teardown.stopImmediately());
   }
@@ -929,6 +936,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                 positionVN: _positionVN, durationVN: _durationVN, bufferVN: _bufferVN,
                 timelineListenable: _timelineListenable, telemetryVN: _telemetryVN,
                 afrStatusListenable: _platformSession.afrStatusVN,
+                proxyDiagnosticsListenable: _v042.proxyDiagnosticsVN,
                 locked: _locked, showLockHint: _showLockHint, showStatsHud: _showStatsHud,
                 speedBoostActive: _speedBoostActive, boostSpeed: _boostRate,
                 speed: _speed, volume: _volume, brightness: _brightness,

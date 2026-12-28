@@ -12,11 +12,16 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.audio.AudioProcessor.AudioFormat
+import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.audio.ChannelMixingAudioProcessor
 import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioCapabilities
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.log10
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -162,8 +167,7 @@ internal object FiraMedia3ChannelModeHelper {
     }
 
     /**
-     * Populates [processor] with matrices for all standard channel counts `1..8`
-     * matching [mode]. Safe to call before playback and on live channel-mode updates.
+     * Populates a legacy [ChannelMixingAudioProcessor] with matrices for channel counts `1..8`.
      */
     fun configureProcessor(
         processor: ChannelMixingAudioProcessor,
@@ -176,14 +180,21 @@ internal object FiraMedia3ChannelModeHelper {
     }
 
     /**
-     * Creates a new [ChannelMixingAudioProcessor] pre-configured for [mode]
+     * Atomically updates a live [FiraLiveChannelMixingAudioProcessor] for [mode].
+     * Returns `true` when the output channel count changed and sink reconfiguration is needed.
+     */
+    fun configureProcessor(
+        processor: FiraLiveChannelMixingAudioProcessor,
+        mode: String?,
+    ): Boolean = processor.setChannelMode(mode)
+
+    /**
+     * Creates a thread-safe live [FiraLiveChannelMixingAudioProcessor] pre-configured for [mode]
      * ready to register with `DefaultAudioSink.Builder.setAudioProcessors(...)`.
      */
     fun createChannelMixingProcessor(
         mode: String? = MODE_AUTO,
-    ): ChannelMixingAudioProcessor = ChannelMixingAudioProcessor().also { processor ->
-        configureProcessor(processor, mode)
-    }
+    ): FiraLiveChannelMixingAudioProcessor = FiraLiveChannelMixingAudioProcessor(mode)
 
     /**
      * Builds Media3 [PlaybackParameters] honoring speed pitch preservation:
@@ -322,6 +333,174 @@ internal object FiraMedia3ChannelModeHelper {
             coeffs[c * inCh + target] = 1f
         }
         return ChannelMixingMatrix(inCh, inCh, coeffs)
+    }
+}
+
+/**
+ * Thread-safe Media3 [BaseAudioProcessor] that applies live channel-mode mixing
+ * (`auto`, `stereoDownmix`, `surround51`, `mono`, `leftOnly`, `rightOnly`, `reverseStereo`)
+ * immediately during playback without racing Media3's unsynchronized `SparseArray`.
+ *
+ * Updates publish an immutable precomputed [ModeSnapshot] via `@Volatile` so the
+ * audio render thread never locks or allocates on `queueInput`.
+ */
+@OptIn(UnstableApi::class)
+internal class FiraLiveChannelMixingAudioProcessor(
+    initialMode: String? = FiraMedia3ChannelModeHelper.MODE_AUTO,
+) : BaseAudioProcessor() {
+
+    private class ModeSnapshot(
+        val mode: String,
+        val matricesByInputChannels: Array<ChannelMixingMatrix>,
+    ) {
+        fun matrixFor(inputChannels: Int): ChannelMixingMatrix {
+            val idx = inputChannels.coerceIn(1, matricesByInputChannels.size) - 1
+            return matricesByInputChannels[idx]
+        }
+    }
+
+    companion object {
+        private const val MAX_CHANNELS = 8
+
+        private fun buildSnapshot(rawMode: String?): ModeSnapshot {
+            val normalized = FiraMedia3ChannelModeHelper.normalizeMode(rawMode)
+            val matrices = Array(MAX_CHANNELS) { idx ->
+                FiraMedia3ChannelModeHelper.buildMatrix(normalized, idx + 1)
+            }
+            return ModeSnapshot(normalized, matrices)
+        }
+    }
+
+    @Volatile
+    private var snapshot: ModeSnapshot = buildSnapshot(initialMode)
+
+    @Volatile
+    private var configuredInputChannels: Int = 0
+
+    @Volatile
+    private var configuredOutputChannels: Int = 0
+
+    private var frameScratchIn = FloatArray(MAX_CHANNELS)
+    private var frameScratchOut = FloatArray(MAX_CHANNELS)
+
+    /**
+     * Atomically updates the active channel mode. Returns `true` if the configured
+     * output channel count changed (e.g., 5.1 6ch <-> 2ch downmix) so the caller can
+     * trigger an audio sink reconfigure; returns `false` when the new routing takes
+     * effect immediately on the very next PCM buffer with zero interruption.
+     */
+    fun setChannelMode(rawMode: String?): Boolean {
+        val next = buildSnapshot(rawMode)
+        snapshot = next
+        val inCh = configuredInputChannels
+        val outCh = configuredOutputChannels
+        if (inCh <= 0 || outCh <= 0) return false
+        return next.matrixFor(inCh).outputChannelCount != outCh
+    }
+
+    fun getChannelMode(): String = snapshot.mode
+
+    override fun isActive(): Boolean = inputAudioFormat != AudioFormat.NOT_SET
+
+    override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
+        val enc = inputAudioFormat.encoding
+        if ((enc != C.ENCODING_PCM_16BIT && enc != C.ENCODING_PCM_FLOAT) ||
+            inputAudioFormat.sampleRate <= 0 ||
+            inputAudioFormat.channelCount !in 1..MAX_CHANNELS
+        ) {
+            configuredInputChannels = 0
+            configuredOutputChannels = 0
+            return AudioFormat.NOT_SET
+        }
+        val inCh = inputAudioFormat.channelCount
+        val outCh = snapshot.matrixFor(inCh).outputChannelCount
+        configuredInputChannels = inCh
+        configuredOutputChannels = outCh
+        return AudioFormat(inputAudioFormat.sampleRate, outCh, enc)
+    }
+
+    override fun onReset() {
+        configuredInputChannels = 0
+        configuredOutputChannels = 0
+    }
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        val remaining = inputBuffer.remaining()
+        if (remaining <= 0) return
+
+        val inCh = inputAudioFormat.channelCount
+        val outCh = outputAudioFormat.channelCount
+        val enc = inputAudioFormat.encoding
+        if (inCh <= 0 || outCh <= 0) {
+            inputBuffer.position(inputBuffer.limit())
+            return
+        }
+
+        val current = snapshot
+        val matrix = current.matrixFor(inCh)
+
+        // Zero-cost pass-through when identity routing matches the configured output channels.
+        if (matrix.isIdentity && inCh == outCh) {
+            val out = replaceOutputBuffer(remaining)
+            out.put(inputBuffer)
+            out.flip()
+            return
+        }
+
+        val bytesPerSample = if (enc == C.ENCODING_PCM_FLOAT) 4 else 2
+        val inFrameBytes = inCh * bytesPerSample
+        val frameCount = remaining / inFrameBytes
+        if (frameCount <= 0) return
+
+        val outBuffer = replaceOutputBuffer(frameCount * outCh * bytesPerSample)
+            .order(ByteOrder.nativeOrder())
+        val inBuf = inputBuffer.order(ByteOrder.nativeOrder())
+        val effectiveMatrixOutCh = min(matrix.outputChannelCount, outCh)
+        val inSamples = frameScratchIn
+        val outSamples = frameScratchOut
+
+        if (enc == C.ENCODING_PCM_16BIT) {
+            for (frame in 0 until frameCount) {
+                for (c in 0 until inCh) {
+                    inSamples[c] = inBuf.short.toFloat()
+                }
+                for (o in 0 until outCh) {
+                    outSamples[o] = 0f
+                }
+                for (c in 0 until inCh) {
+                    val sample = inSamples[c]
+                    for (o in 0 until effectiveMatrixOutCh) {
+                        outSamples[o] += sample * matrix.getMixingCoefficient(c, o)
+                    }
+                }
+                for (o in 0 until outCh) {
+                    val clamped = outSamples[o]
+                        .roundToInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                        .toShort()
+                    outBuffer.putShort(clamped)
+                }
+            }
+        } else {
+            for (frame in 0 until frameCount) {
+                for (c in 0 until inCh) {
+                    inSamples[c] = inBuf.float
+                }
+                for (o in 0 until outCh) {
+                    outSamples[o] = 0f
+                }
+                for (c in 0 until inCh) {
+                    val sample = inSamples[c]
+                    for (o in 0 until effectiveMatrixOutCh) {
+                        outSamples[o] += sample * matrix.getMixingCoefficient(c, o)
+                    }
+                }
+                for (o in 0 until outCh) {
+                    outBuffer.putFloat(outSamples[o].coerceIn(-1.0f, 1.0f))
+                }
+            }
+        }
+        outBuffer.flip()
     }
 }
 

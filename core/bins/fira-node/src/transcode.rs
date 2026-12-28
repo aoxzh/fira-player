@@ -25,6 +25,10 @@ use tracing::{info, warn};
 pub const DEFAULT_RENDER_DEVICE: &str = "/dev/dri/renderD128";
 /// Default HLS segment duration in seconds.
 pub const DEFAULT_HLS_SEGMENT_SECS: u32 = 4;
+/// Default maximum concurrent FFmpeg transcode sessions allowed on a single node.
+pub const DEFAULT_MAX_CONCURRENT_SESSIONS: usize = 4;
+/// Maximum time to wait for a terminated FFmpeg child process to exit before removing its temp dir.
+const CHILD_EXIT_WAIT_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Supported hardware acceleration backends.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -677,16 +681,44 @@ struct TranscodeSession {
 }
 
 impl TranscodeSession {
-    fn terminate_and_cleanup(&mut self) {
+    async fn terminate_and_cleanup(&mut self) {
         if let Some(mut child) = self.child.take() {
             let _ = child.start_kill();
+            if tokio::time::timeout(CHILD_EXIT_WAIT_TIMEOUT, child.wait())
+                .await
+                .is_err()
+            {
+                warn!(
+                    session_id = %self.id,
+                    "timed out waiting for ffmpeg child exit before cleanup"
+                );
+            }
         }
-        if let Err(err) = std::fs::remove_dir_all(&self.work_dir) {
-            if err.kind() != std::io::ErrorKind::NotFound {
-                warn!(session_id = %self.id, error = %err, "failed to remove transcode work dir");
+        // Retry briefly on Windows where file handle release can lag child exit by a few ms.
+        for attempt in 0..3 {
+            match std::fs::remove_dir_all(&self.work_dir) {
+                Ok(()) => break,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => break,
+                Err(err) if attempt < 2 => {
+                    tracing::debug!(
+                        session_id = %self.id,
+                        attempt,
+                        error = %err,
+                        "retrying transcode work dir cleanup"
+                    );
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                Err(err) => {
+                    warn!(session_id = %self.id, error = %err, "failed to remove transcode work dir");
+                }
             }
         }
     }
+}
+
+struct SessionsState {
+    map: HashMap<String, TranscodeSession>,
+    pending: usize,
 }
 
 /// Manages active FFmpeg HLS transcode sessions and idle reaping.
@@ -696,7 +728,8 @@ pub struct TranscodeManager {
     hwaccel: HwAccelKind,
     software_encoder: String,
     spawn_process: bool,
-    sessions: Mutex<HashMap<String, TranscodeSession>>,
+    max_concurrent_sessions: usize,
+    sessions: Mutex<SessionsState>,
 }
 
 impl TranscodeManager {
@@ -714,8 +747,23 @@ impl TranscodeManager {
             hwaccel: caps.active,
             software_encoder: caps.software_encoder.clone(),
             spawn_process: true,
-            sessions: Mutex::new(HashMap::new()),
+            max_concurrent_sessions: DEFAULT_MAX_CONCURRENT_SESSIONS,
+            sessions: Mutex::new(SessionsState {
+                map: HashMap::new(),
+                pending: 0,
+            }),
         })
+    }
+
+    /// Override the maximum number of concurrent transcode sessions (clamped to `>= 1`).
+    pub fn with_max_concurrent_sessions(mut self, max_sessions: usize) -> Self {
+        self.max_concurrent_sessions = max_sessions.max(1);
+        self
+    }
+
+    /// Maximum concurrent transcode sessions permitted by this manager.
+    pub fn max_concurrent_sessions(&self) -> usize {
+        self.max_concurrent_sessions
     }
 
     /// Create a transcode manager in dry-run mode (writes `master.m3u8` without spawning FFmpeg).
@@ -733,12 +781,47 @@ impl TranscodeManager {
         preset: QualityPreset,
         start_secs: Option<f64>,
     ) -> Result<TranscodeSessionInfo> {
+        // Atomically reserve a concurrency slot before touching disk or spawning FFmpeg.
+        {
+            let mut guard = self.sessions.lock().await;
+            if guard.map.len().saturating_add(guard.pending) >= self.max_concurrent_sessions {
+                return Err(FiraError::new(
+                    ErrorCode::RateLimited,
+                    format!(
+                        "maximum concurrent transcode sessions ({}) reached",
+                        self.max_concurrent_sessions
+                    ),
+                ));
+            }
+            guard.pending = guard.pending.saturating_add(1);
+        }
+
+        let create_result = self
+            .spawn_and_register_session(input, preset, start_secs)
+            .await;
+
+        if create_result.is_err() {
+            let mut guard = self.sessions.lock().await;
+            guard.pending = guard.pending.saturating_sub(1);
+        }
+        create_result
+    }
+
+    async fn spawn_and_register_session(
+        &self,
+        input: String,
+        preset: QualityPreset,
+        start_secs: Option<f64>,
+    ) -> Result<TranscodeSessionInfo> {
         let session_id = format!("hls-{}", uuid::Uuid::new_v4().simple());
         let work_dir = self.root_dir.join(&session_id);
         std::fs::create_dir_all(&work_dir)?;
 
         let master_content = render_master_playlist(preset);
-        std::fs::write(work_dir.join("master.m3u8"), master_content)?;
+        if let Err(err) = std::fs::write(work_dir.join("master.m3u8"), master_content) {
+            let _ = std::fs::remove_dir_all(&work_dir);
+            return Err(err.into());
+        }
 
         let effective_hw = if preset == QualityPreset::Original {
             HwAccelKind::None
@@ -790,7 +873,8 @@ impl TranscodeManager {
 
         {
             let mut guard = self.sessions.lock().await;
-            guard.insert(session_id.clone(), session);
+            guard.pending = guard.pending.saturating_sub(1);
+            guard.map.insert(session_id.clone(), session);
         }
 
         info!(
@@ -817,6 +901,7 @@ impl TranscodeManager {
         let work_dir = {
             let mut guard = self.sessions.lock().await;
             let session = guard
+                .map
                 .get_mut(clean_id)
                 .ok_or_else(|| FiraError::not_found("transcode session not found"))?;
             session.last_accessed = Instant::now();
@@ -831,6 +916,7 @@ impl TranscodeManager {
         let clean_id = validate_session_id(session_id)?;
         let mut guard = self.sessions.lock().await;
         let session = guard
+            .map
             .get_mut(clean_id)
             .ok_or_else(|| FiraError::not_found("transcode session not found"))?;
         session.last_accessed = Instant::now();
@@ -842,10 +928,10 @@ impl TranscodeManager {
         let clean_id = validate_session_id(session_id)?;
         let removed = {
             let mut guard = self.sessions.lock().await;
-            guard.remove(clean_id)
+            guard.map.remove(clean_id)
         };
         if let Some(mut session) = removed {
-            session.terminate_and_cleanup();
+            session.terminate_and_cleanup().await;
             info!(session_id = %clean_id, "deleted HLS transcode session");
             Ok(true)
         } else {
@@ -855,7 +941,7 @@ impl TranscodeManager {
 
     /// Number of currently tracked transcode sessions.
     pub async fn active_session_count(&self) -> usize {
-        self.sessions.lock().await.len()
+        self.sessions.lock().await.map.len()
     }
 
     /// Reap sessions idle longer than `max_idle` and return how many were removed.
@@ -869,12 +955,13 @@ impl TranscodeManager {
         {
             let mut guard = self.sessions.lock().await;
             let expired_ids: Vec<String> = guard
+                .map
                 .iter()
                 .filter(|(_, s)| now.saturating_duration_since(s.last_accessed) >= max_idle)
                 .map(|(id, _)| id.clone())
                 .collect();
             for id in expired_ids {
-                if let Some(session) = guard.remove(&id) {
+                if let Some(session) = guard.map.remove(&id) {
                     to_reap.push(session);
                 }
             }
@@ -882,7 +969,7 @@ impl TranscodeManager {
         let count = to_reap.len();
         for mut session in to_reap {
             info!(session_id = %session.id, "reaping idle HLS transcode session");
-            session.terminate_and_cleanup();
+            session.terminate_and_cleanup().await;
         }
         count
     }
@@ -891,10 +978,10 @@ impl TranscodeManager {
     pub async fn shutdown_all(&self) {
         let drained: Vec<TranscodeSession> = {
             let mut guard = self.sessions.lock().await;
-            guard.drain().map(|(_, s)| s).collect()
+            guard.map.drain().map(|(_, s)| s).collect()
         };
         for mut session in drained {
-            session.terminate_and_cleanup();
+            session.terminate_and_cleanup().await;
         }
     }
 
@@ -1142,6 +1229,52 @@ mod tests {
         assert!(mgr.delete_session(&info2.session_id).await.unwrap());
         assert!(!mgr.delete_session(&info2.session_id).await.unwrap());
 
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn enforces_max_concurrent_transcode_sessions_cap() {
+        let tmp = std::env::temp_dir().join(format!(
+            "fira_node_transcode_cap_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let caps = HwAccelCapabilities {
+            configured: HwAccelKind::None,
+            active: HwAccelKind::None,
+            ffmpeg_available: false,
+            detected_encoders: vec![],
+            software_encoder: "libopenh264".into(),
+        };
+        let mgr = TranscodeManager::new_dry_run(&tmp, &caps)
+            .unwrap()
+            .with_max_concurrent_sessions(2);
+
+        let s1 = mgr
+            .create_session("/media/a.mkv".into(), QualityPreset::P720, None)
+            .await
+            .unwrap();
+        let s2 = mgr
+            .create_session("/media/b.mkv".into(), QualityPreset::P720, None)
+            .await
+            .unwrap();
+        let overflow = mgr
+            .create_session("/media/c.mkv".into(), QualityPreset::P720, None)
+            .await;
+        assert_eq!(overflow.unwrap_err().code, ErrorCode::RateLimited);
+        assert_eq!(mgr.active_session_count().await, 2);
+
+        // Deleting one frees a slot for a new session.
+        assert!(mgr.delete_session(&s1.session_id).await.unwrap());
+        let s3 = mgr
+            .create_session("/media/c.mkv".into(), QualityPreset::P720, None)
+            .await
+            .unwrap();
+        assert_eq!(mgr.active_session_count().await, 2);
+
+        let _ = mgr.delete_session(&s2.session_id).await;
+        let _ = mgr.delete_session(&s3.session_id).await;
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

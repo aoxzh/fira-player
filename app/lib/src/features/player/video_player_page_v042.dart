@@ -12,9 +12,12 @@ class _V042PlayerState {
   final MpvStreamRecorder streamRecorder = MpvStreamRecorder();
 
   FiraBookmarkRepository? bookmarkRepo;
+  int? resolvedProfileId;
   List<FiraVideoBookmark> bookmarks = const [];
   List<FiraMediaEdition> editions = const [];
-  final DesktopAlwaysOnTopController alwaysOnTop = DesktopAlwaysOnTopController();
+  late DesktopAlwaysOnTopController alwaysOnTop;
+  final ValueNotifier<FiraProxyDiagnostics?> proxyDiagnosticsVN =
+      ValueNotifier<FiraProxyDiagnostics?>(null);
 
   FiraSubtitleEncoding subtitleEncoding = FiraSubtitleEncoding.auto;
   FiraSecondarySubAssOverride secondarySubAssOverride =
@@ -27,14 +30,42 @@ class _V042PlayerState {
 }
 
 extension _VideoPlayerV042 on _VideoPlayerPageState {
-  int get _effectiveProfileId => widget.target.profileId ?? 0;
+  static const String _kProxyStatsQueryPrefix =
+      '__fira_query__:playback:proxy_stats:';
+  static const String _kReleaseProxyTokenCmd =
+      '__fira_cmd__:playback:release_token';
+
+  int get _effectiveProfileId {
+    final explicit = widget.target.profileId;
+    if (explicit != null && explicit > 0) return explicit;
+    return _v042.resolvedProfileId ?? 1;
+  }
 
   void _initV042Session() {
+    _v042.alwaysOnTop =
+        widget.alwaysOnTopController ?? DesktopAlwaysOnTopController();
     _v042.bookmarkRepo = FiraBookmarkRepository(core: _core);
     unawaited(_loadPersistedVideoEqV042());
     unawaited(_loadPersistedSubtitleEncodingV042());
-    unawaited(_loadBookmarksV042());
+    unawaited(_resolveActiveProfileIdAndLoadBookmarksV042());
     _registerActiveSubtitleDropHandler();
+  }
+
+  Future<void> _resolveActiveProfileIdAndLoadBookmarksV042() async {
+    final explicit = widget.target.profileId;
+    if (explicit == null || explicit <= 0) {
+      try {
+        final active = await _core.getActiveProfile();
+        if (mounted && !_teardown.isDisposed && active.id > 0) {
+          _v042.resolvedProfileId = active.id;
+        }
+      } catch (_) {
+        _v042.resolvedProfileId ??= 1;
+      }
+    } else {
+      _v042.resolvedProfileId = explicit;
+    }
+    await _loadBookmarksV042();
   }
 
   void _disposeV042Session({required bool handoff}) {
@@ -49,9 +80,32 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
       unawaited(_v042.streamRecorder.stop(_player));
     }
     _v042.streamRecorder.dispose();
+    _v042.proxyDiagnosticsVN.dispose();
     if (!handoff) {
       unawaited(_v042.alwaysOnTop.restoreIfNeeded());
+      if (widget.target.viaProxy &&
+          _activeStreamUri.startsWith('http://127.0.0.1:')) {
+        unawaited(_core.setSetting(_kReleaseProxyTokenCmd, _activeStreamUri));
+      }
     }
+  }
+
+  Future<void> _refreshProxyDiagnosticsV042() async {
+    if (!mounted || _teardown.isDisposed || !_showStatsHud) return;
+    if (!widget.target.viaProxy &&
+        !_activeStreamUri.startsWith('http://127.0.0.1:')) {
+      if (_v042.proxyDiagnosticsVN.value != null) {
+        _v042.proxyDiagnosticsVN.value = null;
+      }
+      return;
+    }
+    try {
+      final raw = await _core.getSetting(
+        '$_kProxyStatsQueryPrefix$_activeStreamUri',
+      );
+      if (!mounted || _teardown.isDisposed || !_showStatsHud) return;
+      _v042.proxyDiagnosticsVN.value = FiraProxyDiagnostics.tryFromJson(raw);
+    } catch (_) {}
   }
 
   Future<void> _loadPersistedVideoEqV042() async {
@@ -430,6 +484,16 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
     if (!mounted || _teardown.isDisposed) return;
     _update(() {});
     final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    if (!res.started && res.path == null) {
+      _showTransient(
+        FiraTransientFeedback(
+          icon: Icons.error_outline_rounded,
+          label: zh ? '录屏启动失败' : 'Recording Failed',
+          accentColor: FiraPalette.darkFlameGold,
+        ),
+      );
+      return;
+    }
     final fileName = res.path?.split(RegExp(r'[/\\]')).last;
     _showTransient(
       FiraTransientFeedback(
