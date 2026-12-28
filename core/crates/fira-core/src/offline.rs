@@ -16,7 +16,9 @@
 //! - 已看完缓存自动清理（[`FiraCore::auto_clean_watched_downloads`]）与
 //!   下一批未看剧集智能预下载规划（[`FiraCore::plan_next_unwatched_episodes`]）。
 
-use crate::{has_remote_address, join_local_path, FiraCore, NetworkConnectionType, NetworkEnvironment};
+use crate::{
+    has_remote_address, join_local_path, FiraCore, NetworkConnectionType, NetworkEnvironment,
+};
 use fira_library::{
     pick_best_version_for_network, MediaItemDetail, OfflineDownloadRecord, OfflineStatus,
 };
@@ -57,13 +59,11 @@ pub const OFFLINE_QUOTA_EXCEEDED_ERR: &str =
     "offline_quota_exceeded: offline cache quota exceeded; raise quota or remove old downloads";
 
 /// 零 FRB 变更内部查询前缀：按指定 `file_id` 入队离线下载。
-pub const QUERY_OFFLINE_ENQUEUE_FOR_FILE_PREFIX: &str =
-    "__fira_query__:offline:enqueue_for_file:";
+pub const QUERY_OFFLINE_ENQUEUE_FOR_FILE_PREFIX: &str = "__fira_query__:offline:enqueue_for_file:";
 /// 零 FRB 变更内部查询键：读取完整离线存储统计（含 `reserved_bytes`）。
 pub const QUERY_OFFLINE_STORAGE: &str = "__fira_query__:offline:storage";
 /// 零 FRB 变更内部查询前缀：注入完整网络环境（含 `connection_type`）。
-pub const QUERY_NETWORK_SET_ENVIRONMENT_PREFIX: &str =
-    "__fira_query__:network:set_environment:";
+pub const QUERY_NETWORK_SET_ENVIRONMENT_PREFIX: &str = "__fira_query__:network:set_environment:";
 
 /// VFS 离线下载与断点续传单块读取大小（512 KiB）。
 const OFFLINE_VFS_CHUNK_BYTES: u64 = 512 * 1024;
@@ -473,7 +473,10 @@ impl FiraCore {
             let _ = self.offline.pause_all_for_metered();
             if let Ok(records) = self.library.list_offline_downloads().await {
                 for rec in records {
-                    if matches!(rec.status, OfflineStatus::Queued | OfflineStatus::Downloading) {
+                    if matches!(
+                        rec.status,
+                        OfflineStatus::Queued | OfflineStatus::Downloading
+                    ) {
                         let preserved = if rec.local_path.is_empty() {
                             rec.bytes_done
                         } else {
@@ -505,7 +508,9 @@ impl FiraCore {
                         .as_deref()
                         .is_some_and(|e| e.starts_with("wifi_only_metered"))
                 {
-                    let _ = self.offline_enqueue_for_file(rec.item_id, rec.file_id).await;
+                    let _ = self
+                        .offline_enqueue_for_file(rec.item_id, rec.file_id)
+                        .await;
                 }
             }
         }
@@ -605,9 +610,7 @@ impl FiraCore {
 
         // 若用户显式切换到另一文件版本，清理旧版本的 `.part` 与指纹，避免不同版本错拼
         let switched_version = existing_opt.as_ref().is_some_and(|prev| {
-            prev.file_id.is_some()
-                && selected_file_id.is_some()
-                && prev.file_id != selected_file_id
+            prev.file_id.is_some() && selected_file_id.is_some() && prev.file_id != selected_file_id
         });
         if switched_version {
             self.offline.pause(item_id);
@@ -657,7 +660,11 @@ impl FiraCore {
             .await?;
 
         let source = self
-            .resolve_download_source(selected_source_id, selected_rel_path.as_deref(), &target.uri)
+            .resolve_download_source(
+                selected_source_id,
+                selected_rel_path.as_deref(),
+                &target.uri,
+            )
             .await;
         let bundled_subs = target.external_subtitles.clone();
         let cancel_rx = self.offline.register(item_id);
@@ -1051,7 +1058,12 @@ fn compute_part_identity(
 }
 
 /// 从 VFS 严格读取 `[start, end)` 全量字节（自动循环续读 short read）。
-async fn vfs_read_exact_range(vfs: &dyn Vfs, vpath: &VfsPath, start: u64, end: u64) -> Result<Vec<u8>> {
+async fn vfs_read_exact_range(
+    vfs: &dyn Vfs,
+    vpath: &VfsPath,
+    start: u64,
+    end: u64,
+) -> Result<Vec<u8>> {
     let expected = end.saturating_sub(start) as usize;
     let mut out = Vec::with_capacity(expected);
     let mut cursor = start;

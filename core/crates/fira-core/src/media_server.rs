@@ -1161,11 +1161,7 @@ pub async fn jellyfin_negotiate_playback_stream_with_quality_and_tls(
             (Some(cap), Some(br)) => br <= cap,
             _ => true,
         };
-        if allow_direct_play
-            && max_height.is_none()
-            && src.supports_direct_play
-            && within_bitrate
-        {
+        if allow_direct_play && max_height.is_none() && src.supports_direct_play && within_bitrate {
             let mut stream_url = client.stream_url(item_id)?;
             if let Some(ref msid) = src.id {
                 stream_url.push_str("&mediaSourceId=");

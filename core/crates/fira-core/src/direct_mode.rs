@@ -2028,12 +2028,8 @@ impl FiraCore {
                 )
             }
             Err(_) => {
-                let (u, h) = media_server::jellyfin_stream_source(
-                    config.kind,
-                    base_url,
-                    token,
-                    remote_id,
-                )?;
+                let (u, h) =
+                    media_server::jellyfin_stream_source(config.kind, base_url, token, remote_id)?;
                 let eff_c = if container.trim().is_empty() {
                     "mkv".to_string()
                 } else {
@@ -3584,7 +3580,11 @@ impl FiraCore {
                 delivery_mode: "direct_play".to_string(),
                 source_kind: "plex".to_string(),
                 container: eff_container.clone(),
-                version_label: Some(format!("{} ({})", title, eff_container.to_ascii_uppercase())),
+                version_label: Some(format!(
+                    "{} ({})",
+                    title,
+                    eff_container.to_ascii_uppercase()
+                )),
                 source_bitrate_bps: estimated_bitrate,
                 requested_bitrate_bps: None,
                 actual_bitrate_bps: estimated_bitrate,

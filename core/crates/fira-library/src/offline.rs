@@ -146,9 +146,8 @@ impl Library {
         item_id: MediaItemId,
     ) -> Result<Option<OfflineDownloadRecord>> {
         self.read(move |conn| {
-            let sql = format!(
-                "SELECT {OFFLINE_SELECT_COLS} FROM offline_download WHERE item_id = ?1"
-            );
+            let sql =
+                format!("SELECT {OFFLINE_SELECT_COLS} FROM offline_download WHERE item_id = ?1");
             conn.query_row(&sql, params![item_id.0], map_offline_row)
                 .optional()
                 .db()

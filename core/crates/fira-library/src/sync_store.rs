@@ -120,14 +120,7 @@ pub(crate) fn enqueue_local_op(
     conn.execute(
         "INSERT INTO sync_outbox(hlc, entity, entity_id, field, value_json, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![
-            hlc_str,
-            entity.as_str(),
-            entity_id,
-            field,
-            value_json,
-            now
-        ],
+        params![hlc_str, entity.as_str(), entity_id, field, value_json, now],
     )
     .db()?;
     conn.execute(
@@ -1336,7 +1329,12 @@ struct PendingCollection {
     winning_fields: Vec<(String, String, Value)>,
 }
 
-fn set_collection_field_value(entry: &mut PendingCollection, field: &str, hlc_str: &str, value: &Value) -> bool {
+fn set_collection_field_value(
+    entry: &mut PendingCollection,
+    field: &str,
+    hlc_str: &str,
+    value: &Value,
+) -> bool {
     match field {
         "name" => {
             if let Some(s) = value.as_str().map(str::trim).filter(|s| !s.is_empty()) {
@@ -1402,7 +1400,8 @@ fn apply_collection_field(
             pending.smart_rules_json = Some(smart_rules_json);
         } else {
             // 合并此前未集齐 `name` 时暂存的片单字段（如先到达 description）。
-            for (pf, phlc, pval) in load_pending_fields_for_entity_tx(conn, entity, collection_uid)? {
+            for (pf, phlc, pval) in load_pending_fields_for_entity_tx(conn, entity, collection_uid)?
+            {
                 let _ = set_collection_field_value(&mut pending, &pf, &phlc, &pval);
             }
         }

@@ -948,12 +948,7 @@ where
             let cached_map: HashMap<String, ShardEntry> = if shard_nfo_valid {
                 raw_shard
                     .as_ref()
-                    .map(|(_, list)| {
-                        list.iter()
-                            .cloned()
-                            .map(|e| (e.name.clone(), e))
-                            .collect()
-                    })
+                    .map(|(_, list)| list.iter().cloned().map(|e| (e.name.clone(), e)).collect())
                     .unwrap_or_default()
             } else {
                 HashMap::new()
@@ -1829,8 +1824,16 @@ pub fn compute_video_nfo_fingerprint(
             items.push((lower, *sz, *mt));
         }
     }
-    let eff_tv_fp = if has_local_tvshow { 0 } else { inherited_tvshow_fp };
-    let eff_season_fp = if has_local_season { 0 } else { inherited_season_fp };
+    let eff_tv_fp = if has_local_tvshow {
+        0
+    } else {
+        inherited_tvshow_fp
+    };
+    let eff_season_fp = if has_local_season {
+        0
+    } else {
+        inherited_season_fp
+    };
     let inherited_fp = eff_tv_fp ^ eff_season_fp.rotate_left(7);
     if items.is_empty() && inherited_fp == 0 {
         return 0;
@@ -1918,7 +1921,12 @@ pub async fn compute_single_file_nfo_fingerprint(vfs: &dyn Vfs, file_path: &VfsP
             cursor = anc.parent();
         }
     }
-    compute_video_nfo_fingerprint(file_name, &nfo_files, inherited_tvshow_fp, inherited_season_fp)
+    compute_video_nfo_fingerprint(
+        file_name,
+        &nfo_files,
+        inherited_tvshow_fp,
+        inherited_season_fp,
+    )
 }
 
 /// 单文件扫描时探测出的同目录及祖先目录侧车 NFO、外挂字幕与 Emby/Kodi 本地艺术图。
@@ -3647,11 +3655,17 @@ mod tests {
         assert_eq!(movie_nfo_only.skipped_paths.len(), 2);
         let refreshed_movie = &movie_nfo_only.videos[0];
         assert_eq!(
-            refreshed_movie.nfo.as_ref().and_then(|n| n.overview.as_deref()),
+            refreshed_movie
+                .nfo
+                .as_ref()
+                .and_then(|n| n.overview.as_deref()),
             Some("Updated movie plot with extra details for incremental scan.")
         );
         assert_eq!(
-            refreshed_movie.probe.as_ref().and_then(|p| p.video_codec.as_deref()),
+            refreshed_movie
+                .probe
+                .as_ref()
+                .and_then(|p| p.video_codec.as_deref()),
             Some("hevc"),
             "existing video probe MUST be reused on NFO-only refresh"
         );

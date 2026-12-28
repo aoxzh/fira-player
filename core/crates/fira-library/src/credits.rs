@@ -330,7 +330,10 @@ fn append_codec_column_match(
             sql.push_str(" OR ");
         }
         values.push(Value::Text(pat.clone()));
-        sql.push_str(&format!("LOWER(COALESCE({col_expr}, '')) LIKE ?{}", values.len()));
+        sql.push_str(&format!(
+            "LOWER(COALESCE({col_expr}, '')) LIKE ?{}",
+            values.len()
+        ));
     }
     sql.push(')');
 }
@@ -436,15 +439,20 @@ pub(crate) fn append_extended_library_filters_sql(
                 sql.push_str(" OR ");
             }
             let clause = match dr.as_str() {
-                "dv" => "(LOWER(TRIM(COALESCE(mi.hdr_badge, ''))) = 'dv'
+                "dv" => {
+                    "(LOWER(TRIM(COALESCE(mi.hdr_badge, ''))) = 'dv'
                           OR LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%dolby%'
                           OR LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%dovi%'
-                          OR LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%dv/%')",
-                "hdr10plus" => "(LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%hdr10+%'
+                          OR LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%dv/%')"
+                }
+                "hdr10plus" => {
+                    "(LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%hdr10+%'
                                  OR LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%hdr10plus%'
-                                 OR LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%hdr10 plus%')",
+                                 OR LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%hdr10 plus%')"
+                }
                 "hlg" => "(LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%hlg%')",
-                "hdr10" => "(LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%hdr%'
+                "hdr10" => {
+                    "(LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%hdr%'
                              AND NOT (
                                  LOWER(TRIM(COALESCE(mi.hdr_badge, ''))) = 'dv'
                                  OR LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%dolby%'
@@ -454,8 +462,10 @@ pub(crate) fn append_extended_library_filters_sql(
                                  OR LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%hdr10plus%'
                                  OR LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%hdr10 plus%'
                                  OR LOWER(COALESCE(mi.hdr_badge, '')) LIKE '%hlg%'
-                             ))",
-                _ => "(TRIM(COALESCE(mi.hdr_badge, '')) = ''
+                             ))"
+                }
+                _ => {
+                    "(TRIM(COALESCE(mi.hdr_badge, '')) = ''
                        OR LOWER(TRIM(COALESCE(mi.hdr_badge, ''))) = 'sdr'
                        OR (
                            LOWER(TRIM(COALESCE(mi.hdr_badge, ''))) != 'dv'
@@ -464,7 +474,8 @@ pub(crate) fn append_extended_library_filters_sql(
                            AND LOWER(COALESCE(mi.hdr_badge, '')) NOT LIKE '%dv/%'
                            AND LOWER(COALESCE(mi.hdr_badge, '')) NOT LIKE '%hlg%'
                            AND LOWER(COALESCE(mi.hdr_badge, '')) NOT LIKE '%hdr%'
-                       ))",
+                       ))"
+                }
             };
             sql.push_str(clause);
         }
@@ -1640,7 +1651,9 @@ mod tests {
                 sidecar_episode_thumb: None,
             });
         }
-        lib.ingest_scanned_videos(src, batch).await.expect("ingest 201");
+        lib.ingest_scanned_videos(src, batch)
+            .await
+            .expect("ingest 201");
 
         // Ensure strictly increasing `added_at` so item #1 is earliest and item #201 is newest.
         lib.write(|conn| {

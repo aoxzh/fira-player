@@ -1024,8 +1024,7 @@ mod tests {
             let movie_a =
                 seed_movie_with_tmdb(&lib_a, "Interstellar (2014).mkv", Some(157336)).await;
             if matches!(order, Order::ScanThenSync) {
-                let _ =
-                    seed_movie_with_tmdb(&lib_b, "Interstellar (2014).mkv", Some(157336)).await;
+                let _ = seed_movie_with_tmdb(&lib_b, "Interstellar (2014).mkv", Some(157336)).await;
             }
 
             lib_a.set_favorite(movie_a, true).await.unwrap();

@@ -2095,8 +2095,11 @@ impl Library {
 
     /// 保存观影进度（播放超过 92% 自动标为已看；`position_ms == 0` 且未标已看时绝不抹除已有的断点或已看状态）。
     pub async fn save_watch_progress(&self, mut progress: WatchProgress) -> Result<()> {
-        progress.is_watched =
-            compute_is_watched(progress.is_watched, progress.position_ms, progress.duration_ms);
+        progress.is_watched = compute_is_watched(
+            progress.is_watched,
+            progress.position_ms,
+            progress.duration_ms,
+        );
         if progress.last_played_at <= 0 {
             progress.last_played_at = now_ms();
         }

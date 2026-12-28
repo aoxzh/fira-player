@@ -473,6 +473,8 @@ FiraPlaybackTarget? resolveConnectQueueTarget(FiraLocalCommand cmd) {
     resumePositionMs: cmd.positionMs ?? raw.resumePositionMs,
     durationMs: raw.durationMs,
     externalSubtitles: raw.externalSubtitles,
+    profileId: raw.profileId,
+    fileId: raw.fileId,
   );
 }
 

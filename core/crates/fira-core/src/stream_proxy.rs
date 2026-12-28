@@ -1881,14 +1881,8 @@ async fn handle_hls_sub(
             let Some(body) = read_bounded_playlist_text(resp).await else {
                 return StatusCode::BAD_GATEWAY.into_response();
             };
-            let rewritten = rewrite_hls_manifest(
-                &body,
-                &final_url,
-                &token,
-                &sub_urls,
-                &next_sub_id,
-                &sub_key,
-            );
+            let rewritten =
+                rewrite_hls_manifest(&body, &final_url, &token, &sub_urls, &next_sub_id, &sub_key);
             return Response::builder()
                 .status(StatusCode::OK)
                 .header(
@@ -4256,8 +4250,9 @@ mod tests {
         use axum::extract::RawQuery;
 
         const TOTAL_SEGMENTS: usize = 8193;
-        let mut manifest =
-            String::from("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:2\n");
+        let mut manifest = String::from(
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:2\n",
+        );
         for i in 0..TOTAL_SEGMENTS {
             manifest.push_str(&format!("#EXTINF:2.0,\nseg_{i:05}.ts?k=v{i}\n"));
         }
@@ -4281,19 +4276,21 @@ mod tests {
             )
             .route(
                 "/vod/{seg}",
-                get(|AxumPath(seg): AxumPath<String>, RawQuery(q): RawQuery| async move {
-                    let idx_str = seg
-                        .strip_prefix("seg_")
-                        .and_then(|s| s.strip_suffix(".ts"))
-                        .unwrap_or("");
-                    let Ok(idx) = idx_str.parse::<usize>() else {
-                        return (StatusCode::NOT_FOUND, Body::empty()).into_response();
-                    };
-                    if q.as_deref() != Some(format!("k=v{idx}").as_str()) {
-                        return (StatusCode::BAD_REQUEST, Body::empty()).into_response();
-                    }
-                    (StatusCode::OK, format!("VOD_SEG_{idx:05}_DATA")).into_response()
-                }),
+                get(
+                    |AxumPath(seg): AxumPath<String>, RawQuery(q): RawQuery| async move {
+                        let idx_str = seg
+                            .strip_prefix("seg_")
+                            .and_then(|s| s.strip_suffix(".ts"))
+                            .unwrap_or("");
+                        let Ok(idx) = idx_str.parse::<usize>() else {
+                            return (StatusCode::NOT_FOUND, Body::empty()).into_response();
+                        };
+                        if q.as_deref() != Some(format!("k=v{idx}").as_str()) {
+                            return (StatusCode::BAD_REQUEST, Body::empty()).into_response();
+                        }
+                        (StatusCode::OK, format!("VOD_SEG_{idx:05}_DATA")).into_response()
+                    },
+                ),
             );
 
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
@@ -4361,7 +4358,11 @@ mod tests {
                 "HLS map exceeded cap: {}",
                 table.map.len()
             );
-            assert_eq!(table.map.len(), 0, "VOD segments should use O(1) base table");
+            assert_eq!(
+                table.map.len(),
+                0,
+                "VOD segments should use O(1) base table"
+            );
             assert_eq!(table.bases.len(), 1);
             verified_hls = true;
         }

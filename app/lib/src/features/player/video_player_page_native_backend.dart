@@ -43,6 +43,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
     container: widget.target.container, sizeBytes: widget.target.sizeBytes,
     resumePositionMs: pos.inMilliseconds, durationMs: widget.target.durationMs,
     externalSubtitles: _mergedExternalSubtitles,
+    profileId: widget.target.profileId, fileId: widget.target.fileId,
   );
 
   Future<bool> _reopenActiveStreamForQuality({

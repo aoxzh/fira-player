@@ -773,9 +773,12 @@ impl FiraCore {
             .ok_or_else(|| {
                 FiraError::unsupported("playback stream does not support server-side transcoding")
             })?;
-        let origin = record.origin.filter(|_| record.info.transcodable).ok_or_else(|| {
-            FiraError::unsupported("playback stream does not support server-side transcoding")
-        })?;
+        let origin = record
+            .origin
+            .filter(|_| record.info.transcodable)
+            .ok_or_else(|| {
+                FiraError::unsupported("playback stream does not support server-side transcoding")
+            })?;
 
         let source = self.library.get_source(origin.source_id).await?;
         if !matches!(source.config.kind, SourceKind::Jellyfin | SourceKind::Emby) {
@@ -883,8 +886,9 @@ impl FiraCore {
                 FiraError::invalid(format!("invalid playback renegotiate request json: {e}"))
             })?;
             let info = self.renegotiate_playback_quality(req).await?;
-            let json = serde_json::to_string(&info)
-                .map_err(|e| FiraError::internal(format!("encode renegotiated playback info: {e}")))?;
+            let json = serde_json::to_string(&info).map_err(|e| {
+                FiraError::internal(format!("encode renegotiated playback info: {e}"))
+            })?;
             return Ok(Some(json));
         }
         Ok(None)
@@ -2987,10 +2991,7 @@ impl FiraCore {
                 merged_fps.retain(|path, _| seen_paths.contains(path));
             }
             if let Ok(encoded) = serde_json::to_string(&merged_fps) {
-                let _ = self
-                    .library
-                    .set_setting(nfo_fp_setting_key, encoded)
-                    .await;
+                let _ = self.library.set_setting(nfo_fp_setting_key, encoded).await;
             }
         }
 
@@ -3679,7 +3680,9 @@ impl FiraCore {
             None
         };
 
-        let (uri, via_proxy, external_subtitles, eff_container, eff_size_bytes) = if is_media_server(source.config.kind) {
+        let (uri, via_proxy, external_subtitles, eff_container, eff_size_bytes) = if is_media_server(
+            source.config.kind,
+        ) {
             let base_url =
                 media_server::server_base_url_for_network(&source.config, self.is_network_away())?;
             let token = self
@@ -4021,7 +4024,13 @@ impl FiraCore {
                 },
                 None,
             );
-            (local_uri, local_via_proxy, subs, container.clone(), file_size)
+            (
+                local_uri,
+                local_via_proxy,
+                subs,
+                container.clone(),
+                file_size,
+            )
         } else {
             let vfs = self.vfs_for_source(&source.config)?;
             let vpath = VfsPath::parse(&rel_path)
@@ -7514,11 +7523,8 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
 
-        let data_dir = std::env::temp_dir().join(format!(
-            "fira_issue9_{}_{}",
-            std::process::id(),
-            now_ms()
-        ));
+        let data_dir =
+            std::env::temp_dir().join(format!("fira_issue9_{}_{}", std::process::id(), now_ms()));
         let _ = std::fs::remove_dir_all(&data_dir);
         let creds = Arc::new(MemCreds(Mutex::new(HashMap::new())));
         creds.set("cred-jf-9", "secret-q-token").unwrap();
@@ -7590,7 +7596,10 @@ mod tests {
         let initial_info: PlaybackStreamInfo = serde_json::from_str(&raw_info).unwrap();
         assert!(initial_info.transcodable);
         assert_eq!(initial_info.delivery_mode, "direct_play");
-        assert_eq!(initial_info.version_label.as_deref(), Some("4K · HEVC · MKV"));
+        assert_eq!(
+            initial_info.version_label.as_deref(),
+            Some("4K · HEVC · MKV")
+        );
         assert_eq!(initial_info.requested_bitrate_bps, None);
         assert_eq!(initial_info.requested_max_height, None);
 
@@ -7635,12 +7644,17 @@ mod tests {
             .lines()
             .find(|l| !l.trim().is_empty() && !l.trim().starts_with('#'))
             .expect("seg rel");
-        let seg_bytes = reqwest::get(reqwest::Url::parse(&info_720.uri).unwrap().join(seg_rel).unwrap())
-            .await
-            .unwrap()
-            .bytes()
-            .await
-            .unwrap();
+        let seg_bytes = reqwest::get(
+            reqwest::Url::parse(&info_720.uri)
+                .unwrap()
+                .join(seg_rel)
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
         assert_eq!(seg_bytes.as_ref(), b"TRANSCODED_720P_4MBPS_BYTES");
         {
             let queries = recorded_manifest_queries.lock().unwrap();
@@ -7660,7 +7674,9 @@ mod tests {
         })
         .unwrap();
         let raw_orig = core
-            .get_setting(format!("{QUERY_PLAYBACK_RENEGOTIATE_PREFIX}{orig_req_json}"))
+            .get_setting(format!(
+                "{QUERY_PLAYBACK_RENEGOTIATE_PREFIX}{orig_req_json}"
+            ))
             .await
             .unwrap()
             .expect("original json");
@@ -7721,8 +7737,16 @@ mod tests {
         ));
         let media_dir = dir.join("movies");
         std::fs::create_dir_all(&media_dir).unwrap();
-        std::fs::write(media_dir.join("Dragon Chronicles (2020).mkv"), vec![0u8; 2048]).unwrap();
-        std::fs::write(media_dir.join("Dragon Chronicles Kids (2021).mkv"), vec![0u8; 2048]).unwrap();
+        std::fs::write(
+            media_dir.join("Dragon Chronicles (2020).mkv"),
+            vec![0u8; 2048],
+        )
+        .unwrap();
+        std::fs::write(
+            media_dir.join("Dragon Chronicles Kids (2021).mkv"),
+            vec![0u8; 2048],
+        )
+        .unwrap();
 
         let core = FiraCore::open(dir.join("data"), None).await.unwrap();
         let owner = core.get_active_profile().await.unwrap();
@@ -7896,8 +7920,21 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(core.get_media_detail(movie.id).await.unwrap().summary.position_ms, 600_000);
-        assert_eq!(core.resolve_playback(movie.id).await.unwrap().resume_position_ms, 600_000);
+        assert_eq!(
+            core.get_media_detail(movie.id)
+                .await
+                .unwrap()
+                .summary
+                .position_ms,
+            600_000
+        );
+        assert_eq!(
+            core.resolve_playback(movie.id)
+                .await
+                .unwrap()
+                .resume_position_ms,
+            600_000
+        );
         let owner_cl = core
             .library()
             .list_custom_library_items(
@@ -7923,7 +7960,13 @@ mod tests {
         let alex_detail_0 = core.get_media_detail(movie.id).await.unwrap();
         assert_eq!(alex_detail_0.summary.position_ms, 0);
         assert!(!alex_detail_0.summary.is_watched);
-        assert_eq!(core.resolve_playback(movie.id).await.unwrap().resume_position_ms, 0);
+        assert_eq!(
+            core.resolve_playback(movie.id)
+                .await
+                .unwrap()
+                .resume_position_ms,
+            0
+        );
         assert!(core
             .library()
             .list_custom_library_items(
@@ -7957,8 +8000,21 @@ mod tests {
             .unwrap();
         assert_eq!(alex_cw.len(), 1);
         assert_eq!(alex_cw[0].position_ms, 1_500_000);
-        assert_eq!(core.get_media_detail(movie.id).await.unwrap().summary.position_ms, 1_500_000);
-        assert_eq!(core.resolve_playback(movie.id).await.unwrap().resume_position_ms, 1_500_000);
+        assert_eq!(
+            core.get_media_detail(movie.id)
+                .await
+                .unwrap()
+                .summary
+                .position_ms,
+            1_500_000
+        );
+        assert_eq!(
+            core.resolve_playback(movie.id)
+                .await
+                .unwrap()
+                .resume_position_ms,
+            1_500_000
+        );
         let alex_cl = core
             .library()
             .list_custom_library_items(
@@ -7976,8 +8032,21 @@ mod tests {
 
         // 4. Switch back to Owner: Owner is STILL at 600_000 across all views!
         core.set_active_profile(owner.id).await.unwrap();
-        assert_eq!(core.get_media_detail(movie.id).await.unwrap().summary.position_ms, 600_000);
-        assert_eq!(core.resolve_playback(movie.id).await.unwrap().resume_position_ms, 600_000);
+        assert_eq!(
+            core.get_media_detail(movie.id)
+                .await
+                .unwrap()
+                .summary
+                .position_ms,
+            600_000
+        );
+        assert_eq!(
+            core.resolve_playback(movie.id)
+                .await
+                .unwrap()
+                .resume_position_ms,
+            600_000
+        );
         let owner_cw = core
             .list_continue_watching_for_profile(owner.id, 10)
             .await
@@ -8000,7 +8069,14 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(core.get_media_detail(movie.id).await.unwrap().summary.position_ms, 600_000);
+        assert_eq!(
+            core.get_media_detail(movie.id)
+                .await
+                .unwrap()
+                .summary
+                .position_ms,
+            600_000
+        );
         assert_eq!(
             core.get_media_detail_for_profile(movie.id, alex.id)
                 .await
@@ -8013,10 +8089,29 @@ mod tests {
         // 6. Alex marks watched and clears progress without touching Owner!
         core.set_active_profile(alex.id).await.unwrap();
         core.clear_watch_progress(movie.id).await.unwrap();
-        assert_eq!(core.get_media_detail(movie.id).await.unwrap().summary.position_ms, 0);
+        assert_eq!(
+            core.get_media_detail(movie.id)
+                .await
+                .unwrap()
+                .summary
+                .position_ms,
+            0
+        );
         core.set_item_watched(movie.id, true).await.unwrap();
-        assert!(core.get_media_detail(movie.id).await.unwrap().summary.is_watched);
-        assert_eq!(core.resolve_playback(movie.id).await.unwrap().resume_position_ms, 0);
+        assert!(
+            core.get_media_detail(movie.id)
+                .await
+                .unwrap()
+                .summary
+                .is_watched
+        );
+        assert_eq!(
+            core.resolve_playback(movie.id)
+                .await
+                .unwrap()
+                .resume_position_ms,
+            0
+        );
 
         // Owner is still at 600_000 and unwatched!
         core.set_active_profile(owner.id).await.unwrap();
