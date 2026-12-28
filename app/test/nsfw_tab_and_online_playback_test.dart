@@ -671,11 +671,19 @@ https://cdn.example.invalid/b.mp4
       final sourcesFile = File(
         '${tmp.path}${Platform.pathSeparator}fira_nsfw_online${Platform.pathSeparator}sources.json',
       );
-      final secretsFile = File(
+      final legacyPlaintextFile = File(
         '${tmp.path}${Platform.pathSeparator}fira_nsfw_online${Platform.pathSeparator}source_secrets.json',
       );
+      final sealedSecretsFile = File(
+        '${tmp.path}${Platform.pathSeparator}fira_nsfw_online${Platform.pathSeparator}source_secrets.sealed',
+      );
       expect(sourcesFile.existsSync(), isTrue);
-      expect(secretsFile.existsSync(), isTrue);
+      expect(legacyPlaintextFile.existsSync(), isFalse);
+      expect(sealedSecretsFile.existsSync(), isTrue);
+      expect(
+        sealedSecretsFile.readAsStringSync(),
+        isNot(contains('top-secret-token-xyz')),
+      );
 
       // sources.json MUST NEVER contain secret values!
       final rawSourcesText = sourcesFile.readAsStringSync();

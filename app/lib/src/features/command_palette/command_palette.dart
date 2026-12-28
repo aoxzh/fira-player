@@ -276,6 +276,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
     FiraDeepLinkItem() => Icons.movie_outlined,
     FiraDeepLinkSearch() => Icons.search_rounded,
     FiraDeepLinkOpenUrl() => Icons.link_rounded,
+    FiraDeepLinkRuleImport() => Icons.code_rounded,
   };
 
   void _ensureSelectedVisible(int index) {

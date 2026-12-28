@@ -10,6 +10,7 @@ pub mod cast;
 pub mod connect;
 pub mod custom_libraries;
 pub mod direct_mode;
+pub mod discover;
 pub mod discovery;
 pub mod enrich;
 pub mod iptv;
@@ -41,6 +42,11 @@ pub use direct_mode::{
     DirectBrowsePage, DirectBrowseQuery, DirectChapter, DirectHomeSections, DirectIntroSegment,
     DirectItemDetail, DirectLibraryView, DirectMediaItem, DirectPerson, DirectPlaybackSession,
     DirectSeason,
+};
+pub use discover::{
+    cross_match_discover_with_library, extract_tmdb_id_from_uid, DiscoverFeedResponse,
+    DiscoverMediaCard, DiscoverVideosResponse, QUERY_DISCOVER_TRENDING_PREFIX,
+    QUERY_DISCOVER_UPCOMING_PREFIX, QUERY_DISCOVER_VIDEOS_PREFIX,
 };
 pub use discovery::{DiscoveredKind, DiscoveredService, DiscoveryProtocol};
 pub use enrich::{
@@ -126,7 +132,15 @@ pub use offline::{
     OFFLINE_QUOTA_EXCEEDED_ERR, OFFLINE_SOURCE_CHANGED_ERR, OFFLINE_WIFI_ONLY_BLOCKED_ERR,
     SETTING_NETWORK_METERED, SETTING_OFFLINE_QUOTA_MB, SETTING_OFFLINE_WIFI_ONLY,
 };
-pub use plugins::InstalledPluginInfo;
+pub use plugins::{
+    parse_glsl_metadata, GalleryPluginView, InstalledPluginInfo, InstalledShaderFile,
+    InstalledShaderPack, PluginSettingFieldView, PluginSettingsSnapshot,
+    CMD_PLUGIN_INSTALL_BUILTIN_PREFIX, CMD_PLUGIN_NSFW_SECRETS_SET,
+    CMD_PLUGIN_PROCESS_GRANT_PREFIX, CMD_PLUGIN_SETTINGS_SET_PREFIX,
+    CMD_PLUGIN_SHADER_INSTALL_PREFIX, CMD_RESULT_PLUGIN_PREFIX, QUERY_PLUGIN_GALLERY_PREFIX,
+    QUERY_PLUGIN_NSFW_SECRETS_GET, QUERY_PLUGIN_SETTINGS_GET_PREFIX,
+    QUERY_PLUGIN_SHADER_PACKS_PREFIX,
+};
 pub use scrobbler::{
     ScrobbleProviderReport, ScrobblerConfig, ScrobblerCredentialStatus, TraktPlaybackSyncReport,
     TraktSyncReport, CRED_BANGUMI_ACCESS_TOKEN, CRED_SIMKL_ACCESS_TOKEN, CRED_SIMKL_CLIENT_ID,
@@ -521,7 +535,18 @@ impl FiraCore {
             .flatten()
             .is_some_and(|v| v == "true");
 
-        let plugins_hub = Arc::new(plugins::PluginHub::load_from_dir(&data_dir.join("plugins")));
+        let initial_locale = library
+            .get_setting("app.locale".to_string())
+            .await
+            .ok()
+            .flatten()
+            .filter(|s| !s.trim().is_empty() && s.trim() != "system")
+            .unwrap_or_else(|| "en".to_string());
+        let plugins_hub = Arc::new(plugins::PluginHub::load_from_dir_with_context(
+            &data_dir.join("plugins"),
+            credentials.as_ref(),
+            &initial_locale,
+        ));
         let core = Self {
             data_dir,
             library,
@@ -683,6 +708,14 @@ impl FiraCore {
         if key.starts_with("__fira_query__:offline:") || key.starts_with("__fira_query__:network:")
         {
             return self.try_handle_offline_query(&key).await;
+        }
+        if key.starts_with("__fira_query__:plugin:")
+            || key.starts_with(plugins::CMD_RESULT_PLUGIN_PREFIX)
+        {
+            return self.try_handle_plugin_query(&key).await;
+        }
+        if key.starts_with("__fira_query__:discover:") {
+            return self.try_handle_discover_query(&key).await;
         }
         if key.starts_with("__fira_query__:")
             || key.starts_with(custom_libraries::CMD_RESULT_CUSTOM_LIBS_PREFIX)
@@ -911,6 +944,9 @@ impl FiraCore {
 
     /// 写入应用设置，并透明路由 `__fira_cmd__:` 保留维护命令（孤立清理 / 全量重扫 / 清除应用数据 / 自定义媒体库 / 字幕侧车 / 刮削覆写 / 同步待匹配重放）。
     pub async fn set_setting(&self, key: String, value: String) -> Result<()> {
+        if key.starts_with("__fira_cmd__:plugin:") {
+            return self.handle_plugin_cmd(&key, &value).await;
+        }
         if key.starts_with("__fira_cmd__:sync:") {
             return self.handle_sync_cmd(&key, &value).await;
         }

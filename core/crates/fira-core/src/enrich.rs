@@ -1212,16 +1212,52 @@ impl FiraCore {
         limit: u32,
     ) -> Result<Vec<SearchEnrichCandidate>> {
         let max_items = if limit == 0 { 15 } else { limit.min(50) } as usize;
-        let hits = service
-            .search_candidates(query, year, kind, provider, max_items)
-            .await?;
+        let want_plugin_provider = provider
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_some_and(|p| p.starts_with("plugin:"));
+        let mut out: Vec<SearchEnrichCandidate> = if want_plugin_provider {
+            Vec::new()
+        } else {
+            let hits = service
+                .search_candidates(query, year, kind, provider, max_items)
+                .await?;
+            hits.into_iter()
+                .map(|c| SearchEnrichCandidate {
+                    provider: c.provider,
+                    provider_id: c.provider_id,
+                    media_kind: kind,
+                    title: c.title,
+                    original_title: c.original_title,
+                    year: c.year,
+                    overview: c.overview,
+                    rating: c.rating,
+                    poster_url: c.poster_url,
+                    backdrop_url: c.backdrop_url,
+                    confidence: c.confidence,
+                })
+                .collect()
+        };
 
-        // 将最近检索结果缓存至内存，确保点击任意提供方（含 iTunes/TVMaze/AniList/IMDb）都能秒级绑定
+        // Merge enabled Plugin API 1.4 `Capability::Metadata` providers when querying all or a specific `plugin:<id>`.
+        if provider.is_none() || want_plugin_provider {
+            let plugin_hits = self.invoke_metadata_plugins(query, year, kind).await;
+            for hit in plugin_hits {
+                if let Some(target_p) = provider.map(str::trim).filter(|s| !s.is_empty()) {
+                    if !hit.provider.eq_ignore_ascii_case(target_p) {
+                        continue;
+                    }
+                }
+                out.push(hit);
+            }
+        }
+
+        // 将最近检索结果缓存至内存，确保点击任意提供方（含 iTunes/TVMaze/AniList/IMDb 与 Metadata 插件）都能秒级绑定
         if let Ok(mut cache) = self.search_candidate_cache.write() {
             if cache.len() > 256 {
                 cache.clear();
             }
-            for c in &hits {
+            for c in &out {
                 cache.insert(
                     (c.provider.to_ascii_lowercase(), c.provider_id.clone()),
                     EnrichMatch {
@@ -1239,22 +1275,7 @@ impl FiraCore {
             }
         }
 
-        Ok(hits
-            .into_iter()
-            .map(|c| SearchEnrichCandidate {
-                provider: c.provider,
-                provider_id: c.provider_id,
-                media_kind: kind,
-                title: c.title,
-                original_title: c.original_title,
-                year: c.year,
-                overview: c.overview,
-                rating: c.rating,
-                poster_url: c.poster_url,
-                backdrop_url: c.backdrop_url,
-                confidence: c.confidence,
-            })
-            .collect())
+        Ok(out)
     }
 
     /// 将用户选中的外部提供方候选精确绑定至指定媒体条目。

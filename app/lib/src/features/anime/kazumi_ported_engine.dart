@@ -142,8 +142,8 @@ class KazumiDioClient {
           connectTimeout: const Duration(seconds: 12),
           receiveTimeout: const Duration(seconds: 15),
           sendTimeout: const Duration(seconds: 12),
-          followRedirects: true,
-          maxRedirects: 5,
+          followRedirects: false,
+          maxRedirects: 0,
           responseType: ResponseType.bytes,
           validateStatus: (status) => status != null && status < 600,
         ),
@@ -295,6 +295,66 @@ class KazumiDioClient {
     return out;
   }
 
+  static bool isBlockedAnimeSsrfHost(String rawHost) {
+    var host = rawHost.trim().toLowerCase();
+    if (host.startsWith('[') && host.endsWith(']')) {
+      host = host.substring(1, host.length - 1);
+    }
+    if (host.isEmpty ||
+        host == '0.0.0.0' ||
+        host == '::' ||
+        host == 'metadata' ||
+        host == 'metadata.google.internal' ||
+        host == 'metadata.goog') {
+      return true;
+    }
+    final ip = InternetAddress.tryParse(host);
+    if (ip != null) {
+      final b = ip.rawAddress;
+      if (ip.type == InternetAddressType.IPv4 && b.length == 4) {
+        if (b[0] == 0 || (b[0] == 169 && b[1] == 254)) return true;
+      } else if (ip.type == InternetAddressType.IPv6 && b.length == 16) {
+        if (b.every((x) => x == 0)) return true;
+        if (b[0] == 0xfe && (b[1] & 0xc0) == 0x80) return true;
+        if (b[0] == 0xfd && b[1] == 0x00 && b[2] == 0x0e && b[3] == 0xc2) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /// Strips sensitive auth/cookie/referer headers when redirecting across origins.
+  static Map<String, dynamic> filterHeadersForRedirectHop({
+    required Map<String, String> callerHeaders,
+    required String initialOrigin,
+    required String currentOrigin,
+    required int hop,
+  }) {
+    final crossOrigin =
+        hop > 0 &&
+        (initialOrigin.isEmpty ||
+            currentOrigin.isEmpty ||
+            initialOrigin != currentOrigin);
+    final out = <String, dynamic>{};
+    callerHeaders.forEach((k, v) {
+      final lowerK = k.toLowerCase();
+      if (hop > 0 && lowerK == 'cookie') return;
+      if (crossOrigin &&
+          const {
+            'authorization',
+            'x-api-key',
+            'x-token',
+            'referer',
+            'origin',
+          }.contains(lowerK)) {
+        return;
+      }
+      out[lowerK] = v;
+    });
+    return out;
+  }
+
   /// Fetches text via Dio with Kazumi's browser headers, CookieJar persistence,
   /// origin-scoped verified session forwarding, POST->302->GET redirect
   /// following, UTF-8/Latin-1 decoding, and Cloudflare challenge detection.
@@ -306,9 +366,11 @@ class KazumiDioClient {
     CancelToken? cancelToken,
   }) async {
     var currentUri = Uri.parse(url);
-    if (currentUri.scheme != 'http' && currentUri.scheme != 'https') {
-      throw FormatException('Blocked non-HTTP(S) URL: $url');
+    if ((currentUri.scheme != 'http' && currentUri.scheme != 'https') ||
+        isBlockedAnimeSsrfHost(currentUri.host)) {
+      throw FormatException('Blocked unsafe/non-HTTP(S) URL: $url');
     }
+    final initialOrigin = normalizeAnimeOrigin(currentUri.toString());
     var currentPost = usePost;
     String? currentBody = body;
 
@@ -331,6 +393,7 @@ class KazumiDioClient {
         explicitContentType = Headers.formUrlEncodedContentType;
       }
 
+      final currentOrigin = normalizeAnimeOrigin(currentUri.toString());
       final verifiedSession = getVerifiedSession(currentUri.toString());
       final reqHeaders = <String, dynamic>{
         'user-agent':
@@ -343,12 +406,14 @@ class KazumiDioClient {
             'text/html,application/xhtml+xml,application/xml;q=0.9,application/json,*/*;q=0.8',
         'connection': 'keep-alive',
       };
-      headers.forEach((k, v) {
-        final lowerK = k.toLowerCase();
-        // Never leak caller-provided cookies across a cross-origin redirect hop.
-        if (lowerK == 'cookie' && hop > 0) return;
-        reqHeaders[lowerK] = v;
-      });
+      reqHeaders.addAll(
+        filterHeadersForRedirectHop(
+          callerHeaders: headers,
+          initialOrigin: initialOrigin,
+          currentOrigin: currentOrigin,
+          hop: hop,
+        ),
+      );
       if (verifiedSession != null) {
         if (verifiedSession.userAgent != null &&
             verifiedSession.userAgent!.isNotEmpty) {
@@ -415,7 +480,8 @@ class KazumiDioClient {
             throw HttpException('Redirect without Location', uri: currentUri);
           }
           currentUri = currentUri.resolve(loc);
-          if (currentUri.scheme != 'http' && currentUri.scheme != 'https') {
+          if ((currentUri.scheme != 'http' && currentUri.scheme != 'https') ||
+              isBlockedAnimeSsrfHost(currentUri.host)) {
             throw FormatException('Blocked redirect URL: $currentUri');
           }
           if (status != 307 && status != 308) {

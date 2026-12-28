@@ -501,7 +501,7 @@ impl FiraCore {
             .await
     }
 
-    /// 使用指定 [`SubtitleSearchHub`] 检索在线字幕（便于代理端点与多源单测注入）。
+    /// 使用指定 [`SubtitleSearchHub`] 检索在线字幕（便于代理端点与多源单测注入），并聚合已启用的 Subtitle 插件结果。
     pub async fn search_online_subtitles_with_hub(
         &self,
         item_id: Option<MediaItemId>,
@@ -511,7 +511,21 @@ impl FiraCore {
         if let Some(id) = item_id {
             self.enrich_subtitle_query_from_item(id, &mut query).await;
         }
-        hub.search_all_resilient(&query).await
+        let hub_res = hub.search_all_resilient(&query).await;
+        let plugin_hits = self.invoke_subtitle_plugins_search(&query).await;
+        match hub_res {
+            Ok(mut results) => {
+                results.extend(plugin_hits);
+                Ok(results)
+            }
+            Err(err) => {
+                if plugin_hits.is_empty() {
+                    Err(err)
+                } else {
+                    Ok(plugin_hits)
+                }
+            }
+        }
     }
 
     /// 使用指定 [`OpenSubtitlesClient`] 检索在线字幕（便于代理端点与离线单测注入）。
@@ -539,14 +553,18 @@ impl FiraCore {
             .await
     }
 
-    /// 使用指定 [`SubtitleSearchHub`] 下载字幕并执行可选侧车保存。
+    /// 使用指定 [`SubtitleSearchHub`] 下载字幕并执行可选侧车保存（自动路由 `plugin:<id>` 插件源）。
     pub async fn download_online_subtitle_with_hub(
         &self,
         result: &SubtitleSearchResult,
         save_next_to_item: Option<MediaItemId>,
         hub: &SubtitleSearchHub,
     ) -> Result<OnlineSubtitleDownloadResult> {
-        let subtitle = hub.download(result).await?;
+        let subtitle = if result.provider.starts_with("plugin:") {
+            self.invoke_subtitle_plugin_download(result).await?
+        } else {
+            hub.download(result).await?
+        };
         let saved_path = if let Some(item_id) = save_next_to_item {
             Some(
                 self.save_subtitle_sidecar_or_cache(item_id, &result.language, &subtitle)
@@ -1094,7 +1112,35 @@ impl FiraCore {
             }
         }
 
-        if !allow_online || !client.is_enabled() {
+        if !allow_online {
+            return Ok(DanmakuFetchResult {
+                comments: Vec::new(),
+                source: "none".to_string(),
+                matched_episode_id: None,
+                shift_sec: 0.0,
+            });
+        }
+
+        let file_name = detail
+            .file_path
+            .as_deref()
+            .and_then(|p| p.rsplit(['/', '\\']).next())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&detail.summary.title)
+            .to_string();
+
+        if !client.is_enabled() {
+            if let Some(plugin_res) = self
+                .invoke_danmaku_plugins(
+                    &detail.summary.title,
+                    &file_name,
+                    detail.summary.episode_no,
+                    None,
+                )
+                .await
+            {
+                return Ok(plugin_res);
+            }
             return Ok(DanmakuFetchResult {
                 comments: Vec::new(),
                 source: "none".to_string(),
@@ -1109,17 +1155,10 @@ impl FiraCore {
             .await
             .ok()
             .flatten();
-        let file_name = detail
-            .file_path
-            .as_deref()
-            .and_then(|p| p.rsplit(['/', '\\']).next())
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(&detail.summary.title)
-            .to_string();
 
         let match_query = DanmakuMatchQuery {
-            file_name,
-            file_hash,
+            file_name: file_name.clone(),
+            file_hash: file_hash.clone(),
             file_size: (detail.file_size > 0).then_some(detail.file_size),
             video_duration_sec: (detail.summary.duration_ms > 0)
                 .then_some(detail.summary.duration_ms / 1000),
@@ -1136,6 +1175,17 @@ impl FiraCore {
         }
 
         let Some(best) = matches.into_iter().next() else {
+            if let Some(plugin_res) = self
+                .invoke_danmaku_plugins(
+                    &detail.summary.title,
+                    &file_name,
+                    detail.summary.episode_no,
+                    file_hash.as_deref(),
+                )
+                .await
+            {
+                return Ok(plugin_res);
+            }
             return Ok(DanmakuFetchResult {
                 comments: Vec::new(),
                 source: "none".to_string(),

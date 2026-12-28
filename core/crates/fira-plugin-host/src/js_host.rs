@@ -380,6 +380,7 @@ pub struct HostBridge {
     pub(crate) is_mygo: bool,
     pub(crate) inflight_http: AtomicUsize,
     translations: Mutex<BTreeMap<String, String>>,
+    locale: Mutex<String>,
     permissions: Permissions,
     transport: Arc<dyn HttpTransport>,
     /// 设置项：清单里的默认值 + 插件改过的值。以后要持久化到用户配置里。
@@ -422,6 +423,7 @@ impl HostBridge {
             is_mygo: manifest.compatibility == Some(crate::manifest::Compatibility::Mygo),
             inflight_http: AtomicUsize::new(0),
             translations: Mutex::new(BTreeMap::new()),
+            locale: Mutex::new("en".to_string()),
             permissions,
             transport,
             settings: Mutex::new(settings),
@@ -614,6 +616,60 @@ impl HostBridge {
         })?;
         *storage = Storage { entries, used };
         Ok(())
+    }
+
+    /// Snapshot all settings (manifest defaults merged with user/plugin writes).
+    pub fn settings_snapshot(&self) -> fira_types::Result<BTreeMap<String, serde_json::Value>> {
+        self.settings
+            .lock()
+            .map(|settings| settings.clone())
+            .map_err(|_| {
+                fira_types::FiraError::new(
+                    fira_types::ErrorCode::Plugin,
+                    "plugin settings lock poisoned",
+                )
+            })
+    }
+
+    /// Merge persisted settings into `HostBridge` (retaining manifest defaults for missing keys).
+    pub fn restore_settings(
+        &self,
+        values: BTreeMap<String, serde_json::Value>,
+    ) -> fira_types::Result<()> {
+        let mut settings = self.settings.lock().map_err(|_| {
+            fira_types::FiraError::new(
+                fira_types::ErrorCode::Plugin,
+                "plugin settings lock poisoned",
+            )
+        })?;
+        for (k, v) in values {
+            settings.insert(k, v);
+        }
+        Ok(())
+    }
+
+    /// Set the active UI locale exposed via `host.app.locale` (e.g. `"en"`, `"zh-CN"`, `"zh-TW"`, `"ja"`).
+    pub fn set_locale(&self, locale: &str) -> fira_types::Result<()> {
+        let cleaned = locale.trim();
+        if cleaned.is_empty() {
+            return Ok(());
+        }
+        let mut slot = self.locale.lock().map_err(|_| {
+            fira_types::FiraError::new(
+                fira_types::ErrorCode::Plugin,
+                "plugin locale lock poisoned",
+            )
+        })?;
+        *slot = cleaned.to_string();
+        Ok(())
+    }
+
+    /// Read the active UI locale exposed via `host.app.locale`.
+    pub fn locale(&self) -> String {
+        self.locale
+            .lock()
+            .map(|l| l.clone())
+            .unwrap_or_else(|_| "en".to_string())
     }
 
     /// Supply locale text without exposing files to plugin code.
@@ -853,11 +909,11 @@ impl HostBridge {
         } else {
             "linux"
         };
-        // 语言先固定 zh-CN；以后从 App 的语言设置传进来。
+        let locale = self.locale();
         let payload = serde_json::json!({
             "version": env!("CARGO_PKG_VERSION"),
             "platform": platform,
-            "locale": "zh-CN",
+            "locale": locale,
         });
         serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string())
     }

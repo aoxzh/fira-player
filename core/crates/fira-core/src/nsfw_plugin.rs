@@ -152,6 +152,7 @@ pub fn official_nsfw_plugin_manifest() -> PluginManifest {
         signature: None,
         public_key: None,
         rule: None,
+        shaders: Vec::new(),
         nsfw: true,
     }
 }

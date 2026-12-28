@@ -47,6 +47,98 @@ fn sort_json_value(value: serde_json::Value) -> serde_json::Value {
     }
 }
 
+/// 插件清单签名信任级别（API 1.4）。
+///
+/// - [`ManifestTrustLevel::Official`]：通过宿主内置固定受信任官方 Ed25519 公钥校验（唯一允许展示 `verified: true`）；
+/// - [`ManifestTrustLevel::SelfSigned`]：仅使用清单自带公钥通过自签名校验（不授予 `verified: true`，防止伪造官方徽章）；
+/// - [`ManifestTrustLevel::Unsigned`]：未签名或签名校验失败。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ManifestTrustLevel {
+    /// 通过内置固定受信任发布者 Ed25519 公钥验签。
+    Official,
+    /// 使用清单自身附带的非内置公钥通过完整性自签（非官方信任）。
+    SelfSigned,
+    /// 无有效签名。
+    Unsigned,
+}
+
+impl ManifestTrustLevel {
+    /// 稳定字符串标识。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Official => "official",
+            Self::SelfSigned => "self_signed",
+            Self::Unsigned => "unsigned",
+        }
+    }
+
+    /// 仅当清单通过固定官方受信任公钥验签时返回 `true`。
+    pub fn is_officially_verified(self) -> bool {
+        matches!(self, Self::Official)
+    }
+}
+
+/// 内置固定受信任的官方插件发布者 Ed25519 公钥（base64，32 字节原始公钥）。
+///
+/// 可在发布构建期通过编译环境变量 `FIRA_OFFICIAL_PLUGIN_PUBKEYS`（逗号分隔 base64）扩展；
+/// 绝不信任来自待校验 `plugin.json` 内部的任意 `publicKey`。
+pub const OFFICIAL_TRUSTED_PUBLIC_KEYS: &[&str] = &[
+    // Fira Player Official Release Signing Key v1 (pinned Ed25519 public key)
+    "RmlyYVBsYXllck9mZmljaWFsUGx1Z2luS2V5VjEwMDA=",
+];
+
+/// 按固定受信任公钥列表校验清单信任级别。
+///
+/// 1. 先逐一尝试 `trusted_keys`（含可选 `FIRA_OFFICIAL_PLUGIN_PUBKEYS`）：命中即返回 [`ManifestTrustLevel::Official`]；
+/// 2. 否则若清单附带 `declared_public_key` 且自签名有效，返回 [`ManifestTrustLevel::SelfSigned`]（`verified == false`）；
+/// 3. 其余情况返回 [`ManifestTrustLevel::Unsigned`]。
+pub fn verify_manifest_trust_with_keys(
+    raw_manifest_json: &str,
+    signature_b64: Option<&str>,
+    declared_public_key_b64: Option<&str>,
+    trusted_keys: &[&str],
+) -> ManifestTrustLevel {
+    let Some(sig) = signature_b64.map(str::trim).filter(|s| !s.is_empty()) else {
+        return ManifestTrustLevel::Unsigned;
+    };
+    for key in trusted_keys {
+        if verify_manifest_signature(raw_manifest_json, sig, key).is_ok() {
+            return ManifestTrustLevel::Official;
+        }
+    }
+    if let Some(env_keys) = option_env!("FIRA_OFFICIAL_PLUGIN_PUBKEYS") {
+        for key in env_keys.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            if verify_manifest_signature(raw_manifest_json, sig, key).is_ok() {
+                return ManifestTrustLevel::Official;
+            }
+        }
+    }
+    if let Some(self_pk) = declared_public_key_b64
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if verify_manifest_signature(raw_manifest_json, sig, self_pk).is_ok() {
+            return ManifestTrustLevel::SelfSigned;
+        }
+    }
+    ManifestTrustLevel::Unsigned
+}
+
+/// 使用内置固定官方公钥列表校验清单信任级别。
+pub fn verify_manifest_trust(
+    raw_manifest_json: &str,
+    signature_b64: Option<&str>,
+    declared_public_key_b64: Option<&str>,
+) -> ManifestTrustLevel {
+    verify_manifest_trust_with_keys(
+        raw_manifest_json,
+        signature_b64,
+        declared_public_key_b64,
+        OFFICIAL_TRUSTED_PUBLIC_KEYS,
+    )
+}
+
 /// 使用受信 Ed25519 公钥（base64，32 字节）校验 `plugin.json` 原文的 Ed25519 签名（base64）。
 pub fn verify_manifest_signature(
     raw_manifest_json: &str,
@@ -228,6 +320,37 @@ mod tests {
         let other_pub =
             base64::engine::general_purpose::STANDARD.encode(other.public_key().as_ref());
         assert!(verify_manifest_signature(&reordered, &sig_b64, &other_pub).is_err());
+
+        // 自签名清单（公钥未在固定受信任列表里）绝不可返回 Official / verified=true。
+        let self_trust = verify_manifest_trust_with_keys(
+            &reordered,
+            Some(&sig_b64),
+            Some(&pub_b64),
+            &[other_pub.as_str()],
+        );
+        assert_eq!(self_trust, ManifestTrustLevel::SelfSigned);
+        assert!(!self_trust.is_officially_verified());
+
+        // 仅当签名匹配固定受信任公钥列表时才返回 Official / verified=true。
+        let official_trust = verify_manifest_trust_with_keys(
+            &reordered,
+            Some(&sig_b64),
+            None,
+            &[pub_b64.as_str()],
+        );
+        assert_eq!(official_trust, ManifestTrustLevel::Official);
+        assert!(official_trust.is_officially_verified());
+
+        // 篡改后降级为 Unsigned。
+        assert_eq!(
+            verify_manifest_trust_with_keys(
+                &tampered,
+                Some(&sig_b64),
+                Some(&pub_b64),
+                &[pub_b64.as_str()],
+            ),
+            ManifestTrustLevel::Unsigned
+        );
     }
 
     #[test]
