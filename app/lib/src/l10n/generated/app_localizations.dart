@@ -8379,6 +8379,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'New Custom Library'**
   String get libraryNewCustomLibrary;
+
+  /// No description provided for @navPodcasts.
+  ///
+  /// In en, this message translates to:
+  /// **'Podcasts'**
+  String get navPodcasts;
+
+  /// No description provided for @navDiscover.
+  ///
+  /// In en, this message translates to:
+  /// **'Discover'**
+  String get navDiscover;
+
+  /// No description provided for @libraryBatchSelect.
+  ///
+  /// In en, this message translates to:
+  /// **'Select Items'**
+  String get libraryBatchSelect;
+
+  /// No description provided for @libraryBatchExitSelect.
+  ///
+  /// In en, this message translates to:
+  /// **'Done Selecting'**
+  String get libraryBatchExitSelect;
+
+  /// No description provided for @bookmarksHubTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Video Bookmarks'**
+  String get bookmarksHubTitle;
+
+  /// No description provided for @openLocalPlaylistLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Local Playlist'**
+  String get openLocalPlaylistLabel;
+
+  /// No description provided for @shaderStudioTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Shader Studio'**
+  String get shaderStudioTitle;
 }
 
 class _AppLocalizationsDelegate

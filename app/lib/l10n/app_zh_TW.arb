@@ -1377,5 +1377,12 @@
   "cmdPaletteToggleTvMode": "切換 TV 大螢幕遙控模式",
   "playlistDropEmpty": "播放清單中未找到可播放的項目。",
   "playlistDropFailed": "開啟播放清單失敗：{error}",
-  "libraryNewCustomLibrary": "建立自訂媒體庫"
+  "libraryNewCustomLibrary": "建立自訂媒體庫",
+  "navPodcasts": "播客",
+  "navDiscover": "探索",
+  "libraryBatchSelect": "批次多選",
+  "libraryBatchExitSelect": "結束多選",
+  "bookmarksHubTitle": "影片書籤中心",
+  "openLocalPlaylistLabel": "開啟本機播放清單",
+  "shaderStudioTitle": "著色器工坊"
 }

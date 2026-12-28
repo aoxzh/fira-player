@@ -4607,4 +4607,25 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get libraryNewCustomLibrary => 'New Custom Library';
+
+  @override
+  String get navPodcasts => 'Podcasts';
+
+  @override
+  String get navDiscover => 'Discover';
+
+  @override
+  String get libraryBatchSelect => 'Select Items';
+
+  @override
+  String get libraryBatchExitSelect => 'Done Selecting';
+
+  @override
+  String get bookmarksHubTitle => 'Video Bookmarks';
+
+  @override
+  String get openLocalPlaylistLabel => 'Open Local Playlist';
+
+  @override
+  String get shaderStudioTitle => 'Shader Studio';
 }

@@ -4476,6 +4476,27 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get libraryNewCustomLibrary => '新建自定义媒体库';
+
+  @override
+  String get navPodcasts => '播客';
+
+  @override
+  String get navDiscover => '发现';
+
+  @override
+  String get libraryBatchSelect => '批量多选';
+
+  @override
+  String get libraryBatchExitSelect => '退出多选';
+
+  @override
+  String get bookmarksHubTitle => '视频书签中心';
+
+  @override
+  String get openLocalPlaylistLabel => '打开本地播放列表';
+
+  @override
+  String get shaderStudioTitle => '着色器工坊';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -8953,6 +8974,27 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get libraryNewCustomLibrary => '建立自訂媒體庫';
+
+  @override
+  String get navPodcasts => '播客';
+
+  @override
+  String get navDiscover => '探索';
+
+  @override
+  String get libraryBatchSelect => '批次多選';
+
+  @override
+  String get libraryBatchExitSelect => '結束多選';
+
+  @override
+  String get bookmarksHubTitle => '影片書籤中心';
+
+  @override
+  String get openLocalPlaylistLabel => '開啟本機播放清單';
+
+  @override
+  String get shaderStudioTitle => '著色器工坊';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -13429,4 +13471,25 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get libraryNewCustomLibrary => '建立自訂媒體庫';
+
+  @override
+  String get navPodcasts => '播客';
+
+  @override
+  String get navDiscover => '探索';
+
+  @override
+  String get libraryBatchSelect => '批次多選';
+
+  @override
+  String get libraryBatchExitSelect => '結束多選';
+
+  @override
+  String get bookmarksHubTitle => '影片書籤中心';
+
+  @override
+  String get openLocalPlaylistLabel => '開啟本機播放清單';
+
+  @override
+  String get shaderStudioTitle => '著色器工坊';
 }

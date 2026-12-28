@@ -20,13 +20,14 @@ import '../../theme/theme_settings.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 import '../../widgets/fira_motion.dart';
 import '../anime/community_sources_consent.dart';
+import '../library/bookmarks_hub_page.dart';
 import '../library/collections_page.dart';
 import '../library/downloads_page.dart';
 import '../library/library_health_page.dart';
 import '../library/library_state.dart';
 import '../library/media_detail_page.dart';
-import '../plugins/plugin_l10n.dart';
 import '../plugins/plugins_page.dart';
+import '../sources/local_playlist_opener.dart';
 import '../sources/open_url_dialog.dart';
 import '../stats/viewing_stats_page.dart';
 
@@ -198,25 +199,13 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         ),
       if (podcastsEnabled)
         _QuickAction(
-          label: pluginText(
-            context,
-            en: 'Podcasts',
-            zhHans: '播客',
-            zhHant: '播客',
-            ja: 'ポッドキャスト',
-          ),
+          label: l10n.navPodcasts,
           icon: Icons.podcasts_rounded,
           onRun: () => goTab(FiraNavDestination.podcastsIndex),
         ),
       if (discoverEnabled)
         _QuickAction(
-          label: pluginText(
-            context,
-            en: 'Discover',
-            zhHans: '发现',
-            zhHant: '探索',
-            ja: '発見',
-          ),
+          label: l10n.navDiscover,
           icon: Icons.local_movies_rounded,
           onRun: () => goTab(FiraNavDestination.discoverIndex),
         ),
@@ -243,6 +232,20 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         onRun: () => closeAndRun(
           () => unawaited(showOpenUrlPlaybackDialog(hostContext)),
         ),
+      ),
+      _QuickAction(
+        label: l10n.openLocalPlaylistLabel,
+        icon: Icons.playlist_play_rounded,
+        onRun: () => closeAndRun(
+          () => unawaited(
+            pickAndOpenLocalPlaylistInContainer(hostContext, container),
+          ),
+        ),
+      ),
+      _QuickAction(
+        label: l10n.bookmarksHubTitle,
+        icon: Icons.bookmarks_rounded,
+        onRun: () => openPage(const BookmarksHubPage()),
       ),
       _QuickAction(
         label: l10n.cmdPaletteSwitchProfile,

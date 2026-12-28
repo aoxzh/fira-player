@@ -468,6 +468,12 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           firaCoreProvider.overrideWithValue(core),
+          scrobblerSettingsStoreProvider.overrideWithValue(
+            const ScrobblerSettingsStore(
+              memoryOnly: true,
+              useNativeKeychain: false,
+            ),
+          ),
           autoSyncClockProvider.overrideWithValue(() => now),
         ],
       );
@@ -515,6 +521,12 @@ void main() {
           overrides: [
             firaCoreProvider.overrideWithValue(core),
             firaCoreStatusProvider.overrideWith((ref) async => (true, null)),
+            scrobblerSettingsStoreProvider.overrideWithValue(
+              const ScrobblerSettingsStore(
+                memoryOnly: true,
+                useNativeKeychain: false,
+              ),
+            ),
             autoSyncClockProvider.overrideWithValue(() => now),
             autoSyncCooldownProvider.overrideWithValue(
               const Duration(seconds: 30),

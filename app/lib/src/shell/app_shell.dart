@@ -31,7 +31,6 @@ import '../features/library/library_page.dart';
 import '../features/library/nsfw_vault_page.dart';
 import '../features/player/player_features.dart';
 import '../features/player/video_player_page.dart';
-import '../features/plugins/plugin_l10n.dart';
 import '../features/plugins/plugins_page.dart';
 import '../features/podcasts/podcasts_page.dart';
 import '../features/search/search_page.dart';
@@ -609,20 +608,8 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
         FiraUserProfile.defaultOwner;
     final nsfwEnabled =
         !isAppStore && !activeProfile.isKids && nsfwConfig.enabled;
-    final podcastsLabel = pluginText(
-      context,
-      en: 'Podcasts',
-      zhHans: '播客',
-      zhHant: '播客',
-      ja: 'ポッドキャスト',
-    );
-    final discoverLabel = pluginText(
-      context,
-      en: 'Discover',
-      zhHans: '发现',
-      zhHant: '探索',
-      ja: '発見',
-    );
+    final podcastsLabel = l10n.navPodcasts;
+    final discoverLabel = l10n.navDiscover;
     void openProfileSwitcher() {
       unawaited(
         showProfileSwitcherSheet(

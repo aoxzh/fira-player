@@ -4526,4 +4526,25 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get libraryNewCustomLibrary => 'カスタムライブラリを作成';
+
+  @override
+  String get navPodcasts => 'ポッドキャスト';
+
+  @override
+  String get navDiscover => '発見';
+
+  @override
+  String get libraryBatchSelect => '複数選択';
+
+  @override
+  String get libraryBatchExitSelect => '選択を終了';
+
+  @override
+  String get bookmarksHubTitle => 'ビデオブックマーク';
+
+  @override
+  String get openLocalPlaylistLabel => 'ローカルプレイリストを開く';
+
+  @override
+  String get shaderStudioTitle => 'シェーダースタジオ';
 }

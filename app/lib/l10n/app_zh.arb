@@ -1377,5 +1377,12 @@
   "cmdPaletteToggleTvMode": "切换 TV 大屏遥控模式",
   "playlistDropEmpty": "播放列表中未找到可播放的条目。",
   "playlistDropFailed": "打开播放列表失败：{error}",
-  "libraryNewCustomLibrary": "新建自定义媒体库"
+  "libraryNewCustomLibrary": "新建自定义媒体库",
+  "navPodcasts": "播客",
+  "navDiscover": "发现",
+  "libraryBatchSelect": "批量多选",
+  "libraryBatchExitSelect": "退出多选",
+  "bookmarksHubTitle": "视频书签中心",
+  "openLocalPlaylistLabel": "打开本地播放列表",
+  "shaderStudioTitle": "着色器工坊"
 }

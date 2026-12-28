@@ -18,13 +18,17 @@ import '../../widgets/fira_mascot.dart';
 import '../../widgets/fira_motion.dart';
 import '../home/tv_spotlight_header.dart';
 import '../player/video_player_page.dart';
+import '../sources/local_playlist_opener.dart';
 import '../stats/viewing_stats_page.dart';
 import 'backdrop_wall_card.dart';
+import 'bookmarks_hub_page.dart';
 import 'collections_page.dart';
 import 'custom_library_editor_sheet.dart';
 import 'custom_library_switcher_bar.dart';
 import 'downloads_page.dart';
 import 'enrich_review_sheet.dart';
+import 'library_batch_bar.dart';
+import 'library_batch_controller.dart';
 import 'library_facets.dart';
 import 'library_facets_sheet.dart';
 import 'library_filter_bar.dart';
@@ -528,6 +532,22 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     void push(Widget page) => nav.push(FiraCinemaPageRoute<void>(builder: (_) => page));
     switch (value) {
       case 'create_custom': unawaited(_openCreateCustomLibrary());
+      case 'batch_select':
+        final ctrl = ref.read(libraryBatchControllerProvider.notifier);
+        if (ref.read(libraryBatchControllerProvider).active) {
+          ctrl.exit();
+        } else {
+          ctrl.enter();
+        }
+      case 'bookmarks_hub': push(const BookmarksHubPage());
+      case 'open_playlist':
+        unawaited(
+          pickAndOpenLocalPlaylist(
+            context,
+            ref,
+            onLaunchPlayerForTest: widget.onLaunchPlayerForTest,
+          ),
+        );
       case 'rescan_custom': if (activeCustomLibrary != null) unawaited(_rescanCustomLibrary(activeCustomLibrary));
       case 'edit_custom': if (activeCustomLibrary != null) unawaited(_openEditCustomLibrary(activeCustomLibrary));
       case 'delete_custom': if (activeCustomLibrary != null) unawaited(_deleteCustomLibrary(activeCustomLibrary));
@@ -613,6 +633,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     );
     final bottomClearance = adaptive.shellBottomClearanceFor(context);
     final isTv = context.uiProfile.isTv;
+    final batchState = ref.watch(libraryBatchControllerProvider);
     final loadedPage0 = itemsAsync.asData?.value ?? const <FiraMediaItem>[];
     final combinedForHeader = _extraItems.isEmpty
         ? loadedPage0
@@ -653,6 +674,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             pendingCount: pendingCount,
             showNsfwVault: nsfwEnabled,
             canShuffle: orderedForHeader.any((m) => m.id > 0),
+            canBatchSelect: orderedForHeader.any((m) => m.id > 0),
+            selectionMode: batchState.active,
             busy: _enriching || _rescanningAll || _rescanningCustom || _shuffling,
             shuffling: _shuffling,
             rescanningAll: _rescanningAll,
@@ -876,58 +899,21 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   ),
                 );
               } else if (items.isEmpty) {
-                if (shouldAutoFetchNextPage || _loadingMore || waitingForAudioProbes) {
-                  content = wrapWithHeaderSlivers(
-                    Center(
-                      key: const Key('library_filter_loading_more'),
-                      child: Padding(
-                        padding: EdgeInsets.only(bottom: bottomClearance),
-                        child: const CircularProgressIndicator(),
-                      ),
-                    ),
-                    key: const ValueKey('lib_loading_more_scroll'),
-                  );
-                } else if (hasFilters) {
-                  content = wrapWithHeaderSlivers(
-                    FiraEmptyState(
-                      pose: FiraMascotPose.thinking,
-                      title: l10n.libraryNoFilteredTitle,
-                      body: l10n.libraryNoFilteredBody,
-                      primaryAction: FilledButton.icon(
-                        key: const Key('library_clear_filters_btn'),
-                        onPressed: _clearFilters,
-                        icon: const Icon(Icons.filter_alt_off_rounded),
-                        label: Text(l10n.libraryClearFilters),
-                      ),
-                    ),
-                    key: ValueKey('lib_empty_filtered_$filterTransitionKey'),
-                  );
-                } else if (activeCustomLibrary != null) {
-                  content = wrapWithHeaderSlivers(
-                    CustomLibraryEmptyState(
-                      library: activeCustomLibrary,
-                      rescanning: _rescanningCustom,
-                      onRescan: () =>
-                          unawaited(_rescanCustomLibrary(activeCustomLibrary)),
-                      onEdit: () =>
-                          unawaited(_openEditCustomLibrary(activeCustomLibrary)),
-                    ),
-                    key: ValueKey('lib_empty_custom_${activeCustomLibrary.id}'),
-                  );
-                } else {
-                  content = wrapWithHeaderSlivers(
-                    FiraEmptyState(
-                      pose: FiraMascotPose.sad,
-                      title: l10n.sourcesEmpty,
-                      primaryAction: FilledButton.icon(
-                        onPressed: widget.onOpenSources,
-                        icon: const Icon(Icons.add_rounded),
-                        label: Text(l10n.actionAddSource),
-                      ),
-                    ),
-                    key: ValueKey('lib_empty_$filterTransitionKey'),
-                  );
-                }
+                content = buildLibraryEmptyContentView(
+                  l10n: l10n,
+                  headerSlivers: headerSlivers,
+                  filterTransitionKey: filterTransitionKey,
+                  bottomClearance: bottomClearance,
+                  showLoadingMore:
+                      shouldAutoFetchNextPage || _loadingMore || waitingForAudioProbes,
+                  hasFilters: hasFilters,
+                  activeCustomLibrary: activeCustomLibrary,
+                  rescanningCustom: _rescanningCustom,
+                  onClearFilters: _clearFilters,
+                  onOpenSources: widget.onOpenSources,
+                  onRescanCustom: (lib) => unawaited(_rescanCustomLibrary(lib)),
+                  onEditCustom: (lib) => unawaited(_openEditCustomLibrary(lib)),
+                );
               } else {
                 content = LibraryMediaScrollView(
                   key: ValueKey('lib_content_${filterTransitionKey}_${items.length}'),
@@ -942,6 +928,15 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   backdropMaxExtent: backdropMaxExtent,
                   canLoadMore: canLoadMore,
                   loadingMore: _loadingMore,
+                  selectionMode: batchState.active,
+                  selectedIds: batchState.selectedIds,
+                  onToggleSelectItem: (item, {required shiftRange}) => ref
+                      .read(libraryBatchControllerProvider.notifier)
+                      .toggleItem(
+                        item.id,
+                        visibleItems: items,
+                        shiftRange: shiftRange,
+                      ),
                   onViewportMeasured: (w, g) {
                     _lastViewportWidth = w;
                     _lastGutter = g;
@@ -986,6 +981,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             },
           ),
         ),
+        if (batchState.active)
+          LibraryBatchActionBar(
+            visibleItems: orderedForHeader,
+            onLaunchPlayerForTest: widget.onLaunchPlayerForTest,
+          ),
       ],
     );
   }

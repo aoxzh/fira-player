@@ -2356,5 +2356,12 @@
       }
     }
   },
-  "libraryNewCustomLibrary": "New Custom Library"
+  "libraryNewCustomLibrary": "New Custom Library",
+  "navPodcasts": "Podcasts",
+  "navDiscover": "Discover",
+  "libraryBatchSelect": "Select Items",
+  "libraryBatchExitSelect": "Done Selecting",
+  "bookmarksHubTitle": "Video Bookmarks",
+  "openLocalPlaylistLabel": "Open Local Playlist",
+  "shaderStudioTitle": "Shader Studio"
 }

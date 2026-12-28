@@ -151,7 +151,8 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     final queue = _queue;
     if (queue == null || _switchingEpisode || _teardown.isDisposed || nextIndex < 0 || nextIndex >= queue.items.length) return;
     _switchingEpisode = true; _autoNextTimer?.cancel();
-    final nextMediaId = queue.items[nextIndex].id;
+    final nextItem = queue.items[nextIndex];
+    final nextMediaId = nextItem.id;
     try {
       final prefetchedFuture = _nextEpisodePrefetch.takeFor(nextIndex: nextIndex, nextMediaId: nextMediaId);
       await _persistProgress();
@@ -164,8 +165,17 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       } else if (widget.onResolveQueueEpisode != null) {
         final resolved = await widget.onResolveQueueEpisode!(nextIndex);
         target = resolved?.$1; nextHeaders = resolved?.$2;
-      } else {
+      } else if (nextMediaId > 0) {
         target = await _core.resolvePlayback(nextMediaId);
+      }
+      if (target == null && nextItem.uid.startsWith('direct:')) {
+        final rawUri = nextItem.uid.substring('direct:'.length).trim();
+        if (rawUri.isNotEmpty) {
+          target = FiraPlaybackTarget.directFile(
+            rawUri,
+          ).copyWith(profileId: _effectiveProfileId);
+          nextHeaders = null;
+        }
       }
       if (target == null || !mounted || _teardown.isDisposed) { _switchingEpisode = false; return; }
       _handingOffToReplacement = true;
@@ -562,6 +572,9 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       onToggleShuffle: () => _update(() => _queue = _queue?.toggleShuffle()),
       onCycleLoopMode: () => _update(() => _queue = _queue?.cycleLoopMode()),
       onMoveItem: (oldIdx, newIdx) => _update(() => _queue = _queue?.moveItem(oldIdx, newIdx)),
+      onRemoveItem: (index) => _update(() => _queue = _queue?.removeAt(index)),
+      onAppendItems: (extra) => _update(() => _queue = _queue?.appendItems(extra)),
+      core: _core,
     ));
   }
 

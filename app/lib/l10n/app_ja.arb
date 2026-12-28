@@ -1377,5 +1377,12 @@
   "cmdPaletteToggleTvMode": "TV 10-Foot モードを切替",
   "playlistDropEmpty": "プレイリスト内に再生可能な項目が見つかりませんでした。",
   "playlistDropFailed": "プレイリストを開けませんでした：{error}",
-  "libraryNewCustomLibrary": "カスタムライブラリを作成"
+  "libraryNewCustomLibrary": "カスタムライブラリを作成",
+  "navPodcasts": "ポッドキャスト",
+  "navDiscover": "発見",
+  "libraryBatchSelect": "複数選択",
+  "libraryBatchExitSelect": "選択を終了",
+  "bookmarksHubTitle": "ビデオブックマーク",
+  "openLocalPlaylistLabel": "ローカルプレイリストを開く",
+  "shaderStudioTitle": "シェーダースタジオ"
 }

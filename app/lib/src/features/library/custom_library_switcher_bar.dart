@@ -301,6 +301,8 @@ class LibraryToolsOverflowMenu extends StatelessWidget {
     required this.onSelected,
     this.activeCustomLibrary,
     this.rescanningCustom = false,
+    this.selectionMode = false,
+    this.canBatchSelect = false,
   });
 
   final AppLocalizations l10n;
@@ -314,6 +316,8 @@ class LibraryToolsOverflowMenu extends StatelessWidget {
   final ValueChanged<String> onSelected;
   final FiraCustomLibrary? activeCustomLibrary;
   final bool rescanningCustom;
+  final bool selectionMode;
+  final bool canBatchSelect;
 
   @override
   Widget build(BuildContext context) {
@@ -376,6 +380,15 @@ class LibraryToolsOverflowMenu extends StatelessWidget {
         ),
       ],
       ('create_custom', Icons.create_new_folder_outlined, l10n.libraryNewCustomLibrary, true, false),
+      (
+        'batch_select',
+        selectionMode ? Icons.check_box_rounded : Icons.checklist_rounded,
+        selectionMode ? l10n.libraryBatchExitSelect : l10n.libraryBatchSelect,
+        canBatchSelect || selectionMode,
+        false,
+      ),
+      ('bookmarks_hub', Icons.bookmarks_outlined, l10n.bookmarksHubTitle, true, false),
+      ('open_playlist', Icons.playlist_play_rounded, l10n.openLocalPlaylistLabel, true, false),
       ('shuffle_play', Icons.shuffle_rounded, shuffleLabel, canShuffle && !shuffling, false),
       ('rescan_all', Icons.sync_rounded, rescanAllLabel, !rescanningAll, false),
       ('collections', Icons.video_collection_outlined, l10n.collectionsTitle, true, false),

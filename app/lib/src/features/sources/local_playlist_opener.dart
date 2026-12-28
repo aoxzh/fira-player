@@ -402,10 +402,24 @@ Future<bool> openLocalPlaylistFile(
   WidgetRef ref,
   String filePath, {
   void Function(VideoPlayerPage page)? onLaunchPlayerForTest,
+}) => openLocalPlaylistFileWithCore(
+  context,
+  core: ref.read(firaCoreProvider),
+  activeProfileId: ref.read(activeFamilyProfileProvider).asData?.value.id,
+  filePath: filePath,
+  onLaunchPlayerForTest: onLaunchPlayerForTest,
+);
+
+/// Opens a local playlist file using pre-captured [core] and [activeProfileId]
+/// (safe to invoke after popping a dialog whose `WidgetRef` has been disposed).
+Future<bool> openLocalPlaylistFileWithCore(
+  BuildContext context, {
+  required FiraCoreService core,
+  int? activeProfileId,
+  required String filePath,
+  void Function(VideoPlayerPage page)? onLaunchPlayerForTest,
 }) async {
   final locale = Localizations.localeOf(context);
-  final core = ref.read(firaCoreProvider);
-  final activeProfileId = ref.read(activeFamilyProfileProvider).asData?.value.id;
 
   List<FiraLocalPlaylistEntry> entries;
   try {
@@ -491,6 +505,39 @@ Future<bool> pickAndOpenLocalPlaylist(
     context,
     ref,
     pickedPath,
+    onLaunchPlayerForTest: onLaunchPlayerForTest,
+  );
+}
+
+/// Container-safe variant of [pickAndOpenLocalPlaylist] for callers that pop a
+/// dialog before picking a file (e.g. `CommandPaletteDialog`).
+Future<bool> pickAndOpenLocalPlaylistInContainer(
+  BuildContext context,
+  ProviderContainer container, {
+  Future<String?> Function()? onPickFileForTest,
+  void Function(VideoPlayerPage page)? onLaunchPlayerForTest,
+}) async {
+  final core = container.read(firaCoreProvider);
+  final activeProfileId =
+      container.read(activeFamilyProfileProvider).asData?.value.id;
+  String? pickedPath;
+  if (onPickFileForTest != null) {
+    pickedPath = await onPickFileForTest();
+  } else {
+    final picked = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: kSupportedPlaylistExtensions,
+    );
+    pickedPath = picked.isEmpty ? null : picked.first.path;
+  }
+  if (pickedPath == null || pickedPath.trim().isEmpty || !context.mounted) {
+    return false;
+  }
+  return openLocalPlaylistFileWithCore(
+    context,
+    core: core,
+    activeProfileId: activeProfileId,
+    filePath: pickedPath,
     onLaunchPlayerForTest: onLaunchPlayerForTest,
   );
 }

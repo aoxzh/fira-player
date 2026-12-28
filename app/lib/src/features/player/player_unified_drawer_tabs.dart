@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
-import '../plugins/plugin_l10n.dart';
 import 'anime4k_shaders.dart';
 import 'player_cinema_drawers.dart';
 import 'player_engine.dart';
@@ -832,8 +831,8 @@ class VideoDrawerTab extends StatelessWidget {
               icon: const Icon(Icons.auto_fix_high_outlined, size: 17),
               label: Text(
                 customShaderCount > 0
-                    ? '${pluginText(context, en: 'Shader Studio', zhHans: '着色器工坊', zhHant: '著色器工坊', ja: 'シェーダースタジオ')} ($customShaderCount)'
-                    : pluginText(context, en: 'Shader Studio', zhHans: '着色器工坊', zhHant: '著色器工坊', ja: 'シェーダースタジオ'),
+                    ? '${l10n.shaderStudioTitle} ($customShaderCount)'
+                    : l10n.shaderStudioTitle,
               ),
             ),
           ),
