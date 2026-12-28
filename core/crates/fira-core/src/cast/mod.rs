@@ -14,13 +14,23 @@ pub mod dlna_receiver;
 
 pub use dlna_receiver::DlnaReceiverStatus;
 
+use crate::connect::crypto;
 use crate::connect::stream::{self, LanStreamHub, StreamEntry};
 use crate::FiraCore;
 use fira_types::{ErrorCode, FiraError, MediaItemId, MediaKind, Result};
+use percent_encoding::percent_decode_str;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Mutex;
+
+/// Zero-FRB `get_setting` query prefix for casting a direct HTTP(S) URL or unindexed local file.
+pub const QUERY_CAST_DIRECT_PREFIX: &str = "__fira_query__:cast:direct:";
 
 /// 投放协议类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,11 +111,182 @@ struct ActiveCast {
     state: CastPlaybackState,
 }
 
+#[derive(Debug, Clone)]
+struct DirectProxyTarget {
+    upstream_url: String,
+    headers: Vec<(String, String)>,
+    created_at: Instant,
+}
+
+/// Loopback-only HTTP header-injecting relay used when casting a direct HTTP(S) URL
+/// that requires custom headers (`Referer`, `Cookie`, `User-Agent`, `Authorization`)
+/// which DLNA renderers / Chromecast cannot attach natively.
+#[derive(Default)]
+struct DirectHeaderProxy {
+    targets: Arc<StdMutex<HashMap<String, DirectProxyTarget>>>,
+    port: Mutex<Option<u16>>,
+}
+
+impl DirectHeaderProxy {
+    async fn ensure_started(&self) -> Result<u16> {
+        let mut guard = self.port.lock().await;
+        if let Some(port) = *guard {
+            return Ok(port);
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let port = listener.local_addr()?.port();
+        let targets = self.targets.clone();
+        tokio::spawn(async move {
+            loop {
+                match listener.accept().await {
+                    Ok((stream, _)) => {
+                        let targets = targets.clone();
+                        tokio::spawn(async move {
+                            serve_direct_header_proxy(stream, targets).await;
+                        });
+                    }
+                    Err(e) => {
+                        tracing::debug!(target: "fira_cast", error = %e, "direct header proxy accept failed");
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                }
+            }
+        });
+        *guard = Some(port);
+        Ok(port)
+    }
+
+    async fn register(&self, upstream_url: String, headers: Vec<(String, String)>) -> Result<String> {
+        let port = self.ensure_started().await?;
+        let token = crypto::random_hex(16)?;
+        let mut map = self
+            .targets
+            .lock()
+            .map_err(|_| FiraError::internal("direct header proxy map poisoned"))?;
+        let now = Instant::now();
+        map.retain(|_, e| now.duration_since(e.created_at) < stream::TOKEN_TTL);
+        map.insert(
+            token.clone(),
+            DirectProxyTarget {
+                upstream_url,
+                headers,
+                created_at: now,
+            },
+        );
+        Ok(format!("http://127.0.0.1:{port}/direct/{token}"))
+    }
+}
+
+async fn serve_direct_header_proxy(
+    mut stream: TcpStream,
+    targets: Arc<StdMutex<HashMap<String, DirectProxyTarget>>>,
+) {
+    let mut buf = Vec::with_capacity(1024);
+    let mut chunk = [0u8; 1024];
+    let head_end = loop {
+        match tokio::time::timeout(Duration::from_secs(10), stream.read(&mut chunk)).await {
+            Ok(Ok(0)) | Err(_) | Ok(Err(_)) => return,
+            Ok(Ok(n)) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break pos + 4;
+                }
+                if buf.len() > 16 * 1024 {
+                    return;
+                }
+            }
+        }
+    };
+    let head_text = String::from_utf8_lossy(&buf[..head_end]);
+    let mut lines = head_text.split("\r\n");
+    let mut first = lines.next().unwrap_or_default().split_whitespace();
+    let method = first.next().unwrap_or_default().to_string();
+    let path = first.next().unwrap_or_default().to_string();
+    if method != "GET" && method != "HEAD" {
+        let _ = stream
+            .write_all(b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await;
+        return;
+    }
+    let mut range_hdr: Option<String> = None;
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("range") {
+                range_hdr = Some(v.trim().to_string());
+            }
+        }
+    }
+    let token = path
+        .strip_prefix("/direct/")
+        .map(|s| s.split(['?', '.']).next().unwrap_or_default())
+        .unwrap_or_default();
+    let target = targets
+        .lock()
+        .ok()
+        .and_then(|m| m.get(token).cloned())
+        .filter(|t| t.created_at.elapsed() < stream::TOKEN_TTL);
+    let Some(target) = target else {
+        let _ = stream
+            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await;
+        return;
+    };
+
+    let client = reqwest::Client::new();
+    let mut req = if method == "HEAD" {
+        client.head(&target.upstream_url)
+    } else {
+        client.get(&target.upstream_url)
+    };
+    for (k, v) in &target.headers {
+        req = req.header(k.as_str(), v.as_str());
+    }
+    if let Some(r) = &range_hdr {
+        req = req.header("Range", r.as_str());
+    }
+    let mut resp = match req.send().await {
+        Ok(r) => r,
+        Err(_) => {
+            let _ = stream
+                .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await;
+            return;
+        }
+    };
+    let status = resp.status();
+    let mut out_head = format!(
+        "HTTP/1.1 {} {}\r\nConnection: close\r\n",
+        status.as_u16(),
+        status.canonical_reason().unwrap_or("OK")
+    );
+    for name in [
+        "content-type",
+        "content-length",
+        "content-range",
+        "accept-ranges",
+    ] {
+        if let Some(v) = resp.headers().get(name).and_then(|v| v.to_str().ok()) {
+            out_head.push_str(&format!("{name}: {v}\r\n"));
+        }
+    }
+    out_head.push_str("\r\n");
+    if stream.write_all(out_head.as_bytes()).await.is_err() || method == "HEAD" {
+        return;
+    }
+    while let Ok(Some(bytes)) = resp.chunk().await {
+        if stream.write_all(&bytes).await.is_err() {
+            break;
+        }
+    }
+}
+
 /// 核心持有的投放管理器。
 #[derive(Default)]
 pub(crate) struct CastHub {
     active: Mutex<Option<ActiveCast>>,
     streams: LanStreamHub,
+    header_proxy: DirectHeaderProxy,
+    discovered: Mutex<HashMap<String, CastDevice>>,
     dlna_receiver: Mutex<Option<dlna_receiver::RunningReceiver>>,
 }
 
@@ -168,28 +349,48 @@ async fn prepare_media_item(
     let target = core.resolve_playback(effective_id).await?;
     let ext = stream::extension_from_uri_or_container(&target.container, &target.uri);
     let content_type = stream::content_type_for_extension(&ext).to_string();
-    let source = if target.via_proxy {
-        stream::StreamSource::Loopback {
-            url: target.uri.clone(),
-        }
-    } else if target.uri.starts_with("http://") || target.uri.starts_with("https://") {
-        // 非回环代理的外部 URL：允许直接投放，由本机流服务转发会泄露凭据或不可控。
-        // 这里仍可交给流服务代理转发（无凭据），但更安全的是拒绝未知来源。
-        return Err(FiraError::unsupported(
-            "casting external URLs is not supported",
-        ));
-    } else {
-        let path = PathBuf::from(&target.uri);
-        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        stream::StreamSource::File { path, size }
-    };
+    let uid = target.item_uid.clone();
     let artwork = detail
         .summary
         .poster_path
         .clone()
         .map(PathBuf::from)
         .filter(|p| p.is_file());
-    let uid = target.item_uid.clone();
+    let subtitle = match (detail.summary.season_no, detail.summary.episode_no) {
+        (Some(s), Some(e)) => format!("S{s:02}E{e:02}"),
+        _ => detail
+            .summary
+            .year
+            .map(|y| y.to_string())
+            .unwrap_or_default(),
+    };
+
+    if !target.via_proxy
+        && (target.uri.starts_with("http://") || target.uri.starts_with("https://"))
+    {
+        let parsed = validate_direct_http_url(&target.uri)?;
+        let item = CastMediaItem {
+            item_id: effective_id.0,
+            stream_url: parsed.to_string(),
+            artwork_url: None,
+            mime_type: content_type,
+            title: target.title,
+            subtitle,
+            duration_ms: target.duration_ms,
+            start_position_ms: position_ms,
+        };
+        return Ok((item, uid));
+    }
+
+    let source = if target.via_proxy {
+        stream::StreamSource::Loopback {
+            url: target.uri.clone(),
+        }
+    } else {
+        let path = PathBuf::from(&target.uri);
+        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        stream::StreamSource::File { path, size }
+    };
     let token = hub.streams.issue(StreamEntry {
         uid: uid.clone(),
         title: target.title.clone(),
@@ -209,14 +410,6 @@ async fn prepare_media_item(
     let artwork_url = artwork
         .as_ref()
         .map(|_| format!("http://{host_part}:{port}/artwork/{token}"));
-    let subtitle = match (detail.summary.season_no, detail.summary.episode_no) {
-        (Some(s), Some(e)) => format!("S{s:02}E{e:02}"),
-        _ => detail
-            .summary
-            .year
-            .map(|y| y.to_string())
-            .unwrap_or_default(),
-    };
     let item = CastMediaItem {
         item_id: effective_id.0,
         stream_url,
@@ -228,6 +421,362 @@ async fn prepare_media_item(
         start_position_ms: position_ms,
     };
     Ok((item, uid))
+}
+
+fn validate_direct_http_url(raw: &str) -> Result<url::Url> {
+    let parsed = url::Url::parse(raw.trim())
+        .map_err(|e| FiraError::invalid(format!("invalid direct cast URL: {e}")))?;
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return Err(FiraError::unsupported(format!(
+            "unsupported direct cast scheme: {}",
+            parsed.scheme()
+        )));
+    }
+    let raw_host = parsed
+        .host_str()
+        .ok_or_else(|| FiraError::invalid("direct cast URL is missing a host"))?;
+    let host = raw_host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
+    if host.is_empty()
+        || host == "0.0.0.0"
+        || host == "::"
+        || host == "metadata.google.internal"
+        || host == "metadata.goog"
+        || host.ends_with(".internal")
+        || host.starts_with("fe8")
+        || host.starts_with("fe9")
+        || host.starts_with("fea")
+        || host.starts_with("feb")
+        || host.contains("::ffff:169.254.")
+        || host.contains("::ffff:0.")
+    {
+        return Err(FiraError::invalid(format!(
+            "direct cast URL host is not allowed: {raw_host}"
+        )));
+    }
+    if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
+        let [a, b, ..] = ip.octets();
+        if a == 0 || (a == 169 && b == 254) {
+            return Err(FiraError::invalid(format!(
+                "direct cast URL IP is not allowed: {raw_host}"
+            )));
+        }
+    }
+    Ok(parsed)
+}
+
+fn sanitize_cast_headers(headers: &HashMap<String, String>) -> Result<Vec<(String, String)>> {
+    let mut out = Vec::with_capacity(headers.len());
+    for (raw_k, raw_v) in headers {
+        let k = raw_k.trim();
+        let v = raw_v.trim();
+        if k.is_empty() || v.is_empty() {
+            continue;
+        }
+        if k.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0)
+            || v.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0)
+        {
+            return Err(FiraError::invalid(format!(
+                "invalid control characters in cast HTTP header '{k}'"
+            )));
+        }
+        let lower = k.to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "host" | "connection" | "content-length" | "transfer-encoding" | "range"
+        ) {
+            continue;
+        }
+        reqwest::header::HeaderName::from_bytes(k.as_bytes())
+            .map_err(|_| FiraError::invalid(format!("invalid HTTP header name: {k}")))?;
+        reqwest::header::HeaderValue::from_str(v)
+            .map_err(|_| FiraError::invalid(format!("invalid HTTP header value for '{k}'")))?;
+        out.push((k.to_string(), v.to_string()));
+    }
+    Ok(out)
+}
+
+fn resolve_local_cast_file(uri: &str) -> Result<PathBuf> {
+    let trimmed = uri.trim();
+    if trimmed.is_empty() {
+        return Err(FiraError::invalid("cast URI cannot be empty"));
+    }
+    let path_str = if trimmed
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("file://"))
+    {
+        let parsed = url::Url::parse(trimmed)
+            .map_err(|e| FiraError::invalid(format!("invalid file URI: {e}")))?;
+        if let Some(host) = parsed.host_str() {
+            if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
+                return Err(FiraError::invalid(
+                    "non-local file:// host is not supported for casting",
+                ));
+            }
+        }
+        let decoded = percent_decode_str(parsed.path())
+            .decode_utf8()
+            .map_err(|_| FiraError::invalid("file URI is not valid UTF-8"))?;
+        let s = decoded.as_ref();
+        let bytes = s.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0] == b'/'
+            && bytes[1].is_ascii_alphabetic()
+            && bytes[2] == b':'
+        {
+            s[1..].to_string()
+        } else {
+            s.to_string()
+        }
+    } else if let Some(colon) = trimmed.find(':') {
+        // Allow Windows drive paths (`C:\...`, `C:/...`), reject unknown schemes.
+        if !(colon == 1 && trimmed.as_bytes()[0].is_ascii_alphabetic()) {
+            return Err(FiraError::unsupported(format!(
+                "unsupported cast URI scheme: {}",
+                &trimmed[..colon]
+            )));
+        }
+        trimmed.to_string()
+    } else {
+        trimmed.to_string()
+    };
+
+    let path = PathBuf::from(&path_str);
+    if path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("cue"))
+    {
+        return Err(FiraError::unsupported(
+            "CUE audio sheets are not supported for video casting",
+        ));
+    }
+    let meta = std::fs::metadata(&path).map_err(|e| {
+        FiraError::new(
+            ErrorCode::NotFound,
+            format!("local cast file not found: {e}"),
+        )
+    })?;
+    if !meta.is_file() {
+        return Err(FiraError::invalid("local cast path must be a regular file"));
+    }
+    Ok(path)
+}
+
+fn infer_direct_title(uri: &str, title: Option<&str>) -> String {
+    if let Some(t) = title.map(str::trim).filter(|s| !s.is_empty()) {
+        return t.to_string();
+    }
+    let without_query = uri.split(['?', '#']).next().unwrap_or(uri);
+    let raw_name = without_query
+        .rsplit(['/', '\\'])
+        .find(|s| !s.is_empty())
+        .unwrap_or("Direct Video");
+    let decoded = percent_decode_str(raw_name)
+        .decode_utf8()
+        .map(|c| c.into_owned())
+        .unwrap_or_else(|_| raw_name.to_string());
+    if let Some((stem, ext)) = decoded.rsplit_once('.') {
+        if !stem.is_empty() && ext.len() <= 8 {
+            return stem.to_string();
+        }
+    }
+    decoded
+}
+
+/// Prepares a [`CastMediaItem`] for either a direct HTTP(S) URL (with optional custom headers)
+/// or an unindexed local video file served over [`LanStreamHub`].
+async fn prepare_direct_media_item(
+    hub: &CastHub,
+    device: &CastDevice,
+    uri: &str,
+    title: Option<&str>,
+    headers: &HashMap<String, String>,
+    position_ms: u64,
+) -> Result<(CastMediaItem, String)> {
+    let trimmed = uri.trim();
+    if trimmed.is_empty() {
+        return Err(FiraError::invalid("cast URI cannot be empty"));
+    }
+    let clean_headers = sanitize_cast_headers(headers)?;
+    let resolved_title = infer_direct_title(trimmed, title);
+
+    let is_http = trimmed
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("http://"))
+        || trimmed
+            .get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("https://"));
+
+    if is_http {
+        let parsed = validate_direct_http_url(trimmed)?;
+        let ext = stream::extension_from_uri_or_container("", parsed.as_str());
+        let mime_type = if ext == "m3u8" {
+            "application/vnd.apple.mpegurl".to_string()
+        } else {
+            stream::content_type_for_extension(&ext).to_string()
+        };
+        let subtitle = parsed.host_str().unwrap_or_default().to_string();
+
+        if clean_headers.is_empty() {
+            let uid = format!("direct-url:{}", crypto::random_hex(8)?);
+            let item = CastMediaItem {
+                item_id: 0,
+                stream_url: parsed.to_string(),
+                artwork_url: None,
+                mime_type,
+                title: resolved_title,
+                subtitle,
+                duration_ms: 0,
+                start_position_ms: position_ms,
+            };
+            return Ok((item, uid));
+        }
+
+        // Custom headers present: relay through loopback header proxy -> LanStreamHub so
+        // credentials / cookies never leave Rust while DLNA / Chromecast get a clean LAN URL.
+        let loopback_url = hub
+            .header_proxy
+            .register(parsed.to_string(), clean_headers)
+            .await?;
+        let port = hub.streams.ensure_started().await?;
+        let ip = local_ip_for(&device.host, device.port)?;
+        let uid = format!("direct-proxy:{}", crypto::random_hex(8)?);
+        let token = hub.streams.issue(StreamEntry {
+            uid: uid.clone(),
+            title: resolved_title.clone(),
+            subtitle: (!subtitle.is_empty()).then_some(subtitle.clone()),
+            duration_ms: 0,
+            source: stream::StreamSource::Loopback { url: loopback_url },
+            extension: ext.clone(),
+            content_type: mime_type.clone(),
+            artwork: None,
+            created_at: Instant::now(),
+        })?;
+        let host_part = match ip {
+            IpAddr::V4(v4) => v4.to_string(),
+            IpAddr::V6(v6) => format!("[{v6}]"),
+        };
+        let stream_url = format!("http://{host_part}:{port}/stream/{token}.{ext}");
+        let item = CastMediaItem {
+            item_id: 0,
+            stream_url,
+            artwork_url: None,
+            mime_type,
+            title: resolved_title,
+            subtitle,
+            duration_ms: 0,
+            start_position_ms: position_ms,
+        };
+        return Ok((item, uid));
+    }
+
+    // Unindexed local video file: serve via LanStreamHub HTTP Range server.
+    let path = resolve_local_cast_file(trimmed)?;
+    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    let path_str = path.to_string_lossy().into_owned();
+    let ext = stream::extension_from_uri_or_container("", &path_str);
+    let content_type = stream::content_type_for_extension(&ext).to_string();
+    let port = hub.streams.ensure_started().await?;
+    let ip = local_ip_for(&device.host, device.port)?;
+    let uid = format!("direct-file:{}", crypto::random_hex(8)?);
+    let token = hub.streams.issue(StreamEntry {
+        uid: uid.clone(),
+        title: resolved_title.clone(),
+        subtitle: None,
+        duration_ms: 0,
+        source: stream::StreamSource::File { path, size },
+        extension: ext.clone(),
+        content_type: content_type.clone(),
+        artwork: None,
+        created_at: Instant::now(),
+    })?;
+    let host_part = match ip {
+        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => format!("[{v6}]"),
+    };
+    let stream_url = format!("http://{host_part}:{port}/stream/{token}.{ext}");
+    let item = CastMediaItem {
+        item_id: 0,
+        stream_url,
+        artwork_url: None,
+        mime_type: content_type,
+        title: resolved_title,
+        subtitle: Path::new(&path_str)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_uppercase())
+            .unwrap_or_default(),
+        duration_ms: 0,
+        start_position_ms: position_ms,
+    };
+    Ok((item, uid))
+}
+
+#[derive(Debug, Deserialize)]
+struct DirectCastDeviceJson {
+    id: String,
+    name: String,
+    #[serde(default)]
+    model: Option<String>,
+    kind: String,
+    host: String,
+    port: u16,
+    #[serde(default)]
+    location_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DirectCastQuery {
+    #[serde(default)]
+    device_id: Option<String>,
+    #[serde(default)]
+    device: Option<DirectCastDeviceJson>,
+    uri: String,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    headers: HashMap<String, String>,
+    #[serde(default)]
+    position_ms: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct CastPlaybackStateJson {
+    device_id: String,
+    device_name: String,
+    kind: String,
+    is_playing: bool,
+    position_ms: u64,
+    duration_ms: u64,
+    volume: f32,
+    item_id: Option<i64>,
+    item_uid: String,
+    title: String,
+    subtitle: String,
+}
+
+impl From<CastPlaybackState> for CastPlaybackStateJson {
+    fn from(s: CastPlaybackState) -> Self {
+        Self {
+            device_id: s.device_id,
+            device_name: s.device_name,
+            kind: match s.kind {
+                CastKind::Chromecast => "chromecast".to_string(),
+                CastKind::Dlna => "dlna".to_string(),
+            },
+            is_playing: s.is_playing,
+            position_ms: s.position_ms,
+            duration_ms: s.duration_ms,
+            volume: s.volume,
+            item_id: s.item_id,
+            item_uid: s.item_uid,
+            title: s.title,
+            subtitle: s.subtitle,
+        }
+    }
 }
 
 impl FiraCore {
@@ -251,19 +800,122 @@ impl FiraCore {
         }
         out.sort_by_key(|a| a.name.to_lowercase());
         out.dedup_by(|a, b| a.id == b.id && a.kind == b.kind);
+        {
+            let mut cache = self.cast.discovered.lock().await;
+            for dev in &out {
+                cache.insert(dev.id.clone(), dev.clone());
+            }
+        }
         Ok(out)
     }
 
-    /// 把指定片库条目投放到 Chromecast 或 DLNA 设备播放。
-    pub async fn cast_play(
+    /// Registers a known cast device in the in-memory lookup cache used by
+    /// [`Self::cast_direct_url_or_file`].
+    pub async fn cast_register_device(&self, device: CastDevice) {
+        let mut cache = self.cast.discovered.lock().await;
+        cache.insert(device.id.clone(), device);
+    }
+
+    /// Casts a direct HTTP(S) URL or an unindexed local video file to a discovered
+    /// Chromecast or DLNA device without requiring a library `MediaItemId`.
+    pub async fn cast_direct_url_or_file(
+        &self,
+        device_id: &str,
+        uri: &str,
+        title: Option<&str>,
+        headers: HashMap<String, String>,
+    ) -> Result<CastPlaybackState> {
+        let device = {
+            let cache = self.cast.discovered.lock().await;
+            cache.get(device_id).cloned()
+        }
+        .ok_or_else(|| {
+            FiraError::not_found(format!(
+                "cast device '{device_id}' not found; run cast_discover first"
+            ))
+        })?;
+        self.cast_direct_with_device(device, uri, title, headers, 0)
+            .await
+    }
+
+    async fn cast_direct_with_device(
         &self,
         device: CastDevice,
-        item_id: MediaItemId,
+        uri: &str,
+        title: Option<&str>,
+        headers: HashMap<String, String>,
         position_ms: u64,
     ) -> Result<CastPlaybackState> {
         let (item, uid) =
-            prepare_media_item(self, &self.cast, &device, item_id, position_ms).await?;
+            prepare_direct_media_item(&self.cast, &device, uri, title, &headers, position_ms)
+                .await?;
+        self.start_cast_session(device, item, uid, None).await
+    }
 
+    /// Zero-FRB `get_setting` query dispatcher for `__fira_query__:cast:direct:<json>`.
+    pub(crate) async fn try_handle_cast_direct_query(&self, key: &str) -> Result<Option<String>> {
+        let Some(raw_json) = key.strip_prefix(QUERY_CAST_DIRECT_PREFIX) else {
+            return Ok(None);
+        };
+        let req: DirectCastQuery = serde_json::from_str(raw_json.trim())
+            .map_err(|e| FiraError::invalid(format!("invalid cast:direct json: {e}")))?;
+
+        let device = if let Some(inline) = req.device {
+            let kind = match inline.kind.trim().to_ascii_lowercase().as_str() {
+                "chromecast" => CastKind::Chromecast,
+                "dlna" => CastKind::Dlna,
+                other => {
+                    return Err(FiraError::invalid(format!(
+                        "unsupported cast device kind: {other}"
+                    )))
+                }
+            };
+            let dev = CastDevice {
+                id: inline.id,
+                name: inline.name,
+                model: inline.model,
+                kind,
+                host: inline.host,
+                port: inline.port,
+                location_url: inline.location_url,
+            };
+            self.cast_register_device(dev.clone()).await;
+            dev
+        } else if let Some(device_id) = req.device_id.as_deref() {
+            let cache = self.cast.discovered.lock().await;
+            cache.get(device_id).cloned().ok_or_else(|| {
+                FiraError::not_found(format!(
+                    "cast device '{device_id}' not found; run cast_discover or provide inline device"
+                ))
+            })?
+        } else {
+            return Err(FiraError::invalid(
+                "cast:direct json requires either 'device_id' or 'device'",
+            ));
+        };
+
+        let state = self
+            .cast_direct_with_device(
+                device,
+                &req.uri,
+                req.title.as_deref(),
+                req.headers,
+                req.position_ms,
+            )
+            .await?;
+        let dto = CastPlaybackStateJson::from(state);
+        let json = serde_json::to_string(&dto)
+            .map_err(|e| FiraError::internal(format!("encode cast state: {e}")))?;
+        Ok(Some(json))
+    }
+
+    async fn start_cast_session(
+        &self,
+        device: CastDevice,
+        item: CastMediaItem,
+        uid: String,
+        item_id: Option<i64>,
+    ) -> Result<CastPlaybackState> {
         // 先停掉之前的投放会话（若有）。
         {
             let mut guard = self.cast.active.lock().await;
@@ -304,7 +956,7 @@ impl FiraCore {
             position_ms: item.start_position_ms,
             duration_ms: item.duration_ms,
             volume: 0.8,
-            item_id: Some(item.item_id),
+            item_id,
             item_uid: uid,
             title: item.title,
             subtitle: item.subtitle,
@@ -315,6 +967,20 @@ impl FiraCore {
             state: state.clone(),
         });
         Ok(state)
+    }
+
+    /// 把指定片库条目投放到 Chromecast 或 DLNA 设备播放。
+    pub async fn cast_play(
+        &self,
+        device: CastDevice,
+        item_id: MediaItemId,
+        position_ms: u64,
+    ) -> Result<CastPlaybackState> {
+        let (item, uid) =
+            prepare_media_item(self, &self.cast, &device, item_id, position_ms).await?;
+        let effective_id = item.item_id;
+        self.start_cast_session(device, item, uid, Some(effective_id))
+            .await
     }
 
     /// 暂停当前投放播放。
@@ -460,5 +1126,206 @@ impl FiraCore {
                 udn: format!("uuid:fira-dmr-{}", self.connect.device_id()),
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    fn loopback_cast_device() -> CastDevice {
+        CastDevice {
+            id: "test-dlna-1".to_string(),
+            name: "Living Room TV".to_string(),
+            model: Some("MockTV".to_string()),
+            kind: CastKind::Dlna,
+            host: "127.0.0.1".to_string(),
+            port: 8009,
+            location_url: Some("http://127.0.0.1:8009/desc.xml".to_string()),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn direct_http_url_without_headers_passes_straight_through() {
+        let hub = CastHub::new();
+        let dev = loopback_cast_device();
+        let (item, uid) = prepare_direct_media_item(
+            &hub,
+            &dev,
+            "https://cdn.example.com/movies/Blade%20Runner.mkv?token=1",
+            None,
+            &HashMap::new(),
+            12_000,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            item.stream_url,
+            "https://cdn.example.com/movies/Blade%20Runner.mkv?token=1"
+        );
+        assert_eq!(item.title, "Blade Runner");
+        assert_eq!(item.mime_type, "video/x-matroska");
+        assert_eq!(item.start_position_ms, 12_000);
+        assert!(uid.starts_with("direct-url:"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn direct_http_url_with_custom_headers_relays_headers_and_range() {
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_port = upstream.local_addr().unwrap().port();
+        let captured = Arc::new(StdMutex::new(String::new()));
+        let captured_clone = captured.clone();
+
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = upstream.accept().await {
+                let mut buf = [0u8; 2048];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let req_text = String::from_utf8_lossy(&buf[..n]).into_owned();
+                *captured_clone.lock().unwrap() = req_text;
+                let resp = "HTTP/1.1 206 Partial Content\r\n\
+                    Content-Type: video/mp4\r\n\
+                    Content-Length: 4\r\n\
+                    Content-Range: bytes 2-5/10\r\n\
+                    Accept-Ranges: bytes\r\n\
+                    Connection: close\r\n\r\n2345";
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let hub = CastHub::new();
+        let dev = loopback_cast_device();
+        let mut headers = HashMap::new();
+        headers.insert("Referer".to_string(), "https://origin.example.com/".to_string());
+        headers.insert("Cookie".to_string(), "sid=abc123".to_string());
+        headers.insert("User-Agent".to_string(), "FiraCastTest/1.0".to_string());
+
+        let (item, uid) = prepare_direct_media_item(
+            &hub,
+            &dev,
+            &format!("http://127.0.0.1:{upstream_port}/video.mp4"),
+            Some("Protected Stream"),
+            &headers,
+            0,
+        )
+        .await
+        .unwrap();
+
+        assert!(uid.starts_with("direct-proxy:"));
+        assert_eq!(item.title, "Protected Stream");
+        assert!(item.stream_url.contains("/stream/"));
+        assert!(item.stream_url.ends_with(".mp4"));
+
+        let client = reqwest::Client::new();
+        let resp = client
+            .get(&item.stream_url)
+            .header("Range", "bytes=2-5")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 206);
+        let body = resp.bytes().await.unwrap();
+        assert_eq!(&body[..], b"2345");
+
+        let upstream_req = captured.lock().unwrap().to_ascii_lowercase();
+        assert!(upstream_req.contains("referer: https://origin.example.com/"));
+        assert!(upstream_req.contains("cookie: sid=abc123"));
+        assert!(upstream_req.contains("user-agent: firacasttest/1.0"));
+        assert!(upstream_req.contains("range: bytes=2-5"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn unindexed_local_file_is_served_over_lan_stream_hub_with_range() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira-cast-direct-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("unindexed_clip.mkv");
+        std::fs::write(&file, b"0123456789ABCDEF").unwrap();
+
+        let hub = CastHub::new();
+        let dev = loopback_cast_device();
+        let (item, uid) = prepare_direct_media_item(
+            &hub,
+            &dev,
+            &file.to_string_lossy(),
+            None,
+            &HashMap::new(),
+            0,
+        )
+        .await
+        .unwrap();
+
+        assert!(uid.starts_with("direct-file:"));
+        assert_eq!(item.title, "unindexed_clip");
+        assert_eq!(item.mime_type, "video/x-matroska");
+        assert!(item.stream_url.ends_with(".mkv"));
+
+        let client = reqwest::Client::new();
+        let resp = client
+            .get(&item.stream_url)
+            .header("Range", "bytes=6-11")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 206);
+        let body = resp.bytes().await.unwrap();
+        assert_eq!(&body[..], b"6789AB");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn direct_cast_rejects_ssrf_crlf_headers_cue_and_missing_files() {
+        let hub = CastHub::new();
+        let dev = loopback_cast_device();
+
+        let ssrf = prepare_direct_media_item(
+            &hub,
+            &dev,
+            "http://169.254.169.254/latest/meta-data",
+            None,
+            &HashMap::new(),
+            0,
+        )
+        .await;
+        assert!(ssrf.is_err());
+
+        let mut bad_headers = HashMap::new();
+        bad_headers.insert("X-Test".to_string(), "ok\r\nX-Injected: evil".to_string());
+        let crlf = prepare_direct_media_item(
+            &hub,
+            &dev,
+            "https://example.com/movie.mp4",
+            None,
+            &bad_headers,
+            0,
+        )
+        .await;
+        assert!(crlf.is_err());
+
+        let cue = prepare_direct_media_item(
+            &hub,
+            &dev,
+            "album.cue",
+            None,
+            &HashMap::new(),
+            0,
+        )
+        .await;
+        assert_eq!(cue.unwrap_err().code, ErrorCode::Unsupported);
+
+        let missing = prepare_direct_media_item(
+            &hub,
+            &dev,
+            "/definitely/missing/video_999999.mkv",
+            None,
+            &HashMap::new(),
+            0,
+        )
+        .await;
+        assert_eq!(missing.unwrap_err().code, ErrorCode::NotFound);
     }
 }

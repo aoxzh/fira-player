@@ -9,9 +9,47 @@ struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
   DesktopPlatformLinux* desktop_platform;
+  FlMethodChannel* file_drop_channel;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
+
+// Called when files or URIs are dragged and dropped onto the Linux GTK window.
+static void on_drag_data_received(GtkWidget* widget,
+                                  GdkDragContext* context,
+                                  gint x,
+                                  gint y,
+                                  GtkSelectionData* selection_data,
+                                  guint info,
+                                  guint time,
+                                  gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  gboolean success = FALSE;
+  if (selection_data != nullptr && self->file_drop_channel != nullptr) {
+    gchar** uris = gtk_selection_data_get_uris(selection_data);
+    if (uris != nullptr) {
+      g_autoptr(FlValue) list = fl_value_new_list();
+      for (gchar** p = uris; *p != nullptr; ++p) {
+        if (**p == '\0') continue;
+        g_autofree gchar* local_path =
+            g_filename_from_uri(*p, nullptr, nullptr);
+        if (local_path != nullptr && *local_path != '\0') {
+          fl_value_append_take(list, fl_value_new_string(local_path));
+        } else {
+          fl_value_append_take(list, fl_value_new_string(*p));
+        }
+      }
+      if (fl_value_get_length(list) > 0) {
+        fl_method_channel_invoke_method(self->file_drop_channel,
+                                        "onFilesDropped", list, nullptr,
+                                        nullptr, nullptr);
+        success = TRUE;
+      }
+      g_strfreev(uris);
+    }
+  }
+  gtk_drag_finish(context, success, FALSE, time);
+}
 
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
@@ -89,6 +127,20 @@ static void my_application_activate(GApplication* application) {
   fl_method_channel_set_method_call_handler(
       hdr_channel, hdr_surface_method_call_cb, nullptr, nullptr);
 
+  g_clear_object(&self->file_drop_channel);
+  g_autoptr(FlStandardMethodCodec) drop_codec = fl_standard_method_codec_new();
+  self->file_drop_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "dev.fira.player/file_drop", FL_METHOD_CODEC(drop_codec));
+
+  static GtkTargetEntry drop_targets[] = {
+      {const_cast<gchar*>("text/uri-list"), 0, 0},
+  };
+  gtk_drag_dest_set(GTK_WIDGET(view), GTK_DEST_DEFAULT_ALL, drop_targets,
+                    G_N_ELEMENTS(drop_targets), GDK_ACTION_COPY);
+  g_signal_connect(GTK_WIDGET(view), "drag-data-received",
+                   G_CALLBACK(on_drag_data_received), self);
+
   if (self->desktop_platform != nullptr) {
     delete self->desktop_platform;
     self->desktop_platform = nullptr;
@@ -104,8 +156,27 @@ static gboolean my_application_local_command_line(GApplication* application,
                                                   gchar*** arguments,
                                                   int* exit_status) {
   MyApplication* self = MY_APPLICATION(application);
-  // Strip out the first argument as it is the binary name.
-  self->dart_entrypoint_arguments = g_strdupv(*arguments + 1);
+  // Strip out the first argument as it is the binary name and normalize any
+  // file:// CLI launch arguments so desktop "Open With" works seamlessly.
+  g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
+  if (*arguments != nullptr && (*arguments)[0] != nullptr) {
+    GPtrArray* forwarded = g_ptr_array_new();
+    for (gchar** arg = *arguments + 1; *arg != nullptr; ++arg) {
+      if (**arg == '\0') continue;
+      if (g_str_has_prefix(*arg, "file://")) {
+        gchar* local_path = g_filename_from_uri(*arg, nullptr, nullptr);
+        if (local_path != nullptr && *local_path != '\0') {
+          g_ptr_array_add(forwarded, local_path);
+          continue;
+        }
+        g_free(local_path);
+      }
+      g_ptr_array_add(forwarded, g_strdup(*arg));
+    }
+    g_ptr_array_add(forwarded, nullptr);
+    self->dart_entrypoint_arguments =
+        reinterpret_cast<gchar**>(g_ptr_array_free(forwarded, FALSE));
+  }
 
   g_autoptr(GError) error = nullptr;
   if (!g_application_register(application, nullptr, &error)) {
@@ -132,6 +203,7 @@ static void my_application_startup(GApplication* application) {
 // Implements GApplication::shutdown.
 static void my_application_shutdown(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
+  g_clear_object(&self->file_drop_channel);
   if (self->desktop_platform != nullptr) {
     self->desktop_platform->Shutdown();
     delete self->desktop_platform;
@@ -144,6 +216,7 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  g_clear_object(&self->file_drop_channel);
   if (self->desktop_platform != nullptr) {
     self->desktop_platform->Shutdown();
     delete self->desktop_platform;

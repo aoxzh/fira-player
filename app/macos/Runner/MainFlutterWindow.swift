@@ -148,7 +148,7 @@ private final class FiraArtworkUrlSessionDelegate: NSObject, URLSessionDataDeleg
   }
 }
 
-class MainFlutterWindow: NSWindow {
+class MainFlutterWindow: NSWindow, NSDraggingDestination {
   static weak var activeWindow: MainFlutterWindow?
 
   private var hdrSurfaceChannel: FlutterMethodChannel?
@@ -296,6 +296,50 @@ class MainFlutterWindow: NSWindow {
       name: "dev.fira.player/file_drop",
       binaryMessenger: messenger
     )
+    self.registerForDraggedTypes([.fileURL])
+  }
+
+  // MARK: - macOS Drag-and-Drop (`NSDraggingDestination`)
+
+  func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+    let pasteboard = sender.draggingPasteboard
+    let canRead = pasteboard.canReadObject(
+      forClasses: [NSURL.self],
+      options: [.urlReadingFileURLsOnly: true]
+    )
+    return canRead ? .copy : []
+  }
+
+  func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+    return draggingEntered(sender)
+  }
+
+  func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    let pasteboard = sender.draggingPasteboard
+    guard let urls = pasteboard.readObjects(
+      forClasses: [NSURL.self],
+      options: [.urlReadingFileURLsOnly: true]
+    ) as? [URL], !urls.isEmpty else {
+      return false
+    }
+    let paths = urls
+      .filter { $0.isFileURL }
+      .map { $0.path.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+    guard !paths.isEmpty else {
+      return false
+    }
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      if let channel = self.fileDropChannel {
+        channel.invokeMethod("onFilesDropped", arguments: paths)
+      } else {
+        self.pendingInitialOpenedFiles.append(contentsOf: paths)
+      }
+      self.makeKeyAndOrderFront(nil)
+      NSApp.activate(ignoringOtherApps: true)
+    }
+    return true
   }
 
   private func flushPendingOpenedFiles() {

@@ -27,6 +27,7 @@ pub mod stream_proxy;
 pub mod subtitles_danmaku;
 pub mod sync_engine;
 pub mod tmm_nfo;
+pub mod video_playlist;
 
 pub use bluray::{
     BlurayPlaybackPlan, RemoteIsoDiscKind, RemoteIsoPlaybackPlan, ResolvedStrmPlayback,
@@ -669,6 +670,12 @@ impl FiraCore {
         }
         if key.starts_with(bookmarks::QUERY_BOOKMARKS_PREFIX) {
             return self.try_handle_bookmarks_query(&key).await;
+        }
+        if key.starts_with(video_playlist::QUERY_PLAYLIST_PARSE_PREFIX) {
+            return video_playlist::handle_playlist_query(&key);
+        }
+        if key.starts_with(cast::QUERY_CAST_DIRECT_PREFIX) {
+            return self.try_handle_cast_direct_query(&key).await;
         }
         if key.starts_with("__fira_query__:playback:") {
             return self.handle_playback_setting_query(&key).await;
