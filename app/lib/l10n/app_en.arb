@@ -2331,5 +2331,37 @@
   "nsfwOnlineNoRoads": "No playable routes or episodes were parsed from this page.",
   "nsfwOnlineResolvingStream": "Resolving stream…",
   "officialPluginOpenNsfwTab": "Open NSFW Tab",
-  "officialPluginNsfwTabActiveTag": "Sidebar Tab On"
+  "officialPluginNsfwTabActiveTag": "Sidebar Tab On",
+  "appWindowTitle": "Fira Player",
+  "playerOsdAlwaysOnTop": "Always on Top",
+  "playerOsdUnpinWindow": "Unpin Window",
+  "playerOsdBookmarks": "Bookmarks",
+  "librarySortAscShort": "ASC",
+  "librarySortDescShort": "DESC",
+  "mediaProfileRestrictedTitle": "Content Restricted",
+  "mediaProfileRestrictedBody": "This title is restricted by the active family profile content rating.",
+  "settingsThemeOledDarkOnlyHint": "Available in Dark or System Dark theme",
+  "navMore": "More",
+  "cmdPaletteOpenUrl": "Open Stream / URL",
+  "cmdPaletteSwitchProfile": "Switch Family Profile",
+  "cmdPaletteScanAll": "Scan All Media Sources",
+  "cmdPaletteToggleTheme": "Cycle Theme (Dark / Light / System)",
+  "cmdPaletteToggleTvMode": "Toggle 10-Foot TV Mode",
+  "playlistDropEmpty": "No playable items found in playlist.",
+  "playlistDropFailed": "Failed to open playlist: {error}",
+  "@playlistDropFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "libraryNewCustomLibrary": "New Custom Library",
+  "navPodcasts": "Podcasts",
+  "navDiscover": "Discover",
+  "libraryBatchSelect": "Select Items",
+  "libraryBatchExitSelect": "Done Selecting",
+  "bookmarksHubTitle": "Video Bookmarks",
+  "openLocalPlaylistLabel": "Open Local Playlist",
+  "shaderStudioTitle": "Shader Studio"
 }

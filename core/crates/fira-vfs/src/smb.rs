@@ -29,6 +29,9 @@ use tokio::sync::Mutex;
 /// 默认 SMB 端口。
 const DEFAULT_PORT: u16 = 445;
 
+/// SMB TCP 握手与共享挂载超时（8 秒），防止黑洞内网 IP 在 `FailoverVfs` 切换前长时间卡死。
+pub const SMB_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+
 /// 读文件句柄缓存上限（足够覆盖并发播放、双语外挂字幕与后台预检）。
 const READER_CACHE_MAX_ENTRIES: u64 = 32;
 
@@ -178,15 +181,30 @@ impl SmbVfs {
             let reused = guard.is_some();
             if guard.is_none() {
                 tracing::debug!(target: "vfs::smb", addr = %self.target.addr, "建立 SMB 会话");
-                // 和 list_shares 走同一套映射：主机不可达是 network，不是 io。
-                let mut client =
-                    smb2::connect(&self.target.addr, &self.target.user, &self.password)
+                // 和 list_shares 走同一套映射：主机不可达或连接超时是 network，不是 io。
+                let connect_fut = async {
+                    let mut client =
+                        smb2::connect(&self.target.addr, &self.target.user, &self.password)
+                            .await
+                            .map_err(smb_auth_err)?;
+                    let tree = client
+                        .connect_share(&self.target.share)
                         .await
                         .map_err(smb_auth_err)?;
-                let tree = client
-                    .connect_share(&self.target.share)
+                    Ok::<_, FiraError>((client, tree))
+                };
+                let (client, tree) = tokio::time::timeout(SMB_CONNECT_TIMEOUT, connect_fut)
                     .await
-                    .map_err(smb_auth_err)?;
+                    .map_err(|_| {
+                        FiraError::new(
+                            ErrorCode::Network,
+                            format!(
+                                "smb: 连接 {} 超时（>{}s）",
+                                self.target.addr,
+                                SMB_CONNECT_TIMEOUT.as_secs()
+                            ),
+                        )
+                    })??;
                 let generation = self.next_session_gen.fetch_add(1, Ordering::Relaxed);
                 *guard = Some(SmbSession {
                     generation,

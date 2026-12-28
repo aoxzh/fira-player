@@ -14,6 +14,8 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../../bridge/app_diagnostic_log.dart';
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_library_bridge_ext.dart';
+import '../../bridge/fira_official_plugins_provider.dart';
 import '../../bridge/fira_player_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
@@ -24,6 +26,7 @@ import '../../platform/media_session_bridge.dart';
 import '../../platform/wakelock.dart';
 import '../../theme/theme.dart';
 import '../cast/connect_runtime.dart';
+import '../plugins/shader_studio_sheet.dart';
 import '../settings/auto_sync_controller.dart';
 import 'android_brightness.dart';
 import 'android_media3_engine.dart';
@@ -92,6 +95,7 @@ class VideoPlayerPage extends ConsumerStatefulWidget {
     this.onPreviousChannel,
     this.onNextChannel,
     this.fullscreenController,
+    this.alwaysOnTopController,
     this.teardownCoordinator,
     this.androidPipController,
     this.platformSessionController,
@@ -122,6 +126,7 @@ class VideoPlayerPage extends ConsumerStatefulWidget {
   final VoidCallback? onPreviousChannel;
   final VoidCallback? onNextChannel;
   final DesktopFullscreenController? fullscreenController;
+  final DesktopAlwaysOnTopController? alwaysOnTopController;
   final PlayerTeardownCoordinator? teardownCoordinator;
   final AndroidPipController? androidPipController;
   final PlayerPlatformSessionController? platformSessionController;
@@ -430,7 +435,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     onUi(_player.stream.track, (v) => _activeTrack = v);
     onUi(_player.stream.width, (v) {
       _videoWidth = v;
-      if (_shaderPreset != FiraShaderPreset.off) unawaited(_applyShaderPreset());
+      if (_shaderPreset != FiraShaderPreset.off || _hasActiveCustomShaderChainV042) unawaited(_applyShaderPreset());
       if (v != null && v > 0) _syncAndroidAutoPip();
       if (v != null && v > 0 && !_startupBadgeShown) {
         _startupBadgeShown = true;
@@ -552,12 +557,13 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     if (mounted && !_teardown.isDisposed) {
       unawaited(PlayerGesturePrefs.applyToPlayer(_player, gesturePrefs));
       if ((_speed - 1.0).abs() > 0.01) unawaited(_player.setRate(_speed));
-      if (_shaderPreset != FiraShaderPreset.off) unawaited(_applyShaderPreset());
+      if (_shaderPreset != FiraShaderPreset.off || _hasActiveCustomShaderChainV042) unawaited(_applyShaderPreset());
       if (_audioEnhance.hasFilters || _audioEnhance.clampedGain > 100.5) {
         unawaited(MpvProControls.applyAudioEnhance(
           _player,
           _audioEnhance,
           includeLoudnorm: engineSettings.audioLoudnorm,
+          channelMode: engineSettings.audioChannelMode,
         ));
       }
       if (isOptical) unawaited(_attachDiscMenuActiveObserver());
@@ -571,10 +577,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     }
   }
 
-  Future<void> _applyShaderPreset({String? customPath}) => FiraShaderManager.applyToPlayer(
-    _player, preset: _shaderPreset, onlySub4k: _shaderOnlySub4k,
-    videoWidth: _videoWidth, videoHeight: _videoHeight, customShaderPath: customPath,
-  );
+  Future<void> _applyShaderPreset({String? customPath}) =>
+      _applyActiveShadersV042(customPath: customPath);
 
   void _scheduleHideOsd() {
     _hideTimer?.cancel();
@@ -625,6 +629,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
 
   void _stopAndSilenceSync() {
     _cancelTimersAndSubs();
+    if (_v042.streamRecorder.isRecording) {
+      unawaited(_v042.streamRecorder.stop(_player));
+    }
     unawaited(_disposeNativeBackends());
     unawaited(_teardown.stopImmediately());
   }
@@ -929,6 +936,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                 positionVN: _positionVN, durationVN: _durationVN, bufferVN: _bufferVN,
                 timelineListenable: _timelineListenable, telemetryVN: _telemetryVN,
                 afrStatusListenable: _platformSession.afrStatusVN,
+                proxyDiagnosticsListenable: _v042.proxyDiagnosticsVN,
                 locked: _locked, showLockHint: _showLockHint, showStatsHud: _showStatsHud,
                 speedBoostActive: _speedBoostActive, boostSpeed: _boostRate,
                 speed: _speed, volume: _volume, brightness: _brightness,

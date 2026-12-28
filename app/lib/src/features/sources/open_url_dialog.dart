@@ -5,16 +5,24 @@
 // to resolve direct stream URL + Referer/User-Agent headers) and opens VideoPlayerPage.
 
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io' show Platform;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/app_diagnostic_log.dart';
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_plugin_rpc_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../anime/kazumi_webview_sniffer.dart';
 import '../player/video_player_page.dart';
+
+/// Reverse-domain plugin ID of the opt-in Desktop `yt-dlp` Companion plugin.
+const String kYtdlpCompanionPluginId = 'org.firaplayer.utility.ytdlp-companion';
 
 /// Resolved URL playback payload ready for [VideoPlayerPage].
 @immutable
@@ -108,6 +116,51 @@ Map<String, String> _mergeHeadersCaseInsensitive(
   return merged;
 }
 
+/// Optional desktop `yt-dlp` companion plugin resolver (never bundles `yt-dlp`,
+/// invoked ONLY when user installed the plugin AND explicitly granted `yt-dlp`
+/// process permission in Plugin Settings).
+Future<ExtractedWebStream?> resolveViaDesktopYtdlpCompanion(
+  FiraCoreService core,
+  Uri pageUrl,
+) async {
+  if (kIsWeb || !(Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+    return null;
+  }
+  try {
+    final plugins = await core.pluginList();
+    final companion = plugins
+        .where((p) => p.id == kYtdlpCompanionPluginId && p.enabled)
+        .firstOrNull;
+    if (companion == null) return null;
+    final settings = await core.pluginGetSettings(kYtdlpCompanionPluginId);
+    if (!settings.grantedProcesses.contains('yt-dlp')) return null;
+
+    final raw = await core.pluginInvoke(
+      pluginId: kYtdlpCompanionPluginId,
+      capability: 'stream',
+      paramsJson: jsonEncode({'url': pageUrl.toString()}),
+    );
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map<String, dynamic>) return null;
+    final streamUrl = decoded['url']?.toString().trim() ?? '';
+    if (streamUrl.isEmpty) return null;
+    final rawHeaders = decoded['headers'];
+    final headers = <String, String>{};
+    if (rawHeaders is Map) {
+      for (final e in rawHeaders.entries) {
+        headers[e.key.toString()] = e.value.toString();
+      }
+    }
+    return ExtractedWebStream(
+      streamUrl: streamUrl,
+      httpHeaders: headers,
+      wasDirectUrl: false,
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
 /// Resolves a pasted direct media URL or web page URL into a playable target.
 Future<ResolvedUrlPlayback> resolvePastedUrlForPlayback({
   required String rawUrl,
@@ -118,6 +171,7 @@ Future<ResolvedUrlPlayback> resolvePastedUrlForPlayback({
   Map<String, String>? extraHeaders,
   String? customTitle,
   WebUrlStreamExtractor? webExtractor,
+  WebUrlStreamExtractor? ytdlpCompanionExtractor,
 }) async {
   final cleaned = rawUrl.trim();
   final uri = Uri.tryParse(cleaned);
@@ -170,10 +224,17 @@ Future<ResolvedUrlPlayback> resolvePastedUrlForPlayback({
         webExtractor ??
         (Uri u, {Map<String, String>? headers}) =>
             extractPlayableUrlFromWebPage(u, headers: headers);
-    final extracted = await extractor(
+    var extracted = await extractor(
       uri,
       headers: customHeaders.isEmpty ? null : customHeaders,
     );
+    if ((extracted == null || extracted.streamUrl.trim().isEmpty) &&
+        ytdlpCompanionExtractor != null) {
+      extracted = await ytdlpCompanionExtractor(
+        uri,
+        headers: customHeaders.isEmpty ? null : customHeaders,
+      );
+    }
     if (extracted == null || extracted.streamUrl.trim().isEmpty) {
       throw const FormatException(
         'Could not extract a direct video stream from this webpage.',
@@ -327,6 +388,13 @@ class _OpenUrlPlaybackDialogState extends State<_OpenUrlPlaybackDialog> {
       _error = null;
     });
     try {
+      FiraCoreService? core;
+      try {
+        core = ProviderScope.containerOf(
+          context,
+          listen: false,
+        ).read(firaCoreProvider);
+      } catch (_) {}
       final resolved = await resolvePastedUrlForPlayback(
         rawUrl: _urlCtrl.text,
         referer: _refererCtrl.text,
@@ -334,6 +402,10 @@ class _OpenUrlPlaybackDialogState extends State<_OpenUrlPlaybackDialog> {
         cookie: _cookieCtrl.text,
         customHeadersRaw: _customHeadersCtrl.text,
         webExtractor: widget.webExtractor,
+        ytdlpCompanionExtractor: core == null
+            ? null
+            : (Uri u, {Map<String, String>? headers}) =>
+                  resolveViaDesktopYtdlpCompanion(core!, u),
       );
       if (!mounted) return;
       Navigator.of(context).pop(resolved);

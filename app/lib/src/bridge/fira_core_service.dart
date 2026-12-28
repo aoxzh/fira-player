@@ -2142,11 +2142,15 @@ class FiraCoreService {
   ) async {
     await ensureInitialized();
     if (!_nativeAvailable) return null;
+    int? effectiveProfileId;
+    try {
+      effectiveProfileId = (await getActiveProfile()).id;
+    } catch (_) {}
     final dto = await rust_api.resolveRemoteFilePlayback(
       sourceId: sourceId,
       relPath: relPath,
     );
-    return FiraPlaybackTarget.fromDto(dto);
+    return FiraPlaybackTarget.fromDto(dto, profileId: effectiveProfileId);
   }
 
   Future<String?> getSetting(String key) async {
@@ -2159,6 +2163,11 @@ class FiraCoreService {
     await ensureInitialized();
     if (!_nativeAvailable) return;
     await rust_api.setSetting(key: key, value: value);
+  }
+
+  /// Deletes a non-protected setting key cleanly via `__fira_cmd__:setting:delete`.
+  Future<void> deleteSetting(String key) async {
+    await setSetting('__fira_cmd__:setting:delete', key);
   }
 
   Future<void> deleteSource(int sourceId) async {
@@ -2821,11 +2830,15 @@ class FiraCoreService {
   }) async {
     await ensureInitialized();
     if (!_nativeAvailable) return null;
+    int? effectiveProfileId;
+    try {
+      effectiveProfileId = (await getActiveProfile()).id;
+    } catch (_) {}
     final dto = await rust_api.resolvePlaybackForBlurayTitle(
       itemId: itemId,
       playlistId: playlistId,
     );
-    return FiraPlaybackTarget.fromDto(dto);
+    return FiraPlaybackTarget.fromDto(dto, profileId: effectiveProfileId);
   }
 
   /// 调用 Rust 核心快速探测本机标准视频文件夹（VLC 风格自动发现）。
@@ -3501,6 +3514,7 @@ final pluginsProvider = FutureProvider<List<FiraPluginInfo>>((ref) async {
 
 final viewingStatsProvider = FutureProvider<FiraViewingStats>((ref) async {
   ref.watch(libraryRefreshTickProvider);
+  ref.watch(activeFamilyProfileProvider);
   return ref.read(firaCoreProvider).viewingStats();
 });
 
@@ -3508,6 +3522,7 @@ final offlineDownloadsProvider = FutureProvider<List<FiraOfflineDownload>>((
   ref,
 ) async {
   ref.watch(libraryRefreshTickProvider);
+  ref.watch(activeFamilyProfileProvider);
   return ref.read(firaCoreProvider).offlineList();
 });
 
@@ -3527,12 +3542,14 @@ final collectionsProvider = FutureProvider<List<FiraCollectionSummary>>((
   ref,
 ) async {
   ref.watch(libraryRefreshTickProvider);
+  ref.watch(activeFamilyProfileProvider);
   return ref.read(firaCoreProvider).listCollections();
 });
 
 final collectionItemsProvider = FutureProvider.family<List<FiraMediaItem>, int>(
   (ref, collectionId) async {
     ref.watch(libraryRefreshTickProvider);
+    ref.watch(activeFamilyProfileProvider);
     return ref.read(firaCoreProvider).listCollectionItems(collectionId);
   },
 );
@@ -3611,6 +3628,7 @@ final continueWatchingProvider = FutureProvider<List<FiraMediaItem>>((
 
 final nextUpEpisodesProvider = FutureProvider<List<FiraMediaItem>>((ref) async {
   ref.watch(libraryRefreshTickProvider);
+  ref.watch(activeFamilyProfileProvider);
   return ref.read(firaCoreProvider).listNextUpEpisodes(limit: 12);
 });
 
@@ -3619,6 +3637,7 @@ final similarItemsProvider = FutureProvider.family<List<FiraMediaItem>, int>((
   itemId,
 ) async {
   ref.watch(libraryRefreshTickProvider);
+  ref.watch(activeFamilyProfileProvider);
   return ref.read(firaCoreProvider).listSimilarItems(itemId, limit: 10);
 });
 

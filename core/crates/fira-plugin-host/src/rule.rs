@@ -501,11 +501,15 @@ fn validate_base_url(raw: &str) -> Result<()> {
     let parsed = url::Url::parse(raw.trim())
         .map_err(|e| FiraError::invalid(format!("baseUrl 无效：{e}")))?;
     let host = parsed.host_str().unwrap_or_default();
-    let is_local = host == "localhost" || host == "127.0.0.1";
-    if parsed.scheme() != "https" && !(parsed.scheme() == "http" && is_local) {
+    if crate::permission::is_blocked_metadata_or_unspecified_host(host)
+        || crate::permission::is_loopback_host(host)
+    {
         return Err(FiraError::invalid(
-            "baseUrl 必须使用 HTTPS（或本地 localhost 调试地址）",
+            "baseUrl 不允许指向云元数据、未指定或本机回环地址",
         ));
+    }
+    if parsed.scheme() != "https" {
+        return Err(FiraError::invalid("baseUrl 必须使用 HTTPS"));
     }
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err(FiraError::invalid("baseUrl 不能包含用户名或密码"));
@@ -706,6 +710,30 @@ impl PluginRuntime for RuleRuntime {
 
     fn capabilities(&self) -> &[Capability] {
         &self.capabilities
+    }
+
+    fn storage_snapshot(&self) -> Result<BTreeMap<String, String>> {
+        self.host.storage_snapshot()
+    }
+
+    fn restore_storage(&self, entries: BTreeMap<String, String>) -> Result<()> {
+        self.host.restore_storage(entries)
+    }
+
+    fn settings_snapshot(&self) -> Result<BTreeMap<String, serde_json::Value>> {
+        self.host.settings_snapshot()
+    }
+
+    fn restore_settings(&self, values: BTreeMap<String, serde_json::Value>) -> Result<()> {
+        self.host.restore_settings(values)
+    }
+
+    fn set_locale(&self, locale: &str) -> Result<()> {
+        self.host.set_locale(locale)
+    }
+
+    fn set_translations(&self, values: BTreeMap<String, String>) -> Result<()> {
+        self.host.set_translations(values)
     }
 
     async fn call(&self, capability: Capability, params: Value) -> Result<Value> {

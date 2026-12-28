@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../bridge/fira_core_service.dart';
+import '../bridge/fira_custom_library_bridge_ext.dart';
 import '../bridge/fira_library_bridge_ext.dart';
 import '../layout/tv_focus.dart';
 import '../theme/theme.dart';
@@ -26,7 +27,7 @@ Color parseProfileAvatarColor(String hex) {
       return Color(0xFF000000 | value);
     }
   }
-  return const Color(0xFFFF6B1A);
+  return FiraPalette.darkAccent;
 }
 
 /// Determines which profile's PIN (if any) must be verified before switching
@@ -111,7 +112,7 @@ class ProfileAvatarBadge extends StatelessWidget {
                 height: badgeSize,
                 decoration: BoxDecoration(
                   color: profile.isKids
-                      ? const Color(0xFF10B981)
+                      ? context.firaColors.success
                       : context.firaColors.surfaceElevated,
                   shape: BoxShape.circle,
                   border: Border.all(
@@ -145,16 +146,19 @@ class ActiveProfilePill extends StatelessWidget {
     required this.profile,
     required this.onTap,
     this.compact = false,
+    this.overBackdrop = false,
   });
 
   final FiraUserProfile profile;
   final VoidCallback onTap;
   final bool compact;
+  final bool overBackdrop;
 
   @override
   Widget build(BuildContext context) {
     final locale = Localizations.localeOf(context);
     final colors = context.firaColors;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final isTv = context.uiProfile.isTv;
     final tooltip = _profileLocaleText(
       locale,
@@ -167,25 +171,38 @@ class ActiveProfilePill extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final effectiveCompact = compact || constraints.maxWidth < 110;
-        final inner = effectiveCompact
-            ? Tooltip(
-                message: tooltip,
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: InkWell(
-                    key: const Key('active_profile_pill'),
-                    borderRadius: BorderRadius.circular(FiraRadius.pill),
-                    onTap: onTap,
-                    child: Padding(
-                      padding: const EdgeInsets.all(4),
-                      child: ProfileAvatarBadge(
-                        profile: profile,
-                        size: isTv ? 36 : 32,
-                      ),
-                    ),
-                  ),
+        final compactInteractive = Tooltip(
+          message: tooltip,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              key: const Key('active_profile_pill'),
+              borderRadius: BorderRadius.circular(FiraRadius.pill),
+              onTap: onTap,
+              child: Padding(
+                padding: EdgeInsets.all(overBackdrop ? 6 : 4),
+                child: ProfileAvatarBadge(
+                  profile: profile,
+                  size: isTv ? 36 : 32,
                 ),
-              )
+              ),
+            ),
+          ),
+        );
+        final inner = effectiveCompact
+            ? (overBackdrop
+                  ? FiraGlassSurface(
+                      tier: FiraGlassTier.pill,
+                      enableDesktopBlur: true,
+                      showShadow: true,
+                      tintColor: isDark
+                          ? FiraPalette.darkBackground
+                          : colors.surfaceElevated,
+                      opacity: isDark ? 0.62 : 0.88,
+                      borderRadius: BorderRadius.circular(FiraRadius.pill),
+                      child: compactInteractive,
+                    )
+                  : compactInteractive)
             : Tooltip(
                 message: tooltip,
                 child: Material(
@@ -204,7 +221,7 @@ class ActiveProfilePill extends StatelessWidget {
                         borderRadius: BorderRadius.circular(FiraRadius.control),
                         border: Border.all(
                           color: profile.isKids
-                              ? const Color(0xFF10B981).withValues(alpha: 0.45)
+                              ? colors.success.withValues(alpha: 0.45)
                               : colors.hairlineBorder,
                         ),
                       ),
@@ -244,7 +261,7 @@ class ActiveProfilePill extends StatelessWidget {
                                         ?.copyWith(
                                           fontSize: 10.5,
                                           color: profile.isKids
-                                              ? const Color(0xFF10B981)
+                                              ? colors.success
                                               : colors.onSurfaceVariant,
                                         ),
                                   ),
@@ -596,9 +613,11 @@ Future<bool> switchFamilyProfileWithPinGate({
   }
 
   await core.setActiveProfile(target.id);
+  ref.read(activeCustomLibraryIdProvider.notifier).setActive(null);
   ref.read(libraryRefreshTickProvider.notifier).bump();
   ref.invalidate(activeFamilyProfileProvider);
   ref.invalidate(familyProfilesProvider);
+  ref.invalidate(customLibrariesProvider);
   ref.invalidate(continueWatchingProvider);
   if (context.mounted) {
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(

@@ -382,9 +382,27 @@ impl FiraCore {
         out
     }
 
-    /// 列出全部离线下载记录。
+    /// 列出对当前激活家庭档案可见的离线下载记录（儿童/分级受限档案自动隐藏受限或 NSFW 缓存）。
     pub async fn offline_list(&self) -> Result<Vec<OfflineDownloadRecord>> {
-        self.library.list_offline_downloads().await
+        let records = self.library.list_offline_downloads().await?;
+        let active = match self.get_active_profile().await {
+            Ok(p) => p,
+            Err(_) => return Ok(records),
+        };
+        if !active.is_kids && active.max_rating.is_none() {
+            return Ok(records);
+        }
+        let ids: Vec<i64> = records.iter().map(|r| r.item_id.0).collect();
+        let allowed: HashSet<i64> = self
+            .library
+            .filter_allowed_item_ids_for_profile(ids, Some(active.id))
+            .await?
+            .into_iter()
+            .collect();
+        Ok(records
+            .into_iter()
+            .filter(|r| allowed.contains(&r.item_id.0))
+            .collect())
     }
 
     /// 获取离线缓存空间与任务统计（同时暴露已完成 `used_bytes` 与排队/下载/暂停 `reserved_bytes`）。
@@ -917,16 +935,15 @@ impl FiraCore {
         Ok(())
     }
 
-    /// 自动清理已看完影片的离线缓存，释放存储空间并返回被清理的条目 ID 列表（`OFF-02`）。
+    /// 自动清理当前激活家庭档案已看完影片的离线缓存，释放存储空间并返回被清理的条目 ID 列表（`OFF-02`）。
     pub async fn auto_clean_watched_downloads(&self) -> Result<Vec<MediaItemId>> {
-        let records = self.library.list_offline_downloads().await?;
+        let records = self.offline_list().await?;
         let mut removed = Vec::new();
         for rec in records {
             if rec.status != OfflineStatus::Completed {
                 continue;
             }
             let is_watched = self
-                .library
                 .get_media_detail(rec.item_id)
                 .await
                 .map(|d| d.summary.is_watched)
@@ -939,7 +956,7 @@ impl FiraCore {
         Ok(removed)
     }
 
-    /// 规划某部剧集接下来待缓存的最多 `count` 集未看单集（自动跳过已看完或已入队/已缓存的单集，`OFF-02`）。
+    /// 规划某部剧集在当前激活家庭档案下接下来待缓存的最多 `count` 集未看单集（自动跳过已看完或已入队/已缓存的单集，`OFF-02`）。
     ///
     /// 若传入的是单集 ID 且关联了父剧集，将自动解析其所属剧集并规划后续未看集数。
     pub async fn plan_next_unwatched_episodes(
@@ -950,10 +967,10 @@ impl FiraCore {
         if count == 0 {
             return Ok(Vec::new());
         }
-        let mut detail = self.library.get_media_detail(series_or_episode_id).await?;
+        let mut detail = self.get_media_detail(series_or_episode_id).await?;
         if detail.summary.kind == MediaKind::Episode {
             if let Some(parent_id) = detail.summary.parent_id {
-                detail = self.library.get_media_detail(parent_id).await?;
+                detail = self.get_media_detail(parent_id).await?;
             }
         }
         if detail.summary.kind != MediaKind::Series {

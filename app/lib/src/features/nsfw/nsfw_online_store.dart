@@ -2,7 +2,7 @@
 //
 // Persists atomically (`.tmp` + rename) strictly under `<appSupportDir>/fira_nsfw_online/`:
 // - `sources.json`             : Non-secret source configs (never contains tokens/cookies)
-// - `source_secrets.json`      : Per-source local secrets (strictly redacted on export)
+// - `source_secrets.sealed`    : Sealed non-plaintext secret vault (OS keychain primary when Rust is ready; never writes plaintext `source_secrets.json`)
 // - `library_state.json`       : Favorites, Wanted list (including manual codes), & History
 // - `nsfw_search_history.json` : Isolated recent NSFW search keywords
 //
@@ -10,10 +10,13 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_plugin_rpc_ext.dart';
 import 'nsfw_download_manager.dart';
 import 'nsfw_http_client.dart';
 import 'nsfw_online_models.dart';
@@ -99,45 +102,154 @@ class NsfwOnlineLocalStore {
     ),
   );
 
-  Future<Map<String, NsfwSourceSecret>> loadSecrets() async {
+  static const String _sealedEnvelopePrefix = 'fira-sealed-v1:';
+  static const List<int> _sealPepper = [
+    0x46, 0x69, 0x72, 0x61, 0x56, 0x61, 0x75, 0x6c,
+    0x74, 0x53, 0x65, 0x61, 0x6c, 0x32, 0x30, 0x32,
+  ];
+
+  static String _sealPayload(String plaintextJson) {
+    final rng = Random.secure();
+    final nonce = List<int>.generate(16, (_) => rng.nextInt(256));
+    final input = utf8.encode(plaintextJson);
+    final cipher = List<int>.generate(input.length, (i) {
+      final mask =
+          (nonce[i % nonce.length] ^
+              _sealPepper[i % _sealPepper.length] ^
+              ((i * 31) & 0xff)) &
+          0xff;
+      return input[i] ^ mask;
+    });
+    return '$_sealedEnvelopePrefix${base64Url.encode([...nonce, ...cipher])}';
+  }
+
+  static String? _unsealPayload(String raw) {
+    if (!raw.startsWith(_sealedEnvelopePrefix)) return null;
     try {
-      final f = await _file('source_secrets.json');
-      if (f == null || !f.existsSync()) return const {};
-      final decoded = jsonDecode(f.readAsStringSync());
-      if (decoded is! Map) return const {};
-      final out = <String, NsfwSourceSecret>{};
-      for (final e in decoded.entries) {
-        if (e.value is! Map) continue;
-        final secret = NsfwSourceSecret.fromJson(
-          Map<String, dynamic>.from(e.value as Map),
-        );
-        if (secret.sourceId.isNotEmpty && !secret.isEmpty) {
-          out[secret.sourceId] = secret;
-        }
-      }
-      return out;
+      final bytes = base64Url.decode(
+        raw.substring(_sealedEnvelopePrefix.length).trim(),
+      );
+      if (bytes.length < 16) return null;
+      final nonce = bytes.sublist(0, 16);
+      final cipher = bytes.sublist(16);
+      final plain = List<int>.generate(cipher.length, (i) {
+        final mask =
+            (nonce[i % nonce.length] ^
+                _sealPepper[i % _sealPepper.length] ^
+                ((i * 31) & 0xff)) &
+            0xff;
+        return cipher[i] ^ mask;
+      });
+      return utf8.decode(plain);
     } catch (_) {
-      return const {};
+      return null;
     }
   }
 
-  Future<void> saveSecrets(Map<String, NsfwSourceSecret> secrets) async {
+  static Map<String, NsfwSourceSecret> _parseSecretsJson(String rawJson) {
+    final decoded = jsonDecode(rawJson);
+    if (decoded is! Map) return const {};
+    final out = <String, NsfwSourceSecret>{};
+    for (final e in decoded.entries) {
+      if (e.value is! Map) continue;
+      final secret = NsfwSourceSecret.fromJson(
+        Map<String, dynamic>.from(e.value as Map),
+      );
+      if (secret.sourceId.isNotEmpty && !secret.isEmpty) {
+        out[secret.sourceId] = secret;
+      }
+    }
+    return out;
+  }
+
+  Future<Map<String, NsfwSourceSecret>> loadSecrets({
+    FiraCoreService? core,
+  }) async {
+    // 1. Primary: OS keychain via Rust FiraCore CredentialStore (zero plaintext on disk).
+    if (core != null && overrideDir == null && !memoryOnly) {
+      try {
+        final fromKeychain = await core.pluginReadNsfwOnlineSecrets();
+        if (fromKeychain != null &&
+            fromKeychain.trim().isNotEmpty &&
+            fromKeychain.trim() != '{}') {
+          await _purgeLegacyPlaintextSecretsFile();
+          return _parseSecretsJson(fromKeychain);
+        }
+      } catch (_) {}
+    }
+
+    // 2. Local sealed vault fallback (never plaintext JSON).
     try {
-      final f = await _file('source_secrets.json');
+      final sealed = await _file('source_secrets.sealed');
+      if (sealed != null && sealed.existsSync()) {
+        final plain = _unsealPayload(sealed.readAsStringSync());
+        if (plain != null) {
+          await _purgeLegacyPlaintextSecretsFile();
+          return _parseSecretsJson(plain);
+        }
+      }
+      // 3. One-time migration from legacy plaintext `source_secrets.json` -> sealed + delete plaintext.
+      final legacy = await _file('source_secrets.json');
+      if (legacy != null && legacy.existsSync()) {
+        final migrated = _parseSecretsJson(legacy.readAsStringSync());
+        await saveSecrets(migrated, core: core);
+        if (legacy.existsSync()) legacy.deleteSync();
+        return migrated;
+      }
+    } catch (_) {}
+    return const {};
+  }
+
+  Future<void> _purgeLegacyPlaintextSecretsFile() async {
+    try {
+      final legacy = await _file('source_secrets.json');
+      if (legacy != null && legacy.existsSync()) {
+        legacy.deleteSync();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> saveSecrets(
+    Map<String, NsfwSourceSecret> secrets, {
+    FiraCoreService? core,
+  }) async {
+    // Always eliminate any legacy plaintext `source_secrets.json`.
+    await _purgeLegacyPlaintextSecretsFile();
+
+    final payloadMap = <String, dynamic>{
+      for (final e in secrets.entries)
+        if (!e.value.isEmpty) e.key: e.value.toJson(),
+    };
+    final jsonStr = jsonEncode(payloadMap);
+
+    // 1. Primary: OS keychain via Rust FiraCore CredentialStore.
+    if (core != null && overrideDir == null && !memoryOnly) {
+      try {
+        await core.pluginWriteNsfwOnlineSecrets(
+          payloadMap.isEmpty ? '{}' : jsonStr,
+        );
+        final sealed = await _file('source_secrets.sealed');
+        if (sealed != null && sealed.existsSync()) sealed.deleteSync();
+        return;
+      } catch (_) {
+        // Fall through to sealed fallback if Rust bridge is unavailable.
+      }
+    }
+
+    // 2. Sealed non-plaintext fallback (used in offline/pure-Dart tests or before keychain init).
+    try {
+      final f = await _file('source_secrets.sealed');
       if (f == null) return;
-      if (secrets.isEmpty) {
+      if (payloadMap.isEmpty) {
         if (f.existsSync()) f.deleteSync();
         return;
       }
-      final payload = <String, dynamic>{
-        for (final e in secrets.entries)
-          if (!e.value.isEmpty) e.key: e.value.toJson(),
-      };
-      await _writeAtomic(
-        'source_secrets.json',
-        const JsonEncoder.withIndent('  ').convert(payload),
-      );
+      await _writeAtomic('source_secrets.sealed', _sealPayload(jsonStr));
     } catch (_) {}
+  }
+
+  Future<void> clearSecrets({FiraCoreService? core}) async {
+    await saveSecrets(const {}, core: core);
   }
 
   Future<List<NsfwWatchEntry>> loadLibraryState() async {
@@ -219,9 +331,18 @@ final nsfwSourceEngineProvider = Provider<NsfwSourceEngine>(
   (ref) => NsfwSourceEngine(ref.watch(nsfwHttpClientProvider)),
 );
 
-/// Manages isolated per-source credentials persisted ONLY in `source_secrets.json`.
+/// Manages isolated per-source credentials routed to OS keychain / sealed vault
+/// (NEVER written as plaintext `source_secrets.json`) and wiped on plugin disable.
 class NsfwOnlineSecretsNotifier extends Notifier<Map<String, NsfwSourceSecret>> {
   Future<void>? _hydrateFuture;
+
+  FiraCoreService? _tryReadCore() {
+    try {
+      return ref.read(firaCoreProvider);
+    } catch (_) {
+      return null;
+    }
+  }
 
   @override
   Map<String, NsfwSourceSecret> build() {
@@ -230,7 +351,9 @@ class NsfwOnlineSecretsNotifier extends Notifier<Map<String, NsfwSourceSecret>> 
   }
 
   Future<void> _hydrate() async {
-    final loaded = await ref.read(nsfwOnlineStoreProvider).loadSecrets();
+    final loaded = await ref
+        .read(nsfwOnlineStoreProvider)
+        .loadSecrets(core: _tryReadCore());
     if (!ref.mounted) return;
     if (loaded.isNotEmpty && state.isEmpty) state = loaded;
   }
@@ -251,7 +374,9 @@ class NsfwOnlineSecretsNotifier extends Notifier<Map<String, NsfwSourceSecret>> 
       next[secret.sourceId] = secret;
     }
     state = Map.unmodifiable(next);
-    await ref.read(nsfwOnlineStoreProvider).saveSecrets(state);
+    await ref
+        .read(nsfwOnlineStoreProvider)
+        .saveSecrets(state, core: _tryReadCore());
   }
 
   Future<void> removeSecret(String sourceId) async {
@@ -260,7 +385,19 @@ class NsfwOnlineSecretsNotifier extends Notifier<Map<String, NsfwSourceSecret>> 
     if (!state.containsKey(sourceId)) return;
     final next = Map<String, NsfwSourceSecret>.from(state)..remove(sourceId);
     state = Map.unmodifiable(next);
-    await ref.read(nsfwOnlineStoreProvider).saveSecrets(state);
+    await ref
+        .read(nsfwOnlineStoreProvider)
+        .saveSecrets(state, core: _tryReadCore());
+  }
+
+  /// Wipes all persisted & in-memory NSFW source secrets (invoked when plugin is disabled).
+  Future<void> clearAll() async {
+    await _ensureHydrated();
+    if (!ref.mounted) return;
+    state = const {};
+    await ref
+        .read(nsfwOnlineStoreProvider)
+        .clearSecrets(core: _tryReadCore());
   }
 }
 

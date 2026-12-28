@@ -12,9 +12,12 @@ class _V042PlayerState {
   final MpvStreamRecorder streamRecorder = MpvStreamRecorder();
 
   FiraBookmarkRepository? bookmarkRepo;
+  int? resolvedProfileId;
   List<FiraVideoBookmark> bookmarks = const [];
   List<FiraMediaEdition> editions = const [];
-  final DesktopAlwaysOnTopController alwaysOnTop = DesktopAlwaysOnTopController();
+  late DesktopAlwaysOnTopController alwaysOnTop;
+  final ValueNotifier<FiraProxyDiagnostics?> proxyDiagnosticsVN =
+      ValueNotifier<FiraProxyDiagnostics?>(null);
 
   FiraSubtitleEncoding subtitleEncoding = FiraSubtitleEncoding.auto;
   FiraSecondarySubAssOverride secondarySubAssOverride =
@@ -24,20 +27,103 @@ class _V042PlayerState {
   String activeAudioOutputDevice = FiraAudioDevice.autoDeviceName;
 
   FiraActivePlayerSubtitleHandler? subtitleDropHandler;
+  ProviderSubscription<FiraCustomShaderChain>? customShaderChainSub;
+  ProviderSubscription<bool>? shaderStudioEnabledSub;
 }
 
 extension _VideoPlayerV042 on _VideoPlayerPageState {
-  int get _effectiveProfileId => widget.target.profileId ?? 0;
+  static const String _kProxyStatsQueryPrefix =
+      '__fira_query__:playback:proxy_stats:';
+  static const String _kReleaseProxyTokenCmd =
+      '__fira_cmd__:playback:release_token';
+
+  int get _effectiveProfileId {
+    final explicit = widget.target.profileId;
+    if (explicit != null && explicit > 0) return explicit;
+    return _v042.resolvedProfileId ?? 1;
+  }
 
   void _initV042Session() {
+    _v042.alwaysOnTop =
+        widget.alwaysOnTopController ?? DesktopAlwaysOnTopController();
     _v042.bookmarkRepo = FiraBookmarkRepository(core: _core);
     unawaited(_loadPersistedVideoEqV042());
     unawaited(_loadPersistedSubtitleEncodingV042());
-    unawaited(_loadBookmarksV042());
+    unawaited(_resolveActiveProfileIdAndLoadBookmarksV042());
     _registerActiveSubtitleDropHandler();
+    _v042.customShaderChainSub = ref.listenManual<FiraCustomShaderChain>(
+      customShaderChainProvider,
+      (_, _) {
+        if (mounted && !_teardown.isDisposed && !_isMedia3Active) {
+          unawaited(_applyActiveShadersV042());
+        }
+      },
+    );
+    _v042.shaderStudioEnabledSub = ref.listenManual<bool>(
+      officialShaderStudioPluginProvider,
+      (_, _) {
+        if (mounted && !_teardown.isDisposed && !_isMedia3Active) {
+          unawaited(_applyActiveShadersV042());
+        }
+      },
+    );
+  }
+
+  bool get _hasActiveCustomShaderChainV042 =>
+      ref.read(officialShaderStudioPluginProvider) &&
+      ref.read(customShaderChainProvider).isActive;
+
+  Future<void> _applyActiveShadersV042({String? customPath}) {
+    if (customPath == null && _hasActiveCustomShaderChainV042) {
+      final chain = ref.read(customShaderChainProvider);
+      return FiraShaderManager.applyCustomShaderChain(
+        _player,
+        shaderPaths: chain.shaderPaths,
+        onlySub4k: chain.onlySub4k,
+        videoWidth: _videoWidth,
+        videoHeight: _videoHeight,
+      );
+    }
+    return FiraShaderManager.applyToPlayer(
+      _player,
+      preset: _shaderPreset,
+      onlySub4k: _shaderOnlySub4k,
+      videoWidth: _videoWidth,
+      videoHeight: _videoHeight,
+      customShaderPath: customPath,
+    );
+  }
+
+  void _openShaderStudioSheetV042() => _openModalWithOsdHold(
+    showShaderStudioSheet(context).whenComplete(() {
+      if (mounted && !_teardown.isDisposed && !_isMedia3Active) {
+        unawaited(_applyActiveShadersV042());
+      }
+    }),
+  );
+
+  Future<void> _resolveActiveProfileIdAndLoadBookmarksV042() async {
+    final explicit = widget.target.profileId;
+    if (explicit == null || explicit <= 0) {
+      try {
+        final active = await _core.getActiveProfile();
+        if (mounted && !_teardown.isDisposed && active.id > 0) {
+          _v042.resolvedProfileId = active.id;
+        }
+      } catch (_) {
+        _v042.resolvedProfileId ??= 1;
+      }
+    } else {
+      _v042.resolvedProfileId = explicit;
+    }
+    await _loadBookmarksV042();
   }
 
   void _disposeV042Session({required bool handoff}) {
+    _v042.customShaderChainSub?.close();
+    _v042.customShaderChainSub = null;
+    _v042.shaderStudioEnabledSub?.close();
+    _v042.shaderStudioEnabledSub = null;
     final dropHandler = _v042.subtitleDropHandler;
     _v042.subtitleDropHandler = null;
     if (dropHandler != null) {
@@ -49,9 +135,32 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
       unawaited(_v042.streamRecorder.stop(_player));
     }
     _v042.streamRecorder.dispose();
+    _v042.proxyDiagnosticsVN.dispose();
     if (!handoff) {
       unawaited(_v042.alwaysOnTop.restoreIfNeeded());
+      if (widget.target.viaProxy &&
+          _activeStreamUri.startsWith('http://127.0.0.1:')) {
+        unawaited(_core.setSetting(_kReleaseProxyTokenCmd, _activeStreamUri));
+      }
     }
+  }
+
+  Future<void> _refreshProxyDiagnosticsV042() async {
+    if (!mounted || _teardown.isDisposed || !_showStatsHud) return;
+    if (!widget.target.viaProxy &&
+        !_activeStreamUri.startsWith('http://127.0.0.1:')) {
+      if (_v042.proxyDiagnosticsVN.value != null) {
+        _v042.proxyDiagnosticsVN.value = null;
+      }
+      return;
+    }
+    try {
+      final raw = await _core.getSetting(
+        '$_kProxyStatsQueryPrefix$_activeStreamUri',
+      );
+      if (!mounted || _teardown.isDisposed || !_showStatsHud) return;
+      _v042.proxyDiagnosticsVN.value = FiraProxyDiagnostics.tryFromJson(raw);
+    } catch (_) {}
   }
 
   Future<void> _loadPersistedVideoEqV042() async {
@@ -430,6 +539,16 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
     if (!mounted || _teardown.isDisposed) return;
     _update(() {});
     final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    if (!res.started && res.path == null) {
+      _showTransient(
+        FiraTransientFeedback(
+          icon: Icons.error_outline_rounded,
+          label: zh ? '录屏启动失败' : 'Recording Failed',
+          accentColor: FiraPalette.darkFlameGold,
+        ),
+      );
+      return;
+    }
     final fileName = res.path?.split(RegExp(r'[/\\]')).last;
     _showTransient(
       FiraTransientFeedback(
@@ -698,6 +817,9 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
         },
         onShaderPresetChanged: (preset) {
           _customShaderPath = null;
+          if (ref.read(customShaderChainProvider).isActive) {
+            unawaited(ref.read(customShaderChainProvider.notifier).clearChain());
+          }
           _update(() => _shaderPreset = preset);
           _persistEngineSettings((s) => s.copyWith(shaderPreset: preset));
           unawaited(_applyShaderPreset());
@@ -705,6 +827,11 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
         onShaderOnlySub4kChanged: (v) {
           _update(() => _shaderOnlySub4k = v);
           _persistEngineSettings((s) => s.copyWith(shaderOnlySub4k: v));
+          if (_hasActiveCustomShaderChainV042) {
+            unawaited(
+              ref.read(customShaderChainProvider.notifier).setOnlySub4k(v),
+            );
+          }
           unawaited(_applyShaderPreset(customPath: _customShaderPath));
         },
         onSelectAudioTrack: (t) {
@@ -755,6 +882,7 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
         onSubDelayChanged: _setSubDelaySec,
         onEngineApplied: () {
           if (_shaderPreset != FiraShaderPreset.off ||
+              _hasActiveCustomShaderChainV042 ||
               (_customShaderPath?.isNotEmpty ?? false)) {
             unawaited(_applyShaderPreset(customPath: _customShaderPath));
           }
@@ -770,6 +898,7 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
         onOpenQueue:
             (_queue?.items.isNotEmpty ?? false) ? _openQueueDrawer : null,
         onOpenAdvancedEngine: _openEngineSettingsSheet,
+        onOpenShaderStudio: _openShaderStudioSheetV042,
         onSearchOnlineSubtitles: _openOnlineSubtitleSheet,
         onAiTranslateBilingual: () =>
             unawaited(_openAiBilingualTranslateDialog()),

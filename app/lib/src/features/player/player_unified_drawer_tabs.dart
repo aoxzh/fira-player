@@ -678,6 +678,8 @@ class VideoDrawerTab extends StatelessWidget {
     this.media3DspNotice,
     this.onSwitchToLibmpv,
     this.onOpenAdvancedEngine,
+    this.onOpenShaderStudio,
+    this.customShaderCount = 0,
   });
 
   final PlayerDrawerCopy copy;
@@ -706,6 +708,8 @@ class VideoDrawerTab extends StatelessWidget {
   final FiraMedia3DspPolicyResult? media3DspNotice;
   final VoidCallback? onSwitchToLibmpv;
   final VoidCallback? onOpenAdvancedEngine;
+  final VoidCallback? onOpenShaderStudio;
+  final int customShaderCount;
 
   @override
   Widget build(BuildContext context) {
@@ -818,6 +822,20 @@ class VideoDrawerTab extends StatelessWidget {
           value: shaderOnlySub4k,
           onChanged: onShaderOnlySub4kChanged,
         ),
+        if (onOpenShaderStudio != null)
+          Padding(
+            padding: const EdgeInsets.only(top: FiraSpacing.xs),
+            child: OutlinedButton.icon(
+              key: const Key('drawer_open_shader_studio_btn'),
+              onPressed: onOpenShaderStudio,
+              icon: const Icon(Icons.auto_fix_high_outlined, size: 17),
+              label: Text(
+                customShaderCount > 0
+                    ? '${l10n.shaderStudioTitle} ($customShaderCount)'
+                    : l10n.shaderStudioTitle,
+              ),
+            ),
+          ),
         const SizedBox(height: FiraSpacing.sm),
 
         DrawerSectionTitle(l10n.engineHdrToneMappingLabel),

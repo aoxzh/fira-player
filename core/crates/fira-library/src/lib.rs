@@ -4,6 +4,7 @@
 
 //! Fira Player 影视资料库（SQLite WAL + FTS5 多语言搜索 + 观影进度）。
 
+pub mod batch_actions;
 pub mod bookmarks;
 pub mod collections;
 pub mod credits;
@@ -24,7 +25,11 @@ pub mod subtitle_cache;
 pub mod sync_store;
 pub mod versions;
 
-pub use bookmarks::VideoBookmark;
+pub use batch_actions::{
+    BatchLibraryActionKind, BatchLibraryActionReport, BatchLibraryActionRequest,
+    MAX_BATCH_ACTION_ITEMS,
+};
+pub use bookmarks::{VideoBookmark, VideoBookmarkWithMedia};
 pub use collections::{CollectionSummary, SmartCollectionRules};
 pub use credits::{
     CreditInput, CreditRole, GenreCount, ItemCredit, LibraryFilter, LibraryKindFilter,
@@ -59,7 +64,10 @@ pub use profiles::{
     DEFAULT_OWNER_PROFILE_UID,
 };
 pub use server_ingest::ServerMediaEntry;
-pub use stats::ViewingStats;
+pub use stats::{
+    DailyWatchActivity, DetailedViewingStats, MonthlyWatchBucket, StatBreakdownBucket,
+    ViewingStats, WatchHistoryEntry,
+};
 pub use subtitle_cache::CachedSubtitleTranslation;
 pub use sync_store::{is_local_only_setting, SyncApplySummary};
 pub use versions::{pick_best_version, pick_best_version_for_network, MediaVersionEntry};
@@ -2964,6 +2972,38 @@ impl Library {
             conn.execute("DELETE FROM setting WHERE key = ?1", params![key])
                 .db()?;
             Ok(())
+        })
+        .await
+    }
+
+    /// 同步删除设置项（供非 async 入口使用，避免嵌套 `block_on`）。
+    pub fn delete_setting_sync(&self, key: String) -> Result<()> {
+        self.write_blocking(move |conn| {
+            conn.execute("DELETE FROM setting WHERE key = ?1", params![key])
+                .db()?;
+            Ok(())
+        })
+    }
+
+    /// 按前缀列出设置键名（供设置备份自动发现 `series_skip.*` / `collections.item_order.*` 等动态键）。
+    pub async fn list_setting_keys_by_prefix(&self, prefix: String) -> Result<Vec<String>> {
+        self.read(move |conn| {
+            let escaped = prefix
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_");
+            let pattern = format!("{escaped}%");
+            let mut stmt = conn
+                .prepare("SELECT key FROM setting WHERE key LIKE ?1 ESCAPE '\\' ORDER BY key ASC")
+                .db()?;
+            let rows = stmt
+                .query_map(params![pattern], |r| r.get::<_, String>(0))
+                .db()?;
+            let mut keys = Vec::new();
+            for row in rows {
+                keys.push(row.db()?);
+            }
+            Ok(keys)
         })
         .await
     }

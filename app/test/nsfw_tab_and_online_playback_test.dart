@@ -671,11 +671,19 @@ https://cdn.example.invalid/b.mp4
       final sourcesFile = File(
         '${tmp.path}${Platform.pathSeparator}fira_nsfw_online${Platform.pathSeparator}sources.json',
       );
-      final secretsFile = File(
+      final legacyPlaintextFile = File(
         '${tmp.path}${Platform.pathSeparator}fira_nsfw_online${Platform.pathSeparator}source_secrets.json',
       );
+      final sealedSecretsFile = File(
+        '${tmp.path}${Platform.pathSeparator}fira_nsfw_online${Platform.pathSeparator}source_secrets.sealed',
+      );
       expect(sourcesFile.existsSync(), isTrue);
-      expect(secretsFile.existsSync(), isTrue);
+      expect(legacyPlaintextFile.existsSync(), isFalse);
+      expect(sealedSecretsFile.existsSync(), isTrue);
+      expect(
+        sealedSecretsFile.readAsStringSync(),
+        isNot(contains('top-secret-token-xyz')),
+      );
 
       // sources.json MUST NEVER contain secret values!
       final rawSourcesText = sourcesFile.readAsStringSync();
@@ -831,7 +839,16 @@ https://cdn.example.invalid/b.mp4
         tester.view.physicalSize = const Size(360, 780);
         await tester.pumpAndSettle();
         expect(find.byType(FiraFloatingNavBar), findsOneWidget);
+        // 6 destinations on compact mobile cap the bar at 5 slots (4 + More)
+        // and surface overflow tabs (including NSFW) cleanly inside the More sheet.
+        expect(find.byKey(const Key('mobile_nav_more_btn')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('mobile_nav_more_btn')));
+        await tester.pumpAndSettle();
         expect(find.byKey(const Key('nav_dest_nsfw')), findsOneWidget);
+        Navigator.of(
+          tester.element(find.byKey(const Key('mobile_nav_more_sheet'))),
+        ).pop();
+        await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
 
         tester.view.physicalSize = const Size(1280, 720);

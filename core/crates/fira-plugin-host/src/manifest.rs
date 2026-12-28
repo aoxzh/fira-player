@@ -112,6 +112,12 @@ pub enum Capability {
     ImportPlaylist,
     /// 官方视频页。
     Video,
+    /// 在线字幕搜索与下载（API 1.4）。
+    Subtitle,
+    /// 弹幕搜索与拉取（API 1.4）。
+    Danmaku,
+    /// 影视元数据检索与刮削（API 1.4）。
+    Metadata,
 }
 
 /// 运行时类型。
@@ -311,6 +317,9 @@ pub struct PluginManifest {
     /// 声明式社区规则定义（`runtime == "rule"` 时可内联，也可省略并通过 `entry` 指向 JSON 文件）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<serde_json::Value>,
+    /// 着色器插件声明的相对 `.glsl` 文件列表（`kinds` 含 `shader` 且 `runtime == "none"`）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shaders: Vec<String>,
     /// 是否为成人（18+ / NSFW）元数据插件；应用商店渠道（`DistributionChannel::AppStore`）始终禁止加载或展示。
     #[serde(default)]
     pub nsfw: bool,
@@ -527,11 +536,12 @@ fn normalize_standalone_rule(value: &mut serde_json::Value) -> Result<()> {
         .and_then(|r| r.get("baseUrl"))
         .and_then(Value::as_str)
         .and_then(|raw| url::Url::parse(raw.trim()).ok())
-        .filter(|u| {
-            u.scheme() == "https"
-                || (u.scheme() == "http" && matches!(u.host_str(), Some("localhost" | "127.0.0.1")))
-        })
-        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()));
+        .filter(|u| u.scheme() == "https")
+        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
+        .filter(|h| {
+            !crate::permission::is_blocked_metadata_or_unspecified_host(h)
+                && !crate::permission::is_loopback_host(h)
+        });
 
     let extra_hosts: Vec<String> = object
         .remove("allowedHosts")

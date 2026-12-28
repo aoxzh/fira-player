@@ -346,8 +346,11 @@ extension _VideoPlayerMobileSystem on _VideoPlayerPageState {
       onToggleFullscreen: () => unawaited(_toggleFullscreen()),
       onCaptureScreenshot: () => unawaited(_captureScreenshot()),
       onStepSpeed: _stepSpeed,
-      onStepFrame: (fwd) =>
-          unawaited(MpvEngineConfigurator.stepFrame(_player, forward: fwd)),
+      onStepFrame: (fwd) => unawaited(
+        _isMedia3Active
+            ? _androidMedia3!.stepFrame(forward: fwd)
+            : MpvEngineConfigurator.stepFrame(_player, forward: fwd),
+      ),
       discMenuInteractiveMode: _discMenuInteractive,
       onOpenDiscTopMenu: _hasOpticalDiscSupport
           ? () => unawaited(_openOrToggleInteractiveDiscMenu(popup: false))

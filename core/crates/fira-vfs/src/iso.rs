@@ -2083,6 +2083,10 @@ impl Vfs for IsoVfs {
         self.reader.backing.kind()
     }
 
+    fn active_failover_index(&self) -> Option<usize> {
+        self.reader.backing.active_failover_index()
+    }
+
     fn capabilities(&self) -> VfsCapabilities {
         let base = self.reader.backing.capabilities();
         VfsCapabilities {

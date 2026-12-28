@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
+import '../../l10n/generated/app_localizations.dart';
+import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 
 /// Resolves a [FiraPlaybackTarget] for [item], honoring an explicit manually
@@ -93,33 +95,54 @@ class MediaDetailProfileRestrictedView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    final colors = context.firaColors;
+    final gutter = FiraAdaptiveInfo.of(context).horizontalGutter;
     return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded),
-          onPressed: onBack,
-        ),
-      ),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(FiraSpacing.xl),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.lock_outline_rounded,
-                size: 48,
-                color: context.firaColors.onSurfaceVariant,
+      body: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            FiraPageHeader(
+              leading: IconButton(
+                key: const Key('media_detail_restricted_back_btn'),
+                tooltip: l10n.playerBack,
+                onPressed: onBack,
+                icon: const Icon(Icons.arrow_back_rounded),
               ),
-              const SizedBox(height: FiraSpacing.md),
-              Text(
-                'Restricted by active profile content rating',
-                key: const Key('media_detail_profile_restricted'),
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.titleMedium,
+              title: l10n.mediaProfileRestrictedTitle,
+              padding: EdgeInsets.fromLTRB(
+                gutter,
+                FiraSpacing.lg,
+                gutter,
+                FiraSpacing.sm,
               ),
-            ],
-          ),
+            ),
+            Expanded(
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(FiraSpacing.xl),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.lock_outline_rounded,
+                        size: 48,
+                        color: colors.onSurfaceVariant,
+                      ),
+                      const SizedBox(height: FiraSpacing.md),
+                      Text(
+                        l10n.mediaProfileRestrictedBody,
+                        key: const Key('media_detail_profile_restricted'),
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

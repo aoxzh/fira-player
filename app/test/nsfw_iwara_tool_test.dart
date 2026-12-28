@@ -573,18 +573,15 @@ void main() {
       );
     });
 
-    test('persists bearer & refresh tokens strictly in source_secrets.json and redacts export', () async {
+    test('persists bearer & refresh tokens strictly in sealed vault (never plaintext source_secrets.json) and redacts export', () async {
       final tempDir = Directory.systemTemp.createTempSync('fira_iwara_sec_');
       addTearDown(() {
         if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
       });
 
+      final store = NsfwOnlineLocalStore(overrideDir: tempDir);
       final container = ProviderContainer(
-        overrides: [
-          nsfwOnlineStoreProvider.overrideWithValue(
-            NsfwOnlineLocalStore(overrideDir: tempDir),
-          ),
-        ],
+        overrides: [nsfwOnlineStoreProvider.overrideWithValue(store)],
       );
       addTearDown(container.dispose);
 
@@ -595,18 +592,29 @@ void main() {
       final sourcesFile = File(
         '${tempDir.path}${Platform.pathSeparator}fira_nsfw_online${Platform.pathSeparator}sources.json',
       );
-      final secretsFile = File(
+      final legacyPlaintextFile = File(
         '${tempDir.path}${Platform.pathSeparator}fira_nsfw_online${Platform.pathSeparator}source_secrets.json',
       );
+      final sealedFile = File(
+        '${tempDir.path}${Platform.pathSeparator}fira_nsfw_online${Platform.pathSeparator}source_secrets.sealed',
+      );
       expect(sourcesFile.existsSync(), isTrue);
-      expect(secretsFile.existsSync(), isTrue);
+      expect(legacyPlaintextFile.existsSync(), isFalse);
+      expect(sealedFile.existsSync(), isTrue);
 
       final sourcesRaw = sourcesFile.readAsStringSync();
-      final secretsRaw = secretsFile.readAsStringSync();
+      final sealedRaw = sealedFile.readAsStringSync();
       expect(sourcesRaw.contains('access-jwt-secret'), isFalse);
       expect(sourcesRaw.contains('refresh-jwt-secret'), isFalse);
-      expect(secretsRaw.contains('access-jwt-secret-xyz'), isTrue);
-      expect(secretsRaw.contains('refresh-jwt-secret-999'), isTrue);
+      expect(sealedRaw.contains('access-jwt-secret-xyz'), isFalse);
+      expect(sealedRaw.contains('refresh-jwt-secret-999'), isFalse);
+
+      final reloaded = await store.loadSecrets();
+      expect(reloaded[_sampleIwaraSource.id]?.token, 'access-jwt-secret-xyz');
+      expect(
+        reloaded[_sampleIwaraSource.id]?.refreshToken,
+        'refresh-jwt-secret-999',
+      );
 
       final exported = container
           .read(nsfwOnlineSourcesProvider.notifier)

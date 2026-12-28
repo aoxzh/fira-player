@@ -702,3 +702,184 @@ class MediaDetailLoadingSkeleton extends StatelessWidget {
     );
   }
 }
+
+/// Reduced-motion-aware shimmer skeleton matching `HomePage` layout
+/// (Hero banner + horizontal Continue Watching shelf + Recently Added poster row).
+class HomeLoadingSkeleton extends StatelessWidget {
+  const HomeLoadingSkeleton({
+    super.key,
+    required this.adaptive,
+    required this.heroHeight,
+    required this.cardWidth,
+    required this.bottomClearance,
+  });
+
+  final FiraAdaptiveInfo adaptive;
+  final double heroHeight;
+  final double cardWidth;
+  final double bottomClearance;
+
+  @override
+  Widget build(BuildContext context) {
+    final gutter = adaptive.horizontalGutter;
+    final colors = context.firaColors;
+    final stillWidth = adaptive.isCompact ? 248.0 : FiraSizes.stillCardWidth;
+    final posterHeight = cardWidth * 1.5;
+
+    return Semantics(
+      label: 'Loading home',
+      child: FiraShimmerScope(
+        child: SingleChildScrollView(
+          key: const Key('home_loading_skeleton'),
+          physics: const NeverScrollableScrollPhysics(),
+          padding: EdgeInsets.only(bottom: bottomClearance),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Full-bleed Hero skeleton
+              SizedBox(
+                height: heroHeight,
+                width: double.infinity,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    const FiraShimmerBox(borderRadius: 0),
+                    Positioned(
+                      left: gutter,
+                      right: gutter,
+                      bottom: FiraSpacing.xl,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          FiraShimmerBox(
+                            width: 96,
+                            height: 12,
+                            borderRadius: FiraRadius.tag,
+                            baseColor: colors.surfaceElevated.withValues(
+                              alpha: 0.72,
+                            ),
+                          ),
+                          const SizedBox(height: FiraSpacing.sm),
+                          FiraShimmerBox(
+                            width: adaptive.isCompact ? 220 : 340,
+                            height: 28,
+                            borderRadius: FiraRadius.sm,
+                            baseColor: colors.surfaceElevated.withValues(
+                              alpha: 0.85,
+                            ),
+                          ),
+                          const SizedBox(height: FiraSpacing.sm),
+                          FiraShimmerBox(
+                            width: 180,
+                            height: 13,
+                            borderRadius: FiraRadius.tag,
+                            baseColor: colors.surfaceElevated.withValues(
+                              alpha: 0.68,
+                            ),
+                          ),
+                          const SizedBox(height: FiraSpacing.md),
+                          Row(
+                            children: [
+                              FiraShimmerBox(
+                                width: 112,
+                                height: FiraSizes.buttonHeight,
+                                borderRadius: FiraRadius.control,
+                                baseColor: colors.surfaceElevated.withValues(
+                                  alpha: 0.90,
+                                ),
+                              ),
+                              const SizedBox(width: FiraSpacing.sm),
+                              FiraShimmerBox(
+                                width: 96,
+                                height: FiraSizes.buttonHeight,
+                                borderRadius: FiraRadius.control,
+                                baseColor: colors.surfaceElevated.withValues(
+                                  alpha: 0.72,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: FiraSpacing.lg),
+              // Continue Watching horizontal still shelf skeleton
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: gutter),
+                child: const FiraShimmerLine(width: 160, height: 18),
+              ),
+              const SizedBox(height: FiraSpacing.md),
+              SizedBox(
+                height: stillWidth * 9 / 16 + 46,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  physics: const NeverScrollableScrollPhysics(),
+                  padding: EdgeInsets.symmetric(horizontal: gutter),
+                  itemCount: 4,
+                  separatorBuilder: (_, _) =>
+                      const SizedBox(width: FiraSpacing.md),
+                  itemBuilder: (_, _) => SizedBox(
+                    width: stillWidth,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        FiraShimmerBox(
+                          width: stillWidth,
+                          height: stillWidth * 9 / 16,
+                          borderRadius: FiraRadius.stillCard,
+                        ),
+                        const SizedBox(height: FiraSpacing.sm),
+                        const FiraShimmerLine(height: 13, widthFactor: 0.72),
+                        const SizedBox(height: 6),
+                        const FiraShimmerLine(height: 10, widthFactor: 0.42),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: FiraSpacing.xl),
+              // Recently Added poster shelf skeleton
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: gutter),
+                child: const FiraShimmerLine(width: 140, height: 18),
+              ),
+              const SizedBox(height: FiraSpacing.md),
+              SizedBox(
+                height: posterHeight + 48,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  physics: const NeverScrollableScrollPhysics(),
+                  padding: EdgeInsets.symmetric(horizontal: gutter),
+                  itemCount: 6,
+                  separatorBuilder: (_, _) =>
+                      const SizedBox(width: FiraSpacing.md),
+                  itemBuilder: (_, _) => SizedBox(
+                    width: cardWidth,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        FiraShimmerBox(
+                          width: cardWidth,
+                          height: posterHeight,
+                          borderRadius: FiraRadius.posterGrid,
+                        ),
+                        const SizedBox(height: FiraSpacing.sm),
+                        const FiraShimmerLine(height: 13, widthFactor: 0.80),
+                        const SizedBox(height: 6),
+                        const FiraShimmerLine(height: 10, widthFactor: 0.48),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

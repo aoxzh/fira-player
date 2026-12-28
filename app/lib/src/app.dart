@@ -129,7 +129,7 @@ class _FiraAppState extends ConsumerState<FiraApp> with WidgetsBindingObserver {
 
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'Fira Player · 焰狮影院',
+      onGenerateTitle: (ctx) => AppLocalizations.of(ctx).appWindowTitle,
       locale: locale,
       supportedLocales: AppLocalizations.supportedLocales,
       localizationsDelegates: const [

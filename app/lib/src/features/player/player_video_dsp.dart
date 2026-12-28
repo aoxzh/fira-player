@@ -547,14 +547,28 @@ class MpvStreamRecorder extends ChangeNotifier {
   final MpvPropertySetter? setPropertyOverride;
 
   bool _isRecording = false;
+  bool _disposed = false;
   String? _activeOutputPath;
   DateTime? _startedAt;
 
   bool get isRecording => _isRecording;
+  bool get isDisposed => _disposed;
   String? get activeOutputPath => _activeOutputPath;
   DateTime? get startedAt => _startedAt;
   Duration get elapsed =>
       _startedAt == null ? Duration.zero : DateTime.now().difference(_startedAt!);
+
+  void _safeNotifyListeners() {
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
 
   static String resolveContainerExtension(String? containerOrUri) {
     final lower = (containerOrUri ?? '').trim().toLowerCase();
@@ -616,16 +630,24 @@ class MpvStreamRecorder extends ChangeNotifier {
     String? container,
     DateTime? now,
   }) async {
+    if (_disposed) return null;
     if (_isRecording && _activeOutputPath != null) return _activeOutputPath;
     try {
       final dir = await resolveClipsDirectory(documentsDirResolver: documentsDirResolver);
+      if (_disposed) return null;
       final name = buildClipFilename(title: title, container: container, now: now);
       final outputPath = '${dir.path}${Platform.pathSeparator}$name';
       if (!await _writeStreamRecordProperty(player, outputPath)) return null;
+      if (_disposed) {
+        try {
+          await _writeStreamRecordProperty(player, '');
+        } catch (_) {}
+        return null;
+      }
       _isRecording = true;
       _activeOutputPath = outputPath;
       _startedAt = now ?? DateTime.now();
-      notifyListeners();
+      _safeNotifyListeners();
       return outputPath;
     } catch (_) {
       return null;
@@ -636,13 +658,13 @@ class MpvStreamRecorder extends ChangeNotifier {
   Future<String?> stop(Player? player) async {
     if (!_isRecording) return null;
     final savedPath = _activeOutputPath;
-    try {
-      await _writeStreamRecordProperty(player, '');
-    } catch (_) {}
     _isRecording = false;
     _activeOutputPath = null;
     _startedAt = null;
-    notifyListeners();
+    try {
+      await _writeStreamRecordProperty(player, '');
+    } catch (_) {}
+    _safeNotifyListeners();
     return savedPath;
   }
 

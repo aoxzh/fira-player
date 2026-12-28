@@ -79,6 +79,14 @@ struct CustomLibItemsRequest {
 }
 
 #[derive(Debug, Deserialize)]
+struct FilteredLibraryQuery {
+    #[serde(default)]
+    profile_id: Option<i64>,
+    #[serde(flatten)]
+    filter: LibraryFilter,
+}
+
+#[derive(Debug, Deserialize)]
 struct CreateCustomLibCmd {
     #[serde(default)]
     req_id: Option<String>,
@@ -212,6 +220,10 @@ impl FiraCore {
         if let Some(req_id) = key.strip_prefix(crate::enrich::CMD_RESULT_ENRICH_PREFIX) {
             return Ok(self.take_rpc_result(req_id));
         }
+        if let Some(req_id) = key.strip_prefix(crate::batch_actions::CMD_RESULT_LIBRARY_BATCH_PREFIX)
+        {
+            return Ok(self.take_rpc_result(req_id));
+        }
 
         if key == QUERY_CUSTOM_LIBS_LIST {
             let list = self.library.list_custom_libraries(None).await?;
@@ -236,10 +248,17 @@ impl FiraCore {
         }
 
         if let Some(json_arg) = key.strip_prefix(QUERY_LIBRARY_ITEMS_FILTERED_PREFIX) {
-            let filter: LibraryFilter = serde_json::from_str(json_arg).map_err(|e| {
+            let req: FilteredLibraryQuery = serde_json::from_str(json_arg).map_err(|e| {
                 FiraError::invalid(format!("invalid library:items_filtered json: {e}"))
             })?;
-            let items = self.library.list_items_filtered(filter).await?;
+            let profile_id = match req.profile_id {
+                Some(id) if id > 0 => Some(id),
+                _ => self.get_active_profile().await.ok().map(|p| p.id),
+            };
+            let items = self
+                .library
+                .list_items_filtered_for_profile(req.filter, profile_id)
+                .await?;
             let json = serde_json::to_string(&items)
                 .map_err(|e| FiraError::internal(format!("encode library items: {e}")))?;
             return Ok(Some(json));
@@ -286,9 +305,13 @@ impl FiraCore {
                     None,
                 ),
             };
+            let resolved_profile = match profile_id {
+                Some(id) if id > 0 => Some(id),
+                _ => self.get_active_profile().await.ok().map(|p| p.id),
+            };
             let genres = self
                 .library
-                .list_custom_library_genres(lib_id, profile_id)
+                .list_custom_library_genres(lib_id, resolved_profile)
                 .await?;
             let json = serde_json::to_string(&genres)
                 .map_err(|e| FiraError::internal(format!("encode custom library genres: {e}")))?;

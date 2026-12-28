@@ -11,23 +11,32 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_official_plugins_provider.dart';
 import '../../l10n/generated/app_localizations.dart';
+import '../../layout/tv_focus.dart';
 import '../../platform/fira_deep_link.dart';
 import '../../shell/glass_sidebar.dart';
+import '../../shell/profile_switcher_sheet.dart';
 import '../../theme/theme.dart';
+import '../../theme/theme_settings.dart';
+import '../../widgets/fira_adaptive_sheet.dart';
+import '../../widgets/fira_motion.dart';
 import '../anime/community_sources_consent.dart';
+import '../library/bookmarks_hub_page.dart';
 import '../library/collections_page.dart';
 import '../library/downloads_page.dart';
 import '../library/library_health_page.dart';
+import '../library/library_state.dart';
 import '../library/media_detail_page.dart';
 import '../plugins/plugins_page.dart';
+import '../sources/local_playlist_opener.dart';
+import '../sources/open_url_dialog.dart';
 import '../stats/viewing_stats_page.dart';
 
-/// 打开全局命令面板。
+/// 打开全局命令面板（铰链安全 Liquid Glass 对话框）。
 Future<void> showCommandPalette(
   BuildContext context, {
   required void Function(int tabIndex) onNavigateTab,
 }) {
-  return showDialog<void>(
+  return showFiraAdaptiveDialog<void>(
     context: context,
     builder: (_) => CommandPaletteDialog(onNavigateTab: onNavigateTab),
   );
@@ -38,11 +47,13 @@ class _QuickAction {
     required this.label,
     required this.icon,
     required this.onRun,
+    this.shortcutHint,
   });
 
   final String label;
   final IconData icon;
   final VoidCallback onRun;
+  final String? shortcutHint;
 }
 
 class _PaletteEntry {
@@ -130,21 +141,38 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
   }
 
   List<_QuickAction> _actions(BuildContext context, AppLocalizations l10n) {
+    final nav = Navigator.of(context);
+    final hostContext = nav.context;
+    final container = ProviderScope.containerOf(hostContext, listen: false);
+    final hostL10n = AppLocalizations.of(context);
     void openPage(Widget page) {
-      if (Navigator.of(context).canPop()) Navigator.of(context).pop();
-      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+      if (nav.canPop()) nav.pop();
+      nav.push(FiraCinemaPageRoute<void>(builder: (_) => page));
     }
 
     void goTab(int idx) {
-      if (Navigator.of(context).canPop()) Navigator.of(context).pop();
+      if (nav.canPop()) nav.pop();
       widget.onNavigateTab(idx);
+    }
+
+    void closeAndRun(VoidCallback fn) {
+      if (nav.canPop()) nav.pop();
+      fn();
     }
 
     final onlineAnimeEnabled = ref.watch(officialOnlineAnimePluginProvider);
     final iptvEnabled = ref.watch(officialIptvPluginProvider);
+    final podcastsEnabled = ref.watch(officialPodcastsPluginProvider);
+    final discoverEnabled = ref.watch(officialDiscoverPluginProvider);
     final isAppStore = ref.watch(communityAppStoreChannelProvider);
+    final isKids =
+        ref.watch(activeFamilyProfileProvider).asData?.value.isKids ?? false;
     final nsfwEnabled =
-        !isAppStore && ref.watch(officialNsfwPluginConfigProvider).enabled;
+        !isAppStore &&
+        !isKids &&
+        ref.watch(officialNsfwPluginConfigProvider).enabled;
+    final isMac = Theme.of(context).platform == TargetPlatform.macOS;
+    final modKey = isMac ? '⌘' : 'Ctrl+';
 
     return [
       _QuickAction(
@@ -169,6 +197,18 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
           icon: Icons.tv_rounded,
           onRun: () => goTab(FiraNavDestination.iptvIndex),
         ),
+      if (podcastsEnabled)
+        _QuickAction(
+          label: l10n.navPodcasts,
+          icon: Icons.podcasts_rounded,
+          onRun: () => goTab(FiraNavDestination.podcastsIndex),
+        ),
+      if (discoverEnabled)
+        _QuickAction(
+          label: l10n.navDiscover,
+          icon: Icons.local_movies_rounded,
+          onRun: () => goTab(FiraNavDestination.discoverIndex),
+        ),
       if (nsfwEnabled)
         _QuickAction(
           label: l10n.navNsfw,
@@ -184,6 +224,75 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         label: l10n.navSettings,
         icon: Icons.settings_rounded,
         onRun: () => goTab(FiraNavDestination.settingsIndex),
+      ),
+      _QuickAction(
+        label: l10n.cmdPaletteOpenUrl,
+        icon: Icons.link_rounded,
+        shortcutHint: '${modKey}U',
+        onRun: () => closeAndRun(
+          () => unawaited(showOpenUrlPlaybackDialog(hostContext)),
+        ),
+      ),
+      _QuickAction(
+        label: l10n.openLocalPlaylistLabel,
+        icon: Icons.playlist_play_rounded,
+        onRun: () => closeAndRun(
+          () => unawaited(
+            pickAndOpenLocalPlaylistInContainer(hostContext, container),
+          ),
+        ),
+      ),
+      _QuickAction(
+        label: l10n.bookmarksHubTitle,
+        icon: Icons.bookmarks_rounded,
+        onRun: () => openPage(const BookmarksHubPage()),
+      ),
+      _QuickAction(
+        label: l10n.cmdPaletteSwitchProfile,
+        icon: Icons.switch_account_rounded,
+        onRun: () => closeAndRun(
+          () => unawaited(
+            showProfileSwitcherSheet(
+              hostContext,
+              ref,
+              onManageProfiles: () =>
+                  widget.onNavigateTab(FiraNavDestination.settingsIndex),
+            ),
+          ),
+        ),
+      ),
+      _QuickAction(
+        label: l10n.cmdPaletteScanAll,
+        icon: Icons.sync_rounded,
+        onRun: () => closeAndRun(
+          () => unawaited(
+            _scanAllSources(
+              hostContext: hostContext,
+              container: container,
+              l10n: hostL10n,
+            ),
+          ),
+        ),
+      ),
+      _QuickAction(
+        label: l10n.cmdPaletteToggleTheme,
+        icon: Icons.brightness_6_rounded,
+        onRun: () => closeAndRun(() {
+          final current = container.read(themeModeProvider);
+          final next = switch (current) {
+            ThemeMode.dark => ThemeMode.light,
+            ThemeMode.light => ThemeMode.system,
+            ThemeMode.system => ThemeMode.dark,
+          };
+          container.read(themeModeProvider.notifier).set(next);
+        }),
+      ),
+      _QuickAction(
+        label: l10n.cmdPaletteToggleTvMode,
+        icon: Icons.tv_rounded,
+        onRun: () => closeAndRun(() {
+          container.read(uiProfileOverrideProvider.notifier).toggleTvMode();
+        }),
       ),
       _QuickAction(
         label: l10n.collectionsTitle,
@@ -213,6 +322,46 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
     ];
   }
 
+  static Future<void> _scanAllSources({
+    required BuildContext hostContext,
+    required ProviderContainer container,
+    required AppLocalizations l10n,
+  }) async {
+    var totalAdded = 0;
+    var totalUpdated = 0;
+    var failed = 0;
+    try {
+      final core = container.read(firaCoreProvider);
+      final sources = await core.listSources();
+      for (final src in sources.where(
+        (s) => s.enabled && s.scanMode != 'direct',
+      )) {
+        try {
+          final (added, updated) = await core.scanSource(src.id);
+          totalAdded += added;
+          totalUpdated += updated;
+        } catch (_) {
+          failed++;
+        }
+      }
+      invalidateAllLibraryProvidersInContainer(container);
+      if (hostContext.mounted) {
+        final msg = failed > 0
+            ? l10n.sourcesScanAllWithErrors(totalAdded, totalUpdated, failed)
+            : l10n.sourcesScanAllSummary(totalAdded, totalUpdated);
+        ScaffoldMessenger.maybeOf(hostContext)?.showSnackBar(
+          SnackBar(content: Text(msg)),
+        );
+      }
+    } catch (e) {
+      if (hostContext.mounted) {
+        ScaffoldMessenger.maybeOf(hostContext)?.showSnackBar(
+          SnackBar(content: Text('$e')),
+        );
+      }
+    }
+  }
+
   List<_PaletteEntry> _buildEntries(
     BuildContext context,
     AppLocalizations l10n,
@@ -235,9 +384,10 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
   }
 
   void _openMedia(FiraMediaItem item) {
-    if (Navigator.of(context).canPop()) Navigator.of(context).pop();
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
+    final nav = Navigator.of(context);
+    if (nav.canPop()) nav.pop();
+    nav.push(
+      FiraCinemaPageRoute<void>(
         builder: (_) => MediaDetailPage(initialItem: item),
       ),
     );
@@ -276,6 +426,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
     FiraDeepLinkItem() => Icons.movie_outlined,
     FiraDeepLinkSearch() => Icons.search_rounded,
     FiraDeepLinkOpenUrl() => Icons.link_rounded,
+    FiraDeepLinkRuleImport() => Icons.code_rounded,
   };
 
   void _ensureSelectedVisible(int index) {
@@ -355,44 +506,54 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         ? -1
         : _selectedIndex.clamp(0, totalEntries - 1);
 
-    return Dialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 48),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(FiraRadius.card),
-        side: BorderSide(color: colors.hairlineBorder, width: 1),
-      ),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560, maxHeight: 520),
-        child: Padding(
-          padding: const EdgeInsets.all(FiraSpacing.md),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextField(
-                key: const Key('cmd_palette_input'),
-                controller: _queryCtrl,
-                focusNode: _inputFocusNode,
-                autofocus: true,
-                onChanged: _onQueryChanged,
-                decoration: InputDecoration(
-                  prefixIcon: const Icon(Icons.search_rounded),
-                  hintText: l10n.cmdPaletteHint,
-                  border: const OutlineInputBorder(),
-                  suffixIcon: _searching
-                      ? const Padding(
-                          padding: EdgeInsets.all(12),
-                          child: SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                        )
-                      : null,
-                ),
-              ),
-              const SizedBox(height: FiraSpacing.sm),
-              Flexible(
+    return FiraAdaptiveDialog(
+      key: const Key('cmd_palette_adaptive_dialog'),
+      maxWidth: 560,
+      maxHeight: 540,
+      padding: const EdgeInsets.all(FiraSpacing.md),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            key: const Key('cmd_palette_input'),
+            controller: _queryCtrl,
+            focusNode: _inputFocusNode,
+            autofocus: true,
+            onChanged: _onQueryChanged,
+            decoration: InputDecoration(
+              prefixIcon: const Icon(Icons.search_rounded),
+              hintText: l10n.cmdPaletteHint,
+              border: const OutlineInputBorder(),
+              suffixIcon: _searching
+                  ? const Padding(
+                      padding: EdgeInsets.all(12),
+                      child: SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    )
+                  : raw.isNotEmpty
+                  ? IconButton(
+                      tooltip: l10n.commonClear,
+                      onPressed: () {
+                        _queryCtrl.clear();
+                        _onQueryChanged('');
+                      },
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                    )
+                  : const Padding(
+                      padding: EdgeInsets.only(right: FiraSpacing.sm),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [FiraMetaTag(label: 'ESC')],
+                      ),
+                    ),
+            ),
+          ),
+          const SizedBox(height: FiraSpacing.sm),
+          Flexible(
                 child: isDeepLinkInput
                     ? ListView(
                         shrinkWrap: true,
@@ -565,6 +726,11 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
                                             : colors.onSurfaceVariant,
                                       ),
                                       title: Text(action.label),
+                                      trailing: action.shortcutHint != null
+                                          ? FiraMetaTag(
+                                              label: action.shortcutHint!,
+                                            )
+                                          : null,
                                       onTap: action.onRun,
                                     ),
                                   );
@@ -576,8 +742,6 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
               ),
             ],
           ),
-        ),
-      ),
     );
   }
 

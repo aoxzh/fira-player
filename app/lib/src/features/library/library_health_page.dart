@@ -15,6 +15,33 @@ import 'enrich_review_sheet.dart';
 import 'fix_match_dialog.dart';
 import 'match_workbench_page.dart';
 
+String _healthL10n(
+  Locale locale, {
+  required String en,
+  required String zhHans,
+  required String zhHant,
+  required String ja,
+}) => switch (locale.languageCode.toLowerCase()) {
+  'ja' => ja,
+  'zh' =>
+    (locale.scriptCode == 'Hant' ||
+            locale.countryCode == 'TW' ||
+            locale.countryCode == 'HK')
+        ? zhHant
+        : zhHans,
+  _ => en,
+};
+
+String _inferHealthIssueKind(FiraHealthIssueItem item) {
+  final combined = '${item.title} ${item.path}'.toLowerCase();
+  if (RegExp(r'\bs\d{1,2}\s*e\d{1,3}\b|season\s*\d+|第\s*\d+\s*季').hasMatch(
+    combined,
+  )) {
+    return 'series';
+  }
+  return 'movie';
+}
+
 class LibraryHealthPage extends ConsumerStatefulWidget {
   const LibraryHealthPage({super.key});
 
@@ -133,21 +160,44 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
   }
 
   Future<void> _pickMatchForIssue(FiraHealthIssueItem item) async {
-    final synthetic = FiraMediaItem(
-      id: item.itemId,
-      uid: 'health-${item.itemId}',
-      kind: 'movie',
-      title: item.title,
-      year: item.year,
-      durationMs: 0,
-      positionMs: 0,
-      isWatched: false,
-      isFavorite: false,
-      childCount: 0,
-    );
+    FiraMediaItem targetItem;
+    try {
+      final detail = await ref.read(firaCoreProvider).getMediaDetail(item.itemId);
+      if (detail != null) {
+        targetItem = detail.summary;
+      } else {
+        targetItem = FiraMediaItem(
+          id: item.itemId,
+          uid: 'health-${item.itemId}',
+          kind: _inferHealthIssueKind(item),
+          title: item.title,
+          year: item.year,
+          durationMs: 0,
+          positionMs: 0,
+          isWatched: false,
+          isFavorite: false,
+          childCount: 0,
+        );
+      }
+    } catch (_) {
+      targetItem = FiraMediaItem(
+        id: item.itemId,
+        uid: 'health-${item.itemId}',
+        kind: _inferHealthIssueKind(item),
+        title: item.title,
+        year: item.year,
+        durationMs: 0,
+        positionMs: 0,
+        isWatched: false,
+        isFavorite: false,
+        childCount: 0,
+      );
+    }
+    if (!mounted) return;
     final res = await showFixMatchDialog(
       context,
-      item: synthetic,
+      item: targetItem,
+      initialKind: targetItem.kind,
       rawFilePath: item.path,
       autoSearchOnOpen: true,
     );
@@ -188,7 +238,7 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final isZh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final locale = Localizations.localeOf(context);
     final colors = context.firaColors;
     final adaptive = FiraAdaptiveInfo.of(context);
     final gutter = adaptive.horizontalGutter;
@@ -254,9 +304,13 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
                     ),
                     Tab(
                       key: const Key('health_tab_optical_disc'),
-                      text: isZh
-                          ? '光盘 / BDMV (${opticalItems.length})'
-                          : 'Optical / BDMV (${opticalItems.length})',
+                      text: _healthL10n(
+                        locale,
+                        en: 'Optical / BDMV (${opticalItems.length})',
+                        zhHans: '光盘 / BDMV (${opticalItems.length})',
+                        zhHant: '光碟 / BDMV (${opticalItems.length})',
+                        ja: '光ディスク / BDMV (${opticalItems.length})',
+                      ),
                     ),
                   ],
                 ),
@@ -292,9 +346,13 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
                           : FiraMetaTagTone.neutral,
                     ),
                     FiraMetaTag(
-                      label: isZh
-                          ? '蓝光 / 光盘: ${opticalItems.length}'
-                          : 'Optical / BDMV: ${opticalItems.length}',
+                      label: _healthL10n(
+                        locale,
+                        en: 'Optical / BDMV: ${opticalItems.length}',
+                        zhHans: '蓝光 / 光盘: ${opticalItems.length}',
+                        zhHant: '藍光 / 光碟: ${opticalItems.length}',
+                        ja: 'Blu-ray / ディスク: ${opticalItems.length}',
+                      ),
                     ),
                   ],
                 ),
@@ -306,7 +364,7 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
                     _buildDuplicatesTab(l10n, colors),
                     _buildMetadataTab(l10n, colors),
                     _buildMissingFilesTab(l10n, colors),
-                    _buildOpticalDiscTab(colors, isZh, opticalItems),
+                    _buildOpticalDiscTab(colors, locale, opticalItems),
                   ],
                 ),
               ),
@@ -548,7 +606,7 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
 
   Widget _buildOpticalDiscTab(
     FiraColors colors,
-    bool isZh,
+    Locale locale,
     List<FiraHealthIssueItem> items,
   ) {
     final bdStatus = BlurayRuntimeManager.instance.lastStatus;
@@ -570,29 +628,49 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
               child: ListTile(
                 leading: Icon(Icons.album_rounded, color: colors.onSurfaceVariant),
                 title: Text(
-                  isZh
-                      ? '蓝光原盘 / ISO 导航菜单状态'
-                      : 'Blu-ray / ISO Disc Menu Runtime',
+                  _healthL10n(
+                    locale,
+                    en: 'Blu-ray / ISO Disc Menu Runtime',
+                    zhHans: '蓝光原盘 / ISO 导航菜单状态',
+                    zhHant: '藍光原盤 / ISO 導覽選單狀態',
+                    ja: 'Blu-ray / ISO ディスクメニューランタイム',
+                  ),
                   style: Theme.of(
                     context,
                   ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
                 ),
                 subtitle: Text(
                   bdStatus == null
-                      ? (isZh
-                            ? '支持本地 BDMV 文件夹与 .iso 原盘完整交互菜单（可在设置中查看 JRE 21 运行时详情）'
-                            : 'Supports local BDMV folders and .iso full interactive disc menus (see Settings for JRE 21 runtime status)')
+                      ? _healthL10n(
+                          locale,
+                          en: 'Supports local BDMV folders and .iso full interactive disc menus (see Settings for JRE 21 runtime status)',
+                          zhHans: '支持本地 BDMV 文件夹与 .iso 原盘完整交互菜单（可在设置中查看 JRE 21 运行时详情）',
+                          zhHant: '支援本機 BDMV 資料夾與 .iso 原盤完整互動選單（可在設定中檢視 JRE 21 執行環境詳情）',
+                          ja: 'ローカル BDMV フォルダーと .iso フルメニュー再生に対応（設定で JRE 21 の状態を確認）',
+                        )
                       : bdStatus.hasBundledJre
-                      ? (isZh
-                            ? '内置极简 JRE ${bdStatus.activeJava?.majorVersion ?? 21} (免配置) · HDMV & BD-J 已就绪'
-                            : 'Built-in JRE ${bdStatus.activeJava?.majorVersion ?? 21} · HDMV & BD-J ready')
+                      ? _healthL10n(
+                          locale,
+                          en: 'Built-in JRE ${bdStatus.activeJava?.majorVersion ?? 21} · HDMV & BD-J ready',
+                          zhHans: '内置极简 JRE ${bdStatus.activeJava?.majorVersion ?? 21} (免配置) · HDMV & BD-J 已就绪',
+                          zhHant: '內建精簡 JRE ${bdStatus.activeJava?.majorVersion ?? 21}（免設定）· HDMV & BD-J 已就緒',
+                          ja: '内蔵 JRE ${bdStatus.activeJava?.majorVersion ?? 21} · HDMV & BD-J 利用可能',
+                        )
                       : bdStatus.canPlayBdjMenu
-                      ? (isZh
-                            ? 'HDMV & BD-J 完整导航菜单已就绪'
-                            : 'HDMV & BD-J full disc menus ready')
-                      : (isZh
-                            ? 'HDMV 菜单与原生 BDMV 标题/章节导航可用'
-                            : 'HDMV menus & native BDMV Title/Chapter navigation available'),
+                      ? _healthL10n(
+                          locale,
+                          en: 'HDMV & BD-J full disc menus ready',
+                          zhHans: 'HDMV & BD-J 完整导航菜单已就绪',
+                          zhHant: 'HDMV & BD-J 完整導覽選單已就緒',
+                          ja: 'HDMV & BD-J フルディスクメニュー利用可能',
+                        )
+                      : _healthL10n(
+                          locale,
+                          en: 'HDMV menus & native BDMV Title/Chapter navigation available',
+                          zhHans: 'HDMV 菜单与原生 BDMV 标题/章节导航可用',
+                          zhHant: 'HDMV 選單與原生 BDMV 標題/章節導覽可用',
+                          ja: 'HDMV メニューおよび BDMV タイトル/チャプター選択が利用可能',
+                        ),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -602,7 +680,15 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
                       ? null
                       : () => showOpticalDiscPickerAndOpen(context),
                   icon: const Icon(Icons.folder_special_rounded, size: 16),
-                  label: Text(isZh ? '打开光盘' : 'Open Disc'),
+                  label: Text(
+                    _healthL10n(
+                      locale,
+                      en: 'Open Disc',
+                      zhHans: '打开光盘',
+                      zhHant: '開啟光碟',
+                      ja: 'ディスクを開く',
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -612,9 +698,13 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
           child: items.isEmpty
               ? Center(
                   child: Text(
-                    isZh
-                        ? '当前片库暂无已入库的 BDMV 原盘或 ISO 镜像'
-                        : 'No BDMV folders or optical disc ISO images indexed yet',
+                    _healthL10n(
+                      locale,
+                      en: 'No BDMV folders or optical disc ISO images indexed yet',
+                      zhHans: '当前片库暂无已入库的 BDMV 原盘或 ISO 镜像',
+                      zhHant: '目前片庫尚無已入庫的 BDMV 原盤或 ISO 映像檔',
+                      ja: 'インデックス済みの BDMV フォルダーや ISO イメージはありません',
+                    ),
                     style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                       color: colors.onSurfaceVariant,
                     ),
@@ -671,7 +761,15 @@ class _LibraryHealthPageState extends ConsumerState<LibraryHealthPage> {
                                 Icons.play_arrow_rounded,
                                 size: 18,
                               ),
-                              label: Text(isZh ? '原盘菜单' : 'Disc Menu'),
+                              label: Text(
+                                _healthL10n(
+                                  locale,
+                                  en: 'Disc Menu',
+                                  zhHans: '原盘菜单',
+                                  zhHant: '原盤選單',
+                                  ja: 'ディスクメニュー',
+                                ),
+                              ),
                             )
                           : null,
                     );

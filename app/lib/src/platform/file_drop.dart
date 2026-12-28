@@ -163,6 +163,13 @@ bool isSupportedPlaylistPath(String path) {
   return ext != null && kFiraPlaylistExtensions.contains(ext);
 }
 
+/// Returns whether [input] is an Android Storage Access Framework / MediaStore `content://` URI.
+bool isSupportedContentUri(String input) {
+  final trimmed = input.trim();
+  if (trimmed.length <= 10) return false;
+  return trimmed.substring(0, 10).toLowerCase() == 'content://';
+}
+
 /// Returns whether [input] is a supported direct network video URI.
 bool isSupportedNetworkUri(String input) {
   final trimmed = input.trim();
@@ -235,6 +242,18 @@ FiraDroppedPayload classifyDroppedPaths(
       final ext = uri != null ? _extractLowercaseExtension(uri.path) : null;
       if (ext == '.cue') continue;
       networkUrls.add(normalized);
+    } else if (isSupportedContentUri(normalized)) {
+      // Android ACTION_VIEW content:// URIs may be extensionless MediaStore / SAF video URIs.
+      final uri = Uri.tryParse(normalized);
+      final ext = _extractLowercaseExtension(uri?.path ?? normalized);
+      if (ext == '.cue') continue;
+      if (ext != null && kFiraPlaylistExtensions.contains(ext)) {
+        playlistFiles.add(normalized);
+      } else if (ext != null && kFiraSubtitleExtensions.contains(ext)) {
+        subtitleFiles.add(normalized);
+      } else {
+        videoFiles.add(normalized);
+      }
     } else if (dirCheck(normalized)) {
       directories.add(normalized);
     } else if (isSupportedPlaylistPath(normalized)) {
@@ -285,6 +304,9 @@ class FileDropListener {
   /// Method invoked by the native runner with a `List<String>` of UTF-8 paths.
   static const String onFilesDroppedMethod = 'onFilesDropped';
 
+  /// Method invoked by Dart on Android to drain buffered `ACTION_VIEW` launch URIs.
+  static const String getInitialFilesMethod = 'getInitialFiles';
+
   /// Global singleton instance.
   static final FileDropListener instance = FileDropListener._();
 
@@ -300,12 +322,18 @@ class FileDropListener {
   FiraDroppedPayload? _initialLaunchPayload;
   bool _attached = false;
   bool _explicitlyStarted = false;
+  bool _nativeInitialFilesQueried = false;
 
   static bool get _isDesktopHost =>
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.windows ||
           defaultTargetPlatform == TargetPlatform.macOS ||
           defaultTargetPlatform == TargetPlatform.linux);
+
+  static bool get _isAndroidHost =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  static bool get _isSupportedHost => _isDesktopHost || _isAndroidHost;
 
   /// Broadcast stream emitting non-empty [FiraDroppedPayload] events.
   Stream<FiraDroppedPayload> get stream => _controller.stream;
@@ -424,9 +452,62 @@ class FileDropListener {
   }
 
   void _attachIfSupported() {
-    if (_attached || !_isDesktopHost) return;
+    if (_attached || !_isSupportedHost) return;
     _channel.setMethodCallHandler(handleMethodCall);
     _attached = true;
+    if (_isAndroidHost && !_nativeInitialFilesQueried) {
+      _nativeInitialFilesQueried = true;
+      unawaited(fetchInitialFilesFromNative());
+    }
+  }
+
+  /// Queries the native runner (Android `MainActivity`) for any `ACTION_VIEW`
+  /// file/content URIs buffered before Flutter attached its method channel.
+  @visibleForTesting
+  Future<FiraDroppedPayload?> fetchInitialFilesFromNative() async {
+    try {
+      final raw = await _channel.invokeMethod<dynamic>(getInitialFilesMethod);
+      if (raw is! List) return null;
+      final paths = raw.whereType<String>().toList(growable: false);
+      if (paths.isEmpty) return null;
+      final payload = classifyDroppedPaths(paths);
+      if (payload.isEmpty) return null;
+      if (_controller.hasListener ||
+          _subtitleController.hasListener ||
+          _activePlayerSubtitleHandler != null) {
+        await _dispatchPayload(payload);
+      } else {
+        _initialLaunchPayload = _initialLaunchPayload == null
+            ? payload
+            : FiraDroppedPayload(
+                videoFiles: <String>[
+                  ..._initialLaunchPayload!.videoFiles,
+                  ...payload.videoFiles,
+                ],
+                directories: <String>[
+                  ..._initialLaunchPayload!.directories,
+                  ...payload.directories,
+                ],
+                subtitleFiles: <String>[
+                  ..._initialLaunchPayload!.subtitleFiles,
+                  ...payload.subtitleFiles,
+                ],
+                playlistFiles: <String>[
+                  ..._initialLaunchPayload!.playlistFiles,
+                  ...payload.playlistFiles,
+                ],
+                networkUrls: <String>[
+                  ..._initialLaunchPayload!.networkUrls,
+                  ...payload.networkUrls,
+                ],
+              );
+      }
+      return payload;
+    } on MissingPluginException {
+      return null;
+    } catch (_) {
+      return null;
+    }
   }
 
   void _detachIfIdle() {

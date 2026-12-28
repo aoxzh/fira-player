@@ -283,21 +283,17 @@ impl FiraCore {
         };
         let stream_dir = bdmv_dir.join("STREAM");
 
-        let mut segment_urls = Vec::with_capacity(selected.play_items.len());
         let mut concat_segments = Vec::with_capacity(selected.play_items.len());
         for item in &selected.play_items {
             let clip_vpath = stream_dir.join(&item.clip_file_name);
             let meta = vfs.stat(&clip_vpath).await?;
-            let proxied = self
-                .proxy
-                .register_video(vfs.clone(), clip_vpath.clone(), Some(meta.size))
-                .await?;
-            segment_urls.push(proxied);
             concat_segments.push((clip_vpath, Some(meta.size)));
         }
 
-        let playable_uri = if !force_concat && concat_segments.len() == 1 {
-            segment_urls[0].clone()
+        let (playable_uri, segment_urls) = if !force_concat && concat_segments.len() == 1 {
+            let (clip_vpath, size) = concat_segments.remove(0);
+            let proxied = self.proxy.register_video(vfs, clip_vpath, size).await?;
+            (proxied.clone(), vec![proxied])
         } else {
             let stream_name = format!(
                 "{}.m2ts",
@@ -307,9 +303,19 @@ impl FiraCore {
                     .or_else(|| selected.name.strip_suffix(".MPLS"))
                     .unwrap_or(&selected.name)
             );
-            self.proxy
+            let clip_paths: Vec<String> = concat_segments
+                .iter()
+                .map(|(p, _)| p.as_str().to_string())
+                .collect();
+            let concat_uri = self
+                .proxy
                 .register_concat_video(vfs, concat_segments, Some(stream_name))
-                .await?
+                .await?;
+            let descriptors = clip_paths
+                .into_iter()
+                .map(|p| format!("{concat_uri}#segment={p}"))
+                .collect();
+            (concat_uri, descriptors)
         };
 
         Ok(BlurayPlaybackPlan {
@@ -353,17 +359,13 @@ impl FiraCore {
             if let Ok(selected) = pick_playlist_from_menu(&menu, playlist_id) {
                 if !selected.play_items.is_empty() {
                     let stream_dir = VfsPath::root().join("BDMV").join("STREAM");
-                    let mut segment_urls = Vec::with_capacity(selected.play_items.len());
                     let mut concat_segments = Vec::with_capacity(selected.play_items.len());
+                    let mut clip_paths = Vec::with_capacity(selected.play_items.len());
                     let mut total_bytes = 0u64;
                     for item in &selected.play_items {
                         let clip_vpath = stream_dir.join(&item.clip_file_name);
                         let meta = vfs_dyn.stat(&clip_vpath).await?;
-                        let proxied = self
-                            .proxy
-                            .register_video(vfs_dyn.clone(), clip_vpath.clone(), Some(meta.size))
-                            .await?;
-                        segment_urls.push(proxied);
+                        clip_paths.push(clip_vpath.as_str().to_string());
                         concat_segments.push((clip_vpath, Some(meta.size)));
                         total_bytes = total_bytes.saturating_add(meta.size);
                     }
@@ -379,6 +381,10 @@ impl FiraCore {
                         .proxy
                         .register_concat_video(vfs_dyn, concat_segments, Some(stream_name))
                         .await?;
+                    let segment_urls = clip_paths
+                        .into_iter()
+                        .map(|p| format!("{playable_uri}#segment={p}"))
+                        .collect();
                     let disc_title = menu
                         .disc_title
                         .as_deref()
@@ -409,15 +415,11 @@ impl FiraCore {
         if let Some((title_label, vob_segments)) =
             resolve_dvd_video_ts_segments(vfs_dyn.as_ref()).await?
         {
-            let mut segment_urls = Vec::with_capacity(vob_segments.len());
             let mut concat_segments = Vec::with_capacity(vob_segments.len());
+            let mut vob_paths = Vec::with_capacity(vob_segments.len());
             let mut total_bytes = 0u64;
             for (vob_path, size) in vob_segments {
-                let proxied = self
-                    .proxy
-                    .register_video(vfs_dyn.clone(), vob_path.clone(), Some(size))
-                    .await?;
-                segment_urls.push(proxied);
+                vob_paths.push(vob_path.as_str().to_string());
                 concat_segments.push((vob_path, Some(size)));
                 total_bytes = total_bytes.saturating_add(size);
             }
@@ -426,6 +428,10 @@ impl FiraCore {
                 .proxy
                 .register_concat_video(vfs_dyn, concat_segments, Some(stream_name))
                 .await?;
+            let segment_urls = vob_paths
+                .into_iter()
+                .map(|p| format!("{playable_uri}#segment={p}"))
+                .collect();
             return Ok(RemoteIsoPlaybackPlan {
                 disc_kind: RemoteIsoDiscKind::DvdVideoTs,
                 filesystem: fs_label,
@@ -1748,6 +1754,11 @@ mod tests {
         assert_eq!(plan.container, "vob");
         assert_eq!(plan.segment_urls.len(), 2);
         assert_eq!(plan.total_bytes, (vob1.len() + vob2.len()) as u64);
+        assert_eq!(
+            core.proxy_diagnostics_snapshot(Some(&plan.playable_uri)).active_tokens,
+            1,
+            "concat DVD ISO must register only 1 proxy token instead of redundant per-VOB tokens"
+        );
 
         let client = reqwest::Client::new();
         let resp = client.get(&plan.playable_uri).send().await.unwrap();

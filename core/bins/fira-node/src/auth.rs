@@ -91,12 +91,45 @@ pub fn extract_bearer_token(header_value: &str) -> Option<&str> {
     }
 }
 
-fn extract_query_token(query: Option<&str>) -> Option<&str> {
+fn decode_hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// RFC 3986 percent-decoder for query parameter values (leaves literal `+` intact so raw base64
+/// tokens continue to work alongside `%2B`/`%2F`/`%3D`-encoded tokens).
+fn percent_decode_query_value(raw: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hi = bytes.get(i + 1).and_then(|&b| decode_hex_nibble(b))?;
+            let lo = bytes.get(i + 2).and_then(|&b| decode_hex_nibble(b))?;
+            out.push((hi << 4) | lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn extract_query_token(query: Option<&str>) -> Option<String> {
     let query = query?;
     for pair in query.split('&') {
         if let Some((k, v)) = pair.split_once('=') {
             if k == "token" && !v.trim().is_empty() {
-                return Some(v.trim());
+                let decoded = percent_decode_query_value(v.trim())?;
+                let trimmed = decoded.trim();
+                if !trimmed.is_empty() {
+                    return Some(trimmed.to_string());
+                }
             }
         }
     }
@@ -130,16 +163,16 @@ pub async fn bearer_auth_middleware(
         return next.run(request).await;
     }
 
-    // Browser WebSocket and native HTML5 `<video>` requests cannot attach custom
+    // Browser WebSocket and native HTML5 `<video>` / player probe requests cannot attach custom
     // Authorization headers; accept `?token=<secret>` strictly on WS routes and
-    // read-only media stream routes using constant-time SHA-256 verification.
+    // read-only GET/HEAD media stream routes using constant-time SHA-256 verification.
     let allows_query_token = path.starts_with("/api/syncplay/v1/ws/")
-        || (*request.method() == Method::GET
+        || (matches!(*request.method(), Method::GET | Method::HEAD)
             && (path.starts_with("/api/v1/transcode/")
                 || (path.starts_with("/api/v1/items/") && path.ends_with("/stream"))));
     if allows_query_token {
         if let Some(query_token) = extract_query_token(request.uri().query()) {
-            if auth.verify_token(query_token) {
+            if auth.verify_token(&query_token) {
                 return next.run(request).await;
             }
         }
@@ -157,6 +190,7 @@ pub async fn bearer_auth_middleware(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
 
@@ -179,5 +213,81 @@ mod tests {
         assert!(!auth.verify_authorization_header(Some("Basic dXNlcjpwYXNz")));
         assert!(!auth.verify_authorization_header(Some("Bearer   ")));
         assert!(!auth.verify_authorization_header(None));
+    }
+
+    #[test]
+    fn extract_query_token_percent_decodes_special_chars() {
+        assert_eq!(
+            extract_query_token(Some("foo=1&token=abc%2Bdef%2Fghi%3D&bar=2")).as_deref(),
+            Some("abc+def/ghi=")
+        );
+        assert_eq!(
+            extract_query_token(Some("token=raw+plus/slash=")).as_deref(),
+            Some("raw+plus/slash=")
+        );
+        assert_eq!(
+            extract_query_token(Some("token=p%40ss%20word")).as_deref(),
+            Some("p@ss word")
+        );
+        assert_eq!(extract_query_token(Some("token=%ZZinvalid")), None);
+    }
+
+    #[tokio::test]
+    async fn middleware_allows_head_and_percent_encoded_query_token_on_media_routes() {
+        use axum::middleware;
+        use axum::routing::get;
+        use axum::Router;
+        use tower::ServiceExt;
+
+        let auth = Arc::new(BearerAuth::new(Some("tok+en/123=")));
+        let app = Router::new()
+            .route(
+                "/api/v1/items/42/stream",
+                get(|| async { StatusCode::OK }).head(|| async { StatusCode::OK }),
+            )
+            .route(
+                "/api/v1/transcode/hls-1/master.m3u8",
+                get(|| async { StatusCode::OK })
+                    .head(|| async { StatusCode::OK })
+                    .post(|| async { StatusCode::OK }),
+            )
+            .route("/api/v1/library/items", get(|| async { StatusCode::OK }))
+            .route_layer(middleware::from_fn_with_state(auth, bearer_auth_middleware));
+
+        // HEAD on /stream with percent-encoded query token succeeds.
+        let req = Request::builder()
+            .method(Method::HEAD)
+            .uri("/api/v1/items/42/stream?token=tok%2Ben%2F123%3D")
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // HEAD on /transcode/* with percent-encoded query token succeeds.
+        let req = Request::builder()
+            .method(Method::HEAD)
+            .uri("/api/v1/transcode/hls-1/master.m3u8?token=tok%2Ben%2F123%3D")
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // POST on /transcode/* with query token must stay 401.
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/transcode/hls-1/master.m3u8?token=tok%2Ben%2F123%3D")
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+        // GET on general library API with query token must stay 401.
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri("/api/v1/library/items?token=tok%2Ben%2F123%3D")
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
     }
 }

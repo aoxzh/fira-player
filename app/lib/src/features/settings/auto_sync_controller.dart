@@ -137,8 +137,10 @@ class AutoSyncController extends Notifier<AutoSyncState> {
     _periodicTimer = null;
   }
 
-  bool _isTraktConnected() {
+  Future<bool> _isTraktConnected() async {
     try {
+      await ref.read(scrobblerSettingsProvider.notifier).ensureHydrated();
+      if (!ref.mounted) return false;
       return ref.read(scrobblerSettingsProvider).hasTraktAccessToken;
     } catch (_) {
       return false;
@@ -220,7 +222,8 @@ class AutoSyncController extends Notifier<AutoSyncState> {
       }
       if (!ref.mounted) return false;
       final hlcConfigured = cfg != null && _isSyncConfigured(cfg);
-      final traktConnected = _isTraktConnected();
+      final traktConnected = await _isTraktConnected();
+      if (!ref.mounted) return false;
       if (!hlcConfigured && !traktConnected) {
         return false;
       }

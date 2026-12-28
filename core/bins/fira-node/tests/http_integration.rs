@@ -45,6 +45,7 @@ fn test_config(data_dir: PathBuf, media_dirs: Vec<PathBuf>, token: Option<&str>)
         hwaccel: HwAccelKind::None,
         scan_interval_secs: 0,
         transcode_idle_secs: 300,
+        transcode_max_sessions: 4,
         auto_enrich: false,
         enrich_batch_limit: 10,
         auto_trickplay: false,

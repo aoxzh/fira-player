@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_official_plugins_provider.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 import 'anime4k_shaders.dart';
@@ -123,6 +124,8 @@ class PlayerUnifiedDrawer extends StatefulWidget {
     this.onOpenChapters,
     this.onOpenQueue,
     this.onOpenAdvancedEngine,
+    this.onOpenShaderStudio,
+    this.customShaderCount = 0,
     this.onSearchOnlineSubtitles,
     this.onAiTranslateBilingual,
     this.onOpenSubtitleStyleSheet,
@@ -218,6 +221,8 @@ class PlayerUnifiedDrawer extends StatefulWidget {
   final VoidCallback? onOpenChapters;
   final VoidCallback? onOpenQueue;
   final VoidCallback? onOpenAdvancedEngine;
+  final VoidCallback? onOpenShaderStudio;
+  final int customShaderCount;
   final VoidCallback? onSearchOnlineSubtitles;
   final VoidCallback? onAiTranslateBilingual;
   final VoidCallback? onOpenSubtitleStyleSheet;
@@ -228,11 +233,26 @@ class PlayerUnifiedDrawer extends StatefulWidget {
 
 class _PlayerUnifiedDrawerState extends State<PlayerUnifiedDrawer> {
   late PlayerDrawerTab _activeTab;
+  final ScrollController _bodyScrollController = ScrollController();
 
   @override
   void initState() {
     super.initState();
     _activeTab = widget.initialTab;
+  }
+
+  @override
+  void dispose() {
+    _bodyScrollController.dispose();
+    super.dispose();
+  }
+
+  void _selectTab(PlayerDrawerTab tab) {
+    if (_activeTab == tab) return;
+    setState(() => _activeTab = tab);
+    if (_bodyScrollController.hasClients) {
+      _bodyScrollController.jumpTo(0);
+    }
   }
 
   @override
@@ -298,7 +318,7 @@ class _PlayerUnifiedDrawerState extends State<PlayerUnifiedDrawer> {
                           },
                           selected: _activeTab == tab,
                           disableAnimations: disableAnimations,
-                          onTap: () => setState(() => _activeTab = tab),
+                          onTap: () => _selectTab(tab),
                         ),
                       ),
                   ],
@@ -308,6 +328,7 @@ class _PlayerUnifiedDrawerState extends State<PlayerUnifiedDrawer> {
             const Divider(height: 1),
             Flexible(
               child: SingleChildScrollView(
+                controller: _bodyScrollController,
                 padding: const EdgeInsets.fromLTRB(
                   FiraSpacing.lg,
                   FiraSpacing.md,
@@ -373,6 +394,8 @@ class _PlayerUnifiedDrawerState extends State<PlayerUnifiedDrawer> {
                     media3DspNotice: widget.media3DspNotice,
                     onSwitchToLibmpv: widget.onSwitchToLibmpv,
                     onOpenAdvancedEngine: widget.onOpenAdvancedEngine,
+                    onOpenShaderStudio: widget.onOpenShaderStudio,
+                    customShaderCount: widget.customShaderCount,
                   ),
                   PlayerDrawerTab.audio => AudioDrawerTab(
                     copy: copy,
@@ -458,42 +481,47 @@ class _DrawerTabSegment extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.firaColors;
     final fg = selected ? colors.onAccent : colors.onSurfaceVariant;
+    final radius = BorderRadius.circular(
+      FiraRadius.concentric(FiraRadius.control, 3),
+    );
     return Material(
       key: tabKey,
       color: Colors.transparent,
       child: InkWell(
-        borderRadius: BorderRadius.circular(
-          FiraRadius.concentric(FiraRadius.control, 3),
-        ),
+        borderRadius: radius,
         onTap: onTap,
-        child: AnimatedContainer(
-          duration: disableAnimations ? Duration.zero : FiraDurations.fast,
-          curve: FiraCurves.standard,
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
-          decoration: BoxDecoration(
-            color: selected ? colors.accent : Colors.transparent,
-            borderRadius: BorderRadius.circular(
-              FiraRadius.concentric(FiraRadius.control, 3),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: FiraSizes.touchTargetMin),
+          child: AnimatedContainer(
+            duration: disableAnimations ? Duration.zero : FiraDurations.fast,
+            curve: FiraCurves.standard,
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+            decoration: BoxDecoration(
+              color: selected ? colors.accent : Colors.transparent,
+              borderRadius: radius,
             ),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, size: 15, color: fg),
-              const SizedBox(width: 4),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: fg,
-                    fontSize: 12,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, size: 17, color: fg),
+                const SizedBox(height: 2),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: TextStyle(
+                      color: fg,
+                      fontSize: 11,
+                      height: 1.15,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -587,6 +615,7 @@ Future<void> showPlayerUnifiedDrawer(
   VoidCallback? onOpenChapters,
   VoidCallback? onOpenQueue,
   VoidCallback? onOpenAdvancedEngine,
+  VoidCallback? onOpenShaderStudio,
   VoidCallback? onSearchOnlineSubtitles,
   VoidCallback? onAiTranslateBilingual,
   VoidCallback? onOpenSubtitleStyleSheet,
@@ -600,6 +629,9 @@ Future<void> showPlayerUnifiedDrawer(
         final settings = sheetRef.watch(playerEngineSettingsProvider);
         final subStyle = sheetRef.watch(subtitleStyleConfigProvider);
         final gesturePrefs = sheetRef.watch(playerGesturePrefsProvider);
+        final shaderStudioEnabled =
+            sheetRef.watch(officialShaderStudioPluginProvider);
+        final customShaderChain = sheetRef.watch(customShaderChainProvider);
         return StatefulBuilder(
           builder: (ctx, setSheetState) {
             void popAndRun(VoidCallback? fn) {
@@ -900,6 +932,11 @@ Future<void> showPlayerUnifiedDrawer(
               onOpenAdvancedEngine: onOpenAdvancedEngine == null
                   ? null
                   : () => popAndRun(onOpenAdvancedEngine),
+              onOpenShaderStudio:
+                  shaderStudioEnabled && onOpenShaderStudio != null
+                      ? () => popAndRun(onOpenShaderStudio)
+                      : null,
+              customShaderCount: customShaderChain.shaderPaths.length,
               onSearchOnlineSubtitles: onSearchOnlineSubtitles == null
                   ? null
                   : () => popAndRun(onSearchOnlineSubtitles),

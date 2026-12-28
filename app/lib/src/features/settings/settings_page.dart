@@ -10,6 +10,7 @@ import '../../platform/desktop_tray/desktop_tray_controller.dart';
 import '../../theme/theme.dart';
 import '../../theme/theme_settings.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
+import '../../widgets/fira_motion.dart';
 import '../cast/connect_settings_card.dart';
 import '../cast/dlna_receiver_card.dart';
 import '../library/enrich_review_sheet.dart';
@@ -33,7 +34,10 @@ import 'tv_external_player_card.dart';
 enum _SettingsCategory { appearance, library, sync, playback, about }
 
 class SettingsPage extends ConsumerStatefulWidget {
-  const SettingsPage({super.key});
+  const SettingsPage({super.key, this.mobileProfileAction});
+
+  /// Optional compact mobile profile switcher rendered in the single-pane header.
+  final Widget? mobileProfileAction;
 
   @override
   ConsumerState<SettingsPage> createState() => _SettingsPageState();
@@ -42,13 +46,24 @@ class SettingsPage extends ConsumerStatefulWidget {
 class _SettingsPageState extends ConsumerState<SettingsPage> {
   _SettingsCategory _selectedCategory = _SettingsCategory.appearance;
   final TextEditingController _searchCtrl = TextEditingController();
+  final ScrollController _detailScrollController = ScrollController();
   String _searchQuery = '';
+  bool _programmaticJump = false;
   final Map<_SettingsCategory, GlobalKey> _sectionKeys = {
     for (final c in _SettingsCategory.values) c: GlobalKey(),
   };
 
   @override
+  void initState() {
+    super.initState();
+    _detailScrollController.addListener(_onDetailScroll);
+  }
+
+  @override
   void dispose() {
+    _detailScrollController
+      ..removeListener(_onDetailScroll)
+      ..dispose();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -58,20 +73,66 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     setState(() => _searchQuery = '');
   }
 
+  void _onDetailScroll() {
+    if (_programmaticJump || _searchQuery.isNotEmpty || !mounted) return;
+    if (_detailScrollController.hasClients) {
+      final pos = _detailScrollController.position;
+      if (pos.maxScrollExtent > 0 && pos.pixels >= pos.maxScrollExtent - 8) {
+        if (_selectedCategory != _SettingsCategory.about) {
+          setState(() => _selectedCategory = _SettingsCategory.about);
+        }
+        return;
+      }
+    }
+    final scrollBox = context.findRenderObject() as RenderBox?;
+    if (scrollBox == null || !scrollBox.attached) return;
+    final topAnchorY = scrollBox.localToGlobal(Offset.zero).dy + 96.0;
+    _SettingsCategory? best;
+    var bestDy = double.negativeInfinity;
+    for (final cat in _SettingsCategory.values) {
+      final ctx = _sectionKeys[cat]?.currentContext;
+      if (ctx == null) continue;
+      final box = ctx.findRenderObject() as RenderBox?;
+      if (box == null || !box.attached) continue;
+      final dy = box.localToGlobal(Offset.zero).dy;
+      if (dy <= topAnchorY && dy > bestDy) {
+        bestDy = dy;
+        best = cat;
+      }
+    }
+    final resolved = best ?? _SettingsCategory.appearance;
+    if (resolved != _selectedCategory) {
+      setState(() => _selectedCategory = resolved);
+    }
+  }
+
   void _jumpTo(_SettingsCategory category) {
-    if (_searchQuery.isNotEmpty) {
+    final wasFiltering = _searchQuery.isNotEmpty;
+    if (wasFiltering) {
       _searchCtrl.clear();
       _searchQuery = '';
     }
     setState(() => _selectedCategory = category);
-    final ctx = _sectionKeys[category]?.currentContext;
-    if (ctx != null) {
+
+    void performScroll() {
+      if (!mounted) return;
+      final ctx = _sectionKeys[category]?.currentContext;
+      if (ctx == null) return;
+      _programmaticJump = true;
       final disableAnim = MediaQuery.disableAnimationsOf(ctx);
       Scrollable.ensureVisible(
         ctx,
         duration: disableAnim ? Duration.zero : FiraDurations.normal,
         curve: Curves.easeOutCubic,
-      );
+      ).whenComplete(() {
+        _programmaticJump = false;
+      });
+    }
+
+    if (wasFiltering) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => performScroll());
+    } else {
+      performScroll();
     }
   }
 
@@ -191,7 +252,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       ),
     ];
 
-    final langCode = Localizations.localeOf(context).languageCode;
+    final uiLocale = Localizations.localeOf(context);
+    final langCode = uiLocale.languageCode;
     final query = _searchQuery.trim();
     final isFiltering = query.isNotEmpty;
 
@@ -208,7 +270,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
     final showFamilyProfiles = showSection(
       SettingsFilterSection.familyProfiles,
-      'Family Profiles Kids Mode Parental Controls PIN 家庭档案 儿童模式 家长控制',
+      'Family Profiles Kids Mode Parental Controls PIN 家庭档案 家庭檔案 儿童模式 兒童模式 家长控制 家長控制 ファミリー プロフィール キッズ',
     );
     final showTvExternal = showSection(SettingsFilterSection.tvExternal);
     final showMetadata = showSection(
@@ -229,12 +291,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
     final showKeyboardShortcuts = showSection(
       SettingsFilterSection.keyboardShortcuts,
-      'Keyboard Shortcuts Hotkeys 快捷键',
+      'Keyboard Shortcuts Hotkeys 快捷键 快捷鍵 キーボード ショートカット',
     );
     final showStorageCache = showSection(SettingsFilterSection.storageCache);
     final showBackupRestore = showSection(
       SettingsFilterSection.backupRestore,
-      'Settings Backup Restore Export Import JSON 设置备份 恢复',
+      'Settings Backup Restore Export Import JSON 设置备份 設定備份 恢复 還原 バックアップ 復元',
     );
     final showBluray = showSection(SettingsFilterSection.bluray);
     final showDesktopTray =
@@ -334,7 +396,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       ),
     );
 
+    final oledAvailable =
+        themeMode != ThemeMode.light &&
+        Theme.of(context).brightness == Brightness.dark;
+
     Widget buildDetailScroll({required bool twoPane}) => SingleChildScrollView(
+      key: const Key('settings_detail_scroll_view'),
+      controller: _detailScrollController,
       padding: EdgeInsets.fromLTRB(
         twoPane ? FiraSpacing.lg : gutter,
         FiraSpacing.xl,
@@ -350,7 +418,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (!twoPane) ...[
-                FiraPageHeader(title: l10n.settingsTitle),
+                FiraPageHeader(
+                  title: l10n.settingsTitle,
+                  actions: [
+                    if (widget.mobileProfileAction != null)
+                      widget.mobileProfileAction!,
+                  ],
+                ),
                 const SizedBox(height: FiraSpacing.md),
               ],
               buildQuickSearchBar(),
@@ -449,11 +523,33 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         ),
                         const SizedBox(height: FiraSpacing.sm),
                         SwitchListTile(
+                          key: const Key('settings_oled_switch'),
                           contentPadding: EdgeInsets.zero,
-                          title: Text(l10n.settingsThemeOled),
-                          value: oled,
-                          onChanged: (v) =>
-                              ref.read(oledBlackProvider.notifier).set(v),
+                          title: Text(
+                            l10n.settingsThemeOled,
+                            style: oledAvailable
+                                ? null
+                                : TextStyle(
+                                    color: colors.onSurfaceVariant.withValues(
+                                      alpha: 0.65,
+                                    ),
+                                  ),
+                          ),
+                          subtitle: oledAvailable
+                              ? null
+                              : Text(
+                                  l10n.settingsThemeOledDarkOnlyHint,
+                                  key: const Key('settings_oled_light_hint'),
+                                  style: Theme.of(context).textTheme.bodySmall
+                                      ?.copyWith(
+                                        color: colors.onSurfaceVariant,
+                                      ),
+                                ),
+                          value: oledAvailable && oled,
+                          onChanged: oledAvailable
+                              ? (v) =>
+                                    ref.read(oledBlackProvider.notifier).set(v)
+                              : null,
                         ),
                         Divider(
                           height: FiraSpacing.lg,
@@ -589,7 +685,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               title: l10n.healthTitle,
                               subtitle: l10n.settingsLibraryHealthSubtitle,
                               onTap: () => Navigator.of(context).push(
-                                MaterialPageRoute<void>(
+                                FiraCinemaPageRoute<void>(
                                   builder: (_) => const LibraryHealthPage(),
                                 ),
                               ),
@@ -599,7 +695,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               title: l10n.pluginsTitle,
                               subtitle: l10n.pluginsNote,
                               onTap: () => Navigator.of(context).push(
-                                MaterialPageRoute<void>(
+                                FiraCinemaPageRoute<void>(
                                   builder: (_) => const PluginsPage(),
                                 ),
                               ),

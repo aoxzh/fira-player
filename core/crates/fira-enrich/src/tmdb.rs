@@ -20,6 +20,57 @@ pub const DEFAULT_TMDB_API_BASE: &str = "https://api.themoviedb.org/3";
 /// 默认 TMDB 图片基地址。
 pub const DEFAULT_TMDB_IMAGE_BASE: &str = "https://image.tmdb.org/t/p";
 
+/// TMDB 发现页（热门 / 即将上映）条目（严格 `include_adult=false`）。
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TmdbDiscoverItem {
+    /// TMDB 数字 ID。
+    pub tmdb_id: i64,
+    /// `"movie"` 或 `"tv"`。
+    pub media_type: String,
+    /// 主标题。
+    pub title: String,
+    /// 原标题（可选）。
+    pub original_title: Option<String>,
+    /// 发行或首播年份。
+    pub year: Option<i32>,
+    /// 发行或首播日期（`YYYY-MM-DD`）。
+    pub release_date: Option<String>,
+    /// 简介（可选）。
+    pub overview: Option<String>,
+    /// 评分（0.0–10.0）。
+    pub rating: Option<f32>,
+    /// 竖版海报 URL。
+    pub poster_url: Option<String>,
+    /// 横版背景剧照 URL。
+    pub backdrop_url: Option<String>,
+    /// TMDB 类型 ID 列表。
+    #[serde(default)]
+    pub genre_ids: Vec<i32>,
+}
+
+/// TMDB 官方预告片 / 花絮条目（仅元数据与官方页面链接，绝不含盗版正片流）。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TmdbVideoItem {
+    /// TMDB 视频条目标识。
+    pub id: String,
+    /// 站点视频键（如 YouTube video id）。
+    pub key: String,
+    /// 预告片名称。
+    pub name: String,
+    /// 托管站点（如 `"YouTube"` / `"Vimeo"`）。
+    pub site: String,
+    /// 类型（如 `"Trailer"` / `"Teaser"` / `"Clip"`）。
+    pub video_type: String,
+    /// 是否官方发布。
+    pub official: bool,
+    /// 发布时间（可选）。
+    pub published_at: Option<String>,
+    /// 规范官方播放页 URL（如 `https://www.youtube.com/watch?v=...`）。
+    pub url: Option<String>,
+}
+
 /// TMDB R18（`include_adult=true`）可见性诊断结果（MHTI 风格自检）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TmdbR18ProbeResult {
@@ -525,6 +576,318 @@ impl TmdbClient {
         Ok(out)
     }
 
+    /// 拉取 TMDB 热门电影/剧集（`/trending/{media_type}/{time_window}`，严格 `include_adult=false`）。
+    pub async fn trending(
+        &self,
+        media_type: &str,
+        time_window: &str,
+        page: u32,
+        language: Option<&str>,
+    ) -> Result<Vec<TmdbDiscoverItem>> {
+        let Some(key) = self.api_key.as_deref() else {
+            return Err(FiraError::new(
+                ErrorCode::Auth,
+                "TMDB API key is not configured",
+            ));
+        };
+        let norm_media = match media_type.trim().to_ascii_lowercase().as_str() {
+            "movie" => "movie",
+            "tv" | "series" => "tv",
+            _ => "all",
+        };
+        let norm_window = match time_window.trim().to_ascii_lowercase().as_str() {
+            "day" => "day",
+            _ => "week",
+        };
+        let lang = language
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("en-US");
+        let safe_page = page.clamp(1, 50);
+
+        let mut url = url::Url::parse(&format!(
+            "{}/trending/{}/{}",
+            self.api_base, norm_media, norm_window
+        ))
+        .map_err(|e| FiraError::invalid(format!("invalid TMDB trending URL: {e}")))?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("language", lang);
+            pairs.append_pair("include_adult", "false");
+            pairs.append_pair("page", &safe_page.to_string());
+            if !is_bearer_token(key) {
+                pairs.append_pair("api_key", key);
+            }
+        }
+        self.fetch_discover_list(url, key, norm_media).await
+    }
+
+    /// 拉取 TMDB 即将上映电影（`/movie/upcoming`，严格 `include_adult=false`）。
+    pub async fn upcoming_movies(
+        &self,
+        page: u32,
+        language: Option<&str>,
+    ) -> Result<Vec<TmdbDiscoverItem>> {
+        let Some(key) = self.api_key.as_deref() else {
+            return Err(FiraError::new(
+                ErrorCode::Auth,
+                "TMDB API key is not configured",
+            ));
+        };
+        let lang = language
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("en-US");
+        let safe_page = page.clamp(1, 50);
+
+        let mut url = url::Url::parse(&format!("{}/movie/upcoming", self.api_base))
+            .map_err(|e| FiraError::invalid(format!("invalid TMDB upcoming URL: {e}")))?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("language", lang);
+            pairs.append_pair("include_adult", "false");
+            pairs.append_pair("page", &safe_page.to_string());
+            if !is_bearer_token(key) {
+                pairs.append_pair("api_key", key);
+            }
+        }
+        self.fetch_discover_list(url, key, "movie").await
+    }
+
+    /// 拉取指定影片/剧集的官方预告片列表（`/{movie|tv}/{id}/videos`）。
+    pub async fn videos(
+        &self,
+        media_type: &str,
+        tmdb_id: i64,
+        language: Option<&str>,
+    ) -> Result<Vec<TmdbVideoItem>> {
+        let Some(key) = self.api_key.as_deref() else {
+            return Err(FiraError::new(
+                ErrorCode::Auth,
+                "TMDB API key is not configured",
+            ));
+        };
+        if tmdb_id <= 0 {
+            return Ok(Vec::new());
+        }
+        let segment = match media_type.trim().to_ascii_lowercase().as_str() {
+            "tv" | "series" => "tv",
+            _ => "movie",
+        };
+        let lang = language
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("en-US");
+
+        let mut url = url::Url::parse(&format!("{}/{}/{}/videos", self.api_base, segment, tmdb_id))
+            .map_err(|e| FiraError::invalid(format!("invalid TMDB videos URL: {e}")))?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("language", lang);
+            if !is_bearer_token(key) {
+                pairs.append_pair("api_key", key);
+            }
+        }
+
+        let mut req = self.client.get(url);
+        if is_bearer_token(key) {
+            req = req.bearer_auth(key);
+        }
+        let resp = req.send().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Network,
+                format!("TMDB videos request failed: {}", e.without_url()),
+            )
+        })?;
+        let status = resp.status();
+        if status.as_u16() == 404 {
+            return Ok(Vec::new());
+        }
+        if !status.is_success() {
+            let code = match status.as_u16() {
+                401 | 403 => ErrorCode::Auth,
+                429 | 503 => ErrorCode::RateLimited,
+                _ => ErrorCode::Network,
+            };
+            return Err(FiraError::new(
+                code,
+                format!("TMDB videos failed with HTTP {}", status.as_u16()),
+            ));
+        }
+
+        let payload: TmdbVideosResponse = resp.json().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Decode,
+                format!("failed to parse TMDB videos response: {}", e.without_url()),
+            )
+        })?;
+
+        let mut out: Vec<TmdbVideoItem> = payload
+            .results
+            .into_iter()
+            .filter_map(|v| {
+                let key_str = v.key.trim().to_string();
+                let name = v.name.trim().to_string();
+                if key_str.is_empty() || name.is_empty() {
+                    return None;
+                }
+                let site = v.site.trim().to_string();
+                let canonical_url = match site.to_ascii_lowercase().as_str() {
+                    "youtube" => Some(format!("https://www.youtube.com/watch?v={key_str}")),
+                    "vimeo" => Some(format!("https://vimeo.com/{key_str}")),
+                    _ => None,
+                };
+                Some(TmdbVideoItem {
+                    id: v.id,
+                    key: key_str,
+                    name,
+                    site,
+                    video_type: v.video_type,
+                    official: v.official,
+                    published_at: v.published_at,
+                    url: canonical_url,
+                })
+            })
+            .collect();
+
+        // Sort official trailers first.
+        out.sort_by_key(|v| {
+            let type_rank = match v.video_type.to_ascii_lowercase().as_str() {
+                "trailer" => 0,
+                "teaser" => 1,
+                "clip" => 2,
+                _ => 3,
+            };
+            (!v.official, type_rank)
+        });
+        Ok(out)
+    }
+
+    async fn fetch_discover_list(
+        &self,
+        url: url::Url,
+        key: &str,
+        fallback_media_type: &str,
+    ) -> Result<Vec<TmdbDiscoverItem>> {
+        let mut req = self.client.get(url);
+        if is_bearer_token(key) {
+            req = req.bearer_auth(key);
+        }
+        let resp = req.send().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Network,
+                format!("TMDB discover request failed: {}", e.without_url()),
+            )
+        })?;
+        let status = resp.status();
+        if status.as_u16() == 404 {
+            return Ok(Vec::new());
+        }
+        if !status.is_success() {
+            let code = match status.as_u16() {
+                401 | 403 => ErrorCode::Auth,
+                429 | 503 => ErrorCode::RateLimited,
+                _ => ErrorCode::Network,
+            };
+            return Err(FiraError::new(
+                code,
+                format!("TMDB discover failed with HTTP {}", status.as_u16()),
+            ));
+        }
+
+        let payload: TmdbSearchResponse = resp.json().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Decode,
+                format!(
+                    "failed to parse TMDB discover response: {}",
+                    e.without_url()
+                ),
+            )
+        })?;
+
+        let mut out = Vec::with_capacity(payload.results.len());
+        for item in payload.results {
+            // Strictly reject adult items in the Cinema Discovery Hub.
+            if item.adult == Some(true) {
+                continue;
+            }
+            let item_media = item
+                .media_type
+                .as_deref()
+                .map(|m| m.trim().to_ascii_lowercase())
+                .filter(|m| matches!(m.as_str(), "movie" | "tv"))
+                .unwrap_or_else(|| {
+                    if fallback_media_type == "tv" || (item.name.is_some() && item.title.is_none())
+                    {
+                        "tv".to_string()
+                    } else {
+                        "movie".to_string()
+                    }
+                });
+            let is_tv = item_media == "tv";
+            let title = if is_tv {
+                item.name.or(item.title)
+            } else {
+                item.title.or(item.name)
+            }
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+            let Some(title) = title else {
+                continue;
+            };
+            let original_title = if is_tv {
+                item.original_name.or(item.original_title)
+            } else {
+                item.original_title.or(item.original_name)
+            }
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+            let release_date = if is_tv {
+                item.first_air_date.or(item.release_date)
+            } else {
+                item.release_date.or(item.first_air_date)
+            }
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+            let year = release_date.as_deref().and_then(parse_year_prefix);
+            let overview = item
+                .overview
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let rating = item
+                .vote_average
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .map(|v| (v as f32).clamp(0.0, 10.0));
+            let poster_url = item
+                .poster_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .map(|p| format!("{}/w500{}", self.image_base, ensure_leading_slash(p)));
+            let backdrop_url = item
+                .backdrop_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .map(|p| format!("{}/w780{}", self.image_base, ensure_leading_slash(p)));
+
+            out.push(TmdbDiscoverItem {
+                tmdb_id: item.id,
+                media_type: item_media,
+                title,
+                original_title,
+                year,
+                release_date,
+                overview,
+                rating,
+                poster_url,
+                backdrop_url,
+                genre_ids: item.genre_ids,
+            });
+        }
+        Ok(out)
+    }
+
     /// 诊断当前 TMDB API Key / Bearer Token 是否已开启成人内容可见性（`include_adult=true`）。
     pub async fn test_r18_visibility(&self) -> Result<TmdbR18ProbeResult> {
         let Some(key) = self.api_key.as_deref() else {
@@ -684,8 +1047,34 @@ struct TmdbFindResponse {
 }
 
 #[derive(Debug, Deserialize)]
+struct TmdbVideosResponse {
+    #[serde(default)]
+    results: Vec<TmdbRawVideoItem>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbRawVideoItem {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    key: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    site: String,
+    #[serde(default, rename = "type")]
+    video_type: String,
+    #[serde(default)]
+    official: bool,
+    #[serde(default)]
+    published_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 struct TmdbResultItem {
     id: i64,
+    #[serde(default)]
+    media_type: Option<String>,
     title: Option<String>,
     original_title: Option<String>,
     name: Option<String>,
@@ -696,6 +1085,8 @@ struct TmdbResultItem {
     vote_average: Option<f64>,
     poster_path: Option<String>,
     backdrop_path: Option<String>,
+    #[serde(default)]
+    genre_ids: Vec<i32>,
     #[serde(default)]
     adult: Option<bool>,
 }

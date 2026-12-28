@@ -14,7 +14,7 @@ use super::crypto;
 use fira_types::{ErrorCode, FiraError, Result};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -431,6 +431,23 @@ async fn serve_file(
     Ok(())
 }
 
+fn loopback_http_client() -> Result<&'static reqwest::Client> {
+    static CLIENT: OnceLock<std::result::Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(Duration::from_secs(10))
+                .read_timeout(Duration::from_secs(30))
+                .pool_max_idle_per_host(8)
+                .tcp_nodelay(true)
+                .build()
+                .map_err(|e| e.to_string())
+        })
+        .as_ref()
+        .map_err(|e| FiraError::internal(format!("build loopback cast http client: {e}")))
+}
+
 /// 回环代理转发：把已由 Rust 注入认证头的 Range 响应原样送给局域网播放器。
 async fn serve_loopback(
     stream: &mut TcpStream,
@@ -438,7 +455,7 @@ async fn serve_loopback(
     range: Option<String>,
     head_only: bool,
 ) -> Result<()> {
-    let client = reqwest::Client::new();
+    let client = loopback_http_client()?;
     let mut req = if head_only {
         client.head(url)
     } else {

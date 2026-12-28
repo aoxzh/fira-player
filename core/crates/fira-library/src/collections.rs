@@ -5,6 +5,9 @@
 //! 自定义片单与规则驱动智能片单（复用自 Lekis playlists + smart playlists）。
 
 use crate::db::DbResultExt;
+use crate::profiles::{
+    item_allowed_for_profile_in_db, load_profile_by_id, UserProfile, DEFAULT_OWNER_PROFILE_UID,
+};
 use crate::sync_store::enqueue_local_op;
 use crate::Library;
 use fira_sync::EntityKind;
@@ -80,15 +83,6 @@ pub struct CollectionSummary {
     pub updated_at: i64,
 }
 
-const SUMMARY_SELECT: &str =
-    "SELECT mi.id, mi.uid, mi.kind, mi.parent_id, mi.season_no, mi.episode_no,
-                mi.title, mi.original_title, mi.year, mi.overview, mi.rating,
-                mi.duration_ms, mi.poster_path, mi.backdrop_path, mi.resolution_badge,
-                mi.hdr_badge, mi.video_codec, COALESCE(wp.position_ms, 0),
-                COALESCE(wp.is_watched, 0), mi.is_favorite,
-                (SELECT COUNT(*) FROM media_item ch WHERE ch.parent_id = mi.id AND ch.kind = 'episode')
-         FROM ";
-
 fn map_summary_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MediaItemSummary> {
     let kind_str: String = r.get(2)?;
     Ok(MediaItemSummary {
@@ -116,16 +110,60 @@ fn map_summary_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MediaItemSummary> 
     })
 }
 
+fn progress_exprs_for_profile(
+    profile: Option<&UserProfile>,
+    values: &mut Vec<Value>,
+) -> (&'static str, &'static str, String) {
+    match profile {
+        Some(p) if p.uid != DEFAULT_OWNER_PROFILE_UID => {
+            values.push(Value::Integer(p.id));
+            let pid_param = values.len();
+            (
+                "COALESCE(pwp.position_ms, 0)",
+                "COALESCE(pwp.is_watched, 0)",
+                format!(
+                    "LEFT JOIN profile_watch_progress pwp ON pwp.media_uid = mi.uid AND pwp.profile_id = ?{pid_param}"
+                ),
+            )
+        }
+        Some(p) => {
+            values.push(Value::Integer(p.id));
+            let pid_param = values.len();
+            (
+                "CASE WHEN pwp.media_uid IS NOT NULL AND (wp.item_uid IS NULL OR pwp.last_played_at > wp.last_played_at) THEN pwp.position_ms ELSE COALESCE(wp.position_ms, 0) END",
+                "CASE WHEN pwp.media_uid IS NOT NULL AND (wp.item_uid IS NULL OR pwp.last_played_at > wp.last_played_at) THEN pwp.is_watched ELSE COALESCE(wp.is_watched, 0) END",
+                format!(
+                    "LEFT JOIN profile_watch_progress pwp ON pwp.media_uid = mi.uid AND pwp.profile_id = ?{pid_param}
+                     LEFT JOIN watch_progress wp ON wp.item_uid = mi.uid"
+                ),
+            )
+        }
+        None => (
+            "COALESCE(wp.position_ms, 0)",
+            "COALESCE(wp.is_watched, 0)",
+            "LEFT JOIN watch_progress wp ON wp.item_uid = mi.uid".to_string(),
+        ),
+    }
+}
+
 fn query_smart_items(
     conn: &Connection,
     rules: &SmartCollectionRules,
+    profile: Option<&UserProfile>,
 ) -> Result<Vec<MediaItemSummary>> {
+    let mut values: Vec<Value> = Vec::new();
+    let (pos_expr, watched_expr, progress_join) = progress_exprs_for_profile(profile, &mut values);
     let mut sql = format!(
-        "{SUMMARY_SELECT}media_item mi
-         LEFT JOIN watch_progress wp ON wp.item_uid = mi.uid
+        "SELECT mi.id, mi.uid, mi.kind, mi.parent_id, mi.season_no, mi.episode_no,
+                mi.title, mi.original_title, mi.year, mi.overview, mi.rating,
+                mi.duration_ms, mi.poster_path, mi.backdrop_path, mi.resolution_badge,
+                mi.hdr_badge, mi.video_codec, {pos_expr}, {watched_expr}, mi.is_favorite,
+                (SELECT COUNT(*) FROM media_item ch WHERE ch.parent_id = mi.id AND ch.kind = 'episode'),
+                COALESCE(mi.overlay_json, '')
+         FROM media_item mi
+         {progress_join}
          WHERE mi.kind IN ('movie', 'series') AND COALESCE(mi.is_nsfw, 0) = 0"
     );
-    let mut values: Vec<Value> = Vec::new();
 
     if let Some(ref kind) = rules.kind {
         let k = kind.trim().to_ascii_lowercase();
@@ -135,7 +173,7 @@ fn query_smart_items(
         }
     }
     if rules.unwatched_only {
-        sql.push_str(" AND COALESCE(wp.is_watched, 0) = 0");
+        sql.push_str(&format!(" AND ({watched_expr}) = 0"));
     }
     if rules.favorites_only {
         sql.push_str(" AND mi.is_favorite = 1");
@@ -180,36 +218,93 @@ fn query_smart_items(
         "title_asc" => "mi.sort_title ASC",
         _ => "mi.added_at DESC",
     };
-    let limit = i64::from(rules.limit.clamp(1, 500));
-    values.push(Value::Integer(limit));
-    sql.push_str(&format!(" ORDER BY {order} LIMIT ?{}", values.len()));
+    let limit = rules.limit.clamp(1, 500) as usize;
+    let needs_rating_filter =
+        profile.is_some_and(|p| p.is_kids || p.max_rating.is_some());
+    sql.push_str(&format!(" ORDER BY {order}"));
+    if !needs_rating_filter {
+        values.push(Value::Integer(limit as i64));
+        sql.push_str(&format!(" LIMIT ?{}", values.len()));
+    }
 
     let mut stmt = conn.prepare(&sql).db()?;
     let rows = stmt
-        .query_map(rusqlite::params_from_iter(values), map_summary_row)
+        .query_map(rusqlite::params_from_iter(values), |r| {
+            Ok((map_summary_row(r)?, r.get::<_, String>(21)?))
+        })
         .db()?;
     let mut out = Vec::new();
     for r in rows {
-        out.push(r.db()?);
+        let (summary, overlay_json) = r.db()?;
+        if let Some(prof) = profile {
+            if needs_rating_filter
+                && !item_allowed_for_profile_in_db(
+                    conn,
+                    prof,
+                    summary.id.0,
+                    summary.parent_id.map(|p| p.0),
+                    &overlay_json,
+                )?
+            {
+                continue;
+            }
+        }
+        out.push(summary);
+        if out.len() >= limit {
+            break;
+        }
     }
     Ok(out)
 }
 
-fn query_manual_items(conn: &Connection, collection_id: i64) -> Result<Vec<MediaItemSummary>> {
+fn query_manual_items(
+    conn: &Connection,
+    collection_id: i64,
+    profile: Option<&UserProfile>,
+) -> Result<Vec<MediaItemSummary>> {
+    let mut values: Vec<Value> = Vec::new();
+    let (pos_expr, watched_expr, progress_join) = progress_exprs_for_profile(profile, &mut values);
+    values.push(Value::Integer(collection_id));
+    let col_param = values.len();
     let sql = format!(
-        "{SUMMARY_SELECT}collection_item ci
+        "SELECT mi.id, mi.uid, mi.kind, mi.parent_id, mi.season_no, mi.episode_no,
+                mi.title, mi.original_title, mi.year, mi.overview, mi.rating,
+                mi.duration_ms, mi.poster_path, mi.backdrop_path, mi.resolution_badge,
+                mi.hdr_badge, mi.video_codec, {pos_expr}, {watched_expr}, mi.is_favorite,
+                (SELECT COUNT(*) FROM media_item ch WHERE ch.parent_id = mi.id AND ch.kind = 'episode'),
+                COALESCE(mi.overlay_json, '')
+         FROM collection_item ci
          JOIN media_item mi ON mi.id = ci.item_id
-         LEFT JOIN watch_progress wp ON wp.item_uid = mi.uid
-         WHERE ci.collection_id = ?1
+         {progress_join}
+         WHERE ci.collection_id = ?{col_param}
+           AND COALESCE(mi.is_nsfw, 0) = 0
          ORDER BY ci.position ASC, ci.added_at DESC"
     );
+    let needs_rating_filter =
+        profile.is_some_and(|p| p.is_kids || p.max_rating.is_some());
     let mut stmt = conn.prepare(&sql).db()?;
     let rows = stmt
-        .query_map(params![collection_id], map_summary_row)
+        .query_map(rusqlite::params_from_iter(values), |r| {
+            Ok((map_summary_row(r)?, r.get::<_, String>(21)?))
+        })
         .db()?;
     let mut out = Vec::new();
     for r in rows {
-        out.push(r.db()?);
+        let (summary, overlay_json) = r.db()?;
+        if let Some(prof) = profile {
+            if needs_rating_filter
+                && !item_allowed_for_profile_in_db(
+                    conn,
+                    prof,
+                    summary.id.0,
+                    summary.parent_id.map(|p| p.0),
+                    &overlay_json,
+                )?
+            {
+                continue;
+            }
+        }
+        out.push(summary);
     }
     Ok(out)
 }
@@ -217,7 +312,19 @@ fn query_manual_items(conn: &Connection, collection_id: i64) -> Result<Vec<Media
 impl Library {
     /// 列出全部片单（含手动片单与智能片单，动态计算数量与代表海报）。
     pub async fn list_collections(&self) -> Result<Vec<CollectionSummary>> {
-        self.read(|conn| {
+        self.list_collections_for_profile(None).await
+    }
+
+    /// 按家庭档案列出全部片单（严格排除 NSFW 并应用儿童模式/分级过滤与分档案进度）。
+    pub async fn list_collections_for_profile(
+        &self,
+        profile_id: Option<i64>,
+    ) -> Result<Vec<CollectionSummary>> {
+        self.read(move |conn| {
+            let profile = match profile_id {
+                Some(pid) => Some(load_profile_by_id(conn, pid)?),
+                None => None,
+            };
             let mut stmt = conn
                 .prepare(
                     "SELECT id, uid, name, description, is_smart, smart_rules_json, updated_at
@@ -254,9 +361,9 @@ impl Library {
                         .as_deref()
                         .and_then(|s| serde_json::from_str(s).ok())
                         .unwrap_or_default();
-                    query_smart_items(conn, &rules)?
+                    query_smart_items(conn, &rules, profile.as_ref())?
                 } else {
-                    query_manual_items(conn, id)?
+                    query_manual_items(conn, id, profile.as_ref())?
                 };
                 let cover_poster_path = items
                     .iter()
@@ -590,7 +697,21 @@ impl Library {
 
     /// 获取片单内的影片列表（智能片单实时按规则求值）。
     pub async fn list_collection_items(&self, collection_id: i64) -> Result<Vec<MediaItemSummary>> {
+        self.list_collection_items_for_profile(collection_id, None)
+            .await
+    }
+
+    /// 按家庭档案获取片单内的影片列表（排除 NSFW、应用分级过滤与分档案进度）。
+    pub async fn list_collection_items_for_profile(
+        &self,
+        collection_id: i64,
+        profile_id: Option<i64>,
+    ) -> Result<Vec<MediaItemSummary>> {
         self.read(move |conn| {
+            let profile = match profile_id {
+                Some(pid) => Some(load_profile_by_id(conn, pid)?),
+                None => None,
+            };
             let row: Option<(bool, Option<String>)> = conn
                 .query_row(
                     "SELECT is_smart, smart_rules_json FROM collection WHERE id = ?1",
@@ -607,9 +728,9 @@ impl Library {
                     .as_deref()
                     .and_then(|s| serde_json::from_str(s).ok())
                     .unwrap_or_default();
-                query_smart_items(conn, &rules)
+                query_smart_items(conn, &rules, profile.as_ref())
             } else {
-                query_manual_items(conn, collection_id)
+                query_manual_items(conn, collection_id, profile.as_ref())
             }
         })
         .await

@@ -61,7 +61,10 @@ pub use subtitle_translate::{
     TranslatedBatchChunk, TranslationCacheKey, VttCue, DEFAULT_TRANSLATE_BATCH_SIZE,
     DEFAULT_TRANSLATE_CONCURRENCY,
 };
-pub use tmdb::{TmdbClient, TmdbR18ProbeResult, DEFAULT_TMDB_API_BASE, DEFAULT_TMDB_IMAGE_BASE};
+pub use tmdb::{
+    TmdbClient, TmdbDiscoverItem, TmdbR18ProbeResult, TmdbVideoItem, DEFAULT_TMDB_API_BASE,
+    DEFAULT_TMDB_IMAGE_BASE,
+};
 pub use tvmaze::{TvMazeClient, DEFAULT_TVMAZE_API_BASE};
 
 use ferrous_opencc::config::BuiltinConfig;

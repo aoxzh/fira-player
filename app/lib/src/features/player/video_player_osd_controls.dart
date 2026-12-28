@@ -180,6 +180,7 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
     required this.timelineListenable,
     required this.telemetryVN,
     this.afrStatusListenable,
+    this.proxyDiagnosticsListenable,
     required this.locked,
     required this.showLockHint,
     required this.showStatsHud,
@@ -238,6 +239,7 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
   final Listenable timelineListenable;
   final ValueNotifier<FiraLivePlaybackTelemetry> telemetryVN;
   final ValueListenable<FiraAfrStatus>? afrStatusListenable;
+  final ValueListenable<FiraProxyDiagnostics?>? proxyDiagnosticsListenable;
   final bool locked;
   final bool showLockHint;
   final bool showStatsHud;
@@ -470,6 +472,7 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
                 animation: Listenable.merge([
                   telemetryVN,
                   ?afrStatusListenable,
+                  ?proxyDiagnosticsListenable,
                 ]),
                 builder: (_, _) => VideoPlayerStatsHud(
                   viaProxy: target.viaProxy,
@@ -481,6 +484,7 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
                   activeTrack: activeTrack,
                   telemetry: telemetryVN.value,
                   afrStatus: afrStatusListenable?.value,
+                  proxyDiagnostics: proxyDiagnosticsListenable?.value,
                   streamInfo: streamInfo,
                   versionLabel: target.title,
                   qualityPreset: qualityPreset,

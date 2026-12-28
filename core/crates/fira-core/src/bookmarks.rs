@@ -5,7 +5,7 @@
 //! 时间戳视频书签核心门面与零 FRB 变更 JSON RPC 通道（`__fira_query__:bookmarks:*`）。
 
 use crate::FiraCore;
-use fira_library::VideoBookmark;
+use fira_library::{VideoBookmark, VideoBookmarkWithMedia};
 use fira_types::{FiraError, Result};
 use serde::Deserialize;
 
@@ -13,6 +13,8 @@ use serde::Deserialize;
 pub const QUERY_BOOKMARKS_PREFIX: &str = "__fira_query__:bookmarks:";
 /// 列出视频书签前缀：`__fira_query__:bookmarks:list:{"item_uid":...,"profile_id":...}` -> JSON 数组。
 pub const QUERY_BOOKMARKS_LIST_PREFIX: &str = "__fira_query__:bookmarks:list:";
+/// 跨片库列出全部视频书签前缀：`__fira_query__:bookmarks:list_all:{"profile_id":null|i64,"query":...,"kind":...,"limit":200}` -> JSON 数组。
+pub const QUERY_BOOKMARKS_LIST_ALL_PREFIX: &str = "__fira_query__:bookmarks:list_all:";
 /// 新增/更新视频书签前缀：`__fira_query__:bookmarks:upsert:{"id":null|i64,"item_uid":...,"profile_id":...,"position_ms":i64,"label":...,"note":...}` -> JSON 对象。
 pub const QUERY_BOOKMARKS_UPSERT_PREFIX: &str = "__fira_query__:bookmarks:upsert:";
 /// 删除视频书签前缀：`__fira_query__:bookmarks:delete:{"id":i64}` -> `"ok"`。
@@ -23,6 +25,28 @@ struct ListBookmarksQuery {
     item_uid: String,
     #[serde(default)]
     profile_id: i64,
+}
+
+#[derive(Debug, Deserialize)]
+struct ListAllBookmarksQuery {
+    #[serde(default)]
+    profile_id: Option<i64>,
+    #[serde(default)]
+    query: Option<String>,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default = "default_bookmarks_all_limit")]
+    limit: u32,
+    #[serde(default = "default_true")]
+    include_legacy_zero: bool,
+}
+
+fn default_bookmarks_all_limit() -> u32 {
+    200
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Deserialize)]
@@ -81,8 +105,55 @@ impl FiraCore {
         self.library.delete_video_bookmarks_for_item(item_uid).await
     }
 
+    /// 跨片库列出指定或当前激活家庭档案的全部视频书签（严格应用非 NSFW 与内容分级门禁）。
+    pub async fn list_all_video_bookmarks(
+        &self,
+        profile_id: Option<i64>,
+        query: Option<&str>,
+        kind: Option<&str>,
+        limit: u32,
+        include_legacy_zero: bool,
+    ) -> Result<Vec<VideoBookmarkWithMedia>> {
+        let resolved_pid = match profile_id {
+            Some(pid) if pid > 0 => pid,
+            _ => self.get_active_profile().await?.id,
+        };
+        self.library
+            .list_all_video_bookmarks(resolved_pid, query, kind, limit, include_legacy_zero)
+            .await
+    }
+
     /// 透明分发 `__fira_query__:bookmarks:*` 内部查询通道。
     pub(crate) async fn try_handle_bookmarks_query(&self, key: &str) -> Result<Option<String>> {
+        if let Some(json_arg) = key.strip_prefix(QUERY_BOOKMARKS_LIST_ALL_PREFIX) {
+            let trimmed = json_arg.trim();
+            let req = if trimmed.is_empty() {
+                ListAllBookmarksQuery {
+                    profile_id: None,
+                    query: None,
+                    kind: None,
+                    limit: default_bookmarks_all_limit(),
+                    include_legacy_zero: true,
+                }
+            } else {
+                serde_json::from_str::<ListAllBookmarksQuery>(trimmed).map_err(|e| {
+                    FiraError::invalid(format!("invalid bookmarks:list_all json payload: {e}"))
+                })?
+            };
+            let list = self
+                .list_all_video_bookmarks(
+                    req.profile_id,
+                    req.query.as_deref(),
+                    req.kind.as_deref(),
+                    req.limit,
+                    req.include_legacy_zero,
+                )
+                .await?;
+            let json = serde_json::to_string(&list)
+                .map_err(|e| FiraError::internal(format!("encode all video bookmarks: {e}")))?;
+            return Ok(Some(json));
+        }
+
         if let Some(json_arg) = key.strip_prefix(QUERY_BOOKMARKS_LIST_PREFIX) {
             let req: ListBookmarksQuery = serde_json::from_str(json_arg).map_err(|e| {
                 FiraError::invalid(format!("invalid bookmarks:list json payload: {e}"))

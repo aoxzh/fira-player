@@ -13,6 +13,7 @@ import 'media_detail_hero.dart';
 import 'person_detail_page.dart';
 import 'poster_card.dart';
 
+export 'media_detail_bookmarks_section.dart';
 export 'media_detail_episodes_section.dart';
 export 'media_detail_extras_section.dart';
 

@@ -4420,6 +4420,83 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get officialPluginNsfwTabActiveTag => '导航栏已启用';
+
+  @override
+  String get appWindowTitle => 'Fira Player · 焰狮影院';
+
+  @override
+  String get playerOsdAlwaysOnTop => '窗口置顶';
+
+  @override
+  String get playerOsdUnpinWindow => '取消窗口置顶';
+
+  @override
+  String get playerOsdBookmarks => '视频书签';
+
+  @override
+  String get librarySortAscShort => '升序';
+
+  @override
+  String get librarySortDescShort => '降序';
+
+  @override
+  String get mediaProfileRestrictedTitle => '内容已受限';
+
+  @override
+  String get mediaProfileRestrictedBody => '当前家庭档案的内容分级限制了该影片的访问。';
+
+  @override
+  String get settingsThemeOledDarkOnlyHint => '仅在深色或跟随系统深色模式下生效';
+
+  @override
+  String get navMore => '更多';
+
+  @override
+  String get cmdPaletteOpenUrl => '打开网络链接 / 串流';
+
+  @override
+  String get cmdPaletteSwitchProfile => '切换家庭档案';
+
+  @override
+  String get cmdPaletteScanAll => '扫描全部媒体源';
+
+  @override
+  String get cmdPaletteToggleTheme => '切换外观主题（深色 / 浅色 / 跟随系统）';
+
+  @override
+  String get cmdPaletteToggleTvMode => '切换 TV 大屏遥控模式';
+
+  @override
+  String get playlistDropEmpty => '播放列表中未找到可播放的条目。';
+
+  @override
+  String playlistDropFailed(String error) {
+    return '打开播放列表失败：$error';
+  }
+
+  @override
+  String get libraryNewCustomLibrary => '新建自定义媒体库';
+
+  @override
+  String get navPodcasts => '播客';
+
+  @override
+  String get navDiscover => '发现';
+
+  @override
+  String get libraryBatchSelect => '批量多选';
+
+  @override
+  String get libraryBatchExitSelect => '退出多选';
+
+  @override
+  String get bookmarksHubTitle => '视频书签中心';
+
+  @override
+  String get openLocalPlaylistLabel => '打开本地播放列表';
+
+  @override
+  String get shaderStudioTitle => '着色器工坊';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -8841,6 +8918,83 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get officialPluginNsfwTabActiveTag => '導覽欄已啟用';
+
+  @override
+  String get appWindowTitle => 'Fira Player · 焰獅影院';
+
+  @override
+  String get playerOsdAlwaysOnTop => '視窗置頂';
+
+  @override
+  String get playerOsdUnpinWindow => '取消視窗置頂';
+
+  @override
+  String get playerOsdBookmarks => '影片書籤';
+
+  @override
+  String get librarySortAscShort => '升序';
+
+  @override
+  String get librarySortDescShort => '降序';
+
+  @override
+  String get mediaProfileRestrictedTitle => '內容已受限';
+
+  @override
+  String get mediaProfileRestrictedBody => '目前家庭檔案的內容分級限制了該影片的存取。';
+
+  @override
+  String get settingsThemeOledDarkOnlyHint => '僅在深色或跟隨系統深色模式下生效';
+
+  @override
+  String get navMore => '更多';
+
+  @override
+  String get cmdPaletteOpenUrl => '開啟網路連結 / 串流';
+
+  @override
+  String get cmdPaletteSwitchProfile => '切換家庭檔案';
+
+  @override
+  String get cmdPaletteScanAll => '掃描全部媒體來源';
+
+  @override
+  String get cmdPaletteToggleTheme => '切換外觀主題（深色 / 淺色 / 跟隨系統）';
+
+  @override
+  String get cmdPaletteToggleTvMode => '切換 TV 大螢幕遙控模式';
+
+  @override
+  String get playlistDropEmpty => '播放清單中未找到可播放的項目。';
+
+  @override
+  String playlistDropFailed(String error) {
+    return '開啟播放清單失敗：$error';
+  }
+
+  @override
+  String get libraryNewCustomLibrary => '建立自訂媒體庫';
+
+  @override
+  String get navPodcasts => '播客';
+
+  @override
+  String get navDiscover => '探索';
+
+  @override
+  String get libraryBatchSelect => '批次多選';
+
+  @override
+  String get libraryBatchExitSelect => '結束多選';
+
+  @override
+  String get bookmarksHubTitle => '影片書籤中心';
+
+  @override
+  String get openLocalPlaylistLabel => '開啟本機播放清單';
+
+  @override
+  String get shaderStudioTitle => '著色器工坊';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -13261,4 +13415,81 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get officialPluginNsfwTabActiveTag => '導覽列已啟用';
+
+  @override
+  String get appWindowTitle => 'Fira Player · 焰獅影院';
+
+  @override
+  String get playerOsdAlwaysOnTop => '視窗置頂';
+
+  @override
+  String get playerOsdUnpinWindow => '取消視窗置頂';
+
+  @override
+  String get playerOsdBookmarks => '影片書籤';
+
+  @override
+  String get librarySortAscShort => '升序';
+
+  @override
+  String get librarySortDescShort => '降序';
+
+  @override
+  String get mediaProfileRestrictedTitle => '內容已受限';
+
+  @override
+  String get mediaProfileRestrictedBody => '目前家庭檔案的內容分級限制了該影片的存取。';
+
+  @override
+  String get settingsThemeOledDarkOnlyHint => '僅在深色或跟隨系統深色模式下生效';
+
+  @override
+  String get navMore => '更多';
+
+  @override
+  String get cmdPaletteOpenUrl => '開啟網路連結 / 串流';
+
+  @override
+  String get cmdPaletteSwitchProfile => '切換家庭檔案';
+
+  @override
+  String get cmdPaletteScanAll => '掃描全部媒體來源';
+
+  @override
+  String get cmdPaletteToggleTheme => '切換外觀主題（深色 / 淺色 / 跟隨系統）';
+
+  @override
+  String get cmdPaletteToggleTvMode => '切換 TV 大螢幕遙控模式';
+
+  @override
+  String get playlistDropEmpty => '播放清單中未找到可播放的項目。';
+
+  @override
+  String playlistDropFailed(String error) {
+    return '開啟播放清單失敗：$error';
+  }
+
+  @override
+  String get libraryNewCustomLibrary => '建立自訂媒體庫';
+
+  @override
+  String get navPodcasts => '播客';
+
+  @override
+  String get navDiscover => '探索';
+
+  @override
+  String get libraryBatchSelect => '批次多選';
+
+  @override
+  String get libraryBatchExitSelect => '結束多選';
+
+  @override
+  String get bookmarksHubTitle => '影片書籤中心';
+
+  @override
+  String get openLocalPlaylistLabel => '開啟本機播放清單';
+
+  @override
+  String get shaderStudioTitle => '著色器工坊';
 }

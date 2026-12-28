@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -181,6 +181,56 @@ impl DirectHeaderProxy {
     }
 }
 
+fn is_loopback_host(raw_host: &str) -> bool {
+    let host = raw_host
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
+    if host == "localhost" || host.ends_with(".localhost") {
+        return true;
+    }
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return match ip {
+            IpAddr::V4(v4) => v4.is_loopback(),
+            IpAddr::V6(v6) => {
+                v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+            }
+        };
+    }
+    false
+}
+
+fn direct_header_proxy_client() -> Result<&'static reqwest::Client> {
+    static CLIENT: OnceLock<std::result::Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() >= 5 {
+                    return attempt.error("too many redirects");
+                }
+                let next_url = attempt.url();
+                if validate_direct_http_url(next_url.as_str()).is_err() {
+                    return attempt.error("redirect target blocked by SSRF policy");
+                }
+                if next_url.host_str().is_some_and(is_loopback_host) {
+                    return attempt.error("redirect to loopback host is blocked");
+                }
+                attempt.follow()
+            });
+            reqwest::Client::builder()
+                .redirect(redirect_policy)
+                .connect_timeout(Duration::from_secs(10))
+                .read_timeout(Duration::from_secs(30))
+                .pool_max_idle_per_host(8)
+                .tcp_nodelay(true)
+                .build()
+                .map_err(|e| e.to_string())
+        })
+        .as_ref()
+        .map_err(|e| FiraError::internal(format!("build direct header proxy client: {e}")))
+}
+
 async fn serve_direct_header_proxy(
     mut stream: TcpStream,
     targets: Arc<StdMutex<HashMap<String, DirectProxyTarget>>>,
@@ -236,7 +286,14 @@ async fn serve_direct_header_proxy(
         return;
     };
 
-    let client = reqwest::Client::new();
+    let Ok(client) = direct_header_proxy_client() else {
+        let _ = stream
+            .write_all(
+                b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .await;
+        return;
+    };
     let mut req = if method == "HEAD" {
         client.head(&target.upstream_url)
     } else {
@@ -340,7 +397,7 @@ async fn prepare_media_item(
 ) -> Result<(CastMediaItem, String)> {
     let port = hub.streams.ensure_started().await?;
     let ip = local_ip_for(&device.host, device.port)?;
-    let mut detail = core.library().get_media_detail(item_id).await?;
+    let mut detail = core.get_media_detail(item_id).await?;
     if detail.summary.kind == MediaKind::Series {
         let next = detail
             .episodes
@@ -349,7 +406,7 @@ async fn prepare_media_item(
             .or_else(|| detail.episodes.first())
             .cloned()
             .ok_or_else(|| FiraError::not_found("series has no playable episodes"))?;
-        detail = core.library().get_media_detail(next.id).await?;
+        detail = core.get_media_detail(next.id).await?;
     }
     let effective_id = detail.summary.id;
     let target = core.resolve_playback(effective_id).await?;
@@ -625,12 +682,50 @@ async fn prepare_direct_media_item(
             stream::content_type_for_extension(&ext).to_string()
         };
         let subtitle = parsed.host_str().unwrap_or_default().to_string();
+        let is_loopback = parsed.host_str().is_some_and(is_loopback_host);
 
-        if clean_headers.is_empty() {
+        if clean_headers.is_empty() && !is_loopback {
             let uid = format!("direct-url:{}", crypto::random_hex(8)?);
             let item = CastMediaItem {
                 item_id: 0,
                 stream_url: parsed.to_string(),
+                artwork_url: None,
+                mime_type,
+                title: resolved_title,
+                subtitle,
+                duration_ms: 0,
+                start_position_ms: position_ms,
+            };
+            return Ok((item, uid));
+        }
+
+        // Loopback URLs (e.g. local VFS/Blu-ray/ISO stream proxy on 127.0.0.1) are unreachable
+        // by LAN TVs/Chromecast; relay them through LanStreamHub on the route's LAN IP.
+        if clean_headers.is_empty() && is_loopback {
+            let port = hub.streams.ensure_started().await?;
+            let ip = local_ip_for(&device.host, device.port)?;
+            let uid = format!("direct-loopback:{}", crypto::random_hex(8)?);
+            let token = hub.streams.issue(StreamEntry {
+                uid: uid.clone(),
+                title: resolved_title.clone(),
+                subtitle: (!subtitle.is_empty()).then_some(subtitle.clone()),
+                duration_ms: 0,
+                source: stream::StreamSource::Loopback {
+                    url: parsed.to_string(),
+                },
+                extension: ext.clone(),
+                content_type: mime_type.clone(),
+                artwork: None,
+                created_at: Instant::now(),
+            })?;
+            let host_part = match ip {
+                IpAddr::V4(v4) => v4.to_string(),
+                IpAddr::V6(v6) => format!("[{v6}]"),
+            };
+            let stream_url = format!("http://{host_part}:{port}/stream/{token}.{ext}");
+            let item = CastMediaItem {
+                item_id: 0,
+                stream_url,
                 artwork_url: None,
                 mime_type,
                 title: resolved_title,
@@ -1326,5 +1421,261 @@ mod tests {
         )
         .await;
         assert_eq!(missing.unwrap_err().code, ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn is_loopback_host_detects_ipv4_ipv6_localhost_and_mapped_ipv6() {
+        assert!(is_loopback_host("127.0.0.1"));
+        assert!(is_loopback_host("127.0.0.2"));
+        assert!(is_loopback_host("localhost"));
+        assert!(is_loopback_host("LOCALHOST"));
+        assert!(is_loopback_host("sub.localhost"));
+        assert!(is_loopback_host("::1"));
+        assert!(is_loopback_host("[::1]"));
+        assert!(is_loopback_host("::ffff:127.0.0.1"));
+        assert!(!is_loopback_host("192.168.1.50"));
+        assert!(!is_loopback_host("cdn.example.com"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn direct_loopback_url_without_headers_relays_through_lan_stream_hub() {
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_port = upstream.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = upstream.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = sock.read(&mut buf).await;
+                let resp = "HTTP/1.1 206 Partial Content\r\n\
+                    Content-Type: video/x-matroska\r\n\
+                    Content-Length: 4\r\n\
+                    Content-Range: bytes 0-3/8\r\n\
+                    Accept-Ranges: bytes\r\n\
+                    Connection: close\r\n\r\nMKV1";
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let hub = CastHub::new();
+        let dev = loopback_cast_device();
+        let loopback_uri = format!("http://127.0.0.1:{upstream_port}/stream/tok123/bluray.mkv");
+        let (item, uid) = prepare_direct_media_item(
+            &hub,
+            &dev,
+            &loopback_uri,
+            Some("Loopback Relay"),
+            &HashMap::new(),
+            0,
+        )
+        .await
+        .unwrap();
+
+        assert!(uid.starts_with("direct-loopback:"));
+        assert_ne!(item.stream_url, loopback_uri);
+        assert!(item.stream_url.contains("/stream/"));
+        assert!(item.stream_url.ends_with(".mkv"));
+
+        let client = reqwest::Client::new();
+        let resp = client
+            .get(&item.stream_url)
+            .header("Range", "bytes=0-3")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 206);
+        assert_eq!(&resp.bytes().await.unwrap()[..], b"MKV1");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn direct_header_proxy_blocks_ssrf_redirects_to_metadata_and_loopback() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        // Case 1: Redirect to AWS/GCP link-local metadata IP must be blocked.
+        let redir_meta = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let redir_meta_port = redir_meta.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = redir_meta.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = sock.read(&mut buf).await;
+                let resp = "HTTP/1.1 302 Found\r\n\
+                    Location: http://169.254.169.254/latest/meta-data\r\n\
+                    Content-Length: 0\r\n\
+                    Connection: close\r\n\r\n";
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        // Case 2: Redirect to another loopback service must be blocked without touching it.
+        let secret_hit = Arc::new(AtomicBool::new(false));
+        let secret_hit_clone = secret_hit.clone();
+        let secret_srv = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let secret_port = secret_srv.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = secret_srv.accept().await {
+                secret_hit_clone.store(true, Ordering::SeqCst);
+                let _ = sock
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nSECRET")
+                    .await;
+            }
+        });
+
+        let redir_loopback = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let redir_loopback_port = redir_loopback.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = redir_loopback.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = sock.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 302 Found\r\n\
+                    Location: http://127.0.0.1:{secret_port}/admin\r\n\
+                    Content-Length: 0\r\n\
+                    Connection: close\r\n\r\n"
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let hub = CastHub::new();
+        let dev = loopback_cast_device();
+        let mut headers = HashMap::new();
+        headers.insert("Referer".to_string(), "https://origin.example.com/".to_string());
+
+        let (item1, _) = prepare_direct_media_item(
+            &hub,
+            &dev,
+            &format!("http://127.0.0.1:{redir_meta_port}/start.mp4"),
+            None,
+            &headers,
+            0,
+        )
+        .await
+        .unwrap();
+        let client = reqwest::Client::new();
+        let r1 = client.get(&item1.stream_url).send().await.unwrap();
+        assert_eq!(r1.status().as_u16(), 502);
+
+        let (item2, _) = prepare_direct_media_item(
+            &hub,
+            &dev,
+            &format!("http://127.0.0.1:{redir_loopback_port}/start.mp4"),
+            None,
+            &headers,
+            0,
+        )
+        .await
+        .unwrap();
+        let r2 = client.get(&item2.stream_url).send().await.unwrap();
+        assert_eq!(r2.status().as_u16(), 502);
+        assert!(
+            !secret_hit.load(Ordering::SeqCst),
+            "redirect to loopback target must never be contacted"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn prepare_media_item_respects_active_profile_next_unwatched_episode() {
+        use fira_library::{CreateProfileInput, SaveProfileProgressInput};
+        use fira_types::{SourceConfig, SourceKind, WatchProgress};
+        use std::collections::BTreeMap;
+
+        let dir = std::env::temp_dir().join(format!(
+            "fira-cast-profile-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let media_dir = dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        std::fs::write(media_dir.join("Show.S01E01.mkv"), b"EP1-DATA").unwrap();
+        std::fs::write(media_dir.join("Show.S01E02.mkv"), b"EP2-DATA").unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let source_id = core
+            .add_source(SourceConfig {
+                id: None,
+                name: "Local".to_string(),
+                kind: SourceKind::Local,
+                addresses: vec![media_dir.to_string_lossy().into_owned()],
+                root_path: "/".to_string(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.scan_source(source_id, false).await.unwrap();
+
+        let items = core
+            .library()
+            .list_media(None, 20, 0)
+            .await
+            .unwrap();
+        let series = items
+            .iter()
+            .find(|i| i.kind == MediaKind::Series)
+            .expect("scanned series");
+        let detail = core.get_media_detail(series.id).await.unwrap();
+        assert_eq!(detail.episodes.len(), 2);
+        let ep1 = &detail.episodes[0];
+        let ep2 = &detail.episodes[1];
+
+        // Mark Ep1 watched on the default owner profile (id = 1).
+        core.save_watch_progress(WatchProgress {
+            item_uid: ep1.uid.to_string(),
+            position_ms: 95_000,
+            duration_ms: 100_000,
+            is_watched: true,
+            play_count: 1,
+            last_played_at: 1_000,
+            selected_audio_lang: None,
+            selected_sub_lang: None,
+            sub_offset_ms: 0,
+            audio_offset_ms: 0,
+        })
+        .await
+        .unwrap();
+
+        let hub = CastHub::new();
+        let dev = loopback_cast_device();
+
+        // Owner profile should pick Ep2 as the next unwatched episode.
+        let (owner_cast, _) = prepare_media_item(&core, &hub, &dev, series.id, 0)
+            .await
+            .unwrap();
+        assert_eq!(owner_cast.item_id, ep2.id.0);
+
+        // Switch to a second member profile who has NOT watched Ep1 yet.
+        let member = core
+            .create_profile(CreateProfileInput {
+                name: "Alice".to_string(),
+                avatar_color: Some("#FF6B35".to_string()),
+                is_kids: false,
+                max_rating: None,
+                pin: None,
+            })
+            .await
+            .unwrap();
+        core.set_active_profile(member.id).await.unwrap();
+        // Record a tiny resume on Ep1 (unwatched) so member has profile progress.
+        core.save_profile_progress(
+            member.id,
+            SaveProfileProgressInput {
+                media_uid: ep1.uid.to_string(),
+                position_ms: 5_000,
+                duration_ms: 100_000,
+                is_watched: Some(false),
+                last_played_at: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        let (member_cast, _) = prepare_media_item(&core, &hub, &dev, series.id, 0)
+            .await
+            .unwrap();
+        assert_eq!(
+            member_cast.item_id, ep1.id.0,
+            "member profile must pick Ep1, not owner's Ep2"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -80,8 +80,16 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   }
 
   void _resetVideoZoom() {
-    _update(() => _videoZoom = 1.0);
+    _update(() {
+      _videoZoom = 1.0;
+      _v042.videoPan = const FiraVideoPanState();
+    });
     unawaited(_backendSetZoom(1.0));
+    if (_isMedia3Active) {
+      unawaited(_androidMedia3?.setVideoPan(panX: 0.0, panY: 0.0) ?? Future<void>.value());
+    } else {
+      unawaited(MpvEngineConfigurator.setVideoPan(_player, const FiraVideoPanState()));
+    }
   }
 
   void _toggleFitCrop() {
@@ -91,9 +99,15 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     _update(() {
       _videoFit = nextFit;
       _videoZoom = 1.0;
+      _v042.videoPan = const FiraVideoPanState();
     });
     _backendSyncBoxFit(nextFit);
     unawaited(_backendSetZoom(1.0));
+    if (_isMedia3Active) {
+      unawaited(_androidMedia3?.setVideoPan(panX: 0.0, panY: 0.0) ?? Future<void>.value());
+    } else {
+      unawaited(MpvEngineConfigurator.setVideoPan(_player, const FiraVideoPanState()));
+    }
     _persistEngineSettings((s) => s.copyWith(defaultVideoFit: nextFit));
     final l10n = AppLocalizations.of(context);
     _showTransient(FiraTransientFeedback(
@@ -137,7 +151,8 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     final queue = _queue;
     if (queue == null || _switchingEpisode || _teardown.isDisposed || nextIndex < 0 || nextIndex >= queue.items.length) return;
     _switchingEpisode = true; _autoNextTimer?.cancel();
-    final nextMediaId = queue.items[nextIndex].id;
+    final nextItem = queue.items[nextIndex];
+    final nextMediaId = nextItem.id;
     try {
       final prefetchedFuture = _nextEpisodePrefetch.takeFor(nextIndex: nextIndex, nextMediaId: nextMediaId);
       await _persistProgress();
@@ -150,8 +165,17 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       } else if (widget.onResolveQueueEpisode != null) {
         final resolved = await widget.onResolveQueueEpisode!(nextIndex);
         target = resolved?.$1; nextHeaders = resolved?.$2;
-      } else {
+      } else if (nextMediaId > 0) {
         target = await _core.resolvePlayback(nextMediaId);
+      }
+      if (target == null && nextItem.uid.startsWith('direct:')) {
+        final rawUri = nextItem.uid.substring('direct:'.length).trim();
+        if (rawUri.isNotEmpty) {
+          target = FiraPlaybackTarget.directFile(
+            rawUri,
+          ).copyWith(profileId: _effectiveProfileId);
+          nextHeaders = null;
+        }
       }
       if (target == null || !mounted || _teardown.isDisposed) { _switchingEpisode = false; return; }
       _handingOffToReplacement = true;
@@ -164,7 +188,8 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
           onResolveQueueEpisode: widget.onResolveQueueEpisode,
           onRequestTrickplayFrame: widget.onRequestTrickplayFrame,
           onPreviousChannel: widget.onPreviousChannel, onNextChannel: widget.onNextChannel,
-          fullscreenController: _fullscreen, androidPipController: _androidPip,
+          fullscreenController: _fullscreen, alwaysOnTopController: _v042.alwaysOnTop,
+          androidPipController: _androidPip,
         ),
       ));
     } catch (_) {
@@ -251,8 +276,12 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       if (_isMedia3Active) {
         unawaited(_backendSetVolume(_volume));
       } else {
+        final engine = ref.read(playerEngineSettingsProvider);
         unawaited(MpvProControls.applyAudioEnhance(
-          _player, next, includeLoudnorm: ref.read(playerEngineSettingsProvider).audioLoudnorm,
+          _player,
+          next,
+          includeLoudnorm: engine.audioLoudnorm,
+          channelMode: engine.audioChannelMode,
         ));
       }
     },
@@ -270,7 +299,9 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   }
 
   Future<void> _refreshTelemetry() async {
-    if (!mounted || !_showStatsHud || _isMedia3Active) return;
+    if (!mounted || !_showStatsHud) return;
+    unawaited(_refreshProxyDiagnosticsV042());
+    if (_isMedia3Active) return;
     final snapshot = await MpvEngineConfigurator.queryTelemetry(_player);
     if (mounted && _showStatsHud && !_isMedia3Active) _telemetryVN.value = snapshot;
   }
@@ -333,7 +364,9 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
             await Navigator.of(context).pushReplacement(
               MaterialPageRoute<void>(builder: (_) => VideoPlayerPage(
                 target: next, autoPlay: autoPlay,
-                fullscreenController: _fullscreen, androidPipController: _androidPip,
+                fullscreenController: _fullscreen,
+                alwaysOnTopController: _v042.alwaysOnTop,
+                androidPipController: _androidPip,
               )),
             );
           },
@@ -539,6 +572,9 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       onToggleShuffle: () => _update(() => _queue = _queue?.toggleShuffle()),
       onCycleLoopMode: () => _update(() => _queue = _queue?.cycleLoopMode()),
       onMoveItem: (oldIdx, newIdx) => _update(() => _queue = _queue?.moveItem(oldIdx, newIdx)),
+      onRemoveItem: (index) => _update(() => _queue = _queue?.removeAt(index)),
+      onAppendItems: (extra) => _update(() => _queue = _queue?.appendItems(extra)),
+      core: _core,
     ));
   }
 
@@ -632,24 +668,35 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     onAudioDelayChanged: _setAudioDelaySec,
     onSubDelayChanged: _setSubDelaySec,
     onShaderPresetChanged: (preset) {
-      _customShaderPath = null; _update(() => _shaderPreset = preset);
+      _customShaderPath = null;
+      if (ref.read(customShaderChainProvider).isActive) {
+        unawaited(ref.read(customShaderChainProvider.notifier).clearChain());
+      }
+      _update(() => _shaderPreset = preset);
       _persistEngineSettings((s) => s.copyWith(shaderPreset: preset));
       unawaited(_applyShaderPreset());
     },
     onShaderOnlySub4kChanged: (v) {
       _update(() => _shaderOnlySub4k = v);
       _persistEngineSettings((s) => s.copyWith(shaderOnlySub4k: v));
+      if (_hasActiveCustomShaderChainV042) {
+        unawaited(ref.read(customShaderChainProvider.notifier).setOnlySub4k(v));
+      }
       unawaited(_applyShaderPreset(customPath: _customShaderPath));
     },
     onImportCustomShader: (p) { _customShaderPath = p; unawaited(_applyShaderPreset(customPath: p)); },
     onVideoEqChanged: _onVideoEqChanged, onResetZoom: _resetVideoZoom,
     onEngineApplied: () {
-      if (_shaderPreset != FiraShaderPreset.off || (_customShaderPath?.isNotEmpty ?? false)) {
+      if (_shaderPreset != FiraShaderPreset.off || _hasActiveCustomShaderChainV042 || (_customShaderPath?.isNotEmpty ?? false)) {
         unawaited(_applyShaderPreset(customPath: _customShaderPath));
       }
       if (_audioEnhance.hasFilters || _audioEnhance.clampedGain > 100.5) {
+        final engine = ref.read(playerEngineSettingsProvider);
         unawaited(MpvProControls.applyAudioEnhance(
-          _player, _audioEnhance, includeLoudnorm: ref.read(playerEngineSettingsProvider).audioLoudnorm,
+          _player,
+          _audioEnhance,
+          includeLoudnorm: engine.audioLoudnorm,
+          channelMode: engine.audioChannelMode,
         ));
       }
       unawaited(_refreshLiveTelemetryOnce());
@@ -699,6 +746,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
           onResolveBlurayPlaylist: widget.onResolveBlurayPlaylist,
           httpHeaders: widget.httpHeaders,
           fullscreenController: _fullscreen,
+          alwaysOnTopController: _v042.alwaysOnTop,
         ),
       ));
     } catch (e) {
@@ -730,6 +778,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
           onRequestTrickplayFrame: widget.onRequestTrickplayFrame,
           onPreviousChannel: widget.onPreviousChannel, onNextChannel: widget.onNextChannel,
           fullscreenController: _fullscreen,
+          alwaysOnTopController: _v042.alwaysOnTop,
         ),
       ));
     } catch (_) {

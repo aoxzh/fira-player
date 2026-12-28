@@ -212,7 +212,12 @@ impl FiraCore {
         if client_id.is_none() && client_secret.is_none() && access_token.is_none() {
             self.write_scrobbler_secret(CRED_TRAKT_CLIENT_ID, None)?;
             self.write_scrobbler_secret(CRED_TRAKT_CLIENT_SECRET, None)?;
-            return self.write_scrobbler_secret(CRED_TRAKT_ACCESS_TOKEN, None);
+            self.write_scrobbler_secret(CRED_TRAKT_ACCESS_TOKEN, None)?;
+            self.write_scrobbler_secret(CRED_TRAKT_REFRESH_TOKEN, None)?;
+            let _ = self
+                .library
+                .delete_setting_sync(SETTING_TRAKT_TOKEN_EXPIRES_AT.to_string());
+            return Ok(());
         }
         if let Some(cid) = client_id {
             self.write_scrobbler_secret(CRED_TRAKT_CLIENT_ID, Some(cid))?;

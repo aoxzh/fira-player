@@ -9,7 +9,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import kotlin.math.abs
 import kotlin.math.min
 
 /**
@@ -43,6 +42,9 @@ internal class FiraAudioDelayProcessor : BaseAudioProcessor() {
     // Circular ring buffer used when activeDelayMs > 0.
     private var ringBuffer: ByteArray = ByteArray(0)
     private var ringIndex: Int = 0
+
+    // Reusable scratch buffer for circular ring copies on the audio render thread (zero per-frame GC).
+    private val scratchBuffer: ByteArray = ByteArray(8192)
 
     // Bytes to drop when activeDelayMs < 0 (applied after flush or negative delta).
     private var skipBytesRemaining: Int = 0
@@ -155,7 +157,7 @@ internal class FiraAudioDelayProcessor : BaseAudioProcessor() {
         val out = replaceOutputBuffer(remaining)
         val cap = ringBuffer.size
         var left = remaining
-        val scratch = ByteArray(min(left, 8192))
+        val scratch = scratchBuffer
 
         while (left > 0) {
             val chunk = min(left, scratch.size)
@@ -182,7 +184,7 @@ internal class FiraAudioDelayProcessor : BaseAudioProcessor() {
         val target = requestedDelayMs
         if (target == activeDelayMs) return
 
-        val deltaMs = target - activeDelayMs
+        val prevDelayMs = activeDelayMs
         activeDelayMs = target
 
         if (target > 0) {
@@ -212,7 +214,15 @@ internal class FiraAudioDelayProcessor : BaseAudioProcessor() {
         } else {
             ringBuffer = ByteArray(0)
             ringIndex = 0
-            skipBytesRemaining = if (deltaMs < 0) delayMsToBytes(abs(deltaMs)) else 0
+            skipBytesRemaining = when {
+                // Discarding the positive ring buffer already advances output by prevDelayMs
+                // back to 0 ms; only skip an additional |-target| ms if target is negative.
+                prevDelayMs > 0 -> if (target < 0) delayMsToBytes(-target) else 0
+                // Moving more negative from 0 or an existing negative delay: skip only the delta.
+                target < prevDelayMs -> (skipBytesRemaining + delayMsToBytes(prevDelayMs - target))
+                    .coerceAtMost(delayMsToBytes(MAX_DELAY_MS))
+                else -> 0
+            }
         }
         armFadeInRamp()
     }

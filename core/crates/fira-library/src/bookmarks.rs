@@ -5,8 +5,11 @@
 //! 时间戳视频书签持久化存储（SQLite Migration 16，v0.4.2）。
 
 use crate::db::{DbResultExt, Library};
+use crate::profiles::{
+    item_allowed_for_profile_in_db, load_profile_by_id, DEFAULT_OWNER_PROFILE_UID,
+};
 use fira_types::{now_ms, FiraError, Result};
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{params, types::Value, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 /// 单条时间戳视频书签记录（按 `item_uid` 与 `profile_id` 隔离）。
@@ -26,6 +29,45 @@ pub struct VideoBookmark {
     pub note: String,
     /// 创建时间（Unix 毫秒）。
     pub created_at_ms: i64,
+}
+
+/// 单条时间戳视频书签及其关联影视条目元信息（供全局书签中心使用）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VideoBookmarkWithMedia {
+    /// 书签主键 ID。
+    pub id: i64,
+    /// 稳定媒体标识。
+    pub item_uid: String,
+    /// 所属家庭档案 ID。
+    pub profile_id: i64,
+    /// 书签时间戳位置（毫秒）。
+    pub position_ms: i64,
+    /// 用户可选标题标签。
+    pub label: String,
+    /// 用户可选备注。
+    pub note: String,
+    /// 创建时间（Unix 毫秒）。
+    pub created_at_ms: i64,
+    /// 关联的本地媒体条目 ID（若存在于资料库）。
+    pub item_id: Option<i64>,
+    /// 媒体标题（来自资料库条目或回退 `item_uid`）。
+    pub media_title: String,
+    /// 媒体类型（`movie` / `series` / `episode` / `other`）。
+    pub media_kind: String,
+    /// 年份（如有）。
+    pub year: Option<i32>,
+    /// 海报路径（如有）。
+    pub poster_path: Option<String>,
+    /// 剧照/背景图路径（如有）。
+    pub backdrop_path: Option<String>,
+    /// 媒体总时长（毫秒）。
+    pub duration_ms: u64,
+    /// 季号（单集）。
+    pub season_no: Option<u32>,
+    /// 集号（单集）。
+    pub episode_no: Option<u32>,
+    /// 所属剧集父级 ID（单集）。
+    pub parent_id: Option<i64>,
 }
 
 fn map_video_bookmark_row(row: &Row<'_>) -> rusqlite::Result<VideoBookmark> {
@@ -202,6 +244,170 @@ impl Library {
                 )
                 .db()?;
             Ok(affected as u64)
+        })
+        .await
+    }
+
+    /// 跨片库列出指定家庭档案下的全部视频书签（关联 `media_item`，严格执行非 NSFW 与内容分级门禁）。
+    ///
+    /// - 当 `profile_id` 对应默认 `"owner"` 档案且 `include_legacy_zero == true` 时，
+    ///   同时兼容读取早期 `profile_id = 0` 的存量书签，避免老用户升级后书签不可见；
+    /// - 非主档案严格仅返回 `vb.profile_id = profile_id` 的书签并执行家长分级过滤。
+    pub async fn list_all_video_bookmarks(
+        &self,
+        profile_id: i64,
+        query: Option<&str>,
+        kind: Option<&str>,
+        limit: u32,
+        include_legacy_zero: bool,
+    ) -> Result<Vec<VideoBookmarkWithMedia>> {
+        if profile_id < 0 {
+            return Err(FiraError::invalid(
+                "list_all_video_bookmarks requires profile_id >= 0",
+            ));
+        }
+        let clean_query = query
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_lowercase());
+        let clean_kind = kind
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"))
+            .map(|s| s.to_ascii_lowercase());
+        let cap = limit.clamp(1, 500) as usize;
+
+        self.read(move |conn| {
+            let profile = if profile_id > 0 {
+                load_profile_by_id(conn, profile_id).ok()
+            } else {
+                None
+            };
+            let is_owner = profile
+                .as_ref()
+                .is_some_and(|p| p.uid == DEFAULT_OWNER_PROFILE_UID);
+            let merge_legacy = include_legacy_zero && is_owner;
+
+            let mut sql = String::from(
+                "SELECT vb.id, vb.item_uid, vb.profile_id, vb.position_ms, vb.label, vb.note,
+                        vb.created_at_ms, mi.id, mi.title, mi.original_title, mi.kind, mi.year,
+                        COALESCE(NULLIF(TRIM(mi.poster_path), ''), parent.poster_path),
+                        COALESCE(NULLIF(TRIM(mi.backdrop_path), ''), parent.backdrop_path),
+                        COALESCE(mi.duration_ms, 0), mi.season_no, mi.episode_no, mi.parent_id,
+                        COALESCE(mi.is_nsfw, 0), COALESCE(parent.is_nsfw, 0),
+                        COALESCE(mi.overlay_json, '')
+                 FROM video_bookmark vb
+                 LEFT JOIN media_item mi ON mi.uid = vb.item_uid
+                 LEFT JOIN media_item parent ON parent.id = mi.parent_id
+                 WHERE ",
+            );
+            let mut values: Vec<Value> = Vec::new();
+            if merge_legacy {
+                values.push(Value::Integer(profile_id));
+                sql.push_str(&format!("(vb.profile_id = ?{} OR vb.profile_id = 0)", values.len()));
+            } else {
+                values.push(Value::Integer(profile_id));
+                sql.push_str(&format!("vb.profile_id = ?{}", values.len()));
+            }
+            sql.push_str(" AND COALESCE(mi.is_nsfw, 0) = 0 AND COALESCE(parent.is_nsfw, 0) = 0");
+
+            if let Some(ref k) = clean_kind {
+                if k == "series" {
+                    sql.push_str(" AND COALESCE(mi.kind, 'other') IN ('series', 'episode')");
+                } else {
+                    values.push(Value::Text(k.clone()));
+                    sql.push_str(&format!(
+                        " AND LOWER(COALESCE(mi.kind, 'other')) = ?{}",
+                        values.len()
+                    ));
+                }
+            }
+
+            sql.push_str(" ORDER BY vb.created_at_ms DESC, vb.id DESC");
+
+            struct RawRow {
+                entry: VideoBookmarkWithMedia,
+                original_title: Option<String>,
+                overlay_json: String,
+            }
+
+            let mut stmt = conn.prepare(&sql).db()?;
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(values.iter()), |r| {
+                    let item_uid: String = r.get(1)?;
+                    let item_id: Option<i64> = r.get(7)?;
+                    let title: Option<String> = r.get(8)?;
+                    let original_title: Option<String> = r.get(9)?;
+                    let kind_raw: Option<String> = r.get(10)?;
+                    Ok(RawRow {
+                        entry: VideoBookmarkWithMedia {
+                            id: r.get(0)?,
+                            item_uid: item_uid.clone(),
+                            profile_id: r.get(2)?,
+                            position_ms: r.get(3)?,
+                            label: r.get(4)?,
+                            note: r.get(5)?,
+                            created_at_ms: r.get(6)?,
+                            item_id,
+                            media_title: title
+                                .filter(|s| !s.trim().is_empty())
+                                .unwrap_or(item_uid),
+                            media_kind: kind_raw.unwrap_or_else(|| "other".to_string()),
+                            year: r.get(11)?,
+                            poster_path: r.get(12)?,
+                            backdrop_path: r.get(13)?,
+                            duration_ms: r.get::<_, i64>(14)?.max(0) as u64,
+                            season_no: r.get::<_, Option<i64>>(15)?.map(|v| v.max(0) as u32),
+                            episode_no: r.get::<_, Option<i64>>(16)?.map(|v| v.max(0) as u32),
+                            parent_id: r.get(17)?,
+                        },
+                        original_title,
+                        overlay_json: r.get(20)?,
+                    })
+                })
+                .db()?;
+
+            let mut out = Vec::new();
+            for row in rows {
+                let raw = row.db()?;
+                if let Some(ref prof) = profile {
+                    if prof.is_kids || prof.max_rating.is_some() {
+                        if let Some(mid) = raw.entry.item_id {
+                            if !item_allowed_for_profile_in_db(
+                                conn,
+                                prof,
+                                mid,
+                                raw.entry.parent_id,
+                                &raw.overlay_json,
+                            )? {
+                                continue;
+                            }
+                        } else if prof.is_kids {
+                            // Unindexed direct files/URLs are hidden in Kids Mode global hub.
+                            continue;
+                        }
+                    }
+                }
+                if let Some(ref needle) = clean_query {
+                    let hay = format!(
+                        "{} {} {} {}",
+                        raw.entry.label.to_lowercase(),
+                        raw.entry.note.to_lowercase(),
+                        raw.entry.media_title.to_lowercase(),
+                        raw.original_title
+                            .as_deref()
+                            .unwrap_or_default()
+                            .to_lowercase()
+                    );
+                    if !hay.contains(needle) {
+                        continue;
+                    }
+                }
+                out.push(raw.entry);
+                if out.len() >= cap {
+                    break;
+                }
+            }
+            Ok(out)
         })
         .await
     }

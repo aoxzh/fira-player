@@ -1,14 +1,19 @@
 // Sliver grid/list/backdrop-wall content view for LibraryPage with A-Z jump
 // scrubber and pagination footer.
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_custom_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
+import '../../widgets/fira_mascot.dart';
 import '../home/tv_spotlight_header.dart';
 import 'backdrop_wall_card.dart';
+import 'custom_library_switcher_bar.dart';
+import 'library_batch_bar.dart';
 import 'library_list_and_scrubber.dart';
 import 'library_state.dart';
 import 'poster_card.dart';
@@ -97,6 +102,11 @@ class LibraryMediaScrollView extends StatelessWidget {
     required this.onLongPressItem,
     required this.onLoadMore,
     required this.onSelectLetter,
+    this.headerSlivers = const <Widget>[],
+    this.onHeaderExtentMeasured,
+    this.selectionMode = false,
+    this.selectedIds = const <int>{},
+    this.onToggleSelectItem,
   });
 
   final ScrollController scrollController;
@@ -116,6 +126,12 @@ class LibraryMediaScrollView extends StatelessWidget {
   final ValueChanged<FiraMediaItem> onLongPressItem;
   final VoidCallback onLoadMore;
   final ValueChanged<String> onSelectLetter;
+  final List<Widget> headerSlivers;
+  final ValueChanged<double>? onHeaderExtentMeasured;
+  final bool selectionMode;
+  final Set<int> selectedIds;
+  final void Function(FiraMediaItem item, {required bool shiftRange})?
+  onToggleSelectItem;
 
   @override
   Widget build(BuildContext context) {
@@ -130,12 +146,8 @@ class LibraryMediaScrollView extends StatelessWidget {
       builder: (context, constraints) {
         onViewportMeasured(constraints.maxWidth, gutter);
 
-        final scrollView = CustomScrollView(
-          controller: scrollController,
-          scrollCacheExtent: const ScrollCacheExtent.pixels(640),
-          slivers: [
-            if (prefs.viewMode == LibraryViewMode.list)
-              SliverPadding(
+        final mediaSliver = prefs.viewMode == LibraryViewMode.list
+            ? SliverPadding(
                 padding: EdgeInsets.fromLTRB(
                   gutter,
                   FiraSpacing.sm,
@@ -147,25 +159,38 @@ class LibraryMediaScrollView extends StatelessWidget {
                   itemCount: items.length,
                   itemBuilder: (context, idx) {
                     final item = items[idx];
+                    final isSelected = selectedIds.contains(item.id);
+                    void toggle({bool shiftRange = false}) =>
+                        onToggleSelectItem?.call(item, shiftRange: shiftRange);
                     return TvSpotlightFocusableItem(
                       item: item,
                       cardKeyPrefix: 'tv_library_list_card',
                       borderRadius: FiraRadius.card,
-                      onActivate: () => onOpenItem(item),
+                      onActivate: selectionMode
+                          ? () => toggle()
+                          : () => onOpenItem(item),
+                      onLongPress: () => onLongPressItem(item),
                       onFocused: onFocusedTvItem,
-                      child: LibraryListTile(
-                        item: item,
-                        onTap: () => onOpenItem(item),
-                        onSecondaryTapUp: (pos) =>
-                            onSecondaryTapItem(item, pos),
-                        onLongPress: () => onLongPressItem(item),
+                      child: LibrarySelectableOverlay(
+                        selectionActive: selectionMode,
+                        selected: isSelected,
+                        borderRadius: FiraRadius.card,
+                        onToggle: ({required shiftRange}) =>
+                            toggle(shiftRange: shiftRange),
+                        child: LibraryListTile(
+                          item: item,
+                          onTap: () => onOpenItem(item),
+                          onSecondaryTapUp: (pos) =>
+                              onSecondaryTapItem(item, pos),
+                          onLongPress: () => onLongPressItem(item),
+                        ),
                       ),
                     );
                   },
                 ),
               )
-            else if (prefs.viewMode == LibraryViewMode.backdrop)
-              SliverPadding(
+            : prefs.viewMode == LibraryViewMode.backdrop
+            ? SliverPadding(
                 padding: EdgeInsets.fromLTRB(
                   gutter,
                   FiraSpacing.sm,
@@ -182,20 +207,30 @@ class LibraryMediaScrollView extends StatelessWidget {
                   ),
                   delegate: SliverChildBuilderDelegate((context, idx) {
                     final item = items[idx];
-                    return LibraryBackdropCard(
-                      item: item,
-                      onTap: () => onOpenItem(item),
-                      onFocusChange: (hasFocus) {
-                        if (hasFocus) onFocusedTvItem(item);
-                      },
-                      onSecondaryTapUp: (pos) => onSecondaryTapItem(item, pos),
-                      onLongPress: () => onLongPressItem(item),
+                    return LibrarySelectableOverlay(
+                      selectionActive: selectionMode,
+                      selected: selectedIds.contains(item.id),
+                      borderRadius: FiraRadius.card,
+                      onToggle: ({required shiftRange}) =>
+                          onToggleSelectItem?.call(
+                            item,
+                            shiftRange: shiftRange,
+                          ),
+                      child: LibraryBackdropCard(
+                        item: item,
+                        onTap: () => onOpenItem(item),
+                        onFocusChange: (hasFocus) {
+                          if (hasFocus) onFocusedTvItem(item);
+                        },
+                        onSecondaryTapUp: (pos) =>
+                            onSecondaryTapItem(item, pos),
+                        onLongPress: () => onLongPressItem(item),
+                      ),
                     );
                   }, childCount: items.length),
                 ),
               )
-            else
-              SliverPadding(
+            : SliverPadding(
                 padding: EdgeInsets.fromLTRB(
                   gutter,
                   FiraSpacing.sm,
@@ -211,10 +246,17 @@ class LibraryMediaScrollView extends StatelessWidget {
                   ),
                   delegate: SliverChildBuilderDelegate((context, idx) {
                     final item = items[idx];
+                    void toggle() => onToggleSelectItem?.call(
+                      item,
+                      shiftRange: HardwareKeyboard.instance.isShiftPressed,
+                    );
                     return TvSpotlightFocusableItem(
                       item: item,
                       cardKeyPrefix: 'tv_library_card',
-                      onActivate: () => onOpenItem(item),
+                      onActivate: selectionMode
+                          ? toggle
+                          : () => onOpenItem(item),
+                      onLongPress: () => onLongPressItem(item),
                       onFocused: onFocusedTvItem,
                       child: PosterCard(
                         item: item,
@@ -222,11 +264,31 @@ class LibraryMediaScrollView extends StatelessWidget {
                         onSecondaryTapUp: (pos) =>
                             onSecondaryTapItem(item, pos),
                         onLongPress: () => onLongPressItem(item),
+                        selectionMode: selectionMode,
+                        isSelected: selectedIds.contains(item.id),
+                        onSelectionToggle: onToggleSelectItem == null
+                            ? null
+                            : toggle,
                       ),
                     );
                   }, childCount: items.length),
                 ),
-              ),
+              );
+
+        final scrollView = CustomScrollView(
+          key: const Key('library_sliver_scroll_view'),
+          controller: scrollController,
+          scrollCacheExtent: const ScrollCacheExtent.pixels(640),
+          slivers: [
+            ...headerSlivers,
+            SliverLayoutBuilder(
+              builder: (_, sliverConstraints) {
+                onHeaderExtentMeasured?.call(
+                  sliverConstraints.precedingScrollExtent + FiraSpacing.sm,
+                );
+                return mediaSliver;
+              },
+            ),
             if (canLoadMore || loadingMore)
               SliverToBoxAdapter(
                 child: Padding(
@@ -275,4 +337,76 @@ class LibraryMediaScrollView extends StatelessWidget {
       },
     );
   }
+}
+
+/// Shared empty / auto-paging sliver body extracted from `LibraryPage`.
+Widget buildLibraryEmptyContentView({
+  required AppLocalizations l10n,
+  required List<Widget> headerSlivers,
+  required Key filterTransitionKey,
+  required double bottomClearance,
+  required bool showLoadingMore,
+  required bool hasFilters,
+  required FiraCustomLibrary? activeCustomLibrary,
+  required bool rescanningCustom,
+  required VoidCallback onClearFilters,
+  required VoidCallback onOpenSources,
+  required ValueChanged<FiraCustomLibrary> onRescanCustom,
+  required ValueChanged<FiraCustomLibrary> onEditCustom,
+}) {
+  Widget wrap(Widget child, {required Key key}) => CustomScrollView(
+    key: key,
+    slivers: [...headerSlivers, SliverFillRemaining(hasScrollBody: false, child: child)],
+  );
+  if (showLoadingMore) {
+    return wrap(
+      Center(
+        key: const Key('library_filter_loading_more'),
+        child: Padding(
+          padding: EdgeInsets.only(bottom: bottomClearance),
+          child: const CircularProgressIndicator(),
+        ),
+      ),
+      key: const ValueKey('lib_loading_more_scroll'),
+    );
+  }
+  if (hasFilters) {
+    return wrap(
+      FiraEmptyState(
+        pose: FiraMascotPose.thinking,
+        title: l10n.libraryNoFilteredTitle,
+        body: l10n.libraryNoFilteredBody,
+        primaryAction: FilledButton.icon(
+          key: const Key('library_clear_filters_btn'),
+          onPressed: onClearFilters,
+          icon: const Icon(Icons.filter_alt_off_rounded),
+          label: Text(l10n.libraryClearFilters),
+        ),
+      ),
+      key: ValueKey('lib_empty_filtered_$filterTransitionKey'),
+    );
+  }
+  if (activeCustomLibrary != null) {
+    return wrap(
+      CustomLibraryEmptyState(
+        library: activeCustomLibrary,
+        rescanning: rescanningCustom,
+        onRescan: () => onRescanCustom(activeCustomLibrary),
+        onEdit: () => onEditCustom(activeCustomLibrary),
+      ),
+      key: ValueKey('lib_empty_custom_${activeCustomLibrary.id}'),
+    );
+  }
+  return wrap(
+    FiraEmptyState(
+      pose: FiraMascotPose.sad,
+      title: l10n.sourcesEmpty,
+      primaryAction: FilledButton.icon(
+        onPressed: onOpenSources,
+        icon: const Icon(Icons.add_rounded),
+        label: Text(l10n.actionAddSource),
+      ),
+    ),
+    key: ValueKey('lib_empty_$filterTransitionKey'),
+  );
 }

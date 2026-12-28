@@ -75,7 +75,7 @@ abstract final class FiraSizes {
   static const double desktopSidebarCompactWidth = 68;
   static const double mediumRailWidth = 72;
   static const double floatingNavHeight = 58;
-  static const double floatingNavCollapsedHeight = 46;
+  static const double floatingNavCollapsedHeight = 48;
   static const double floatingNavMargin = 12;
   static const double sidebarInsetMargin = 10;
   static const double adaptiveSideSheetWidth = 400;
@@ -264,6 +264,9 @@ abstract final class FiraPalette {
   static const Color lightGlassSpecularBottom = Color(0x28241E18);
   static const Color lightGlassSheen = Color(0x40FFFFFF);
   static const Color lightGlassShadow = Color(0x1F1C1814);
+  static const Color lightSnackBackground = Color(0xFAFFFFFF);
+  static const Color lightTooltipBackground = Color(0xF81B1917);
+  static const Color lightTooltipInk = Color(0xFFFAF8F5);
 
   // Dark（2026 影院黑曜石：#07070A / #101015 / #14141A / #181820）
   static const Color darkBackground = Color(0xFF07070A);
@@ -294,6 +297,8 @@ abstract final class FiraPalette {
   static const Color darkGlassSpecularBottom = Color(0x0AFFFFFF);
   static const Color darkGlassSheen = Color(0x0AFFFFFF);
   static const Color darkGlassShadow = Color(0x66000000);
+  static const Color darkSnackBackground = Color(0xF21B1B24);
+  static const Color darkTooltipBackground = Color(0xF51D1D26);
 
   // Pure Black OLED
   static const Color oledBackground = Color(0xFF000000);
@@ -302,6 +307,8 @@ abstract final class FiraPalette {
   static const Color oledSurfaceElevated = Color(0xFF0D0D12);
   static const Color oledHairlineBorder = Color(0x1CFFFFFF);
   static const Color oledGlassSpecularTop = Color(0x2EFFFFFF);
+  static const Color oledSnackBackground = Color(0xF5121218);
+  static const Color oledTooltipBackground = Color(0xF514141C);
 }
 
 /// 语义扩展色板（通过 `context.firaColors` 访问）。

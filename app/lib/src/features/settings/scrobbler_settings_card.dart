@@ -290,16 +290,34 @@ final scrobblerSettingsProvider =
     );
 
 class ScrobblerSettingsNotifier extends Notifier<ScrobblerSettings> {
+  Future<void>? _hydrateFuture;
+  bool _hydrated = false;
+
   @override
   ScrobblerSettings build() {
-    unawaited(_hydrate());
+    _hydrated = false;
+    _hydrateFuture = _hydrate();
     return const ScrobblerSettings();
   }
 
+  /// Waits for initial keychain/config hydration before callers inspect flags
+  /// such as [ScrobblerSettings.hasTraktAccessToken] during app startup sync.
+  Future<void> ensureHydrated() async {
+    if (_hydrated) return;
+    final pending = _hydrateFuture;
+    if (pending != null) {
+      await pending;
+    }
+  }
+
   Future<void> _hydrate() async {
-    final loaded = await ref.read(scrobblerSettingsStoreProvider).load();
-    if (!ref.mounted) return;
-    state = loaded;
+    try {
+      final loaded = await ref.read(scrobblerSettingsStoreProvider).load();
+      if (!ref.mounted) return;
+      state = loaded;
+    } finally {
+      _hydrated = true;
+    }
   }
 
   Future<void> updateConfig({
