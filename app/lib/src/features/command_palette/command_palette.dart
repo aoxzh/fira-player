@@ -141,6 +141,8 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
   List<_QuickAction> _actions(BuildContext context, AppLocalizations l10n) {
     final nav = Navigator.of(context);
     final hostContext = nav.context;
+    final container = ProviderScope.containerOf(hostContext, listen: false);
+    final hostL10n = AppLocalizations.of(context);
     void openPage(Widget page) {
       if (nav.canPop()) nav.pop();
       nav.push(FiraCinemaPageRoute<void>(builder: (_) => page));
@@ -232,26 +234,34 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
       _QuickAction(
         label: l10n.cmdPaletteScanAll,
         icon: Icons.sync_rounded,
-        onRun: () => closeAndRun(() => unawaited(_scanAllSources(hostContext))),
+        onRun: () => closeAndRun(
+          () => unawaited(
+            _scanAllSources(
+              hostContext: hostContext,
+              container: container,
+              l10n: hostL10n,
+            ),
+          ),
+        ),
       ),
       _QuickAction(
         label: l10n.cmdPaletteToggleTheme,
         icon: Icons.brightness_6_rounded,
         onRun: () => closeAndRun(() {
-          final current = ref.read(themeModeProvider);
+          final current = container.read(themeModeProvider);
           final next = switch (current) {
             ThemeMode.dark => ThemeMode.light,
             ThemeMode.light => ThemeMode.system,
             ThemeMode.system => ThemeMode.dark,
           };
-          ref.read(themeModeProvider.notifier).set(next);
+          container.read(themeModeProvider.notifier).set(next);
         }),
       ),
       _QuickAction(
         label: l10n.cmdPaletteToggleTvMode,
         icon: Icons.tv_rounded,
         onRun: () => closeAndRun(() {
-          ref.read(uiProfileOverrideProvider.notifier).toggleTvMode();
+          container.read(uiProfileOverrideProvider.notifier).toggleTvMode();
         }),
       ),
       _QuickAction(
@@ -282,13 +292,16 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
     ];
   }
 
-  Future<void> _scanAllSources(BuildContext hostContext) async {
-    final l10n = AppLocalizations.of(hostContext);
+  static Future<void> _scanAllSources({
+    required BuildContext hostContext,
+    required ProviderContainer container,
+    required AppLocalizations l10n,
+  }) async {
     var totalAdded = 0;
     var totalUpdated = 0;
     var failed = 0;
     try {
-      final core = ref.read(firaCoreProvider);
+      final core = container.read(firaCoreProvider);
       final sources = await core.listSources();
       for (final src in sources.where(
         (s) => s.enabled && s.scanMode != 'direct',
@@ -301,7 +314,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
           failed++;
         }
       }
-      invalidateAllLibraryProviders(ref);
+      invalidateAllLibraryProvidersInContainer(container);
       if (hostContext.mounted) {
         final msg = failed > 0
             ? l10n.sourcesScanAllWithErrors(totalAdded, totalUpdated, failed)

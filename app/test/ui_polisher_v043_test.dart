@@ -40,6 +40,8 @@ class _PolishFakeCore extends FiraCoreService
   List<FiraUserProfile> profiles = const [FiraUserProfile.defaultOwner];
   List<FiraMediaItem> items = const [];
   List<FiraCustomLibrary> customLibraries = const [];
+  List<FiraSource> sources = const [];
+  final List<int> scannedSourceIds = <int>[];
   FiraNsfwPluginConfig nsfwConfig = const FiraNsfwPluginConfig();
   bool holdLoadingForever = false;
 
@@ -93,7 +95,16 @@ class _PolishFakeCore extends FiraCoreService
   Future<List<FiraCollectionSummary>> listCollections() async => const [];
 
   @override
-  Future<List<FiraSource>> listSources() async => const [];
+  Future<List<FiraSource>> listSources() async => sources;
+
+  @override
+  Future<(int, int)> scanSource(
+    int sourceId, {
+    bool probeHeaders = false,
+  }) async {
+    scannedSourceIds.add(sourceId);
+    return (2, 1);
+  }
 
   @override
   Future<List<FiraMediaItem>>? onListItemsFiltered(
@@ -635,6 +646,61 @@ void main() {
     );
 
     testWidgets(
+      'LibraryPage A-Z scrubber jump accounts for preceding headerSlivers extent',
+      (tester) async {
+        tester.view.physicalSize = const Size(420, 700);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final fake = _PolishFakeCore()
+          ..settings[librarySortBySettingKey] = 'title_asc'
+          ..settings[libraryViewModeSettingKey] = 'list'
+          ..items = [
+            for (var i = 1; i <= 10; i++)
+              _media(i, 'Alpha ${i.toString().padLeft(2, '0')}'),
+            for (var i = 1; i <= 10; i++)
+              _media(100 + i, 'Middle ${i.toString().padLeft(2, '0')}'),
+            for (var i = 1; i <= 10; i++)
+              _media(200 + i, 'Zulu ${i.toString().padLeft(2, '0')}'),
+          ];
+        final container = ProviderContainer(
+          overrides: [firaCoreProvider.overrideWithValue(fake)],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          _wrapApp(
+            Scaffold(body: LibraryPage(onOpenSources: () {})),
+            container: container,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Measure vertical distance from top of viewport to first item ('Alpha 01') — i.e., headerSlivers height.
+        final headerExtentBefore =
+            tester.getTopLeft(find.text('Alpha 01')).dy;
+        expect(headerExtentBefore, greaterThan(100));
+
+        await tester.tap(find.byKey(const Key('library_az_M')));
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pumpAndSettle();
+
+        final scrollCtrl = tester
+            .widget<CustomScrollView>(
+              find.byKey(const Key('library_sliver_scroll_view')),
+            )
+            .controller!;
+        // Must include preceding headerSlivers extent (10 rows * 116 + headerExtent).
+        expect(
+          scrollCtrl.offset,
+          greaterThan(10 * 116.0 + headerExtentBefore - 40),
+        );
+        expect(find.text('Middle 01'), findsOneWidget);
+        expect(tester.getTopLeft(find.text('Middle 01')).dy, lessThan(80));
+      },
+    );
+
+    testWidgets(
       'PosterCard keeps dark scrim contrast in Light mode and supports selectionMode toggle',
       (tester) async {
         var tapped = 0;
@@ -836,6 +902,70 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Switch Family Profile'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'CommandPaletteDialog Scan All runs cleanly after dialog pop without disposed-WidgetRef error',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final fake = _PolishFakeCore()
+          ..sources = const [
+            FiraSource(
+              id: 7,
+              kind: 'local',
+              name: 'Movies SSD',
+              addresses: ['/movies'],
+              rootPath: '',
+              enabled: true,
+              scanMode: 'all',
+            ),
+          ];
+        final container = ProviderContainer(
+          overrides: [firaCoreProvider.overrideWithValue(fake)],
+        );
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          _wrapApp(
+            Scaffold(
+              body: Builder(
+                builder: (ctx) => FilledButton(
+                  key: const Key('open_palette_btn'),
+                  onPressed: () =>
+                      showCommandPalette(ctx, onNavigateTab: (_) {}),
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+            container: container,
+            platform: TargetPlatform.windows,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final tickBefore = container.read(libraryRefreshTickProvider);
+        await tester.tap(find.byKey(const Key('open_palette_btn')));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('cmd_palette_input')),
+          'Scan All',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Scan All Media Sources'));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(fake.scannedSourceIds, [7]);
+        expect(
+          container.read(libraryRefreshTickProvider),
+          greaterThan(tickBefore),
+        );
+        expect(find.textContaining('Cannot use'), findsNothing);
       },
     );
   });

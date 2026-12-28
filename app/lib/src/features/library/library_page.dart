@@ -94,6 +94,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   // Cached layout metrics for A–Z jump scrolling.
   double _lastViewportWidth = 0;
   double _lastGutter = FiraSpacing.pageGutter;
+  double _lastHeaderExtent = 0;
 
   @override
   void initState() {
@@ -418,15 +419,17 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     double maxCrossAxisExtent,
   ) {
     if (!_scrollController.hasClients || items.isEmpty) return;
-    final targetOffset = computeLibraryAlphabetJumpOffset(
-      letter: letter,
-      items: items,
-      prefs: prefs,
-      density: density,
-      maxCrossAxisExtent: maxCrossAxisExtent,
-      viewportWidth: _lastViewportWidth,
-      gutter: _lastGutter,
-    );
+    final targetOffset =
+        _lastHeaderExtent +
+        computeLibraryAlphabetJumpOffset(
+          letter: letter,
+          items: items,
+          prefs: prefs,
+          density: density,
+          maxCrossAxisExtent: maxCrossAxisExtent,
+          viewportWidth: _lastViewportWidth,
+          gutter: _lastGutter,
+        );
     final maxExtent = _scrollController.position.maxScrollExtent;
     _scrollController.jumpTo(targetOffset.clamp(0.0, maxExtent));
   }
@@ -943,6 +946,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     _lastViewportWidth = w;
                     _lastGutter = g;
                   },
+                  onHeaderExtentMeasured: (e) => _lastHeaderExtent = e,
                   onOpenItem: _openDetail,
                   onFocusedTvItem: _setTvFocusedItem,
                   onSecondaryTapItem: (item, pos) =>

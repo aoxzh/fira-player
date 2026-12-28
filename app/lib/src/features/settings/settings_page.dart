@@ -396,7 +396,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       ),
     );
 
-    final oledAvailable = themeMode != ThemeMode.light;
+    final oledAvailable =
+        themeMode != ThemeMode.light &&
+        Theme.of(context).brightness == Brightness.dark;
 
     Widget buildDetailScroll({required bool twoPane}) => SingleChildScrollView(
       key: const Key('settings_detail_scroll_view'),

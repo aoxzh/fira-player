@@ -107,52 +107,43 @@ class FiraSheetHeader extends StatelessWidget {
               ],
               if (onClose != null) ...[
                 const SizedBox(width: FiraSpacing.xs + 2),
-                Builder(
-                  builder: (ctx) {
-                    final platform = Theme.of(ctx).platform;
-                    final isTouch =
-                        platform == TargetPlatform.android ||
-                        platform == TargetPlatform.iOS;
-                    final hitDim = isTouch ? FiraSizes.touchTargetMin : 36.0;
-                    return Tooltip(
-                      message:
-                          closeTooltip ??
-                          MaterialLocalizations.of(ctx).closeButtonTooltip,
-                      child: Material(
-                        type: MaterialType.transparency,
-                        child: InkWell(
-                          key: closeButtonKey,
-                          onTap: onClose,
-                          customBorder: const CircleBorder(),
-                          child: SizedBox(
-                            width: hitDim,
-                            height: hitDim,
-                            child: Center(
-                              child: Container(
-                                width: 30,
-                                height: 30,
-                                decoration: BoxDecoration(
-                                  color: colors.surfaceVariant.withValues(
-                                    alpha: isDark ? 0.72 : 0.88,
-                                  ),
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: colors.hairlineBorder,
-                                    width: 0.75,
-                                  ),
-                                ),
-                                child: Icon(
-                                  Icons.close_rounded,
-                                  size: 17,
-                                  color: colors.onSurfaceVariant,
-                                ),
+                Tooltip(
+                  message:
+                      closeTooltip ??
+                      MaterialLocalizations.of(context).closeButtonTooltip,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      key: closeButtonKey,
+                      onTap: onClose,
+                      customBorder: const CircleBorder(),
+                      child: SizedBox(
+                        width: isTouch ? FiraSizes.touchTargetMin : 36.0,
+                        height: isTouch ? FiraSizes.touchTargetMin : 36.0,
+                        child: Center(
+                          child: Container(
+                            width: 30,
+                            height: 30,
+                            decoration: BoxDecoration(
+                              color: colors.surfaceVariant.withValues(
+                                alpha: isDark ? 0.72 : 0.88,
                               ),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: colors.hairlineBorder,
+                                width: 0.75,
+                              ),
+                            ),
+                            child: Icon(
+                              Icons.close_rounded,
+                              size: 17,
+                              color: colors.onSurfaceVariant,
                             ),
                           ),
                         ),
                       ),
-                    );
-                  },
+                    ),
+                  ),
                 ),
               ],
             ],

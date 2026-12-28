@@ -98,6 +98,7 @@ class LibraryMediaScrollView extends StatelessWidget {
     required this.onLoadMore,
     required this.onSelectLetter,
     this.headerSlivers = const <Widget>[],
+    this.onHeaderExtentMeasured,
   });
 
   final ScrollController scrollController;
@@ -118,6 +119,7 @@ class LibraryMediaScrollView extends StatelessWidget {
   final VoidCallback onLoadMore;
   final ValueChanged<String> onSelectLetter;
   final List<Widget> headerSlivers;
+  final ValueChanged<double>? onHeaderExtentMeasured;
 
   @override
   Widget build(BuildContext context) {
@@ -132,14 +134,8 @@ class LibraryMediaScrollView extends StatelessWidget {
       builder: (context, constraints) {
         onViewportMeasured(constraints.maxWidth, gutter);
 
-        final scrollView = CustomScrollView(
-          key: const Key('library_sliver_scroll_view'),
-          controller: scrollController,
-          scrollCacheExtent: const ScrollCacheExtent.pixels(640),
-          slivers: [
-            ...headerSlivers,
-            if (prefs.viewMode == LibraryViewMode.list)
-              SliverPadding(
+        final mediaSliver = prefs.viewMode == LibraryViewMode.list
+            ? SliverPadding(
                 padding: EdgeInsets.fromLTRB(
                   gutter,
                   FiraSpacing.sm,
@@ -169,8 +165,8 @@ class LibraryMediaScrollView extends StatelessWidget {
                   },
                 ),
               )
-            else if (prefs.viewMode == LibraryViewMode.backdrop)
-              SliverPadding(
+            : prefs.viewMode == LibraryViewMode.backdrop
+            ? SliverPadding(
                 padding: EdgeInsets.fromLTRB(
                   gutter,
                   FiraSpacing.sm,
@@ -199,8 +195,7 @@ class LibraryMediaScrollView extends StatelessWidget {
                   }, childCount: items.length),
                 ),
               )
-            else
-              SliverPadding(
+            : SliverPadding(
                 padding: EdgeInsets.fromLTRB(
                   gutter,
                   FiraSpacing.sm,
@@ -232,7 +227,22 @@ class LibraryMediaScrollView extends StatelessWidget {
                     );
                   }, childCount: items.length),
                 ),
-              ),
+              );
+
+        final scrollView = CustomScrollView(
+          key: const Key('library_sliver_scroll_view'),
+          controller: scrollController,
+          scrollCacheExtent: const ScrollCacheExtent.pixels(640),
+          slivers: [
+            ...headerSlivers,
+            SliverLayoutBuilder(
+              builder: (_, sliverConstraints) {
+                onHeaderExtentMeasured?.call(
+                  sliverConstraints.precedingScrollExtent + FiraSpacing.sm,
+                );
+                return mediaSliver;
+              },
+            ),
             if (canLoadMore || loadingMore)
               SliverToBoxAdapter(
                 child: Padding(
