@@ -740,14 +740,6 @@ class MpvEngineConfigurator {
           'no',
           setPropertyOverride: setPropertyOverride,
         );
-        if (voLower == 'gpu' && !customProps.containsKey('gpu-dumb-mode')) {
-          await _setMpvProperty(
-            player,
-            'gpu-dumb-mode',
-            'yes',
-            setPropertyOverride: setPropertyOverride,
-          );
-        }
       }
       final shaderApplied = await applyPortableDoviP5ShaderFallback(
         player,
@@ -760,14 +752,67 @@ class MpvEngineConfigurator {
         shaderCacheDirOverride: shaderCacheDirOverride,
       );
       if (shaderApplied) return true;
+      // Only enable `gpu-dumb-mode=yes` on Android SW `vo=gpu` when the DoVi P5
+      // GLSL shader is NOT active (since `gpu-dumb-mode=yes` disables FBOs and
+      // ignores `--glsl-shaders` in libmpv).
+      if (!settings.enableDoviP5ShaderFallback &&
+          voLower == 'gpu' &&
+          !customProps.containsKey('gpu-dumb-mode')) {
+        await _setMpvProperty(
+          player,
+          'gpu-dumb-mode',
+          'yes',
+          setPropertyOverride: setPropertyOverride,
+        );
+      }
     }
 
     return appliedFix;
   }
 
+  static List<String> _parseMpvShaderList(String? raw) {
+    final trimmed = raw?.trim() ?? '';
+    if (trimmed.isEmpty) return const [];
+    if (trimmed.startsWith('[')) {
+      try {
+        final decoded = jsonDecode(trimmed);
+        if (decoded is List) {
+          return decoded
+              .map((e) => e?.toString().trim() ?? '')
+              .where((s) => s.isNotEmpty)
+              .toList(growable: false);
+        }
+      } catch (_) {}
+    }
+    if (trimmed.contains(';')) {
+      return trimmed
+          .split(';')
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList(growable: false);
+    }
+    final hasWindowsDrive = RegExp(r'^[a-zA-Z]:[\\/]').hasMatch(trimmed);
+    if (!hasWindowsDrive && trimmed.contains(':')) {
+      return trimmed
+          .split(':')
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList(growable: false);
+    }
+    return [trimmed];
+  }
+
+  static String _normalizeShaderPath(String path) =>
+      path.trim().replaceAll('\\', '/');
+
   /// Evaluates strict DoVi Profile 5 guardrails and attaches the portable
   /// clean-room `//!HOOK MAIN` IPT-PQ-c2 -> BT.709 GLSL shader when `vo=gpu`
   /// / OpenGL ES / ANGLE is active and `gpu-next` is unavailable.
+  ///
+  /// Idempotent on repeated calls: deduplicates against existing `glsl-shaders`
+  /// and removes stale DoVi P5 shader entries before appending so IPT-PQ-c2
+  /// conversion is never stacked twice. Also disables `gpu-dumb-mode` (unless
+  /// explicitly pinned in `customMpvConf`) so `vo=gpu` executes custom shaders.
   static Future<bool> applyPortableDoviP5ShaderFallback(
     Player player, {
     required PlayerEngineSettings settings,
@@ -828,31 +873,61 @@ class MpvEngineConfigurator {
     );
     if (shaderPath == null || shaderPath.isEmpty) return false;
 
-    if (commandOverride != null) {
-      try {
-        await commandOverride(['change-list', 'glsl-shaders', 'append', shaderPath]);
-        return true;
-      } catch (_) {
-        return _setMpvProperty(
-          player,
-          'glsl-shaders',
-          shaderPath,
-          setPropertyOverride: setPropertyOverride,
-        );
-      }
+    // Ensure `gpu-dumb-mode=no` so `vo=gpu` executes custom `--glsl-shaders`
+    // (respecting explicit user override in `customMpvConf`).
+    final customProps = parseCustomMpvConf(settings.customMpvConf);
+    if (!customProps.containsKey('gpu-dumb-mode')) {
+      await _setMpvProperty(
+        player,
+        'gpu-dumb-mode',
+        'no',
+        setPropertyOverride: setPropertyOverride,
+      );
     }
 
-    final platform = player.platform;
-    if (platform is NativePlayer) {
-      try {
-        await platform.command([
-          'change-list',
-          'glsl-shaders',
-          'append',
-          shaderPath,
-        ]);
-        return true;
-      } catch (_) {}
+    // Deduplicate against currently attached shaders to avoid double-mapping.
+    final rawExisting = await prop('glsl-shaders');
+    final existingShaders = _parseMpvShaderList(rawExisting);
+    final targetNorm = _normalizeShaderPath(shaderPath);
+    if (existingShaders.any((p) => _normalizeShaderPath(p) == targetNorm)) {
+      return false;
+    }
+
+    Future<bool> runCmd(List<String> args) async {
+      if (commandOverride != null) {
+        try {
+          await commandOverride(args);
+          return true;
+        } catch (_) {
+          return false;
+        }
+      }
+      final platform = player.platform;
+      if (platform is NativePlayer) {
+        try {
+          await platform.command(args);
+          return true;
+        } catch (_) {
+          return false;
+        }
+      }
+      return false;
+    }
+
+    // Remove any previously attached DoVi P5 shader variant (or best-effort
+    // remove `shaderPath` when `glsl-shaders` property could not be queried).
+    final staleDoviShaders = existingShaders
+        .where((p) => _normalizeShaderPath(p).contains('fira_dovi_p5_'))
+        .toList(growable: false);
+    for (final stale in staleDoviShaders) {
+      await runCmd(['change-list', 'glsl-shaders', 'remove', stale]);
+    }
+    if (rawExisting == null) {
+      await runCmd(['change-list', 'glsl-shaders', 'remove', shaderPath]);
+    }
+
+    if (await runCmd(['change-list', 'glsl-shaders', 'append', shaderPath])) {
+      return true;
     }
     return _setMpvProperty(
       player,

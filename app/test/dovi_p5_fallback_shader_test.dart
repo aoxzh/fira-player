@@ -201,9 +201,11 @@ void main() {
       final tmp = await Directory.systemTemp.createTemp('fira_mpv_dovi_');
       final fakePlayer = _DummyPlayer();
       try {
-        // 1. Android with vo=gpu + DoVi P5 -> applies hwdec=no, gpu-dumb-mode=yes, and shader.
+        // 1. Android with vo=gpu + DoVi P5 -> applies hwdec=no, explicitly sets
+        //    gpu-dumb-mode=no (so vo=gpu executes GLSL shaders), and appends shader.
         final setProps = <String, String>{};
         final commands = <List<String>>[];
+        final attachedShaders = <String>[];
         final appliedGpu =
             await MpvEngineConfigurator.applyAndroidDolbyVisionProfile5Fix(
               fakePlayer,
@@ -218,19 +220,101 @@ void main() {
                 'current-vo' => 'gpu',
                 'video-params/colormatrix' => 'dolbyvision',
                 'video-params/pixelformat' => 'yuv420p10le',
+                'glsl-shaders' => attachedShaders.join(';'),
                 _ => null,
               },
               setPropertyOverride: (k, v) async => setProps[k] = v,
-              commandOverride: (args) async => commands.add(args),
+              commandOverride: (args) async {
+                commands.add(args);
+                if (args.length == 4 && args[2] == 'append') {
+                  attachedShaders.add(args[3]);
+                } else if (args.length == 4 && args[2] == 'remove') {
+                  attachedShaders.remove(args[3]);
+                }
+              },
               shaderCacheDirOverride: tmp,
             );
 
         expect(appliedGpu, isTrue);
         expect(setProps['hwdec'], 'no');
-        expect(setProps['gpu-dumb-mode'], 'yes');
-        expect(commands, hasLength(1));
-        expect(commands.first.sublist(0, 3), ['change-list', 'glsl-shaders', 'append']);
-        expect(File(commands.first[3]).existsSync(), isTrue);
+        expect(setProps['gpu-dumb-mode'], 'no');
+        expect(attachedShaders, hasLength(1));
+        expect(commands.last.sublist(0, 3), ['change-list', 'glsl-shaders', 'append']);
+        expect(File(attachedShaders.single).existsSync(), isTrue);
+
+        // 1b. Repeated call is strictly idempotent (zero duplicate append stacking).
+        final commandsBeforeRepeat = commands.length;
+        final repeated =
+            await MpvEngineConfigurator.applyPortableDoviP5ShaderFallback(
+              fakePlayer,
+              settings: const PlayerEngineSettings(
+                androidVideoRenderer: FiraAndroidVideoRenderer.gpu,
+                enableDoviP5ShaderFallback: true,
+              ),
+              getPropertyOverride: (key) async => switch (key) {
+                'current-tracks/video/dolby-vision-profile' => '5',
+                'current-vo' => 'gpu',
+                'video-params/colormatrix' => 'dolbyvision',
+                'video-params/pixelformat' => 'yuv420p10le',
+                'glsl-shaders' => attachedShaders.join(';'),
+                _ => null,
+              },
+              setPropertyOverride: (k, v) async => setProps[k] = v,
+              commandOverride: (args) async {
+                commands.add(args);
+                if (args.length == 4 && args[2] == 'append') {
+                  attachedShaders.add(args[3]);
+                }
+              },
+              shaderCacheDirOverride: tmp,
+            );
+        expect(repeated, isFalse);
+        expect(commands.length, commandsBeforeRepeat);
+        expect(attachedShaders, hasLength(1));
+
+        // 1c. When `glsl-shaders` property is unreadable (null), removes before
+        //     appending so repeated invocations never stack duplicates.
+        final unknownListCommands = <List<String>>[];
+        final appliedUnknown =
+            await MpvEngineConfigurator.applyPortableDoviP5ShaderFallback(
+              fakePlayer,
+              settings: const PlayerEngineSettings(
+                enableDoviP5ShaderFallback: true,
+              ),
+              getPropertyOverride: (key) async => switch (key) {
+                'current-tracks/video/dolby-vision-profile' => '5',
+                'current-vo' => 'gpu',
+                'video-params/pixelformat' => 'p010',
+                _ => null,
+              },
+              setPropertyOverride: (k, v) async => setProps[k] = v,
+              commandOverride: (args) async => unknownListCommands.add(args),
+              shaderCacheDirOverride: tmp,
+            );
+        expect(appliedUnknown, isTrue);
+        expect(unknownListCommands, hasLength(2));
+        expect(unknownListCommands[0].sublist(0, 3), ['change-list', 'glsl-shaders', 'remove']);
+        expect(unknownListCommands[1].sublist(0, 3), ['change-list', 'glsl-shaders', 'append']);
+
+        // 1d. Respects explicit user `gpu-dumb-mode` override in customMpvConf.
+        final customSetProps = <String, String>{};
+        await MpvEngineConfigurator.applyPortableDoviP5ShaderFallback(
+          fakePlayer,
+          settings: const PlayerEngineSettings(
+            enableDoviP5ShaderFallback: true,
+            customMpvConf: 'gpu-dumb-mode=yes',
+          ),
+          getPropertyOverride: (key) async => switch (key) {
+            'current-tracks/video/dolby-vision-profile' => '5',
+            'current-vo' => 'gpu',
+            'video-params/pixelformat' => 'p010',
+            _ => null,
+          },
+          setPropertyOverride: (k, v) async => customSetProps[k] = v,
+          commandOverride: (_) async {},
+          shaderCacheDirOverride: tmp,
+        );
+        expect(customSetProps.containsKey('gpu-dumb-mode'), isFalse);
 
         // 2. When vo=gpu-next is active, fallback shader is NOT attached.
         final gpuNextCommands = <List<String>>[];
