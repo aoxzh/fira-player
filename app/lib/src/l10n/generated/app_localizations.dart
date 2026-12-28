@@ -732,6 +732,30 @@ abstract class AppLocalizations {
   /// **'Applied'**
   String get syncStatsApplied;
 
+  /// No description provided for @syncStatsPendingMatch.
+  ///
+  /// In en, this message translates to:
+  /// **'Pending match'**
+  String get syncStatsPendingMatch;
+
+  /// No description provided for @syncRetryPending.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry after scan'**
+  String get syncRetryPending;
+
+  /// No description provided for @syncPendingHint.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} synced changes are waiting for media scan. Scan your library, then retry matching.'**
+  String syncPendingHint(int count);
+
+  /// No description provided for @syncRetryPendingDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Applied {applied}, remaining pending {pending}'**
+  String syncRetryPendingDone(int applied, int pending);
+
   /// No description provided for @syncLastError.
   ///
   /// In en, this message translates to:

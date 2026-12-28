@@ -299,6 +299,44 @@ CREATE INDEX IF NOT EXISTS idx_watch_progress_item_uid_played
     ON watch_progress(item_uid, last_played_at DESC);
 "#;
 
+const MIGRATION_0014_SYNC_PENDING_AND_TOMBSTONES: &str = r#"
+-- Fira Player（焰狮影院）跨设备同步待匹配字段暂存与片单删除墓碑（Migration 0014）
+
+CREATE TABLE IF NOT EXISTS sync_pending_field (
+    entity                TEXT NOT NULL,
+    entity_id             TEXT NOT NULL,
+    field                 TEXT NOT NULL,
+    hlc                   TEXT NOT NULL,
+    value_json            TEXT,
+    target_item_uid       TEXT,
+    target_collection_uid TEXT,
+    updated_at            INTEGER NOT NULL,
+    PRIMARY KEY(entity, entity_id, field)
+);
+
+CREATE INDEX IF NOT EXISTS idx_sync_pending_field_item
+    ON sync_pending_field(target_item_uid)
+    WHERE target_item_uid IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_sync_pending_field_collection
+    ON sync_pending_field(target_collection_uid)
+    WHERE target_collection_uid IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS sync_collection_tombstone (
+    collection_uid TEXT PRIMARY KEY,
+    deleted_hlc    TEXT NOT NULL,
+    deleted_at     INTEGER NOT NULL
+);
+
+INSERT OR IGNORE INTO sync_collection_tombstone(collection_uid, deleted_hlc, deleted_at)
+SELECT s.entity_id, MAX(s.hlc), 0
+FROM sync_field_state s
+WHERE s.entity IN ('collection', 'playlist')
+  AND s.field = 'deleted'
+  AND NOT EXISTS (SELECT 1 FROM collection c WHERE c.uid = s.entity_id)
+GROUP BY s.entity_id;
+"#;
+
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_initial.sql")),
     (2, include_str!("../migrations/0002_enrich.sql")),
@@ -313,6 +351,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (11, MIGRATION_0011_NSFW_VAULT_ISOLATION),
     (12, MIGRATION_0012_JELLYFIN_EXTRAS),
     (13, MIGRATION_0013_CUSTOM_LIBRARIES),
+    (14, MIGRATION_0014_SYNC_PENDING_AND_TOMBSTONES),
 ];
 
 /// 执行所有未应用的 SQL 迁移，返回是否发生了结构变更。
@@ -601,6 +640,31 @@ mod tests {
                     |r| r.get(0),
                 )
                 .expect("check migration 13 index");
+            assert_eq!(exists, 1, "missing index {idx}");
+        }
+
+        // 验证 Migration 14 的跨设备同步待匹配表、片单墓碑表与索引已创建
+        for table in ["sync_pending_field", "sync_collection_tombstone"] {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                    rusqlite::params![table],
+                    |r| r.get(0),
+                )
+                .expect("check migration 14 table");
+            assert_eq!(exists, 1, "missing table {table}");
+        }
+        for idx in [
+            "idx_sync_pending_field_item",
+            "idx_sync_pending_field_collection",
+        ] {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?1",
+                    rusqlite::params![idx],
+                    |r| r.get(0),
+                )
+                .expect("check migration 14 index");
             assert_eq!(exists, 1, "missing index {idx}");
         }
     }

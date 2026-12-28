@@ -793,6 +793,9 @@ impl Library {
                 .db()?;
             }
 
+            // 外部 ID 绑定/重关联后立即幂等回放此前按 canonical UID 暂存的同步字段。
+            let _ = crate::sync_store::replay_pending_for_media_id_tx(&tx, item_id.0, now)?;
+
             tx.commit().db()?;
             Ok(())
         })
@@ -1855,6 +1858,8 @@ impl Library {
                                 )
                                 .db()?;
                             }
+                            let _ =
+                                crate::sync_store::replay_pending_for_media_id_tx(&tx, ep_id, now)?;
                         }
                     }
                 }

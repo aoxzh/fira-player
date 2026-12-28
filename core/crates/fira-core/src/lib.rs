@@ -120,7 +120,10 @@ pub use subtitles_danmaku::{
     CMD_SUBTITLE_SAVE_SIDECAR, CRED_AI_TRANSLATOR_API_KEY, CRED_DANDANPLAY_APP_ID,
     CRED_DANDANPLAY_APP_SECRET, CRED_OPENSUBTITLES_API_KEY,
 };
-pub use sync_engine::{SyncConfig, SyncConfigureInput, SyncReport};
+pub use sync_engine::{
+    SyncConfig, SyncConfigureInput, SyncReport, CMD_RESULT_SYNC_REPLAY_PENDING,
+    CMD_SYNC_REPLAY_PENDING, QUERY_SYNC_PENDING_STATS,
+};
 pub use tmm_nfo::{BatchNfoExportReport, NfoBundleReport};
 
 use fira_enrich::{ArtworkCache, ArtworkKind};
@@ -555,6 +558,9 @@ impl FiraCore {
 
     /// 读取应用设置，并透明分发 `__fira_query__:*` / `__fira_cmd_result__:*` 内部通道。
     pub async fn get_setting(&self, key: String) -> Result<Option<String>> {
+        if key == sync_engine::QUERY_SYNC_PENDING_STATS {
+            return self.handle_sync_query(&key).await;
+        }
         if key.starts_with("__fira_query__:")
             || key.starts_with(custom_libraries::CMD_RESULT_CUSTOM_LIBS_PREFIX)
             || key.starts_with(subtitles_danmaku::CMD_RESULT_SUBTITLE_PREFIX)
@@ -565,8 +571,11 @@ impl FiraCore {
         self.library.get_setting(key).await
     }
 
-    /// 写入应用设置，并透明路由 `__fira_cmd__:` 保留维护命令（孤立清理 / 全量重扫 / 清除应用数据 / 自定义媒体库 / 字幕侧车 / 刮削覆写）。
+    /// 写入应用设置，并透明路由 `__fira_cmd__:` 保留维护命令（孤立清理 / 全量重扫 / 清除应用数据 / 自定义媒体库 / 字幕侧车 / 刮削覆写 / 同步待匹配重放）。
     pub async fn set_setting(&self, key: String, value: String) -> Result<()> {
+        if key.starts_with("__fira_cmd__:sync:") {
+            return self.handle_sync_cmd(&key, &value).await;
+        }
         if key.starts_with("__fira_cmd__:custom_libraries:") {
             return self.handle_custom_library_cmd(&key, &value).await;
         }

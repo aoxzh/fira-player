@@ -854,6 +854,8 @@ class FiraSyncConfig {
     this.lastPushed = 0,
     this.lastPulled = 0,
     this.lastApplied = 0,
+    this.lastPendingMatch = 0,
+    this.pendingMatchCount = 0,
     this.lastError,
   });
 
@@ -868,9 +870,15 @@ class FiraSyncConfig {
   final int lastPushed;
   final int lastPulled;
   final int lastApplied;
+  final int lastPendingMatch;
+  final int pendingMatchCount;
   final String? lastError;
 
-  factory FiraSyncConfig.fromDto(rust_api.SyncConfigDto dto) => FiraSyncConfig(
+  factory FiraSyncConfig.fromDto(
+    rust_api.SyncConfigDto dto, {
+    int lastPendingMatch = 0,
+    int pendingMatchCount = 0,
+  }) => FiraSyncConfig(
     enabled: dto.enabled,
     channel: dto.channel,
     sourceId: dto.sourceId?.toInt(),
@@ -882,6 +890,8 @@ class FiraSyncConfig {
     lastPushed: dto.lastPushed.toInt(),
     lastPulled: dto.lastPulled.toInt(),
     lastApplied: dto.lastApplied.toInt(),
+    lastPendingMatch: lastPendingMatch,
+    pendingMatchCount: pendingMatchCount,
     lastError: dto.lastError,
   );
 }
@@ -892,6 +902,7 @@ class FiraSyncReport {
     this.pushed = 0,
     this.pulled = 0,
     this.applied = 0,
+    this.pendingMatch = 0,
     this.watchProgress = 0,
     this.favorites = 0,
     this.settings = 0,
@@ -900,18 +911,52 @@ class FiraSyncReport {
   final int pushed;
   final int pulled;
   final int applied;
+  final int pendingMatch;
   final int watchProgress;
   final int favorites;
   final int settings;
 
-  factory FiraSyncReport.fromDto(rust_api.SyncReportDto dto) => FiraSyncReport(
+  factory FiraSyncReport.fromDto(
+    rust_api.SyncReportDto dto, {
+    int pendingMatch = 0,
+  }) => FiraSyncReport(
     pushed: dto.pushed.toInt(),
     pulled: dto.pulled.toInt(),
     applied: dto.applied.toInt(),
+    pendingMatch: pendingMatch,
     watchProgress: dto.watchProgress.toInt(),
     favorites: dto.favorites.toInt(),
     settings: dto.settings.toInt(),
   );
+}
+
+/// 扫库后重试回放待匹配同步字段的结果。
+class FiraSyncPendingReplayReport {
+  const FiraSyncPendingReplayReport({
+    this.received = 0,
+    this.applied = 0,
+    this.pendingMatch = 0,
+    this.favorites = 0,
+    this.collections = 0,
+    this.metadataOverrides = 0,
+  });
+
+  final int received;
+  final int applied;
+  final int pendingMatch;
+  final int favorites;
+  final int collections;
+  final int metadataOverrides;
+
+  factory FiraSyncPendingReplayReport.fromJson(Map<String, dynamic> json) =>
+      FiraSyncPendingReplayReport(
+        received: (json['received'] as num?)?.toInt() ?? 0,
+        applied: (json['applied'] as num?)?.toInt() ?? 0,
+        pendingMatch: (json['pending_match'] as num?)?.toInt() ?? 0,
+        favorites: (json['favorites'] as num?)?.toInt() ?? 0,
+        collections: (json['collections'] as num?)?.toInt() ?? 0,
+        metadataOverrides: (json['metadata_overrides'] as num?)?.toInt() ?? 0,
+      );
 }
 
 /// 是否为 Jellyfin / Emby / Plex 媒体服务器源。
@@ -2719,11 +2764,43 @@ class FiraCoreService {
     );
   }
 
+  static const String kFiraCmdSyncReplayPending =
+      '__fira_cmd__:sync:replay_pending';
+  static const String kFiraCmdResultSyncReplayPending =
+      '__fira_cmd_result__:sync:replay_pending';
+  static const String kFiraQuerySyncPendingStats =
+      '__fira_query__:sync:pending_stats';
+
+  Future<({int pendingMatchCount, int lastPendingMatch})>
+  _readSyncPendingStats() async {
+    try {
+      final raw = await getSetting(kFiraQuerySyncPendingStats);
+      if (raw == null || raw.trim().isEmpty) {
+        return (pendingMatchCount: 0, lastPendingMatch: 0);
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        return (
+          pendingMatchCount:
+              (decoded['pending_match_count'] as num?)?.toInt() ?? 0,
+          lastPendingMatch:
+              (decoded['last_pending_match'] as num?)?.toInt() ?? 0,
+        );
+      }
+    } catch (_) {}
+    return (pendingMatchCount: 0, lastPendingMatch: 0);
+  }
+
   Future<FiraSyncConfig> getSyncConfig() async {
     await ensureInitialized();
     if (!_nativeAvailable) return const FiraSyncConfig();
     final dto = await rust_api.getSyncConfig();
-    return FiraSyncConfig.fromDto(dto);
+    final stats = await _readSyncPendingStats();
+    return FiraSyncConfig.fromDto(
+      dto,
+      lastPendingMatch: stats.lastPendingMatch,
+      pendingMatchCount: stats.pendingMatchCount,
+    );
   }
 
   Future<FiraSyncConfig> configureSync({
@@ -2744,14 +2821,38 @@ class FiraCoreService {
       httpToken: httpToken,
       clearHttpToken: clearHttpToken,
     );
-    return FiraSyncConfig.fromDto(dto);
+    final stats = await _readSyncPendingStats();
+    return FiraSyncConfig.fromDto(
+      dto,
+      lastPendingMatch: stats.lastPendingMatch,
+      pendingMatchCount: stats.pendingMatchCount,
+    );
   }
 
   Future<FiraSyncReport> syncNow() async {
     await ensureInitialized();
     if (!_nativeAvailable) return const FiraSyncReport();
     final dto = await rust_api.syncNow();
-    return FiraSyncReport.fromDto(dto);
+    final stats = await _readSyncPendingStats();
+    return FiraSyncReport.fromDto(dto, pendingMatch: stats.pendingMatchCount);
+  }
+
+  /// 扫库后重试回放待匹配的跨设备同步字段（零 FRB 命令路由）。
+  Future<FiraSyncPendingReplayReport> replayPendingSyncOps() async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return const FiraSyncPendingReplayReport();
+    await setSetting(kFiraCmdSyncReplayPending, '1');
+    final raw = await getSetting(kFiraCmdResultSyncReplayPending);
+    if (raw == null || raw.trim().isEmpty) {
+      return const FiraSyncPendingReplayReport();
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        return FiraSyncPendingReplayReport.fromJson(decoded);
+      }
+    } catch (_) {}
+    return const FiraSyncPendingReplayReport();
   }
 
   /// 扫描局域网里的 Chromecast 与 DLNA 设备。

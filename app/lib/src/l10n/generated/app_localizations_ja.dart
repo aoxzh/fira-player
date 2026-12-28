@@ -332,6 +332,22 @@ class AppLocalizationsJa extends AppLocalizations {
   String get syncStatsApplied => '適用';
 
   @override
+  String get syncStatsPendingMatch => '一致待ち';
+
+  @override
+  String get syncRetryPending => 'スキャン後に再適用';
+
+  @override
+  String syncPendingHint(int count) {
+    return '$count 件の同期データがメディアスキャン待ちです。スキャン完了後に再適用してください。';
+  }
+
+  @override
+  String syncRetryPendingDone(int applied, int pending) {
+    return '$applied 件を適用、残り一致待ち $pending 件';
+  }
+
+  @override
   String get syncLastError => '最後のエラー';
 
   @override

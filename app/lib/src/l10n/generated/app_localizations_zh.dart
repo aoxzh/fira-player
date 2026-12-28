@@ -329,6 +329,22 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncStatsApplied => '已应用';
 
   @override
+  String get syncStatsPendingMatch => '待匹配';
+
+  @override
+  String get syncRetryPending => '扫库后重试匹配';
+
+  @override
+  String syncPendingHint(int count) {
+    return '有 $count 条同步记录等待本地扫库匹配，完成扫库后可点击重试。';
+  }
+
+  @override
+  String syncRetryPendingDone(int applied, int pending) {
+    return '已应用 $applied 条，仍待匹配 $pending 条';
+  }
+
+  @override
   String get syncLastError => '最近错误';
 
   @override
@@ -4719,6 +4735,22 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get syncStatsApplied => '已套用';
+
+  @override
+  String get syncStatsPendingMatch => '待比對';
+
+  @override
+  String get syncRetryPending => '掃庫後重試比對';
+
+  @override
+  String syncPendingHint(int count) {
+    return '有 $count 筆同步紀錄等待本機掃庫比對，完成掃庫後可點擊重試。';
+  }
+
+  @override
+  String syncRetryPendingDone(int applied, int pending) {
+    return '已套用 $applied 筆，仍待比對 $pending 筆';
+  }
 
   @override
   String get syncLastError => '最近錯誤';
@@ -9115,6 +9147,22 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get syncStatsApplied => '已套用';
+
+  @override
+  String get syncStatsPendingMatch => '待比對';
+
+  @override
+  String get syncRetryPending => '掃庫後重試比對';
+
+  @override
+  String syncPendingHint(int count) {
+    return '有 $count 筆同步紀錄等待本機掃庫比對，完成掃庫後可點擊重試。';
+  }
+
+  @override
+  String syncRetryPendingDone(int applied, int pending) {
+    return '已套用 $applied 筆，仍待比對 $pending 筆';
+  }
 
   @override
   String get syncLastError => '最近錯誤';
