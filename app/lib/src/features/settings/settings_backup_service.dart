@@ -18,10 +18,14 @@ import '../../layout/tv_focus.dart';
 import '../../platform/desktop_tray/desktop_tray_settings.dart';
 import '../../theme/theme_settings.dart';
 import '../home/home_shelves_sheet.dart';
+import '../library/collections_page.dart';
 import '../library/downloads_page.dart';
+import '../library/library_facets.dart';
 import '../library/library_state.dart';
 import '../player/bluray_runtime.dart';
 import '../player/player_engine.dart';
+import '../player/player_subtitle_nav.dart';
+import '../player/player_video_dsp.dart';
 import '../player/subtitle_style_sheet.dart';
 import 'app_updater.dart';
 import 'auto_sync_controller.dart';
@@ -39,8 +43,12 @@ abstract final class SettingsBackupKeys {
 
   static const String playerEngineSettings = 'player.engine_settings';
   static const String playerSubtitleStyle = 'player.subtitle_style';
+  static const String playerSubtitleEncoding = kSubtitleEncodingSettingKey;
+  static const String playerSubtitleEncodingLegacy = 'player.subtitle_encoding';
+  static const String playerVideoEq = kPlayerVideoEqSettingKey;
   static const String playerCustomHotkeys = 'player.custom_hotkeys';
   static const String playerGesturePrefs = 'player.gesture_prefs';
+  static const String playerMouseBindings = 'player.mouse_bindings';
   static const String playerBlurayMenuSettings = 'player.bluray_menu_settings';
 
   static const String enrichAutoAfterScan = 'enrich.auto_after_scan';
@@ -92,12 +100,18 @@ const Set<String> _kAllowedExactKeys = <String>{
   SettingsBackupKeys.uiProfile,
   SettingsBackupKeys.playerEngineSettings,
   SettingsBackupKeys.playerSubtitleStyle,
+  SettingsBackupKeys.playerSubtitleEncoding,
+  SettingsBackupKeys.playerSubtitleEncodingLegacy,
+  SettingsBackupKeys.playerVideoEq,
   SettingsBackupKeys.playerCustomHotkeys,
   SettingsBackupKeys.playerGesturePrefs,
+  SettingsBackupKeys.playerMouseBindings,
   SettingsBackupKeys.playerBlurayMenuSettings,
   kPlaybackCacheEnabledKey,
   kPlaybackCacheMaxGbKey,
   homeShelvesConfigSettingKey,
+  kCollectionsOrderSettingKey,
+  kLibrarySmartCollectionsSettingKey,
   kOfficialOnlineAnimePluginSettingKey,
   kOfficialIptvPluginSettingKey,
   OfflineWifiOnlyNotifier.settingKey,
@@ -112,6 +126,8 @@ const Set<String> _kAllowedExactKeys = <String>{
 const List<String> _kAllowedKeyPrefixes = <String>[
   'theme.',
   'library.',
+  'collections.',
+  'series_skip.',
   'offline.auto_',
   'bluray.',
   'desktop_tray.',
@@ -127,17 +143,23 @@ const List<String> kSettingsBackupKnownCoreKeys = <String>[
   SettingsBackupKeys.uiProfile,
   DesktopTraySettingKeys.trayEnabled,
   DesktopTraySettingKeys.closeToTray,
-  // Playback engine, subtitle & Blu-ray
+  // Playback engine, subtitle, Video DSP & Blu-ray
   SettingsBackupKeys.playerEngineSettings,
   SettingsBackupKeys.playerSubtitleStyle,
+  SettingsBackupKeys.playerSubtitleEncoding,
+  SettingsBackupKeys.playerSubtitleEncodingLegacy,
+  SettingsBackupKeys.playerVideoEq,
   SettingsBackupKeys.playerBlurayMenuSettings,
   kPlaybackCacheEnabledKey,
   kPlaybackCacheMaxGbKey,
-  // Hotkeys & gestures
+  // Hotkeys, gestures & mouse bindings
   SettingsBackupKeys.playerCustomHotkeys,
   SettingsBackupKeys.playerGesturePrefs,
-  // Home & library
+  SettingsBackupKeys.playerMouseBindings,
+  // Home, collections & library
   homeShelvesConfigSettingKey,
+  kCollectionsOrderSettingKey,
+  kLibrarySmartCollectionsSettingKey,
   librarySortBySettingKey,
   libraryKindSettingKey,
   libraryViewModeSettingKey,
@@ -189,12 +211,17 @@ SettingsBackupCategory categoryForBackupKey(String key) {
     return SettingsBackupCategory.appearance;
   }
   if (k == SettingsBackupKeys.playerCustomHotkeys ||
-      k == SettingsBackupKeys.playerGesturePrefs) {
+      k == SettingsBackupKeys.playerGesturePrefs ||
+      k == SettingsBackupKeys.playerMouseBindings) {
     return SettingsBackupCategory.hotkeysAndGestures;
   }
   if (k == SettingsBackupKeys.playerEngineSettings ||
       k == SettingsBackupKeys.playerSubtitleStyle ||
+      k == SettingsBackupKeys.playerSubtitleEncoding ||
+      k == SettingsBackupKeys.playerSubtitleEncodingLegacy ||
+      k == SettingsBackupKeys.playerVideoEq ||
       k == SettingsBackupKeys.playerBlurayMenuSettings ||
+      k.startsWith('series_skip.') ||
       k.startsWith('bluray.') ||
       k == kPlaybackCacheEnabledKey ||
       k == kPlaybackCacheMaxGbKey) {
@@ -509,6 +536,29 @@ Future<SettingsBackupPayload> exportSettingsBackup({
     ...extraCandidateKeys,
   };
 
+  // Discover dynamic per-series / per-collection keys via allowlisted zero-FRB prefix query.
+  for (final dynamicPrefix in const <String>[
+    'series_skip.',
+    'collections.item_order.',
+  ]) {
+    try {
+      final rawList = await core.getSetting(
+        '__fira_query__:setting:list_prefix:$dynamicPrefix',
+      );
+      if (rawList != null && rawList.trim().isNotEmpty) {
+        final decoded = jsonDecode(rawList);
+        if (decoded is List) {
+          for (final entry in decoded) {
+            final k = entry.toString().trim();
+            if (k.startsWith(dynamicPrefix) && isSettingsBackupKeyAllowed(k)) {
+              candidateKeys.add(k);
+            }
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
   for (final key in candidateKeys) {
     if (!isSettingsBackupKeyAllowed(key)) continue;
     try {
@@ -620,11 +670,16 @@ Future<SettingsBackupRestoreResult> restoreSettingsBackup({
       written.add(entry.key);
     }
   } catch (_) {
-    // Best-effort atomic rollback of keys written before the failure.
+    // Best-effort atomic rollback: restore previous values or delete keys
+    // that did not exist prior to this restore batch.
     for (final key in written.reversed) {
       final prev = previousValues[key];
       try {
-        await core.setSetting(key, prev ?? '');
+        if (prev == null) {
+          await core.deleteSetting(key);
+        } else {
+          await core.setSetting(key, prev);
+        }
       } catch (_) {}
     }
     rethrow;
@@ -738,6 +793,10 @@ Future<void> _refreshProvidersAfterRestore({
   if (restored.keys.any((k) => k.startsWith('library.'))) {
     ref.invalidate(libraryGridDensityProvider);
     ref.invalidate(libraryPreferencesProvider);
+    ref.invalidate(librarySmartCollectionsProvider);
     invalidateAllLibraryProviders(ref);
+  }
+  if (restored.keys.any((k) => k.startsWith('collections.'))) {
+    ref.invalidate(collectionsProvider);
   }
 }

@@ -1671,10 +1671,19 @@ List<FiraMediaItem> applyClientLibraryFilter(
         return false;
       }
     }
-    if (filter.minResolutionHeight != null &&
-        filter.minResolutionHeight! >= 2160 &&
-        item.resolutionBadge != '4K') {
-      return false;
+    if (filter.minResolutionHeight != null && filter.minResolutionHeight! > 0) {
+      final minH = filter.minResolutionHeight!;
+      final rawBadge = item.resolutionBadge?.trim().toLowerCase() ?? '';
+      final is8k = rawBadge.contains('8k') || rawBadge.contains('4320');
+      final resNorm = _normalizeClientResolution(item.resolutionBadge);
+      final ok = switch (minH) {
+        >= 4320 => is8k,
+        >= 2160 => resNorm == '4k',
+        >= 1080 => resNorm == '4k' || resNorm == '1080p',
+        >= 720 => resNorm == '4k' || resNorm == '1080p' || resNorm == '720p',
+        _ => true,
+      };
+      if (!ok) return false;
     }
     if (filter.hdrOnly &&
         (item.hdrBadge == null || item.hdrBadge!.trim().isEmpty)) {
@@ -1797,8 +1806,9 @@ extension FiraLibraryBridgeExt on FiraCoreService {
   }
 
   Future<List<FiraMediaItem>> listItemsFiltered(
-    FiraLibraryFilter filter,
-  ) async {
+    FiraLibraryFilter filter, {
+    int? profileId,
+  }) async {
     final hooked = _hooks?.onListItemsFiltered(filter);
     if (hooked != null) return hooked;
     await ensureInitialized();
@@ -1810,9 +1820,13 @@ extension FiraLibraryBridgeExt on FiraCoreService {
       );
       return applyClientLibraryFilter(raw, filter);
     }
-    if (filter.hasExtendedSqlFilters) {
+    if (filter.hasExtendedSqlFilters || profileId != null) {
+      final payload = Map<String, dynamic>.from(filter.toRpcJson());
+      if (profileId != null) {
+        payload['profile_id'] = profileId;
+      }
       final raw = await getSetting(
-        '$kFiraQueryLibraryItemsFilteredPrefix${jsonEncode(filter.toRpcJson())}',
+        '$kFiraQueryLibraryItemsFilteredPrefix${jsonEncode(payload)}',
       );
       if (raw != null && raw.trim().isNotEmpty) {
         final decoded = jsonDecode(raw);
@@ -2697,6 +2711,7 @@ extension FiraLibraryBridgeExt on FiraCoreService {
 
 final libraryGenresProvider = FutureProvider<List<FiraGenreCount>>((ref) async {
   ref.watch(libraryRefreshTickProvider);
+  ref.watch(activeFamilyProfileProvider);
   return ref.read(firaCoreProvider).listGenres();
 });
 
@@ -2708,6 +2723,12 @@ final filteredLibraryMediaProvider =
       ref.watch(libraryRefreshTickProvider);
       final core = ref.read(firaCoreProvider);
       final restricted = await resolveRestrictedActiveProfile(ref);
+      // Native Rust executes full SQL facets (genre, anime, 8K/1080p/720p,
+      // sorting, pagination) with profile_id rating & progress scoping before
+      // LIMIT/OFFSET.
+      if (core.nativeAvailable && RustLib.instance.initialized) {
+        return core.listItemsFiltered(filter, profileId: restricted?.id);
+      }
       if (restricted != null) {
         final scoped = await core.listMediaForProfile(
           profileId: restricted.id,
@@ -2722,9 +2743,6 @@ final filteredLibraryMediaProvider =
           filter,
         );
         if (hooked != null) return hooked;
-      }
-      if (core.nativeAvailable && RustLib.instance.initialized) {
-        return core.listItemsFiltered(filter);
       }
       // Graceful fallback for pure-Dart tests overriding `libraryMediaProvider`.
       final raw = await ref.watch(

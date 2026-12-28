@@ -115,6 +115,7 @@ class MediaDetailSectionsConfig {
     this.preloadingEpisodes = false,
     this.extras = const [],
     this.onPlayExtra,
+    this.bookmarksSection,
     required this.similarItems,
     required this.onTapSimilarItem,
   });
@@ -141,6 +142,7 @@ class MediaDetailSectionsConfig {
   final bool preloadingEpisodes;
   final List<FiraMediaItem> extras;
   final ValueChanged<FiraMediaItem>? onPlayExtra;
+  final Widget? bookmarksSection;
   final List<FiraMediaItem> similarItems;
   final ValueChanged<FiraMediaItem> onTapSimilarItem;
 }
@@ -430,6 +432,8 @@ class _ScrollableDetailRightPane extends StatelessWidget {
                   onPlayExtra: sections.onPlayExtra!,
                 ),
               ),
+            if (sections.bookmarksSection != null)
+              section(sections.bookmarksSection!),
             if (sections.credits.isNotEmpty)
               section(
                 MediaDetailCastSection(
@@ -512,6 +516,8 @@ class MediaDetailAdaptiveBody extends StatelessWidget {
               onToggle: sections.onToggleOverview,
             ),
           ),
+        if (sections.bookmarksSection != null)
+          section(sections.bookmarksSection!),
         if (sections.credits.isNotEmpty)
           section(
             MediaDetailCastSection(

@@ -173,6 +173,11 @@ class _LibraryFolderViewState extends ConsumerState<LibraryFolderView> {
   };
 
   Future<void> _openSourceFolder(FiraSource src, String path) async {
+    final activeProfile = ref.read(activeFamilyProfileProvider).asData?.value;
+    if (activeProfile != null &&
+        (activeProfile.isKids || activeProfile.maxRating != null)) {
+      return;
+    }
     if (isMediaServerKind(src.kind) && src.scanMode == 'direct') {
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
@@ -207,6 +212,11 @@ class _LibraryFolderViewState extends ConsumerState<LibraryFolderView> {
   }
 
   Future<void> _playRemoteFile(FiraSource src, FiraRemoteVideoEntry file) async {
+    final activeProfile = ref.read(activeFamilyProfileProvider).asData?.value;
+    if (activeProfile != null &&
+        (activeProfile.isKids || activeProfile.maxRating != null)) {
+      return;
+    }
     try {
       final target = await ref
           .read(firaCoreProvider)
@@ -218,9 +228,12 @@ class _LibraryFolderViewState extends ConsumerState<LibraryFolderView> {
         );
         return;
       }
+      final scopedTarget = target.profileId != null
+          ? target
+          : target.copyWith(profileId: activeProfile?.id);
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (_) => VideoPlayerPage(target: target),
+          builder: (_) => VideoPlayerPage(target: scopedTarget),
         ),
       );
     } catch (e) {
@@ -315,11 +328,17 @@ class _LibraryFolderViewState extends ConsumerState<LibraryFolderView> {
     final locale = Localizations.localeOf(context);
     final colors = context.firaColors;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final sources = ref.watch(sourcesProvider).asData?.value ?? const <FiraSource>[];
+    final activeProfile = ref.watch(activeFamilyProfileProvider).asData?.value;
+    final isRestrictedProfile =
+        activeProfile != null &&
+        (activeProfile.isKids || activeProfile.maxRating != null);
+    final sources = isRestrictedProfile
+        ? const <FiraSource>[]
+        : (ref.watch(sourcesProvider).asData?.value ?? const <FiraSource>[]);
     final buckets = groupLibraryItemsByFolder(widget.items);
 
-    // 1. Active live media source directory drill-down
-    if (_activeSource != null) {
+    // 1. Active live media source directory drill-down (blocked for Kids/rating-limited profiles)
+    if (!isRestrictedProfile && _activeSource != null) {
       final src = _activeSource!;
       final crumb = _remotePath.isEmpty
           ? src.name
@@ -493,6 +512,40 @@ class _LibraryFolderViewState extends ConsumerState<LibraryFolderView> {
         widget.bottomClearance,
       ),
       children: [
+        if (isRestrictedProfile) ...[
+          FiraSurfaceCard(
+            key: const Key('library_folder_restricted_notice'),
+            padding: const EdgeInsets.symmetric(
+              horizontal: FiraSpacing.md,
+              vertical: FiraSpacing.sm,
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.shield_outlined,
+                  size: 18,
+                  color: colors.onSurfaceVariant,
+                ),
+                const SizedBox(width: FiraSpacing.sm),
+                Expanded(
+                  child: Text(
+                    _t(
+                      locale,
+                      en: 'Direct folder browsing is restricted under Kids / parental control profiles.',
+                      zhHans: '儿童模式或分级限制档案下已隐藏原始媒体源目录浏览。',
+                      zhHant: '兒童模式或分級限制檔案下已隱藏原始媒體來源目錄瀏覽。',
+                      ja: 'キッズモードまたは年齢制限プロフィールでは元のソースフォルダ閲覧が制限されています。',
+                    ),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: FiraSpacing.md),
+        ],
         if (sources.isNotEmpty) ...[
           FiraSectionHeader(
             title: _t(

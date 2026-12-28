@@ -407,9 +407,15 @@ Future<void> executeMediaQuickAction({
           return;
         }
         if (!context.mounted) return;
+        final activeProfileId =
+            target.profileId ??
+            ref.read(activeFamilyProfileProvider).asData?.value.id;
+        final scopedTarget = target.profileId != null
+            ? target
+            : target.copyWith(profileId: activeProfileId);
         await Navigator.of(context).push(
           FiraCinemaPageRoute<void>(
-            builder: (_) => VideoPlayerPage(target: target),
+            builder: (_) => VideoPlayerPage(target: scopedTarget),
           ),
         );
       } catch (e) {
@@ -440,10 +446,18 @@ Future<void> executeMediaQuickAction({
           return;
         }
         if (!context.mounted) return;
+        final activeProfileId =
+            target.profileId ??
+            ref.read(activeFamilyProfileProvider).asData?.value.id;
+        final scopedTarget = target.profileId != null
+            ? target
+            : target.copyWith(profileId: activeProfileId);
         await Navigator.of(context).push(
           FiraCinemaPageRoute<void>(
-            builder: (_) =>
-                VideoPlayerPage(target: target, startFromBeginning: true),
+            builder: (_) => VideoPlayerPage(
+              target: scopedTarget,
+              startFromBeginning: true,
+            ),
           ),
         );
       } catch (e) {

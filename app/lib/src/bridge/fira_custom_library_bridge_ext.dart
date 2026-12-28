@@ -619,13 +619,17 @@ extension FiraCustomLibraryBridgeExt on FiraCoreService {
     ];
   }
 
-  /// Lists genre counts scoped to [libraryId].
-  Future<List<FiraGenreCount>> listCustomLibraryGenres(int libraryId) async {
+  /// Lists genre counts scoped to [libraryId] (and optional [profileId]).
+  Future<List<FiraGenreCount>> listCustomLibraryGenres(
+    int libraryId, {
+    int? profileId,
+  }) async {
     final hooked = _customLibraryHooks?.onListCustomLibraryGenres(libraryId);
     if (hooked != null) return hooked;
-    final raw = await getSetting(
-      '$kFiraQueryCustomLibrariesGenresPrefix$libraryId',
-    );
+    final key = profileId != null
+        ? '$kFiraQueryCustomLibrariesGenresPrefix$libraryId:$profileId'
+        : '$kFiraQueryCustomLibrariesGenresPrefix$libraryId';
+    final raw = await getSetting(key);
     if (raw == null || raw.trim().isEmpty) return const <FiraGenreCount>[];
     final decoded = jsonDecode(raw);
     if (decoded is! List) return const <FiraGenreCount>[];
@@ -785,11 +789,13 @@ final customLibraryItemsProvider =
       );
     });
 
-/// Scoped genre counts for a custom library.
+/// Scoped genre counts for a custom library (profile-aware).
 final customLibraryGenresProvider =
     FutureProvider.family<List<FiraGenreCount>, int>((ref, libraryId) async {
       ref.watch(libraryRefreshTickProvider);
-      return ref.read(firaCoreProvider).listCustomLibraryGenres(libraryId);
+      final core = ref.read(firaCoreProvider);
+      final restricted = await resolveRestrictedActiveProfile(ref);
+      return core.listCustomLibraryGenres(libraryId, profileId: restricted?.id);
     });
 
 /// Invalidates custom library providers and standard library/home providers

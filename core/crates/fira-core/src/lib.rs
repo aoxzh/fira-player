@@ -4,6 +4,7 @@
 
 //! Fira Player（焰狮影院）核心装配层。
 
+pub mod batch_actions;
 pub mod bluray;
 pub mod bookmarks;
 pub mod cast;
@@ -23,19 +24,22 @@ pub mod plugins;
 pub mod scrobbler;
 pub mod source_browse;
 pub mod speed_test;
+pub mod stats_rpc;
 pub mod stream_proxy;
 pub mod subtitles_danmaku;
 pub mod sync_engine;
 pub mod tmm_nfo;
 pub mod video_playlist;
 
+pub use batch_actions::{CMD_LIBRARY_BATCH_ACTION, CMD_RESULT_LIBRARY_BATCH_PREFIX};
 pub use bluray::{
     BlurayPlaybackPlan, RemoteIsoDiscKind, RemoteIsoPlaybackPlan, ResolvedStrmPlayback,
 };
 pub use bookmarks::{
-    QUERY_BOOKMARKS_DELETE_PREFIX, QUERY_BOOKMARKS_LIST_PREFIX, QUERY_BOOKMARKS_PREFIX,
-    QUERY_BOOKMARKS_UPSERT_PREFIX,
+    QUERY_BOOKMARKS_DELETE_PREFIX, QUERY_BOOKMARKS_LIST_ALL_PREFIX, QUERY_BOOKMARKS_LIST_PREFIX,
+    QUERY_BOOKMARKS_PREFIX, QUERY_BOOKMARKS_UPSERT_PREFIX,
 };
+pub use stats_rpc::{CMD_SETTING_DELETE, CMD_STATS_REMOVE_HISTORY, QUERY_STATS_DETAILED_PREFIX};
 pub use custom_libraries::CustomLibraryRescanReport;
 pub use direct_mode::{
     DirectBrowsePage, DirectBrowseQuery, DirectChapter, DirectHomeSections, DirectIntroSegment,
@@ -671,6 +675,11 @@ impl FiraCore {
         if key.starts_with(bookmarks::QUERY_BOOKMARKS_PREFIX) {
             return self.try_handle_bookmarks_query(&key).await;
         }
+        if key.starts_with(stats_rpc::QUERY_STATS_DETAILED_PREFIX)
+            || key.starts_with(stats_rpc::QUERY_SETTING_LIST_PREFIX)
+        {
+            return self.try_handle_stats_query(&key).await;
+        }
         if key.starts_with(video_playlist::QUERY_PLAYLIST_PARSE_PREFIX) {
             return video_playlist::handle_playlist_query(&key);
         }
@@ -688,6 +697,7 @@ impl FiraCore {
             || key.starts_with(custom_libraries::CMD_RESULT_CUSTOM_LIBS_PREFIX)
             || key.starts_with(subtitles_danmaku::CMD_RESULT_SUBTITLE_PREFIX)
             || key.starts_with(enrich::CMD_RESULT_ENRICH_PREFIX)
+            || key.starts_with(batch_actions::CMD_RESULT_LIBRARY_BATCH_PREFIX)
         {
             return self.try_handle_setting_query(&key).await;
         }
@@ -922,6 +932,15 @@ impl FiraCore {
         }
         if key.starts_with("__fira_cmd__:enrich:") {
             return self.handle_enrich_cmd(&key, &value).await;
+        }
+        if key == batch_actions::CMD_LIBRARY_BATCH_ACTION {
+            return self.handle_library_batch_cmd(&key, &value).await;
+        }
+        if key.starts_with("__fira_cmd__:stats:") {
+            return self.handle_stats_cmd(&key, &value).await;
+        }
+        if key == stats_rpc::CMD_SETTING_DELETE {
+            return self.handle_setting_delete_cmd(&value).await;
         }
         match key.as_str() {
             CMD_PURGE_ORPHANS => {
@@ -1182,30 +1201,42 @@ impl FiraCore {
     // Jellyfin 对齐能力：Next Up、相似推荐与整季/整剧批量标记已看
     // -----------------------------------------------------------------------
 
-    /// 获取 Jellyfin 风格的「接下来观看（Next Up）」分集列表。
+    /// 获取 Jellyfin 风格的「接下来观看（Next Up）」分集列表（自动按当前激活家庭档案隔离与分级过滤）。
     pub async fn list_next_up_episodes(&self, limit: u32) -> Result<Vec<MediaItemSummary>> {
-        self.library.list_next_up_episodes(limit).await
+        let active = self.get_active_profile().await?;
+        self.library
+            .list_next_up_episodes_for_profile(Some(active.id), limit)
+            .await
     }
 
-    /// 获取 Jellyfin 风格的「更多类似内容（More Like This）」本地相似影视推荐。
+    /// 获取 Jellyfin 风格的「更多类似内容（More Like This）」本地相似影视推荐（按当前激活家庭档案过滤）。
     pub async fn list_similar_items(
         &self,
         item_id: MediaItemId,
         limit: u32,
     ) -> Result<Vec<MediaItemSummary>> {
-        self.library.list_similar_items(item_id, limit).await
+        let active = self.get_active_profile().await?;
+        self.library
+            .list_similar_items_for_profile(item_id, Some(active.id), limit)
+            .await
     }
 
-    /// 原子批量标记整部剧集或指定季的全部单集为「已看」或「未看」，并写入 HLC 跨设备同步操作。
+    /// 原子批量标记整部剧集或指定季的全部单集为「已看」或「未看」（按当前激活家庭档案隔离）。
     pub async fn mark_series_or_season_watched(
         &self,
         series_id: MediaItemId,
         season_no: Option<i32>,
         watched: bool,
     ) -> Result<u32> {
-        self.library
-            .mark_series_or_season_watched(series_id, season_no, watched)
-            .await
+        let active = self.get_active_profile().await?;
+        let updated = self
+            .library
+            .mark_series_or_season_watched_for_profile(series_id, season_no, watched, active.id)
+            .await?;
+        let _ = self.events.send(CoreEvent::LibraryChanged {
+            scope: LibraryScope::Catalog,
+        });
+        Ok(updated)
     }
 
     // -----------------------------------------------------------------------
@@ -1226,9 +1257,12 @@ impl FiraCore {
         self.library.upsert_item_credits(item_id, credits).await
     }
 
-    /// 查询演职员完整资料及其在本地片库参演/主创的全部电影与剧集（`LIB-08`）。
+    /// 查询演职员完整资料及其在本地片库参演/主创的全部电影与剧集（按当前激活家庭档案分级过滤，`LIB-08`）。
     pub async fn get_person_detail(&self, person_id: i64) -> Result<PersonDetail> {
-        self.library.get_person_detail(person_id).await
+        let active = self.get_active_profile().await?;
+        self.library
+            .get_person_detail_for_profile(person_id, Some(active.id))
+            .await
     }
 
     /// 按姓名规范化查找演职员主键 ID（`LIB-08`）。
@@ -1236,9 +1270,10 @@ impl FiraCore {
         self.library.find_person_by_name(name).await
     }
 
-    /// 列出资料库中全部类型标签及各自关联的顶层影片数量（`LIB-06`）。
+    /// 列出资料库中对当前激活家庭档案可见的全部类型标签及数量（`LIB-06`）。
     pub async fn list_genres(&self) -> Result<Vec<GenreCount>> {
-        self.library.list_genres().await
+        let active = self.get_active_profile().await?;
+        self.library.list_genres_for_profile(Some(active.id)).await
     }
 
     /// 写入或更新指定影片的类型标签（`LIB-06`）。
@@ -1250,12 +1285,15 @@ impl FiraCore {
         self.library.upsert_item_genres(item_id, genres).await
     }
 
-    /// 按分类（含独立番剧视图）、类型、年份、HDR、4K/分辨率、观看状态与排序条件多维筛选资料库（`LIB-06`）。
+    /// 按分类（含独立番剧视图）、类型、年份、HDR、4K/分辨率、观看状态与排序条件多维筛选资料库（自动应用当前激活家庭档案，`LIB-06`）。
     pub async fn list_items_filtered(
         &self,
         filter: LibraryFilter,
     ) -> Result<Vec<MediaItemSummary>> {
-        self.library.list_items_filtered(filter).await
+        let active = self.get_active_profile().await?;
+        self.library
+            .list_items_filtered_for_profile(filter, Some(active.id))
+            .await
     }
 
     /// 列出同一影片跨本机 / NAS / 媒体服务器聚合的全部可用媒体版本（`SRC-09`）。
@@ -2217,14 +2255,20 @@ impl FiraCore {
         })
     }
 
-    /// 获取观影与片库统计总览。
+    /// 获取观影与片库统计总览（按当前激活家庭档案隔离与分级过滤）。
     pub async fn viewing_stats(&self, recent_limit: u32) -> Result<ViewingStats> {
-        self.library.viewing_stats(recent_limit).await
+        let active = self.get_active_profile().await?;
+        self.library
+            .viewing_stats_for_profile(Some(active.id), recent_limit)
+            .await
     }
 
-    /// 列出全部自定义片单与智能片单。
+    /// 列出全部自定义片单与智能片单（按当前激活家庭档案隔离与分级过滤）。
     pub async fn list_collections(&self) -> Result<Vec<CollectionSummary>> {
-        self.library.list_collections().await
+        let active = self.get_active_profile().await?;
+        self.library
+            .list_collections_for_profile(Some(active.id))
+            .await
     }
 
     /// 创建自定义或智能片单。
@@ -2279,9 +2323,12 @@ impl FiraCore {
             .await
     }
 
-    /// 获取片单内的影片列表。
+    /// 获取片单内的影片列表（按当前激活家庭档案隔离并排除 NSFW 与超龄内容）。
     pub async fn list_collection_items(&self, collection_id: i64) -> Result<Vec<MediaItemSummary>> {
-        self.library.list_collection_items(collection_id).await
+        let active = self.get_active_profile().await?;
+        self.library
+            .list_collection_items_for_profile(collection_id, Some(active.id))
+            .await
     }
 
     /// 查询某部影片所属的手动片单 ID 列表。

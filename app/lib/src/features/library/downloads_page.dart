@@ -173,12 +173,24 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
   }
 
   Future<void> _playOffline(FiraOfflineDownload item) async {
-    final target = await ref.read(firaCoreProvider).resolvePlayback(item.itemId);
+    final core = ref.read(firaCoreProvider);
+    final target = await core.resolvePlayback(item.itemId);
     if (!mounted) return;
     if (target == null) return;
+    var effectiveProfileId = target.profileId ??
+        ref.read(activeFamilyProfileProvider).asData?.value.id;
+    if (effectiveProfileId == null) {
+      try {
+        effectiveProfileId = (await core.getActiveProfile()).id;
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    final scopedTarget = target.profileId != null
+        ? target
+        : target.copyWith(profileId: effectiveProfileId);
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => VideoPlayerPage(target: target),
+        builder: (_) => VideoPlayerPage(target: scopedTarget),
       ),
     );
   }

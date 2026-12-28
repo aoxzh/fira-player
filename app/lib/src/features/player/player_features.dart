@@ -204,6 +204,68 @@ class FiraPlaybackQueue {
       originalItems: originalItems,
     );
   }
+
+  /// Removes the entry at [index] from the queue, preserving playback cursor
+  /// alignment and syncing [originalItems] when shuffled.
+  FiraPlaybackQueue removeAt(int index) {
+    if (index < 0 || index >= items.length) return this;
+    final removed = items[index];
+    final mutable = List<FiraMediaItem>.from(items)..removeAt(index);
+
+    List<FiraMediaItem>? nextOriginal = originalItems;
+    if (originalItems != null) {
+      final origMutable = List<FiraMediaItem>.from(originalItems!);
+      final origIdx = origMutable.indexWhere(
+        (e) => e.uid == removed.uid || (removed.id > 0 && e.id == removed.id),
+      );
+      if (origIdx >= 0) {
+        origMutable.removeAt(origIdx);
+      }
+      nextOriginal = List<FiraMediaItem>.unmodifiable(origMutable);
+    }
+
+    if (mutable.isEmpty) {
+      return FiraPlaybackQueue(
+        items: const [],
+        currentIndex: 0,
+        loopMode: loopMode,
+        isShuffled: false,
+        originalItems: null,
+      );
+    }
+
+    var nextCur = currentIndex;
+    if (index < currentIndex) {
+      nextCur = currentIndex - 1;
+    } else if (nextCur >= mutable.length) {
+      nextCur = mutable.length - 1;
+    }
+
+    return FiraPlaybackQueue(
+      items: List<FiraMediaItem>.unmodifiable(mutable),
+      currentIndex: nextCur.clamp(0, mutable.length - 1),
+      loopMode: loopMode,
+      isShuffled: isShuffled,
+      originalItems: nextOriginal,
+    );
+  }
+
+  /// Appends [extra] entries to the tail of the queue (and [originalItems] when
+  /// shuffled) without interrupting the currently playing item.
+  FiraPlaybackQueue appendItems(List<FiraMediaItem> extra) {
+    if (extra.isEmpty) return this;
+    final combined = List<FiraMediaItem>.unmodifiable([...items, ...extra]);
+    final nextOriginal = originalItems == null
+        ? null
+        : List<FiraMediaItem>.unmodifiable([...originalItems!, ...extra]);
+    return FiraPlaybackQueue(
+      items: combined,
+      currentIndex: items.isEmpty ? 0 : currentIndex.clamp(0, combined.length - 1),
+      loopMode: loopMode,
+      isShuffled: isShuffled,
+      originalItems: nextOriginal,
+    );
+  }
 }
 
 /// 章节识别出的片头（Intro/OP）或片尾（Outro/ED）区间。

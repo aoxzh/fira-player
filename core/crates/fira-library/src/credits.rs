@@ -6,11 +6,14 @@
 
 use crate::db::{DbResultExt, Library};
 use crate::normalize::norm_key;
+use crate::profiles::{
+    item_allowed_for_profile_in_db, load_profile_by_id, UserProfile, DEFAULT_OWNER_PROFILE_UID,
+};
 use fira_types::{now_ms, FiraError, MediaItemId, MediaItemSummary, MediaKind, MediaUid, Result};
 use rusqlite::types::Value;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 /// 演职员职别枚举（与前端 `PersonRole` 及 PRD 5.3 对齐）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -851,7 +854,20 @@ impl Library {
 
     /// 获取演职员详情及其在本地资料库中参演/主创的全部电影与剧集（LIB-08）。
     pub async fn get_person_detail(&self, person_id: i64) -> Result<PersonDetail> {
+        self.get_person_detail_for_profile(person_id, None).await
+    }
+
+    /// 按家庭档案获取演职员详情及本地片库作品（强制执行儿童模式/内容分级与分档案进度）。
+    pub async fn get_person_detail_for_profile(
+        &self,
+        person_id: i64,
+        profile_id: Option<i64>,
+    ) -> Result<PersonDetail> {
         self.read(move |conn| {
+            let profile = match profile_id {
+                Some(pid) => Some(load_profile_by_id(conn, pid)?),
+                None => None,
+            };
             let (id, name, original_name, tmdb_id, biography, profile_image_path): (
                 i64,
                 String,
@@ -880,52 +896,76 @@ impl Library {
                 .db()?
                 .ok_or_else(|| FiraError::not_found(format!("person {person_id} not found")))?;
 
-            let mut stmt = conn
-                .prepare(
-                    "SELECT mi.id, mi.uid, mi.kind, mi.parent_id, mi.season_no, mi.episode_no,
-                            mi.title, mi.original_title, mi.year,
-                            CASE WHEN LENGTH(mi.overview) > 240 THEN SUBSTR(mi.overview, 1, 240) ELSE mi.overview END,
-                            mi.rating, mi.duration_ms, mi.poster_path, mi.backdrop_path, mi.resolution_badge,
-                            mi.hdr_badge, mi.video_codec, COALESCE(wp.position_ms, 0),
-                            COALESCE(wp.is_watched, 0), mi.is_favorite,
-                            COALESCE(epc.ep_cnt, 0),
-                            mc.role, mc.character_name
-                     FROM media_credit mc
-                     INNER JOIN media_item mi ON mi.id = mc.item_id
-                     LEFT JOIN watch_progress wp ON wp.item_uid = mi.uid
-                     LEFT JOIN (
-                         SELECT parent_id, COUNT(*) AS ep_cnt
-                         FROM media_item
-                         WHERE kind = 'episode' AND parent_id IS NOT NULL
-                         GROUP BY parent_id
-                     ) epc ON epc.parent_id = mi.id
-                     WHERE mc.person_id = ?1
-                       AND mi.kind IN ('movie', 'series', 'other')
-                       AND mi.parent_id IS NULL
-                       AND COALESCE(mi.extra_type, '') = ''
-                       AND mi.is_nsfw = 0
-                     ORDER BY COALESCE(mi.year, 0) DESC, mi.sort_title ASC, mc.position ASC",
-                )
-                .db()?;
+            let mut values: Vec<Value> = Vec::new();
+            let (pos_expr, watched_expr, progress_join) =
+                credits_progress_exprs(profile.as_ref(), &mut values);
+            values.push(Value::Integer(person_id));
+            let person_param = values.len();
 
+            let sql = format!(
+                "SELECT mi.id, mi.uid, mi.kind, mi.parent_id, mi.season_no, mi.episode_no,
+                        mi.title, mi.original_title, mi.year,
+                        CASE WHEN LENGTH(mi.overview) > 240 THEN SUBSTR(mi.overview, 1, 240) ELSE mi.overview END,
+                        mi.rating, mi.duration_ms, mi.poster_path, mi.backdrop_path, mi.resolution_badge,
+                        mi.hdr_badge, mi.video_codec, {pos_expr}, {watched_expr}, mi.is_favorite,
+                        COALESCE(epc.ep_cnt, 0),
+                        mc.role, mc.character_name,
+                        COALESCE(mi.overlay_json, '')
+                 FROM media_credit mc
+                 INNER JOIN media_item mi ON mi.id = mc.item_id
+                 {progress_join}
+                 LEFT JOIN (
+                     SELECT parent_id, COUNT(*) AS ep_cnt
+                     FROM media_item
+                     WHERE kind = 'episode' AND parent_id IS NOT NULL
+                     GROUP BY parent_id
+                 ) epc ON epc.parent_id = mi.id
+                 WHERE mc.person_id = ?{person_param}
+                   AND mi.kind IN ('movie', 'series', 'other')
+                   AND mi.parent_id IS NULL
+                   AND COALESCE(mi.extra_type, '') = ''
+                   AND mi.is_nsfw = 0
+                 ORDER BY COALESCE(mi.year, 0) DESC, mi.sort_title ASC, mc.position ASC"
+            );
+
+            let mut stmt = conn.prepare(&sql).db()?;
             let rows = stmt
-                .query_map(params![person_id], |r| {
+                .query_map(rusqlite::params_from_iter(values.iter()), |r| {
                     let item = map_summary_row(r)?;
                     let role_raw: String = r.get(21)?;
                     let char_raw: String = r.get(22)?;
-                    Ok(PersonCreditItem {
-                        item,
-                        role: CreditRole::parse(&role_raw),
-                        character_name: (!char_raw.is_empty()).then_some(char_raw),
-                    })
+                    let overlay_json: String = r.get(23)?;
+                    Ok((
+                        PersonCreditItem {
+                            item,
+                            role: CreditRole::parse(&role_raw),
+                            character_name: (!char_raw.is_empty()).then_some(char_raw),
+                        },
+                        overlay_json,
+                    ))
                 })
                 .db()?;
 
+            let needs_rating_filter =
+                profile.as_ref().is_some_and(|p| p.is_kids || p.max_rating.is_some());
             let mut credits = Vec::new();
             let mut roles = Vec::new();
             let mut seen_roles = HashSet::new();
             for row in rows {
-                let entry = row.db()?;
+                let (entry, overlay_json) = row.db()?;
+                if let Some(ref prof) = profile {
+                    if needs_rating_filter
+                        && !item_allowed_for_profile_in_db(
+                            conn,
+                            prof,
+                            entry.item.id.0,
+                            entry.item.parent_id.map(|p| p.0),
+                            &overlay_json,
+                        )?
+                    {
+                        continue;
+                    }
+                }
                 if seen_roles.insert(entry.role) {
                     roles.push(entry.role);
                 }
@@ -1040,35 +1080,107 @@ impl Library {
 
     /// 列出资料库内全部已关联影视条目的类型标签及数量（按作品数降序）。
     pub async fn list_genres(&self) -> Result<Vec<GenreCount>> {
-        self.read(|conn| {
+        self.list_genres_for_profile(None).await
+    }
+
+    /// 按家庭档案列出可见影视条目的类型标签及数量（儿童/分级受限档案自动排除受限条目）。
+    pub async fn list_genres_for_profile(
+        &self,
+        profile_id: Option<i64>,
+    ) -> Result<Vec<GenreCount>> {
+        self.read(move |conn| {
+            let profile = match profile_id {
+                Some(pid) => Some(load_profile_by_id(conn, pid)?),
+                None => None,
+            };
+            let needs_filter =
+                profile.as_ref().is_some_and(|p| p.is_kids || p.max_rating.is_some());
+            if !needs_filter {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT g.id, g.name, COUNT(mg.item_id) AS cnt
+                         FROM genre g
+                         INNER JOIN media_genre mg ON mg.genre_id = g.id
+                         INNER JOIN media_item mi ON mi.id = mg.item_id
+                         WHERE mi.kind IN ('movie', 'series', 'other')
+                           AND mi.parent_id IS NULL
+                           AND COALESCE(mi.extra_type, '') = ''
+                           AND mi.is_nsfw = 0
+                         GROUP BY g.id, g.name
+                         HAVING cnt > 0
+                         ORDER BY cnt DESC, g.name ASC",
+                    )
+                    .db()?;
+                let rows = stmt
+                    .query_map([], |r| {
+                        Ok(GenreCount {
+                            id: r.get(0)?,
+                            name: r.get(1)?,
+                            item_count: r.get::<_, i64>(2)?.max(0) as u64,
+                        })
+                    })
+                    .db()?;
+                let mut out = Vec::new();
+                for row in rows {
+                    out.push(row.db()?);
+                }
+                return Ok(out);
+            }
+
+            let Some(ref prof) = profile else {
+                return Ok(Vec::new());
+            };
             let mut stmt = conn
                 .prepare(
-                    "SELECT g.id, g.name, COUNT(mg.item_id) AS cnt
+                    "SELECT g.id, g.name, mi.id, mi.parent_id, COALESCE(mi.overlay_json, '')
                      FROM genre g
                      INNER JOIN media_genre mg ON mg.genre_id = g.id
                      INNER JOIN media_item mi ON mi.id = mg.item_id
                      WHERE mi.kind IN ('movie', 'series', 'other')
                        AND mi.parent_id IS NULL
                        AND COALESCE(mi.extra_type, '') = ''
-                       AND mi.is_nsfw = 0
-                     GROUP BY g.id, g.name
-                     HAVING cnt > 0
-                     ORDER BY cnt DESC, g.name ASC",
+                       AND mi.is_nsfw = 0",
                 )
                 .db()?;
             let rows = stmt
                 .query_map([], |r| {
-                    Ok(GenreCount {
-                        id: r.get(0)?,
-                        name: r.get(1)?,
-                        item_count: r.get::<_, i64>(2)?.max(0) as u64,
-                    })
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, Option<i64>>(3)?,
+                        r.get::<_, String>(4)?,
+                    ))
                 })
                 .db()?;
-            let mut out = Vec::new();
+            let mut allowed_cache: BTreeMap<i64, bool> = BTreeMap::new();
+            let mut counts: BTreeMap<i64, (String, u64)> = BTreeMap::new();
             for row in rows {
-                out.push(row.db()?);
+                let (gid, gname, mid, parent_id, overlay_json) = row.db()?;
+                let allowed = if let Some(&cached) = allowed_cache.get(&mid) {
+                    cached
+                } else {
+                    let ok =
+                        item_allowed_for_profile_in_db(conn, prof, mid, parent_id, &overlay_json)?;
+                    allowed_cache.insert(mid, ok);
+                    ok
+                };
+                if allowed {
+                    counts
+                        .entry(gid)
+                        .and_modify(|(_, c)| *c += 1)
+                        .or_insert((gname, 1));
+                }
             }
+            let mut out: Vec<GenreCount> = counts
+                .into_iter()
+                .map(|(id, (name, item_count))| GenreCount {
+                    id,
+                    name,
+                    item_count,
+                })
+                .collect();
+            out.sort_by(|a, b| b.item_count.cmp(&a.item_count).then_with(|| a.name.cmp(&b.name)));
             Ok(out)
         })
         .await
@@ -1079,19 +1191,34 @@ impl Library {
         &self,
         filter: LibraryFilter,
     ) -> Result<Vec<MediaItemSummary>> {
+        self.list_items_filtered_for_profile(filter, None).await
+    }
+
+    /// 按家庭档案执行多维 SQL 筛选与排序（完整支持番剧/类型/年份/分辨率/HDR/编码/评分/观看状态、分档案进度与分页前分级过滤）。
+    pub async fn list_items_filtered_for_profile(
+        &self,
+        filter: LibraryFilter,
+        profile_id: Option<i64>,
+    ) -> Result<Vec<MediaItemSummary>> {
         self.read(move |conn| {
-            let mut sql = String::from(
+            let profile = match profile_id {
+                Some(pid) => Some(load_profile_by_id(conn, pid)?),
+                None => None,
+            };
+            let mut values: Vec<Value> = Vec::new();
+            let (pos_expr, watched_expr, progress_join) =
+                credits_progress_exprs(profile.as_ref(), &mut values);
+            let mut sql = format!(
                 "SELECT mi.id, mi.uid, mi.kind, mi.parent_id, mi.season_no, mi.episode_no,
                         mi.title, mi.original_title, mi.year,
                         CASE WHEN LENGTH(mi.overview) > 240 THEN SUBSTR(mi.overview, 1, 240) ELSE mi.overview END,
                         mi.rating, mi.duration_ms, mi.poster_path, mi.backdrop_path, mi.resolution_badge,
-                        mi.hdr_badge, mi.video_codec, COALESCE(wp.position_ms, 0),
-                        COALESCE(wp.is_watched, 0), mi.is_favorite, 0
+                        mi.hdr_badge, mi.video_codec, {pos_expr}, {watched_expr}, mi.is_favorite, 0,
+                        COALESCE(mi.overlay_json, '')
                  FROM media_item mi
-                 LEFT JOIN watch_progress wp ON wp.item_uid = mi.uid
-                 WHERE mi.is_nsfw = 0",
+                 {progress_join}
+                 WHERE mi.is_nsfw = 0"
             );
-            let mut values: Vec<Value> = Vec::new();
 
             match filter.kind {
                 LibraryKindFilter::All => {
@@ -1205,15 +1332,15 @@ impl Library {
             match filter.watched_state {
                 WatchedStateFilter::All => {}
                 WatchedStateFilter::Unwatched => {
-                    sql.push_str(" AND COALESCE(wp.is_watched, 0) = 0");
+                    sql.push_str(&format!(" AND ({watched_expr}) = 0"));
                 }
                 WatchedStateFilter::InProgress => {
-                    sql.push_str(
-                        " AND COALESCE(wp.is_watched, 0) = 0 AND COALESCE(wp.position_ms, 0) > 0",
-                    );
+                    sql.push_str(&format!(
+                        " AND ({watched_expr}) = 0 AND ({pos_expr}) > 0"
+                    ));
                 }
                 WatchedStateFilter::Watched => {
-                    sql.push_str(" AND COALESCE(wp.is_watched, 0) != 0");
+                    sql.push_str(&format!(" AND ({watched_expr}) != 0"));
                 }
             }
 
@@ -1224,25 +1351,93 @@ impl Library {
             append_extended_library_filters_sql(&mut sql, &mut values, &filter);
             sql.push_str(library_sort_order_clause(filter.sort_by));
 
-            let limit = if filter.limit == 0 { 120 } else { filter.limit };
-            values.push(Value::Integer(i64::from(limit)));
-            let limit_param = values.len();
-            values.push(Value::Integer(i64::from(filter.offset)));
-            let offset_param = values.len();
-            sql.push_str(&format!(" LIMIT ?{limit_param} OFFSET ?{offset_param}"));
+            let limit = if filter.limit == 0 { 120 } else { filter.limit } as usize;
+            let offset = filter.offset as usize;
+            let needs_rating_filter =
+                profile.as_ref().is_some_and(|p| p.is_kids || p.max_rating.is_some());
+
+            if !needs_rating_filter {
+                values.push(Value::Integer(limit as i64));
+                let limit_param = values.len();
+                values.push(Value::Integer(offset as i64));
+                let offset_param = values.len();
+                sql.push_str(&format!(" LIMIT ?{limit_param} OFFSET ?{offset_param}"));
+            }
 
             let mut stmt = conn.prepare(&sql).db()?;
             let rows = stmt
-                .query_map(rusqlite::params_from_iter(values.iter()), map_summary_row)
+                .query_map(rusqlite::params_from_iter(values.iter()), |r| {
+                    Ok((map_summary_row(r)?, r.get::<_, String>(21)?))
+                })
                 .db()?;
             let mut out = Vec::new();
+            let mut skipped = 0usize;
             for row in rows {
-                out.push(row.db()?);
+                let (summary, overlay_json) = row.db()?;
+                if let Some(ref prof) = profile {
+                    if needs_rating_filter
+                        && !item_allowed_for_profile_in_db(
+                            conn,
+                            prof,
+                            summary.id.0,
+                            summary.parent_id.map(|p| p.0),
+                            &overlay_json,
+                        )?
+                    {
+                        continue;
+                    }
+                }
+                if needs_rating_filter {
+                    if skipped < offset {
+                        skipped += 1;
+                        continue;
+                    }
+                    if out.len() >= limit {
+                        break;
+                    }
+                }
+                out.push(summary);
             }
             crate::populate_episode_counts(conn, &mut out)?;
             Ok(out)
         })
         .await
+    }
+}
+
+fn credits_progress_exprs(
+    profile: Option<&UserProfile>,
+    values: &mut Vec<Value>,
+) -> (&'static str, &'static str, String) {
+    match profile {
+        Some(p) if p.uid != DEFAULT_OWNER_PROFILE_UID => {
+            values.push(Value::Integer(p.id));
+            let pid_param = values.len();
+            (
+                "COALESCE(pwp.position_ms, 0)",
+                "COALESCE(pwp.is_watched, 0)",
+                format!(
+                    "LEFT JOIN profile_watch_progress pwp ON pwp.media_uid = mi.uid AND pwp.profile_id = ?{pid_param}"
+                ),
+            )
+        }
+        Some(p) => {
+            values.push(Value::Integer(p.id));
+            let pid_param = values.len();
+            (
+                "CASE WHEN pwp.media_uid IS NOT NULL AND (wp.item_uid IS NULL OR pwp.last_played_at > wp.last_played_at) THEN pwp.position_ms ELSE COALESCE(wp.position_ms, 0) END",
+                "CASE WHEN pwp.media_uid IS NOT NULL AND (wp.item_uid IS NULL OR pwp.last_played_at > wp.last_played_at) THEN pwp.is_watched ELSE COALESCE(wp.is_watched, 0) END",
+                format!(
+                    "LEFT JOIN profile_watch_progress pwp ON pwp.media_uid = mi.uid AND pwp.profile_id = ?{pid_param}
+                     LEFT JOIN watch_progress wp ON wp.item_uid = mi.uid"
+                ),
+            )
+        }
+        None => (
+            "COALESCE(wp.position_ms, 0)",
+            "COALESCE(wp.is_watched, 0)",
+            "LEFT JOIN watch_progress wp ON wp.item_uid = mi.uid".to_string(),
+        ),
     }
 }
 
