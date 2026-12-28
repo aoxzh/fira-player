@@ -6,6 +6,7 @@ import 'package:media_kit/media_kit.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import 'player_audio_devices.dart';
 import 'player_cinema_drawers.dart';
 import 'player_dual_subtitle_helper.dart';
 import 'player_engine.dart';
@@ -30,6 +31,11 @@ class AudioDrawerTab extends StatelessWidget {
     required this.onAudioDelayChanged,
     required this.onSettingsChanged,
     required this.onAudioEnhanceChanged,
+    this.audioOutputDevices = const [],
+    this.activeAudioOutputDevice = FiraAudioDevice.autoDeviceName,
+    this.onSelectAudioOutputDevice,
+    this.onRefreshAudioOutputDevices,
+    this.audioOutputDevicesLoading = false,
   });
 
   final PlayerDrawerCopy copy;
@@ -42,11 +48,67 @@ class AudioDrawerTab extends StatelessWidget {
   final ValueChanged<double> onAudioDelayChanged;
   final ValueChanged<PlayerEngineSettings> onSettingsChanged;
   final ValueChanged<PlayerAudioEnhanceState> onAudioEnhanceChanged;
+  final List<FiraAudioDevice> audioOutputDevices;
+  final String activeAudioOutputDevice;
+  final ValueChanged<String>? onSelectAudioOutputDevice;
+  final VoidCallback? onRefreshAudioOutputDevices;
+  final bool audioOutputDevicesLoading;
+
+  static ({
+    String channelMono,
+    String channelLeftOnly,
+    String channelRightOnly,
+    String channelReverseStereo,
+    String pitchCorrectionTitle,
+    String pitchCorrectionSubtitle,
+  }) _v042CopyFor(BuildContext context) {
+    final locale = Localizations.localeOf(context);
+    final isHant =
+        locale.scriptCode == 'Hant' ||
+        locale.countryCode == 'TW' ||
+        locale.countryCode == 'HK';
+    return switch (locale.languageCode) {
+      'zh' when isHant => (
+        channelMono: '單聲道',
+        channelLeftOnly: '僅左聲道',
+        channelRightOnly: '僅右聲道',
+        channelReverseStereo: '反轉左右',
+        pitchCorrectionTitle: '倍速播放保持原聲調',
+        pitchCorrectionSubtitle: '1.25×–2.0× 倍速觀看時避免人聲變尖',
+      ),
+      'zh' => (
+        channelMono: '单声道',
+        channelLeftOnly: '仅左声道',
+        channelRightOnly: '仅右声道',
+        channelReverseStereo: '反转左右',
+        pitchCorrectionTitle: '倍速播放保持原声调',
+        pitchCorrectionSubtitle: '1.25×–2.0× 倍速观看时避免人声变尖',
+      ),
+      'ja' => (
+        channelMono: 'モノラル',
+        channelLeftOnly: '左のみ',
+        channelRightOnly: '右のみ',
+        channelReverseStereo: '左右反転',
+        pitchCorrectionTitle: '倍速再生時に音程を維持',
+        pitchCorrectionSubtitle: '1.25×–2.0× 再生時の声の高さ変化を抑制',
+      ),
+      _ => (
+        channelMono: 'Mono',
+        channelLeftOnly: 'Left',
+        channelRightOnly: 'Right',
+        channelReverseStereo: 'Swap L/R',
+        pitchCorrectionTitle: 'Preserve Pitch at Speed',
+        pitchCorrectionSubtitle:
+            'Keep natural voices at 1.25×–2.0× playback speed',
+      ),
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
+    final v042Copy = _v042CopyFor(context);
     final selectableAudio = tracks.audio
         .where((t) => t.id != 'auto' && t.id != 'no')
         .toList();
@@ -85,6 +147,15 @@ class AudioDrawerTab extends StatelessWidget {
             ],
           ),
         const SizedBox(height: FiraSpacing.md),
+
+        if (onSelectAudioOutputDevice != null)
+          AudioOutputDeviceSection(
+            devices: audioOutputDevices,
+            activeDeviceName: activeAudioOutputDevice,
+            onSelectDevice: onSelectAudioOutputDevice!,
+            onRefreshDevices: onRefreshAudioOutputDevices,
+            isLoading: audioOutputDevicesLoading,
+          ),
 
         DrawerSectionTitle(
           copy.audioSyncSection,
@@ -176,6 +247,11 @@ class AudioDrawerTab extends StatelessWidget {
                   FiraAudioChannelMode.stereoDownmix =>
                     copy.channelStereoDownmix,
                   FiraAudioChannelMode.surround51 => copy.channelSurround51,
+                  FiraAudioChannelMode.mono => v042Copy.channelMono,
+                  FiraAudioChannelMode.leftOnly => v042Copy.channelLeftOnly,
+                  FiraAudioChannelMode.rightOnly => v042Copy.channelRightOnly,
+                  FiraAudioChannelMode.reverseStereo =>
+                    v042Copy.channelReverseStereo,
                 }),
                 selected: settings.audioChannelMode == mode,
                 onSelected: (_) => onSettingsChanged(
@@ -187,6 +263,19 @@ class AudioDrawerTab extends StatelessWidget {
         const SizedBox(height: FiraSpacing.md),
 
         DrawerSectionTitle(copy.audioEnhancementSection),
+        SwitchListTile(
+          key: const Key('drawer_audio_pitch_correction_switch'),
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          title: Text(v042Copy.pitchCorrectionTitle),
+          subtitle: Text(
+            v042Copy.pitchCorrectionSubtitle,
+            style: TextStyle(color: colors.onSurfaceVariant, fontSize: 12),
+          ),
+          value: settings.audioPitchCorrection,
+          onChanged: (v) =>
+              onSettingsChanged(settings.copyWith(audioPitchCorrection: v)),
+        ),
         SwitchListTile(
           key: const Key('drawer_voice_boost_switch'),
           dense: true,

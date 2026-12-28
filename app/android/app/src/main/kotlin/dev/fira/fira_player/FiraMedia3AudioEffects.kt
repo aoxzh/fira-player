@@ -10,7 +10,10 @@ import androidx.annotation.OptIn
 import androidx.annotation.RequiresApi
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import kotlin.math.log10
@@ -94,6 +97,231 @@ internal object FiraMedia3PassthroughHelper {
             )
         }
         return builder.build()
+    }
+}
+
+/**
+ * Configures Media3's bundled [ChannelMixingAudioProcessor] + [ChannelMixingMatrix]
+ * for Fira Player's video track channel modes (`auto`, `stereoDownmix`, `surround51`,
+ * `mono`, `leftOnly`, `rightOnly`, `reverseStereo`) with zero extra Gradle deps.
+ *
+ * All standard channel counts `1..8` receive explicit matrices so ExoPlayer's
+ * `DefaultAudioSink` never fails with `UnhandledAudioFormatException`, while
+ * `auto` and `surround51` install identity matrices that Media3 bypasses at zero cost.
+ */
+@OptIn(UnstableApi::class)
+internal object FiraMedia3ChannelModeHelper {
+    const val MODE_AUTO = "auto"
+    const val MODE_STEREO_DOWNMIX = "stereoDownmix"
+    const val MODE_SURROUND_51 = "surround51"
+    const val MODE_MONO = "mono"
+    const val MODE_LEFT_ONLY = "leftOnly"
+    const val MODE_RIGHT_ONLY = "rightOnly"
+    const val MODE_REVERSE_STEREO = "reverseStereo"
+
+    private const val MAX_SUPPORTED_CHANNELS = 8
+
+    fun normalizeMode(raw: String?): String = when (raw?.trim()?.lowercase()) {
+        "stereodownmix", "stereo_downmix", "stereo" -> MODE_STEREO_DOWNMIX
+        "surround51", "surround_51", "5.1" -> MODE_SURROUND_51
+        "mono" -> MODE_MONO
+        "leftonly", "left_only", "left" -> MODE_LEFT_ONLY
+        "rightonly", "right_only", "right" -> MODE_RIGHT_ONLY
+        "reversestereo", "reverse_stereo", "swap" -> MODE_REVERSE_STEREO
+        else -> MODE_AUTO
+    }
+
+    /**
+     * Returns `true` when [mode] performs PCM channel mixing (meaning compressed
+     * HDMI/eARC offload should be disabled while this mode is active).
+     */
+    fun requiresPcmChannelMixing(mode: String?): Boolean = when (normalizeMode(mode)) {
+        MODE_AUTO, MODE_SURROUND_51 -> false
+        else -> true
+    }
+
+    /**
+     * Builds a row-major [ChannelMixingMatrix] where
+     * `coefficients[inputChannel * outputChannelCount + outputChannel]` is the gain
+     * routing `inputChannel` into `outputChannel`.
+     */
+    fun buildMatrix(mode: String?, inputChannelCount: Int): ChannelMixingMatrix {
+        val inCh = inputChannelCount.coerceIn(1, MAX_SUPPORTED_CHANNELS)
+        return when (normalizeMode(mode)) {
+            MODE_AUTO, MODE_SURROUND_51 -> identityMatrix(inCh)
+            MODE_STEREO_DOWNMIX -> stereoDownmixMatrix(inCh)
+            MODE_MONO -> monoMatrix(inCh)
+            MODE_LEFT_ONLY -> singleChannelToStereoMatrix(inCh, sourceChannel = 0)
+            MODE_RIGHT_ONLY -> singleChannelToStereoMatrix(
+                inCh,
+                sourceChannel = if (inCh >= 2) 1 else 0,
+            )
+            MODE_REVERSE_STEREO -> reverseStereoMatrix(inCh)
+            else -> identityMatrix(inCh)
+        }
+    }
+
+    /**
+     * Populates [processor] with matrices for all standard channel counts `1..8`
+     * matching [mode]. Safe to call before playback and on live channel-mode updates.
+     */
+    fun configureProcessor(
+        processor: ChannelMixingAudioProcessor,
+        mode: String?,
+    ) {
+        val normalized = normalizeMode(mode)
+        for (channels in 1..MAX_SUPPORTED_CHANNELS) {
+            processor.putChannelMixingMatrix(buildMatrix(normalized, channels))
+        }
+    }
+
+    /**
+     * Creates a new [ChannelMixingAudioProcessor] pre-configured for [mode]
+     * ready to register with `DefaultAudioSink.Builder.setAudioProcessors(...)`.
+     */
+    fun createChannelMixingProcessor(
+        mode: String? = MODE_AUTO,
+    ): ChannelMixingAudioProcessor = ChannelMixingAudioProcessor().also { processor ->
+        configureProcessor(processor, mode)
+    }
+
+    /**
+     * Builds Media3 [PlaybackParameters] honoring speed pitch preservation:
+     * `pitch = 1.0f` when [pitchCorrection] is enabled, or `pitch = speed`
+     * (natural tape/vinyl pitch shift) when disabled.
+     */
+    fun buildPlaybackParameters(
+        speed: Float,
+        pitchCorrection: Boolean,
+    ): PlaybackParameters {
+        val clampedSpeed = if (speed.isFinite()) speed.coerceIn(0.2f, 4.0f) else 1.0f
+        val pitch = if (pitchCorrection) 1.0f else clampedSpeed
+        return PlaybackParameters(clampedSpeed, pitch)
+    }
+
+    private fun identityMatrix(channels: Int): ChannelMixingMatrix {
+        val coeffs = FloatArray(channels * channels)
+        for (c in 0 until channels) {
+            coeffs[c * channels + c] = 1f
+        }
+        return ChannelMixingMatrix(channels, channels, coeffs)
+    }
+
+    private fun stereoDownmixMatrix(inCh: Int): ChannelMixingMatrix {
+        if (inCh <= 2) return identityMatrix(inCh)
+        val outCh = 2
+        val coeffs = FloatArray(inCh * outCh)
+        when (inCh) {
+            6 -> {
+                // 5.1 (L=0, R=1, C=2, LFE=3, Ls=4, Rs=5) -> 2.0 normalized ITU-R BS.775 ratios.
+                coeffs[0 * outCh + 0] = 0.414f
+                coeffs[1 * outCh + 1] = 0.414f
+                coeffs[2 * outCh + 0] = 0.293f
+                coeffs[2 * outCh + 1] = 0.293f
+                coeffs[4 * outCh + 0] = 0.293f
+                coeffs[5 * outCh + 1] = 0.293f
+            }
+            8 -> {
+                // 7.1 (L=0, R=1, C=2, LFE=3, Ls=4, Rs=5, Lrs=6, Rrs=7) -> 2.0.
+                coeffs[0 * outCh + 0] = 0.34f
+                coeffs[1 * outCh + 1] = 0.34f
+                coeffs[2 * outCh + 0] = 0.24f
+                coeffs[2 * outCh + 1] = 0.24f
+                coeffs[4 * outCh + 0] = 0.21f
+                coeffs[5 * outCh + 1] = 0.21f
+                coeffs[6 * outCh + 0] = 0.21f
+                coeffs[7 * outCh + 1] = 0.21f
+            }
+            else -> {
+                // Generic multichannel downmix: even channels -> Left, odd -> Right, center -> both.
+                val leftCount = (inCh + 1) / 2
+                val rightCount = inCh / 2
+                val leftWeight = 1f / leftCount.coerceAtLeast(1)
+                val rightWeight = 1f / rightCount.coerceAtLeast(1)
+                for (c in 0 until inCh) {
+                    if (c == 2 && inCh >= 3) {
+                        coeffs[c * outCh + 0] = 0.5f * leftWeight
+                        coeffs[c * outCh + 1] = 0.5f * rightWeight
+                    } else if (c % 2 == 0) {
+                        coeffs[c * outCh + 0] = leftWeight
+                    } else {
+                        coeffs[c * outCh + 1] = rightWeight
+                    }
+                }
+            }
+        }
+        return ChannelMixingMatrix(inCh, outCh, coeffs)
+    }
+
+    private fun monoMatrix(inCh: Int): ChannelMixingMatrix {
+        if (inCh == 1) return identityMatrix(1)
+        val outCh = 2
+        val coeffs = FloatArray(inCh * outCh)
+        when (inCh) {
+            2 -> {
+                // Dual-mono stereo: outL = outR = 0.5*L + 0.5*R.
+                coeffs[0] = 0.5f
+                coeffs[1] = 0.5f
+                coeffs[2] = 0.5f
+                coeffs[3] = 0.5f
+            }
+            6 -> {
+                // 5.1 -> dual-mono stereo preserving center dialogue (excluding LFE).
+                val weights = floatArrayOf(0.21f, 0.21f, 0.30f, 0f, 0.14f, 0.14f)
+                for (c in 0 until 6) {
+                    coeffs[c * outCh + 0] = weights[c]
+                    coeffs[c * outCh + 1] = weights[c]
+                }
+            }
+            8 -> {
+                // 7.1 -> dual-mono stereo preserving center dialogue (excluding LFE).
+                val weights = floatArrayOf(0.16f, 0.16f, 0.24f, 0f, 0.11f, 0.11f, 0.11f, 0.11f)
+                for (c in 0 until 8) {
+                    coeffs[c * outCh + 0] = weights[c]
+                    coeffs[c * outCh + 1] = weights[c]
+                }
+            }
+            else -> {
+                val w = 1f / inCh.toFloat()
+                for (c in 0 until inCh) {
+                    coeffs[c * outCh + 0] = w
+                    coeffs[c * outCh + 1] = w
+                }
+            }
+        }
+        return ChannelMixingMatrix(inCh, outCh, coeffs)
+    }
+
+    private fun singleChannelToStereoMatrix(
+        inCh: Int,
+        sourceChannel: Int,
+    ): ChannelMixingMatrix {
+        if (inCh == 1) return identityMatrix(1)
+        val outCh = 2
+        val coeffs = FloatArray(inCh * outCh)
+        val src = sourceChannel.coerceIn(0, inCh - 1)
+        // Route chosen input channel equally to both stereo ears (L=0, R=1).
+        coeffs[src * outCh + 0] = 1f
+        coeffs[src * outCh + 1] = 1f
+        return ChannelMixingMatrix(inCh, outCh, coeffs)
+    }
+
+    private fun reverseStereoMatrix(inCh: Int): ChannelMixingMatrix {
+        if (inCh == 1) return identityMatrix(1)
+        val coeffs = FloatArray(inCh * inCh)
+        for (c in 0 until inCh) {
+            val target = when {
+                c == 0 -> 1
+                c == 1 -> 0
+                inCh >= 6 && c == 4 -> 5
+                inCh >= 6 && c == 5 -> 4
+                inCh >= 8 && c == 6 -> 7
+                inCh >= 8 && c == 7 -> 6
+                else -> c
+            }
+            coeffs[c * inCh + target] = 1f
+        }
+        return ChannelMixingMatrix(inCh, inCh, coeffs)
     }
 }
 

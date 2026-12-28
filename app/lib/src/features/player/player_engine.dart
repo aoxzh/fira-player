@@ -36,6 +36,7 @@ class PlayerEngineSettings {
     this.deband = true,
     this.aspectRatio = FiraAspectRatioPreset.auto,
     this.audioLoudnorm = false,
+    this.audioPitchCorrection = true,
     this.androidVideoRenderer = FiraAndroidVideoRenderer.auto,
     this.playbackBackendMode = FiraPlaybackBackendMode.auto,
     this.customMpvConf = '',
@@ -72,6 +73,7 @@ class PlayerEngineSettings {
   final bool deband;
   final FiraAspectRatioPreset aspectRatio;
   final bool audioLoudnorm;
+  final bool audioPitchCorrection;
   final FiraAndroidVideoRenderer androidVideoRenderer;
   final FiraPlaybackBackendMode playbackBackendMode;
   final String customMpvConf;
@@ -139,6 +141,7 @@ class PlayerEngineSettings {
     bool? deband,
     FiraAspectRatioPreset? aspectRatio,
     bool? audioLoudnorm,
+    bool? audioPitchCorrection,
     FiraAndroidVideoRenderer? androidVideoRenderer,
     FiraPlaybackBackendMode? playbackBackendMode,
     String? customMpvConf,
@@ -187,6 +190,7 @@ class PlayerEngineSettings {
       deband: deband ?? this.deband,
       aspectRatio: aspectRatio ?? this.aspectRatio,
       audioLoudnorm: audioLoudnorm ?? this.audioLoudnorm,
+      audioPitchCorrection: audioPitchCorrection ?? this.audioPitchCorrection,
       androidVideoRenderer: androidVideoRenderer ?? this.androidVideoRenderer,
       playbackBackendMode: playbackBackendMode ?? this.playbackBackendMode,
       customMpvConf: customMpvConf ?? this.customMpvConf,
@@ -277,6 +281,7 @@ class PlayerEngineSettings {
         'deband': deband,
         'aspectRatio': aspectRatio.name,
         'audioLoudnorm': audioLoudnorm,
+        'audioPitchCorrection': audioPitchCorrection,
         'androidVideoRenderer': androidVideoRenderer.name,
         'playbackBackendMode': playbackBackendMode.name,
         'customMpvConf': customMpvConf,
@@ -377,6 +382,9 @@ class PlayerEngineSettings {
       audioLoudnorm: json['audioLoudnorm'] is bool
           ? json['audioLoudnorm'] as bool
           : false,
+      audioPitchCorrection: json['audioPitchCorrection'] is bool
+          ? json['audioPitchCorrection'] as bool
+          : true,
       androidVideoRenderer: parseEnum(
         FiraAndroidVideoRenderer.values,
         json['androidVideoRenderer'],
@@ -662,15 +670,18 @@ class PlayerEngineSettings {
 
       // 5. 高保真音频重采样、无损声道保留、高倍速音高保护（默认不加载重型第三方 GLSL）
       'glsl-shaders': '',
-      'af': MpvProControls.composeMpvAudioFilter(
-        PlayerAudioEnhanceState(
-          gainPercent: audioGainPercent,
-          nightModeDrc: audioNightModeDrc,
-          voiceBoost: audioVoiceBoost,
+      'af': mergeMpvAudioFilterWithChannelMode(
+        MpvProControls.composeMpvAudioFilter(
+          PlayerAudioEnhanceState(
+            gainPercent: audioGainPercent,
+            nightModeDrc: audioNightModeDrc,
+            voiceBoost: audioVoiceBoost,
+          ),
+          includeLoudnorm: audioLoudnorm,
         ),
-        includeLoudnorm: audioLoudnorm,
+        audioChannelMode,
       ),
-      'audio-pitch-correction': 'yes',
+      'audio-pitch-correction': audioPitchCorrection ? 'yes' : 'no',
       'audio-channels': audioChannelMode.mpvAudioChannelsValue,
       'audio-normalize-downmix': audioChannelMode.mpvNormalizeDownmixValue,
       'audio-resample-filter-size': '32',
@@ -745,6 +756,7 @@ class PlayerEngineSettings {
       other.deband == deband &&
       other.aspectRatio == aspectRatio &&
       other.audioLoudnorm == audioLoudnorm &&
+      other.audioPitchCorrection == audioPitchCorrection &&
       other.androidVideoRenderer == androidVideoRenderer &&
       other.playbackBackendMode == playbackBackendMode &&
       other.customMpvConf == customMpvConf &&
@@ -781,6 +793,7 @@ class PlayerEngineSettings {
         deband,
         aspectRatio,
         audioLoudnorm,
+        audioPitchCorrection,
         androidVideoRenderer,
         playbackBackendMode,
         customMpvConf,
