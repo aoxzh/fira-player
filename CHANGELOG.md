@@ -2,6 +2,14 @@
 
 All notable changes to **Fira Player (焰狮影院)** are documented in this file.
 
+## [0.5.3] - 2026-12-28
+
+### Local `.nfo` & Emby Metadata Strict Priority
+- **Full Emby NFO & Classic Emby XML Parsing**: Extended `fira-scanner/src/nfo.rs` to parse Emby-specific `<art>` blocks (`<poster>`, `<fanart>`, `<backdrop>`, `<landscape>`, `<clearlogo>`, `<banner>`, `<thumb>`), `<imdb_id>` (underscore form), `<bangumiid>`/`<bgmid>`, `<writer>`, `<showtitle>`, `<lockdata>`, `<customrating>`, and `<collectionnumber>`/`<tmdbcollectionid>`, plus classic Emby XML metadata (`movie.xml` `<Title>`, `series.xml` `<Series>`, `season.xml` `<Season>`, `metadata/<stem>.xml` `<Item>`, and `<Persons><Person>`), with case-insensitive deduplication.
+- **Emby Auxiliary Directory & Authoritative Kind Overrides**: Updated `fira-scanner/src/lib.rs` (both directory and Selected single-file scans) to read `metadata/` episode thumbs & `.xml`, `extrafanart/`/`backdrops/` fallback fanart, and `primary.*` posters while excluding Emby auxiliary directories from video traversal; enforced `apply_nfo_kind_override` so `<episodedetails>`, `<movie>`, and `tvshow.nfo`/`series.xml` override filename/extra heuristics; bumped `NFO_METADATA_PARSER_VERSION = 2` and invalidated legacy un-fingerprinted `.fira/index` shards so incremental rescans automatically refresh local metadata without re-probing videos.
+- **Cross-Machine Emby `<art>` Resolution & Seamless UID Upgrades**: Updated `fira-core/src/lib.rs` and `fira-library/src/lib.rs` to resolve cross-machine/Docker `<art>` absolute paths via basename fallback in the media directory or `metadata/`/`extrafanart/`/`backdrops/` on both local and remote VFS sources, prevent unresolvable raw paths from being stored as episode thumbs, migrate `watch_progress`, `profile_watch_progress`, and `collection_item` cleanly when local NFO external IDs upgrade `h:...` UIDs (without duplicate cards), and refresh non-manual credits/genres from local NFOs.
+- **Online Enrich Local-First & `<lockdata>` Guards**: Updated `fira-core/src/enrich.rs` and `fira-library/src/enrich.rs` across single-item, library, episode, and batch auto-scrape paths to download local NFO HTTP `<thumb>`/`<fanart>` URLs before contacting TMDB/Bangumi, honor `<lockdata>true</lockdata>` with zero online calls, pass persisted local NFO `tmdb_id`/`imdb_id`/`bangumi_id` directly into `EnrichQuery` for exact-ID gap-filling, and stop re-scraping local-NFO series solely because episodes lack a separate `backdrop_path`.
+
 ## [0.5.2] - 2026-12-28
 
 ### Player OSD & UX
