@@ -460,7 +460,15 @@ class CommunitySourceService {
   Future<CommunityExternalImportResult> importFromExternalPayload(
     String rawText, {
     bool isKidsMode = false,
+    int depth = 0,
+    int maxDepth = 3,
   }) async {
+    if (depth > maxDepth) {
+      throw const CommunitySourceException(
+        CommunitySourceErrorCode.parseError,
+        'Nested community source link exceeded maximum recursion depth.',
+      );
+    }
     await _requireReady(isKidsMode: isKidsMode);
     final trimmed = rawText.trim();
     if (trimmed.isEmpty) {
@@ -480,7 +488,12 @@ class CommunitySourceService {
       }
       final embeddedJson = uri.queryParameters['json']?.trim();
       if (embeddedJson != null && embeddedJson.isNotEmpty) {
-        return importFromExternalPayload(embeddedJson, isKidsMode: isKidsMode);
+        return importFromExternalPayload(
+          embeddedJson,
+          isKidsMode: isKidsMode,
+          depth: depth + 1,
+          maxDepth: maxDepth,
+        );
       }
       final manifestUrl = uri.queryParameters['manifest']?.trim();
       if (manifestUrl != null && manifestUrl.isNotEmpty) {

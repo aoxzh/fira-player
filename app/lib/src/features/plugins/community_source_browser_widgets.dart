@@ -9,6 +9,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import 'community_source_disclaimer_dialog.dart';
 import 'community_source_service.dart';
@@ -56,15 +57,15 @@ class CommunityUnofficialBanner extends StatelessWidget {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           const CommunityUnofficialBadge(),
-          // TODO(l10n): communityUnofficialBannerBody
           Text(
-            pluginText(
-              context,
-              en: 'User-supplied third-party feeds · Not affiliated with, verified, or hosted by FirePlayer.',
-              zhHans: '用户自备第三方社区源 · 与 FirePlayer 无关，非官方审核或托管内容。',
-              zhHant: '使用者自備第三方社群來源 · 與 FirePlayer 無關，非官方審核或託管內容。',
-              ja: 'ユーザー提供のサードパーティソース · FirePlayer とは無関係であり、検証・ホストされていません。',
-            ),
+            Localizations.of<AppLocalizations>(context, AppLocalizations)?.communityUnofficialBannerBody ??
+                pluginText(
+                  context,
+                  en: 'User-supplied third-party feeds · Not affiliated with, verified, or hosted by FirePlayer.',
+                  zhHans: '用户自备第三方社区源 · 与 FirePlayer 无关，非官方审核或托管内容。',
+                  zhHant: '使用者自備第三方社群來源 · 與 FirePlayer 無關，非官方審核或託管內容。',
+                  ja: 'ユーザー提供のサードパーティソース · FirePlayer とは無関係であり、検証・ホストされていません。',
+                ),
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
               color: colors.onSurface,
               fontWeight: FontWeight.w500,
@@ -136,42 +137,28 @@ class CommunitySourcePill extends StatelessWidget {
                   if (action == 'toggle') onToggleEnabled();
                   if (action == 'remove') onRemove();
                 },
-                itemBuilder: (ctx) => [
-                  PopupMenuItem<String>(
-                    value: 'toggle',
-                    // TODO(l10n): communityToggleSourceMenu
-                    child: Text(
-                      source.enabled
-                          ? pluginText(
-                              ctx,
-                              en: 'Disable Source',
-                              zhHans: '停用该源',
-                              zhHant: '停用此來源',
-                              ja: 'ソースを無効化',
-                            )
-                          : pluginText(
-                              ctx,
-                              en: 'Enable Source',
-                              zhHans: '启用该源',
-                              zhHant: '啟用此來源',
-                              ja: 'ソースを有効化',
-                            ),
-                    ),
-                  ),
-                  PopupMenuItem<String>(
-                    value: 'remove',
-                    // TODO(l10n): communityRemoveSourceMenu
-                    child: Text(
-                      pluginText(
-                        ctx,
-                        en: 'Remove Source',
-                        zhHans: '删除该源',
-                        zhHant: '移除此來源',
-                        ja: 'ソースを削除',
+                itemBuilder: (ctx) {
+                  final l10n = Localizations.of<AppLocalizations>(ctx, AppLocalizations);
+                  return [
+                    PopupMenuItem<String>(
+                      value: 'toggle',
+                      child: Text(
+                        source.enabled
+                            ? (l10n?.communityToggleSourceDisable ??
+                                  pluginText(ctx, en: 'Disable Source', zhHans: '停用该源', zhHant: '停用此來源', ja: 'ソースを無効化'))
+                            : (l10n?.communityToggleSourceEnable ??
+                                  pluginText(ctx, en: 'Enable Source', zhHans: '启用该源', zhHant: '啟用此來源', ja: 'ソースを有効化')),
                       ),
                     ),
-                  ),
-                ],
+                    PopupMenuItem<String>(
+                      value: 'remove',
+                      child: Text(
+                        l10n?.communityRemoveSourceMenu ??
+                            pluginText(ctx, en: 'Remove Source', zhHans: '删除该源', zhHant: '移除此來源', ja: 'ソースを削除'),
+                      ),
+                    ),
+                  ];
+                },
               ),
             ],
           ),
@@ -404,41 +391,23 @@ class _CommunityAddSourceSheetState extends State<CommunityAddSourceSheet> {
             segments: [
               ButtonSegment<_AddSourceMode>(
                 value: _AddSourceMode.feedUrl,
-                // TODO(l10n): communityImportTabFeedUrl
                 label: Text(
-                  pluginText(
-                    context,
-                    en: 'Feed URL',
-                    zhHans: '点播源 URL',
-                    zhHant: '隨選來源 URL',
-                    ja: 'フィード URL',
-                  ),
+                  Localizations.of<AppLocalizations>(context, AppLocalizations)?.communityImportTabFeedUrl ??
+                      pluginText(context, en: 'Feed URL', zhHans: '点播源 URL', zhHant: '隨選來源 URL', ja: 'フィード URL'),
                 ),
               ),
               ButtonSegment<_AddSourceMode>(
                 value: _AddSourceMode.subscriptionUrl,
-                // TODO(l10n): communityImportTabSubUrl
                 label: Text(
-                  pluginText(
-                    context,
-                    en: 'Subscription',
-                    zhHans: '订阅链接',
-                    zhHant: '訂閱連結',
-                    ja: '購読 URL',
-                  ),
+                  Localizations.of<AppLocalizations>(context, AppLocalizations)?.communityImportTabSubUrl ??
+                      pluginText(context, en: 'Subscription', zhHans: '订阅链接', zhHant: '訂閱連結', ja: '購読 URL'),
                 ),
               ),
               ButtonSegment<_AddSourceMode>(
                 value: _AddSourceMode.pasteJson,
-                // TODO(l10n): communityImportTabPasteJson
                 label: Text(
-                  pluginText(
-                    context,
-                    en: 'Paste JSON',
-                    zhHans: '粘贴 JSON',
-                    zhHant: '貼上 JSON',
-                    ja: 'JSON 貼付',
-                  ),
+                  Localizations.of<AppLocalizations>(context, AppLocalizations)?.communityImportTabPasteJson ??
+                      pluginText(context, en: 'Paste JSON', zhHans: '粘贴 JSON', zhHant: '貼上 JSON', ja: 'JSON 貼付'),
                 ),
               ),
             ],
@@ -454,14 +423,9 @@ class _CommunityAddSourceSheetState extends State<CommunityAddSourceSheet> {
               key: const Key('community_import_name_input'),
               controller: _nameCtrl,
               decoration: InputDecoration(
-                // TODO(l10n): communitySourceNameLabel
-                labelText: pluginText(
-                  context,
-                  en: 'Source Name',
-                  zhHans: '源名称',
-                  zhHant: '來源名稱',
-                  ja: 'ソース名',
-                ),
+                labelText:
+                    Localizations.of<AppLocalizations>(context, AppLocalizations)?.communitySourceNameLabel ??
+                    pluginText(context, en: 'Source Name', zhHans: '源名称', zhHant: '來源名稱', ja: 'ソース名'),
                 border: const OutlineInputBorder(),
               ),
             ),
@@ -504,14 +468,9 @@ class _CommunityAddSourceSheetState extends State<CommunityAddSourceSheet> {
               minLines: 4,
               maxLines: 8,
               decoration: InputDecoration(
-                // TODO(l10n): communityPasteJsonLabel
-                labelText: pluginText(
-                  context,
-                  en: 'Subscription Manifest JSON or Source JSON',
-                  zhHans: '订阅清单 JSON 或单源 JSON',
-                  zhHant: '訂閱清單 JSON 或單一來源 JSON',
-                  ja: '購読マニフェスト JSON または単一ソース JSON',
-                ),
+                labelText:
+                    Localizations.of<AppLocalizations>(context, AppLocalizations)?.communityPasteJsonLabel ??
+                    pluginText(context, en: 'Subscription Manifest JSON or Source JSON', zhHans: '订阅清单 JSON 或单源 JSON', zhHant: '訂閱清單 JSON 或單一來源 JSON', ja: '購読マニフェスト JSON または単一ソース JSON'),
                 border: const OutlineInputBorder(),
               ),
             ),
@@ -533,32 +492,20 @@ class _CommunityAddSourceSheetState extends State<CommunityAddSourceSheet> {
                       ? null
                       : () => unawaited(_handleQrImport()),
                   icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
-                  // TODO(l10n): communityQrImportBtn
                   label: Text(
-                    pluginText(
-                      context,
-                      en: 'QR / Phone Push',
-                      zhHans: '扫码 / 手机推送',
-                      zhHant: '掃碼 / 手機推送',
-                      ja: 'QR / スマホ送信',
-                    ),
+                    Localizations.of<AppLocalizations>(context, AppLocalizations)?.communityQrImportBtn ??
+                        pluginText(context, en: 'QR / Phone Push', zhHans: '扫码 / 手机推送', zhHant: '掃碼 / 手機推送', ja: 'QR / スマホ送信'),
                   ),
                 ),
               const Spacer(),
               FilledButton(
                 key: const Key('community_import_submit_btn'),
                 onPressed: _submitting ? null : () => unawaited(_submit()),
-                // TODO(l10n): communityImportSubmitBtn
                 child: Text(
                   _submitting
                       ? '...'
-                      : pluginText(
-                          context,
-                          en: 'Import',
-                          zhHans: '导入',
-                          zhHant: '匯入',
-                          ja: 'インポート',
-                        ),
+                      : (Localizations.of<AppLocalizations>(context, AppLocalizations)?.communityImportSubmitBtn ??
+                            pluginText(context, en: 'Import', zhHans: '导入', zhHant: '匯入', ja: 'インポート')),
                 ),
               ),
             ],
@@ -718,15 +665,9 @@ class _CommunityItemDetailSheetState extends State<CommunityItemDetailSheet> {
               ],
             )
           else if (!_loading)
-            // TODO(l10n): communityNoPlayableEpisodes
             Text(
-              pluginText(
-                context,
-                en: 'No playable http/https episodes available for this item.',
-                zhHans: '该条目暂无可用的 http/https 播放剧集。',
-                zhHant: '此項目暫無可用的 http/https 播放劇集。',
-                ja: '再生可能な http/https エピソードがありません。',
-              ),
+              Localizations.of<AppLocalizations>(context, AppLocalizations)?.communityNoPlayableEpisodes ??
+                  pluginText(context, en: 'No playable http/https episodes available for this item.', zhHans: '该条目暂无可用的 http/https 播放剧集。', zhHant: '此項目暫無可用的 http/https 播放劇集。', ja: '再生可能な http/https エピソードがありません。'),
               style: textTheme.bodySmall?.copyWith(
                 color: colors.onSurfaceVariant,
               ),

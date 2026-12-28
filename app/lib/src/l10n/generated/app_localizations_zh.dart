@@ -4612,6 +4612,165 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get playerStallDowngradePrompt => '检测到频繁卡顿缓冲，是否降低画质以获得更流畅播放？';
+
+  @override
+  String get communitySourceUnofficialBadge => '社区 · 非官方';
+
+  @override
+  String get communityBridgeTitle => '通用社区源桥接';
+
+  @override
+  String communitySourcesCountSubtitle(int count) {
+    return '已导入 $count 个用户自选源';
+  }
+
+  @override
+  String get communityAddSourceTitle => '添加社区源';
+
+  @override
+  String get communityAddSourceBtn => '添加源';
+
+  @override
+  String get communityRevokeTooltip => '撤回同意并清空全部源';
+
+  @override
+  String get communitySourceRevokedSnack => '已撤回同意并清空全部已导入的社区源。';
+
+  @override
+  String communityImportSuccessSnack(int count) {
+    return '已导入 $count 个社区源。';
+  }
+
+  @override
+  String get communityUnavailableKidsTitle => '儿童模式下已屏蔽';
+
+  @override
+  String get communityUnavailableKidsBody => '启用儿童模式时，所有第三方社区源均会自动关闭并隐藏。';
+
+  @override
+  String get communityUnavailableAppStoreTitle => 'App Store 版本不可用';
+
+  @override
+  String get communityUnavailableAppStoreBody =>
+      '通用社区源桥接在 App Store 发行版中已完全关闭。';
+
+  @override
+  String get communityConsentGateTitle => '默认关闭 · 需阅读并同意免责声明';
+
+  @override
+  String get communityConsentGateBody =>
+      'FirePlayer 零内置任何点播源或订阅列表。仅当您希望自行导入第三方社区编写的通用 JSON/XML 源时再启用此中立解析器。';
+
+  @override
+  String get communityReviewDisclaimerBtn => '阅读免责声明并启用';
+
+  @override
+  String get communityUnofficialBannerBody =>
+      '用户自备第三方社区源 · 与 FirePlayer 无关，非官方审核或托管内容。';
+
+  @override
+  String communitySearchHint(String name) {
+    return '在 $name 中搜索...';
+  }
+
+  @override
+  String get communityCategoryAll => '全部';
+
+  @override
+  String get communityEmptySourcesTitle => '尚未添加社区源';
+
+  @override
+  String get communityEmptySourcesBody =>
+      '点击上方“添加源”，导入您自备的通用 JSON/XML 点播源地址或订阅清单。';
+
+  @override
+  String get communitySourcePausedTitle => '该源已停用';
+
+  @override
+  String get communityNoResultsTitle => '暂无匹配内容';
+
+  @override
+  String get communityPrevPageBtn => '上一页';
+
+  @override
+  String get communityNextPageBtn => '下一页';
+
+  @override
+  String get communityToggleSourceDisable => '停用该源';
+
+  @override
+  String get communityToggleSourceEnable => '启用该源';
+
+  @override
+  String get communityRemoveSourceMenu => '删除该源';
+
+  @override
+  String get communityImportTabFeedUrl => '点播源 URL';
+
+  @override
+  String get communityImportTabSubUrl => '订阅链接';
+
+  @override
+  String get communityImportTabPasteJson => '粘贴 JSON';
+
+  @override
+  String get communitySourceNameLabel => '源名称';
+
+  @override
+  String get communityPasteJsonLabel => '订阅清单 JSON 或单源 JSON';
+
+  @override
+  String get communityQrImportBtn => '扫码 / 手机推送';
+
+  @override
+  String get communityImportSubmitBtn => '导入';
+
+  @override
+  String get communityNoPlayableEpisodes => '该条目暂无可用的 http/https 播放剧集。';
+
+  @override
+  String get communityDisclaimerTitle => '通用社区源桥接免责声明';
+
+  @override
+  String get communityDisclaimerIntro => '在启用该功能或导入任何外部社区源之前，请仔细阅读以下条款。';
+
+  @override
+  String get communityDisclaimerClause1Title => '1. 仅提供中立的通用协议解析器';
+
+  @override
+  String get communityDisclaimerClause1Body =>
+      'FirePlayer 仅提供用于解析社区编写的通用 JSON/XML 点播源与订阅清单的中立协议解析器，不托管、不索引、不代理也不缓存任何第三方媒体流。';
+
+  @override
+  String get communityDisclaimerClause2Title => '2. 全部来源均来自第三方社区（非官方）';
+
+  @override
+  String get communityDisclaimerClause2Body =>
+      '所有规则、点播源、订阅清单、元数据及播放地址均完全由社区或用户自行提供，并非官方内容，与 FirePlayer 没有任何关联，也不代表 FirePlayer 的认可或担保。';
+
+  @override
+  String get communityDisclaimerClause3Title => '3. 零内置源与严格访问隔离';
+
+  @override
+  String get communityDisclaimerClause3Body =>
+      'FirePlayer 不内置任何社区源或默认订阅列表。该桥接模块默认关闭，在 App Store 版本中完全不可用，在儿童模式下自动屏蔽，且您可随时撤回同意并一键清空所有已导入源。';
+
+  @override
+  String get communityDisclaimerClause4Title => '4. 用户自行承担法律与版权合规责任';
+
+  @override
+  String get communityDisclaimerClause4Body =>
+      '您需自行核实并承担所导入的每一个第三方源及播放内容在您所在地区的版权、许可及相关法律法规合规责任。';
+
+  @override
+  String get communityDisclaimerAcceptCheckbox =>
+      '我已了解所有社区源均为非官方第三方内容，与 FirePlayer 无关，并愿自行承担全部法律与版权合规责任。';
+
+  @override
+  String get communityDisclaimerCancelBtn => '取消';
+
+  @override
+  String get communityDisclaimerConfirmBtn => '同意并启用';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -9226,6 +9385,165 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get playerStallDowngradePrompt => '偵測到頻繁緩衝卡頓，是否降低畫質以獲得更流暢播放？';
+
+  @override
+  String get communitySourceUnofficialBadge => '社群 · 非官方';
+
+  @override
+  String get communityBridgeTitle => '通用社群來源橋接';
+
+  @override
+  String communitySourcesCountSubtitle(int count) {
+    return '已匯入 $count 個使用者自選來源';
+  }
+
+  @override
+  String get communityAddSourceTitle => '新增社群來源';
+
+  @override
+  String get communityAddSourceBtn => '新增來源';
+
+  @override
+  String get communityRevokeTooltip => '撤回同意並清除全部來源';
+
+  @override
+  String get communitySourceRevokedSnack => '已撤回同意並清除全部已匯入的社群來源。';
+
+  @override
+  String communityImportSuccessSnack(int count) {
+    return '已匯入 $count 個社群來源。';
+  }
+
+  @override
+  String get communityUnavailableKidsTitle => '兒童模式下已封鎖';
+
+  @override
+  String get communityUnavailableKidsBody => '啟用兒童模式時，所有第三方社群來源均會自動關閉並隱藏。';
+
+  @override
+  String get communityUnavailableAppStoreTitle => 'App Store 版本不可用';
+
+  @override
+  String get communityUnavailableAppStoreBody =>
+      '通用社群來源橋接在 App Store 發行版中已完全關閉。';
+
+  @override
+  String get communityConsentGateTitle => '預設關閉 · 須閱讀並同意免責聲明';
+
+  @override
+  String get communityConsentGateBody =>
+      'FirePlayer 零內建任何隨選來源或訂閱清單。僅當您希望自行匯入第三方社群編寫的通用 JSON/XML 來源時再啟用此中立解析器。';
+
+  @override
+  String get communityReviewDisclaimerBtn => '閱讀免責聲明並啟用';
+
+  @override
+  String get communityUnofficialBannerBody =>
+      '使用者自備第三方社群來源 · 與 FirePlayer 無關，非官方審核或託管內容。';
+
+  @override
+  String communitySearchHint(String name) {
+    return '在 $name 中搜尋...';
+  }
+
+  @override
+  String get communityCategoryAll => '全部';
+
+  @override
+  String get communityEmptySourcesTitle => '尚未新增社群來源';
+
+  @override
+  String get communityEmptySourcesBody =>
+      '點擊上方「新增來源」，匯入您自備的通用 JSON/XML 隨選來源網址或訂閱清單。';
+
+  @override
+  String get communitySourcePausedTitle => '此來源已停用';
+
+  @override
+  String get communityNoResultsTitle => '暫無相符內容';
+
+  @override
+  String get communityPrevPageBtn => '上一頁';
+
+  @override
+  String get communityNextPageBtn => '下一頁';
+
+  @override
+  String get communityToggleSourceDisable => '停用此來源';
+
+  @override
+  String get communityToggleSourceEnable => '啟用此來源';
+
+  @override
+  String get communityRemoveSourceMenu => '移除此來源';
+
+  @override
+  String get communityImportTabFeedUrl => '隨選來源 URL';
+
+  @override
+  String get communityImportTabSubUrl => '訂閱連結';
+
+  @override
+  String get communityImportTabPasteJson => '貼上 JSON';
+
+  @override
+  String get communitySourceNameLabel => '來源名稱';
+
+  @override
+  String get communityPasteJsonLabel => '訂閱清單 JSON 或單一來源 JSON';
+
+  @override
+  String get communityQrImportBtn => '掃碼 / 手機推送';
+
+  @override
+  String get communityImportSubmitBtn => '匯入';
+
+  @override
+  String get communityNoPlayableEpisodes => '此項目暫無可用的 http/https 播放劇集。';
+
+  @override
+  String get communityDisclaimerTitle => '通用社群來源橋接免責聲明';
+
+  @override
+  String get communityDisclaimerIntro => '在啟用此功能或匯入任何外部社群來源之前，請仔細閱讀以下條款。';
+
+  @override
+  String get communityDisclaimerClause1Title => '1. 僅提供中立的通用協定解析器';
+
+  @override
+  String get communityDisclaimerClause1Body =>
+      'FirePlayer 僅提供用於解析社群編寫的通用 JSON/XML 隨選來源與訂閱清單的中立協定解析器，不託管、不索引、不代理亦不快取任何第三方媒體串流。';
+
+  @override
+  String get communityDisclaimerClause2Title => '2. 全部來源均來自第三方社群（非官方）';
+
+  @override
+  String get communityDisclaimerClause2Body =>
+      '所有規則、隨選來源、訂閱清單、中繼資料與播放網址皆完全由社群或使用者自行提供，並非官方內容，與 FirePlayer 無任何關聯，亦不代表 FirePlayer 之認可或擔保。';
+
+  @override
+  String get communityDisclaimerClause3Title => '3. 零內建來源與嚴格存取隔離';
+
+  @override
+  String get communityDisclaimerClause3Body =>
+      'FirePlayer 不內建任何社群來源或預設訂閱清單。此橋接模組預設關閉，於 App Store 版本完全隱藏不可用，於兒童模式自動封鎖，且您可隨時撤回同意並一鍵清除所有已匯入來源。';
+
+  @override
+  String get communityDisclaimerClause4Title => '4. 使用者自行承擔法律與著作權合規責任';
+
+  @override
+  String get communityDisclaimerClause4Body =>
+      '您須自行查核並承擔所匯入的每一個第三方來源與播放內容在您所在地區的著作權、授權及相關法律法規合規責任。';
+
+  @override
+  String get communityDisclaimerAcceptCheckbox =>
+      '我已瞭解所有社群來源均為非官方第三方內容，與 FirePlayer 無關，並願自行承擔全部法律與著作權合規責任。';
+
+  @override
+  String get communityDisclaimerCancelBtn => '取消';
+
+  @override
+  String get communityDisclaimerConfirmBtn => '同意並啟用';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -13839,4 +14157,163 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get playerStallDowngradePrompt => '偵測到頻繁緩衝卡頓，是否降低畫質以獲得更流暢播放？';
+
+  @override
+  String get communitySourceUnofficialBadge => '社群 · 非官方';
+
+  @override
+  String get communityBridgeTitle => '通用社群來源橋接';
+
+  @override
+  String communitySourcesCountSubtitle(int count) {
+    return '已匯入 $count 個使用者自選來源';
+  }
+
+  @override
+  String get communityAddSourceTitle => '新增社群來源';
+
+  @override
+  String get communityAddSourceBtn => '新增來源';
+
+  @override
+  String get communityRevokeTooltip => '撤回同意並清除全部來源';
+
+  @override
+  String get communitySourceRevokedSnack => '已撤回同意並清除全部已匯入的社群來源。';
+
+  @override
+  String communityImportSuccessSnack(int count) {
+    return '已匯入 $count 個社群來源。';
+  }
+
+  @override
+  String get communityUnavailableKidsTitle => '兒童模式下已封鎖';
+
+  @override
+  String get communityUnavailableKidsBody => '啟用兒童模式時，所有第三方社群來源均會自動關閉並隱藏。';
+
+  @override
+  String get communityUnavailableAppStoreTitle => 'App Store 版本不可用';
+
+  @override
+  String get communityUnavailableAppStoreBody =>
+      '通用社群來源橋接在 App Store 發行版中已完全關閉。';
+
+  @override
+  String get communityConsentGateTitle => '預設關閉 · 須閱讀並同意免責聲明';
+
+  @override
+  String get communityConsentGateBody =>
+      'FirePlayer 零內建任何隨選來源或訂閱清單。僅當您希望自行匯入第三方社群編寫的通用 JSON/XML 來源時再啟用此中立解析器。';
+
+  @override
+  String get communityReviewDisclaimerBtn => '閱讀免責聲明並啟用';
+
+  @override
+  String get communityUnofficialBannerBody =>
+      '使用者自備第三方社群來源 · 與 FirePlayer 無關，非官方審核或託管內容。';
+
+  @override
+  String communitySearchHint(String name) {
+    return '在 $name 中搜尋...';
+  }
+
+  @override
+  String get communityCategoryAll => '全部';
+
+  @override
+  String get communityEmptySourcesTitle => '尚未新增社群來源';
+
+  @override
+  String get communityEmptySourcesBody =>
+      '點擊上方「新增來源」，匯入您自備的通用 JSON/XML 隨選來源網址或訂閱清單。';
+
+  @override
+  String get communitySourcePausedTitle => '此來源已停用';
+
+  @override
+  String get communityNoResultsTitle => '暫無相符內容';
+
+  @override
+  String get communityPrevPageBtn => '上一頁';
+
+  @override
+  String get communityNextPageBtn => '下一頁';
+
+  @override
+  String get communityToggleSourceDisable => '停用此來源';
+
+  @override
+  String get communityToggleSourceEnable => '啟用此來源';
+
+  @override
+  String get communityRemoveSourceMenu => '移除此來源';
+
+  @override
+  String get communityImportTabFeedUrl => '隨選來源 URL';
+
+  @override
+  String get communityImportTabSubUrl => '訂閱連結';
+
+  @override
+  String get communityImportTabPasteJson => '貼上 JSON';
+
+  @override
+  String get communitySourceNameLabel => '來源名稱';
+
+  @override
+  String get communityPasteJsonLabel => '訂閱清單 JSON 或單一來源 JSON';
+
+  @override
+  String get communityQrImportBtn => '掃碼 / 手機推送';
+
+  @override
+  String get communityImportSubmitBtn => '匯入';
+
+  @override
+  String get communityNoPlayableEpisodes => '此項目暫無可用的 http/https 播放劇集。';
+
+  @override
+  String get communityDisclaimerTitle => '通用社群來源橋接免責聲明';
+
+  @override
+  String get communityDisclaimerIntro => '在啟用此功能或匯入任何外部社群來源之前，請仔細閱讀以下條款。';
+
+  @override
+  String get communityDisclaimerClause1Title => '1. 僅提供中立的通用協定解析器';
+
+  @override
+  String get communityDisclaimerClause1Body =>
+      'FirePlayer 僅提供用於解析社群編寫的通用 JSON/XML 隨選來源與訂閱清單的中立協定解析器，不託管、不索引、不代理亦不快取任何第三方媒體串流。';
+
+  @override
+  String get communityDisclaimerClause2Title => '2. 全部來源均來自第三方社群（非官方）';
+
+  @override
+  String get communityDisclaimerClause2Body =>
+      '所有規則、隨選來源、訂閱清單、中繼資料與播放網址皆完全由社群或使用者自行提供，並非官方內容，與 FirePlayer 無任何關聯，亦不代表 FirePlayer 之認可或擔保。';
+
+  @override
+  String get communityDisclaimerClause3Title => '3. 零內建來源與嚴格存取隔離';
+
+  @override
+  String get communityDisclaimerClause3Body =>
+      'FirePlayer 不內建任何社群來源或預設訂閱清單。此橋接模組預設關閉，於 App Store 版本完全隱藏不可用，於兒童模式自動封鎖，且您可隨時撤回同意並一鍵清除所有已匯入來源。';
+
+  @override
+  String get communityDisclaimerClause4Title => '4. 使用者自行承擔法律與著作權合規責任';
+
+  @override
+  String get communityDisclaimerClause4Body =>
+      '您須自行查核並承擔所匯入的每一個第三方來源與播放內容在您所在地區的著作權、授權及相關法律法規合規責任。';
+
+  @override
+  String get communityDisclaimerAcceptCheckbox =>
+      '我已瞭解所有社群來源均為非官方第三方內容，與 FirePlayer 無關，並願自行承擔全部法律與著作權合規責任。';
+
+  @override
+  String get communityDisclaimerCancelBtn => '取消';
+
+  @override
+  String get communityDisclaimerConfirmBtn => '同意並啟用';
 }

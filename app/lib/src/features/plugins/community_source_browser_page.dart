@@ -11,6 +11,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
@@ -165,15 +166,9 @@ class _CommunitySourceBrowserPageState
       _activeKeyword = '';
       _error = null;
     });
-    // TODO(l10n): communitySourceRevokedSnack
     _snack(
-      pluginText(
-        context,
-        en: 'Consent revoked and all imported community sources cleared.',
-        zhHans: '已撤回同意并清空全部已导入的社区源。',
-        zhHant: '已撤回同意並清除全部已匯入的社群來源。',
-        ja: '同意を撤回し、インポート済みのコミュニティソースをすべて削除しました。',
-      ),
+      Localizations.of<AppLocalizations>(context, AppLocalizations)?.communitySourceRevokedSnack ??
+          pluginText(context, en: 'Consent revoked and all imported community sources cleared.', zhHans: '已撤回同意并清空全部已导入的社区源。', zhHant: '已撤回同意並清除全部已匯入的社群來源。', ja: '同意を撤回し、インポート済みのコミュニティソースをすべて削除しました。'),
     );
   }
 
@@ -263,14 +258,9 @@ class _CommunitySourceBrowserPageState
 
   Future<void> _openAddSourceSheet() async {
     if (!await _ensureDisclaimerAccepted() || !mounted) return;
-    // TODO(l10n): communityAddSourceTitle
-    final sheetTitle = pluginText(
-      context,
-      en: 'Add Community Source',
-      zhHans: '添加社区源',
-      zhHant: '新增社群來源',
-      ja: 'コミュニティソースを追加',
-    );
+    final sheetTitle =
+        Localizations.of<AppLocalizations>(context, AppLocalizations)?.communityAddSourceTitle ??
+        pluginText(context, en: 'Add Community Source', zhHans: '添加社区源', zhHant: '新增社群來源', ja: 'コミュニティソースを追加');
     final imported =
         await showFiraAdaptiveSheet<List<CommunitySourceDefinition>>(
           context: context,
@@ -294,15 +284,9 @@ class _CommunitySourceBrowserPageState
       _searchCtrl.clear();
       _error = null;
     });
-    // TODO(l10n): communityImportSuccessSnack
     _snack(
-      pluginText(
-        context,
-        en: 'Imported ${imported.length} community source(s).',
-        zhHans: '已导入 ${imported.length} 个社区源。',
-        zhHant: '已匯入 ${imported.length} 個社群來源。',
-        ja: '${imported.length} 件のコミュニティソースをインポートしました。',
-      ),
+      Localizations.of<AppLocalizations>(context, AppLocalizations)?.communityImportSuccessSnack(imported.length) ??
+          pluginText(context, en: 'Imported ${imported.length} community source(s).', zhHans: '已导入 ${imported.length} 个社区源。', zhHant: '已匯入 ${imported.length} 個社群來源。', ja: '${imported.length} 件のコミュニティソースをインポートしました。'),
     );
     await _loadFeed(page: 1);
   }
@@ -329,14 +313,10 @@ class _CommunitySourceBrowserPageState
   Widget build(BuildContext context) {
     final gutter = FiraAdaptiveInfo.of(context).horizontalGutter;
 
-    // TODO(l10n): communityBridgeTitle
-    final pageTitle = pluginText(
-      context,
-      en: 'Community Source Bridge',
-      zhHans: '通用社区源桥接',
-      zhHant: '通用社群來源橋接',
-      ja: 'コミュニティソースブリッジ',
-    );
+    final l10n = Localizations.of<AppLocalizations>(context, AppLocalizations);
+    final pageTitle =
+        l10n?.communityBridgeTitle ??
+        pluginText(context, en: 'Community Source Bridge', zhHans: '通用社区源桥接', zhHant: '通用社群來源橋接', ja: 'コミュニティソースブリッジ');
 
     return Scaffold(
       key: const Key('community_source_browser_page'),
@@ -360,14 +340,8 @@ class _CommunitySourceBrowserPageState
                 ),
                 title: pageTitle,
                 subtitle: _disclaimerAccepted
-                    // TODO(l10n): communitySourcesCountSubtitle
-                    ? pluginText(
-                        context,
-                        en: '${_sources.length} user-imported source(s)',
-                        zhHans: '已导入 ${_sources.length} 个用户自选源',
-                        zhHant: '已匯入 ${_sources.length} 個使用者自選來源',
-                        ja: '${_sources.length} 件のインポート済みソース',
-                      )
+                    ? (l10n?.communitySourcesCountSubtitle(_sources.length) ??
+                          pluginText(context, en: '${_sources.length} user-imported source(s)', zhHans: '已导入 ${_sources.length} 个用户自选源', zhHant: '已匯入 ${_sources.length} 個使用者自選來源', ja: '${_sources.length} 件のインポート済みソース'))
                     : null,
                 actions: [
                   if (_isAvailable && _disclaimerAccepted) ...[
@@ -375,27 +349,16 @@ class _CommunitySourceBrowserPageState
                       key: const Key('community_add_source_btn'),
                       onPressed: () => unawaited(_openAddSourceSheet()),
                       icon: const Icon(Icons.add_rounded, size: 18),
-                      // TODO(l10n): communityAddSourceBtn
                       label: Text(
-                        pluginText(
-                          context,
-                          en: 'Add Source',
-                          zhHans: '添加源',
-                          zhHant: '新增來源',
-                          ja: 'ソース追加',
-                        ),
+                        l10n?.communityAddSourceBtn ??
+                            pluginText(context, en: 'Add Source', zhHans: '添加源', zhHant: '新增來源', ja: 'ソース追加'),
                       ),
                     ),
                     IconButton(
                       key: const Key('community_revoke_btn'),
-                      // TODO(l10n): communityRevokeTooltip
-                      tooltip: pluginText(
-                        context,
-                        en: 'Revoke consent & clear sources',
-                        zhHans: '撤回同意并清空全部源',
-                        zhHant: '撤回同意並清除全部來源',
-                        ja: '同意を撤回し全ソースを削除',
-                      ),
+                      tooltip:
+                          l10n?.communityRevokeTooltip ??
+                          pluginText(context, en: 'Revoke consent & clear sources', zhHans: '撤回同意并清空全部源', zhHant: '撤回同意並清除全部來源', ja: '同意を撤回し全ソースを削除'),
                       onPressed: () => unawaited(_revokeConsent()),
                       icon: const Icon(Icons.delete_sweep_outlined),
                     ),
@@ -427,38 +390,13 @@ class _CommunitySourceBrowserPageState
   }
 
   Widget _buildUnavailableState(BuildContext context, double gutter) {
-    // TODO(l10n): communityUnavailableKidsTitle / communityUnavailableAppStoreTitle
+    final l10n = Localizations.of<AppLocalizations>(context, AppLocalizations);
     final title = widget.isKidsMode
-        ? pluginText(
-            context,
-            en: 'Blocked in Kids Mode',
-            zhHans: '儿童模式下已屏蔽',
-            zhHant: '兒童模式下已封鎖',
-            ja: 'キッズモードでは利用不可',
-          )
-        : pluginText(
-            context,
-            en: 'Unavailable on App Store Build',
-            zhHans: 'App Store 版本不可用',
-            zhHant: 'App Store 版本不可用',
-            ja: 'App Store 版では利用不可',
-          );
-    // TODO(l10n): communityUnavailableKidsBody / communityUnavailableAppStoreBody
+        ? (l10n?.communityUnavailableKidsTitle ?? pluginText(context, en: 'Blocked in Kids Mode', zhHans: '儿童模式下已屏蔽', zhHant: '兒童模式下已封鎖', ja: 'キッズモードでは利用不可'))
+        : (l10n?.communityUnavailableAppStoreTitle ?? pluginText(context, en: 'Unavailable on App Store Build', zhHans: 'App Store 版本不可用', zhHant: 'App Store 版本不可用', ja: 'App Store 版では利用不可'));
     final body = widget.isKidsMode
-        ? pluginText(
-            context,
-            en: 'Third-party community sources are automatically disabled while Kids Mode is active.',
-            zhHans: '启用儿童模式时，所有第三方社区源均会自动关闭并隐藏。',
-            zhHant: '啟用兒童模式時，所有第三方社群來源均會自動關閉並隱藏。',
-            ja: 'キッズモードが有効な間は、サードパーティ製コミュニティソースは自動的に無効化されます。',
-          )
-        : pluginText(
-            context,
-            en: 'Community Source Bridge is disabled in App Store distribution builds.',
-            zhHans: '通用社区源桥接在 App Store 发行版中已完全关闭。',
-            zhHant: '通用社群來源橋接在 App Store 發行版中已完全關閉。',
-            ja: 'コミュニティソースブリッジは App Store 配布ビルドでは無効化されています。',
-          );
+        ? (l10n?.communityUnavailableKidsBody ?? pluginText(context, en: 'Third-party community sources are automatically disabled while Kids Mode is active.', zhHans: '启用儿童模式时，所有第三方社区源均会自动关闭并隐藏。', zhHant: '啟用兒童模式時，所有第三方社群來源均會自動關閉並隱藏。', ja: 'キッズモードが有効な間は、サードパーティ製コミュニティソースは自動的に無効化されます。'))
+        : (l10n?.communityUnavailableAppStoreBody ?? pluginText(context, en: 'Community Source Bridge is disabled in App Store distribution builds.', zhHans: '通用社区源桥接在 App Store 发行版中已完全关闭。', zhHant: '通用社群來源橋接在 App Store 發行版中已完全關閉。', ja: 'コミュニティソースブリッジは App Store 配布ビルドでは無効化されています。'));
 
     return Center(
       key: const Key('community_unavailable_state'),
@@ -491,48 +429,25 @@ class _CommunitySourceBrowserPageState
               children: [
                 const CommunityUnofficialBadge(),
                 const SizedBox(height: FiraSpacing.md),
-                // TODO(l10n): communityConsentGateTitle
                 Text(
-                  pluginText(
-                    context,
-                    en: 'Disabled by Default · Informed Consent Required',
-                    zhHans: '默认关闭 · 需阅读并同意免责声明',
-                    zhHant: '預設關閉 · 須閱讀並同意免責聲明',
-                    ja: '初期設定は無効 · 免責事項への同意が必要',
-                  ),
-                  style: textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
+                  Localizations.of<AppLocalizations>(context, AppLocalizations)?.communityConsentGateTitle ??
+                      pluginText(context, en: 'Disabled by Default · Informed Consent Required', zhHans: '默认关闭 · 需阅读并同意免责声明', zhHant: '預設關閉 · 須閱讀並同意免責聲明', ja: '初期設定は無効 · 免責事項への同意が必要'),
+                  style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: FiraSpacing.sm),
-                // TODO(l10n): communityConsentGateBody
                 Text(
-                  pluginText(
-                    context,
-                    en: 'FirePlayer ships zero built-in feeds or subscriptions. Enable this neutral parser only if you intend to import your own community-authored JSON/XML sources.',
-                    zhHans: 'FirePlayer 零内置任何点播源或订阅列表。仅当您希望自行导入第三方社区编写的通用 JSON/XML 源时再启用此中立解析器。',
-                    zhHant: 'FirePlayer 零內建任何隨選來源或訂閱清單。僅當您希望自行匯入第三方社群編寫的通用 JSON/XML 來源時再啟用此中立解析器。',
-                    ja: 'FirePlayer には初期フィードや購読リストは含まれません。ご自身でコミュニティ作成の JSON/XML ソースをインポートする場合のみ有効化してください。',
-                  ),
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                    height: 1.5,
-                  ),
+                  Localizations.of<AppLocalizations>(context, AppLocalizations)?.communityConsentGateBody ??
+                      pluginText(context, en: 'FirePlayer ships zero built-in feeds or subscriptions. Enable this neutral parser only if you intend to import your own community-authored JSON/XML sources.', zhHans: 'FirePlayer 零内置任何点播源或订阅列表。仅当您希望自行导入第三方社区编写的通用 JSON/XML 源时再启用此中立解析器。', zhHant: 'FirePlayer 零內建任何隨選來源或訂閱清單。僅當您希望自行匯入第三方社群編寫的通用 JSON/XML 來源時再啟用此中立解析器。', ja: 'FirePlayer には初期フィードや購読リストは含まれません。ご自身でコミュニティ作成の JSON/XML ソースをインポートする場合のみ有効化してください。'),
+                  style: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant, height: 1.5),
                 ),
                 const SizedBox(height: FiraSpacing.lg),
                 FilledButton.icon(
                   key: const Key('community_open_disclaimer_btn'),
                   onPressed: () => unawaited(_ensureDisclaimerAccepted()),
                   icon: const Icon(Icons.verified_user_outlined, size: 18),
-                  // TODO(l10n): communityReviewDisclaimerBtn
                   label: Text(
-                    pluginText(
-                      context,
-                      en: 'Review Disclaimer & Enable',
-                      zhHans: '阅读免责声明并启用',
-                      zhHant: '閱讀免責聲明並啟用',
-                      ja: '免責事項を確認して有効化',
-                    ),
+                    Localizations.of<AppLocalizations>(context, AppLocalizations)?.communityReviewDisclaimerBtn ??
+                        pluginText(context, en: 'Review Disclaimer & Enable', zhHans: '阅读免责声明并启用', zhHant: '閱讀免責聲明並啟用', ja: '免責事項を確認して有効化'),
                   ),
                 ),
               ],
@@ -587,14 +502,12 @@ class _CommunitySourceBrowserPageState
                 unawaited(_loadFeed(page: 1));
               },
               decoration: InputDecoration(
-                // TODO(l10n): communitySearchHint
-                hintText: pluginText(
-                  context,
-                  en: 'Search inside ${selected.name}...',
-                  zhHans: '在 ${selected.name} 中搜索...',
-                  zhHant: '在 ${selected.name} 中搜尋...',
-                  ja: '${selected.name} 内を検索...',
-                ),
+                hintText:
+                    Localizations.of<AppLocalizations>(
+                      context,
+                      AppLocalizations,
+                    )?.communitySearchHint(selected.name) ??
+                    pluginText(context, en: 'Search inside ${selected.name}...', zhHans: '在 ${selected.name} 中搜索...', zhHant: '在 ${selected.name} 中搜尋...', ja: '${selected.name} 内を検索...'),
                 prefixIcon: const Icon(Icons.search_rounded),
                 suffixIcon: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -634,15 +547,9 @@ class _CommunitySourceBrowserPageState
                 children: [
                   ChoiceChip(
                     key: const Key('community_category_all'),
-                    // TODO(l10n): communityCategoryAll
                     label: Text(
-                      pluginText(
-                        context,
-                        en: 'All',
-                        zhHans: '全部',
-                        zhHant: '全部',
-                        ja: 'すべて',
-                      ),
+                      Localizations.of<AppLocalizations>(context, AppLocalizations)?.communityCategoryAll ??
+                          pluginText(context, en: 'All', zhHans: '全部', zhHant: '全部', ja: 'すべて'),
                     ),
                     selected: _selectedCategoryId == null,
                     onSelected: (_) {
@@ -697,22 +604,12 @@ class _CommunitySourceBrowserPageState
                     padding: EdgeInsets.all(gutter),
                     child: FiraEmptyState(
                       pose: FiraMascotPose.thinking,
-                      // TODO(l10n): communityEmptySourcesTitle
-                      title: pluginText(
-                        context,
-                        en: 'No Community Sources Added',
-                        zhHans: '尚未添加社区源',
-                        zhHant: '尚未新增社群來源',
-                        ja: 'コミュニティソースが未追加です',
-                      ),
-                      // TODO(l10n): communityEmptySourcesBody
-                      body: pluginText(
-                        context,
-                        en: 'Tap "Add Source" above to import a user-supplied JSON/XML feed URL or subscription manifest.',
-                        zhHans: '点击上方“添加源”，导入您自备的通用 JSON/XML 点播源地址或订阅清单。',
-                        zhHant: '點擊上方「新增來源」，匯入您自備的通用 JSON/XML 隨選來源網址或訂閱清單。',
-                        ja: '上の「ソース追加」から、ご自身で用意した JSON/XML フィード URL や購読マニフェストを追加してください。',
-                      ),
+                      title:
+                          Localizations.of<AppLocalizations>(context, AppLocalizations)?.communityEmptySourcesTitle ??
+                          pluginText(context, en: 'No Community Sources Added', zhHans: '尚未添加社区源', zhHant: '尚未新增社群來源', ja: 'コミュニティソースが未追加です'),
+                      body:
+                          Localizations.of<AppLocalizations>(context, AppLocalizations)?.communityEmptySourcesBody ??
+                          pluginText(context, en: 'Tap "Add Source" above to import a user-supplied JSON/XML feed URL or subscription manifest.', zhHans: '点击上方“添加源”，导入您自备的通用 JSON/XML 点播源地址或订阅清单。', zhHant: '點擊上方「新增來源」，匯入您自備的通用 JSON/XML 隨選來源網址或訂閱清單。', ja: '上の「ソース追加」から、ご自身で用意した JSON/XML フィード URL や購読マニフェストを追加してください。'),
                       mascotSize: 96,
                     ),
                   ),
@@ -721,14 +618,9 @@ class _CommunitySourceBrowserPageState
               ? Center(
                   child: FiraEmptyState(
                     pose: FiraMascotPose.sleeping,
-                    // TODO(l10n): communitySourcePausedTitle
-                    title: pluginText(
-                      context,
-                      en: 'Source Disabled',
-                      zhHans: '该源已停用',
-                      zhHant: '此來源已停用',
-                      ja: 'ソースが無効です',
-                    ),
+                    title:
+                        Localizations.of<AppLocalizations>(context, AppLocalizations)?.communitySourcePausedTitle ??
+                        pluginText(context, en: 'Source Disabled', zhHans: '该源已停用', zhHant: '此來源已停用', ja: 'ソースが無効です'),
                     body: selected.name,
                     mascotSize: 84,
                   ),
@@ -745,14 +637,9 @@ class _CommunitySourceBrowserPageState
       return Center(
         child: FiraEmptyState(
           pose: FiraMascotPose.thinking,
-          // TODO(l10n): communityNoResultsTitle
-          title: pluginText(
-            context,
-            en: 'No Videos Found',
-            zhHans: '暂无匹配内容',
-            zhHant: '暫無相符內容',
-            ja: '動画が見つかりません',
-          ),
+          title:
+              Localizations.of<AppLocalizations>(context, AppLocalizations)?.communityNoResultsTitle ??
+              pluginText(context, en: 'No Videos Found', zhHans: '暂无匹配内容', zhHant: '暫無相符內容', ja: '動画が見つかりません'),
           body: _activeKeyword.isNotEmpty
               ? _activeKeyword
               : (_selectedSource?.name ?? ''),
@@ -805,15 +692,9 @@ class _CommunitySourceBrowserPageState
                   onPressed: !_loadingFeed && _currentPageNumber > 1
                       ? () => unawaited(_loadFeed(page: _currentPageNumber - 1))
                       : null,
-                  // TODO(l10n): communityPrevPageBtn
                   child: Text(
-                    pluginText(
-                      context,
-                      en: 'Prev',
-                      zhHans: '上一页',
-                      zhHant: '上一頁',
-                      ja: '前へ',
-                    ),
+                    Localizations.of<AppLocalizations>(context, AppLocalizations)?.communityPrevPageBtn ??
+                        pluginText(context, en: 'Prev', zhHans: '上一页', zhHant: '上一頁', ja: '前へ'),
                   ),
                 ),
                 Padding(
@@ -826,15 +707,9 @@ class _CommunitySourceBrowserPageState
                   onPressed: !_loadingFeed && _currentPageNumber < pageCount
                       ? () => unawaited(_loadFeed(page: _currentPageNumber + 1))
                       : null,
-                  // TODO(l10n): communityNextPageBtn
                   child: Text(
-                    pluginText(
-                      context,
-                      en: 'Next',
-                      zhHans: '下一页',
-                      zhHant: '下一頁',
-                      ja: '次へ',
-                    ),
+                    Localizations.of<AppLocalizations>(context, AppLocalizations)?.communityNextPageBtn ??
+                        pluginText(context, en: 'Next', zhHans: '下一页', zhHant: '下一頁', ja: '次へ'),
                   ),
                 ),
               ],

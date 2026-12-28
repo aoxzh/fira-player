@@ -4668,4 +4668,166 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get playerStallDowngradePrompt =>
       '頻繁なバッファリングを検出しました。滑らかに再生するため画質を下げますか？';
+
+  @override
+  String get communitySourceUnofficialBadge => 'コミュニティ · 非公式';
+
+  @override
+  String get communityBridgeTitle => 'コミュニティソースブリッジ';
+
+  @override
+  String communitySourcesCountSubtitle(int count) {
+    return '$count 件のインポート済みソース';
+  }
+
+  @override
+  String get communityAddSourceTitle => 'コミュニティソースを追加';
+
+  @override
+  String get communityAddSourceBtn => 'ソース追加';
+
+  @override
+  String get communityRevokeTooltip => '同意を撤回し全ソースを削除';
+
+  @override
+  String get communitySourceRevokedSnack =>
+      '同意を撤回し、インポート済みのコミュニティソースをすべて削除しました。';
+
+  @override
+  String communityImportSuccessSnack(int count) {
+    return '$count 件のコミュニティソースをインポートしました。';
+  }
+
+  @override
+  String get communityUnavailableKidsTitle => 'キッズモードでは利用不可';
+
+  @override
+  String get communityUnavailableKidsBody =>
+      'キッズモードが有効な間は、サードパーティ製コミュニティソースは自動的に無効化されます。';
+
+  @override
+  String get communityUnavailableAppStoreTitle => 'App Store 版では利用不可';
+
+  @override
+  String get communityUnavailableAppStoreBody =>
+      'コミュニティソースブリッジは App Store 配布ビルドでは無効化されています。';
+
+  @override
+  String get communityConsentGateTitle => '初期設定は無効 · 免責事項への同意が必要';
+
+  @override
+  String get communityConsentGateBody =>
+      'FirePlayer には初期フィードや購読リストは含まれません。ご自身でコミュニティ作成の JSON/XML ソースをインポートする場合のみ有効化してください。';
+
+  @override
+  String get communityReviewDisclaimerBtn => '免責事項を確認して有効化';
+
+  @override
+  String get communityUnofficialBannerBody =>
+      'ユーザー提供のサードパーティソース · FirePlayer とは無関係であり、検証・ホストされていません。';
+
+  @override
+  String communitySearchHint(String name) {
+    return '$name 内を検索...';
+  }
+
+  @override
+  String get communityCategoryAll => 'すべて';
+
+  @override
+  String get communityEmptySourcesTitle => 'コミュニティソースが未追加です';
+
+  @override
+  String get communityEmptySourcesBody =>
+      '上の「ソース追加」から、ご自身で用意した JSON/XML フィード URL や購読マニフェストを追加してください。';
+
+  @override
+  String get communitySourcePausedTitle => 'ソースが無効です';
+
+  @override
+  String get communityNoResultsTitle => '動画が見つかりません';
+
+  @override
+  String get communityPrevPageBtn => '前へ';
+
+  @override
+  String get communityNextPageBtn => '次へ';
+
+  @override
+  String get communityToggleSourceDisable => 'ソースを無効化';
+
+  @override
+  String get communityToggleSourceEnable => 'ソースを有効化';
+
+  @override
+  String get communityRemoveSourceMenu => 'ソースを削除';
+
+  @override
+  String get communityImportTabFeedUrl => 'フィード URL';
+
+  @override
+  String get communityImportTabSubUrl => '購読 URL';
+
+  @override
+  String get communityImportTabPasteJson => 'JSON 貼付';
+
+  @override
+  String get communitySourceNameLabel => 'ソース名';
+
+  @override
+  String get communityPasteJsonLabel => '購読マニフェスト JSON または単一ソース JSON';
+
+  @override
+  String get communityQrImportBtn => 'QR / スマホ送信';
+
+  @override
+  String get communityImportSubmitBtn => 'インポート';
+
+  @override
+  String get communityNoPlayableEpisodes => '再生可能な http/https エピソードがありません。';
+
+  @override
+  String get communityDisclaimerTitle => 'コミュニティソースブリッジ免責事項';
+
+  @override
+  String get communityDisclaimerIntro =>
+      '機能を有効化または外部コミュニティソースをインポートする前に、以下の内容を必ずご確認ください。';
+
+  @override
+  String get communityDisclaimerClause1Title => '1. 中立的な汎用プロトコル解析のみを提供';
+
+  @override
+  String get communityDisclaimerClause1Body =>
+      'FirePlayer はコミュニティ作成の汎用 JSON/XML VOD フィードおよび購読マニフェストを解析する中立的なパーサーのみを提供し、第三者のメディア配信をホスト・索引・中継・キャッシュしません。';
+
+  @override
+  String get communityDisclaimerClause2Title => '2. すべて非公式のサードパーティ・コミュニティ提供';
+
+  @override
+  String get communityDisclaimerClause2Body =>
+      'すべてのルール、フィード、購読リスト、メタデータおよび再生 URL はコミュニティまたはユーザー自身の提供によるものであり、FirePlayer の公式機能ではなく、提携・検証・推奨されたものではありません。';
+
+  @override
+  String get communityDisclaimerClause3Title => '3. プリインストールソースなし・厳格な制限';
+
+  @override
+  String get communityDisclaimerClause3Body =>
+      'FirePlayer には初期設定のコミュニティソースや購読リストは一切含まれません。本機能は初期状態で無効であり、App Store 版およびキッズモードでは利用できません。いつでも同意を撤回し全ソースを削除できます。';
+
+  @override
+  String get communityDisclaimerClause4Title => '4. 法令・著作権遵守に関するユーザー責任';
+
+  @override
+  String get communityDisclaimerClause4Body =>
+      'インポートするすべてのソースおよび再生するストリームが、お住まいの地域の著作権法・ライセンスおよび関連法令に適合していることの確認と責任は、すべてユーザーご自身に帰属します。';
+
+  @override
+  String get communityDisclaimerAcceptCheckbox =>
+      'すべてのコミュニティソースが FirePlayer とは無関係な非公式サードパーティ製であることを理解し、法令・著作権上の全責任を負うことに同意します。';
+
+  @override
+  String get communityDisclaimerCancelBtn => 'キャンセル';
+
+  @override
+  String get communityDisclaimerConfirmBtn => '同意して有効化';
 }
