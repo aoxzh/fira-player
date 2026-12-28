@@ -1,4 +1,5 @@
-// Configurable Gestures, Seek Precision & Screenshot Capture Preferences (mpvKt 2026 & Kazumi 2.5 parity).
+// Configurable Gestures, Seek Precision, Mouse Wheel/Click & Screenshot Capture
+// Preferences (mpvKt 2026 & Kazumi 2.5 parity).
 // Persisted at shared SQLite setting key `'player.gesture_prefs'`.
 
 import 'dart:async';
@@ -22,7 +23,43 @@ const List<double> kHoldBoostSpeedSteps = [1.5, 2.0, 2.5, 3.0];
 /// Allowed swipe volume boost ceilings (%).
 const List<int> kSwipeVolumeMaxSteps = [100, 150, 200];
 
-/// Immutable gesture, seek & screenshot preferences persisted in SQLite.
+/// Action triggered by scrolling the mouse wheel vertically over the video player.
+enum FiraMouseWheelAction {
+  volume,
+  seek,
+  zoom,
+  speed;
+
+  static FiraMouseWheelAction fromKey(String? raw) {
+    return switch (raw?.trim().toLowerCase()) {
+      'seek' => FiraMouseWheelAction.seek,
+      'zoom' => FiraMouseWheelAction.zoom,
+      'speed' => FiraMouseWheelAction.speed,
+      _ => FiraMouseWheelAction.volume,
+    };
+  }
+}
+
+/// Action triggered by middle-clicking the mouse over the video player.
+enum FiraMouseMiddleClickAction {
+  playPause,
+  fullscreen,
+  mute,
+  screenshot,
+  none;
+
+  static FiraMouseMiddleClickAction fromKey(String? raw) {
+    return switch (raw?.trim().toLowerCase()) {
+      'fullscreen' => FiraMouseMiddleClickAction.fullscreen,
+      'mute' => FiraMouseMiddleClickAction.mute,
+      'screenshot' => FiraMouseMiddleClickAction.screenshot,
+      'none' => FiraMouseMiddleClickAction.none,
+      _ => FiraMouseMiddleClickAction.playPause,
+    };
+  }
+}
+
+/// Immutable gesture, seek, mouse-binding & screenshot preferences persisted in SQLite.
 @immutable
 class PlayerGesturePrefs {
   const PlayerGesturePrefs({
@@ -31,6 +68,10 @@ class PlayerGesturePrefs {
     this.preciseSeek = true,
     this.swipeVolumeMax = 150,
     this.screenshotIncludeSubtitles = true,
+    this.mouseWheelAction = FiraMouseWheelAction.volume,
+    this.invertMouseWheel = false,
+    this.ctrlWheelZoom = true,
+    this.mouseMiddleClickAction = FiraMouseMiddleClickAction.playPause,
   });
 
   final int doubleTapSeekSec;
@@ -38,6 +79,10 @@ class PlayerGesturePrefs {
   final bool preciseSeek;
   final int swipeVolumeMax;
   final bool screenshotIncludeSubtitles;
+  final FiraMouseWheelAction mouseWheelAction;
+  final bool invertMouseWheel;
+  final bool ctrlWheelZoom;
+  final FiraMouseMiddleClickAction mouseMiddleClickAction;
 
   Duration get doubleTapSeekDuration => Duration(seconds: doubleTapSeekSec);
 
@@ -67,6 +112,10 @@ class PlayerGesturePrefs {
     bool? preciseSeek,
     int? swipeVolumeMax,
     bool? screenshotIncludeSubtitles,
+    FiraMouseWheelAction? mouseWheelAction,
+    bool? invertMouseWheel,
+    bool? ctrlWheelZoom,
+    FiraMouseMiddleClickAction? mouseMiddleClickAction,
   }) => PlayerGesturePrefs(
     doubleTapSeekSec: (doubleTapSeekSec ?? this.doubleTapSeekSec).clamp(1, 120),
     holdBoostSpeed: (holdBoostSpeed ?? this.holdBoostSpeed).clamp(1.25, 4.0),
@@ -74,6 +123,11 @@ class PlayerGesturePrefs {
     swipeVolumeMax: (swipeVolumeMax ?? this.swipeVolumeMax).clamp(100, 200),
     screenshotIncludeSubtitles:
         screenshotIncludeSubtitles ?? this.screenshotIncludeSubtitles,
+    mouseWheelAction: mouseWheelAction ?? this.mouseWheelAction,
+    invertMouseWheel: invertMouseWheel ?? this.invertMouseWheel,
+    ctrlWheelZoom: ctrlWheelZoom ?? this.ctrlWheelZoom,
+    mouseMiddleClickAction:
+        mouseMiddleClickAction ?? this.mouseMiddleClickAction,
   );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -82,6 +136,12 @@ class PlayerGesturePrefs {
     'preciseSeek': preciseSeek,
     'swipeVolumeMax': swipeVolumeMax,
     'screenshotIncludeSubtitles': screenshotIncludeSubtitles,
+    if (mouseWheelAction != FiraMouseWheelAction.volume)
+      'mouseWheelAction': mouseWheelAction.name,
+    if (invertMouseWheel) 'invertMouseWheel': invertMouseWheel,
+    if (!ctrlWheelZoom) 'ctrlWheelZoom': ctrlWheelZoom,
+    if (mouseMiddleClickAction != FiraMouseMiddleClickAction.playPause)
+      'mouseMiddleClickAction': mouseMiddleClickAction.name,
   };
 
   factory PlayerGesturePrefs.fromJson(Map<String, dynamic> json) {
@@ -100,12 +160,28 @@ class PlayerGesturePrefs {
     final incSubs = json['screenshotIncludeSubtitles'] is bool
         ? json['screenshotIncludeSubtitles'] as bool
         : true;
+    final wheelAction = FiraMouseWheelAction.fromKey(
+      json['mouseWheelAction'] as String?,
+    );
+    final invertWheel = json['invertMouseWheel'] is bool
+        ? json['invertMouseWheel'] as bool
+        : false;
+    final ctrlZoom = json['ctrlWheelZoom'] is bool
+        ? json['ctrlWheelZoom'] as bool
+        : true;
+    final middleClick = FiraMouseMiddleClickAction.fromKey(
+      json['mouseMiddleClickAction'] as String?,
+    );
     return PlayerGesturePrefs(
       doubleTapSeekSec: seekSec,
       holdBoostSpeed: boost,
       preciseSeek: precise,
       swipeVolumeMax: volMax,
       screenshotIncludeSubtitles: incSubs,
+      mouseWheelAction: wheelAction,
+      invertMouseWheel: invertWheel,
+      ctrlWheelZoom: ctrlZoom,
+      mouseMiddleClickAction: middleClick,
     );
   }
 
@@ -140,7 +216,11 @@ class PlayerGesturePrefs {
           (other.holdBoostSpeed - holdBoostSpeed).abs() < 0.001 &&
           other.preciseSeek == preciseSeek &&
           other.swipeVolumeMax == swipeVolumeMax &&
-          other.screenshotIncludeSubtitles == screenshotIncludeSubtitles);
+          other.screenshotIncludeSubtitles == screenshotIncludeSubtitles &&
+          other.mouseWheelAction == mouseWheelAction &&
+          other.invertMouseWheel == invertMouseWheel &&
+          other.ctrlWheelZoom == ctrlWheelZoom &&
+          other.mouseMiddleClickAction == mouseMiddleClickAction);
 
   @override
   int get hashCode => Object.hash(
@@ -149,10 +229,14 @@ class PlayerGesturePrefs {
     preciseSeek,
     swipeVolumeMax,
     screenshotIncludeSubtitles,
+    mouseWheelAction,
+    invertMouseWheel,
+    ctrlWheelZoom,
+    mouseMiddleClickAction,
   );
 }
 
-/// Riverpod notifier managing persisted gesture, seek & screenshot preferences.
+/// Riverpod notifier managing persisted gesture, seek, mouse-binding & screenshot preferences.
 class PlayerGesturePrefsNotifier extends Notifier<PlayerGesturePrefs> {
   Future<PlayerGesturePrefs>? _loadFuture;
   bool _loaded = false;
