@@ -2,6 +2,25 @@
 
 All notable changes to **Fira Player (焰狮影院)** are documented in this file.
 
+## [0.5.4] - 2026-12-28
+
+### Core Engine, VFS, Scanner & Sync Hardening
+- **Artwork-Only Incremental Scan & Sync Outbox Cleanup**: Hashed directory, video, and single-file sidecar artwork (`emby_metadata_images`, `extrafanart`/`backdrops`, and 3-level ancestor artwork) into NFO fingerprints (`NFO_METADATA_PARSER_VERSION = 3`); excluded `scanner.*` local settings from sync outbox replication and deleted `scanner.nfo_fingerprints.<id>` on source removal.
+- **Manual Metadata Override Protection**: Persisted `manual_overwrite` and `manual_fields` in `overlay_json` with sync replication, treated explicit empty `original_title` as clear-to-`None`, and preserved manually edited/cleared fields across incremental rescans and auto-enrichment.
+- **Local Actor Thumbs, `.actors/` & Media Overlay Query**: Resolved local and remote VFS `<actor><thumb>` paths and `.actors/<Name_With_Underscores>.*` via `ArtworkCache` (dropping unresolvable paths), and added active-profile-gated `__fira_query__:media:overlay:<item_id>` JSON queries for rich local metadata.
+- **NAS / VFS Resilience & Rescan Error Reporting**: Added 30s `NFS_OP_TIMEOUT` with `fh_cache` eviction and single reconnect retry in `NfsVfs`; wired `allow_insecure_tls` and 30s read timeouts into `OpenListVfs`; persisted SFTP `ssh_known_hosts` under `data_dir`; and reported per-source `failed_sources`/`errors` in `RescanAllReport`.
+- **Series Playback Selection & Multi-Season Bangumi UIDs**: Unified `pick_series_playback_episode` across cached and uncached resolvers to filter `Episode` items and prioritize regular seasons (in-progress → next unwatched → first regular → Season 0 fallback) without auto-playing `Other` extras; added season-aware `MediaUid::from_bangumi_episode` (`bangumi:<id>:s<season>:e<ep>` for non-S01/specials) with sync lookup support.
+- **Continue Watching / Next Up Parent Art & Profile Isolation**: Added parent `poster_path`/`backdrop_path` `COALESCE` fallback in Continue Watching and Next Up, aligned owner profile progress merges in Next Up, and routed `fira_bridge::api::list_continue_watching` through active-profile `FiraCore::list_continue_watching`.
+
+### Flutter UI, Player Ergonomics & Sources UX
+- **Desktop Player OSD, Cursor Auto-Hide & Arrow Keys**: Restricted arrow-key OSD focus traversal to TV profiles so desktop arrow keys continue seeking and adjusting volume; added OSD hover guard, unobscured-playback cursor auto-hide (`SystemMouseCursors.none`), and popup menu lifecycle tracking (`osd_top_more_menu_btn`, `osd_speed_btn`); fixed Unified Cinema Drawer async subtitle checkmark updates and live `player.stream.track`/`tracks` stream refresh.
+- **Poster Wall & Search Infinite-Scroll Stability**: Stabilized `AnimatedSwitcher` `ValueKey`s in `library_page.dart` and `search_page.dart` (removing item-count suffixes) and guarded `_scrollController` pagination callbacks to eliminate scroll flicker and duplicate-controller assertions.
+- **Sources Force Rescan, Full Error Dialog & NAS Credential Reuse**: Added single-source Force Rescan (`force: true`), a selectable full scan error dialog with Copy & Force Rescan actions, and normalized WebDAV/OpenList/SFTP host-origin matching with automatic reused-credential clearing when editing the username.
+- **Local NFO / Emby Rich Metadata UI & Shell Refactor**: Rendered local NFO clearlogo titles, `<lockdata>` badges and edit notices, and per-season poster/title/overview cards in media details via `__fira_query__:media:overlay:`; extracted shell navigation helpers (`app_shell.dart` 1,054 → 962 lines) and synchronized new L10n keys across all 5 locales.
+
+### Release Infrastructure
+- **CI macOS Runner**: Switched `.github/workflows/release.yml` default `macos_runner` to `macos-26` (with `macos-26` / `macos-15` / `macos-14` / `macos-latest` options).
+
 ## [0.5.3] - 2026-12-28
 
 ### Local `.nfo` & Emby Metadata Strict Priority

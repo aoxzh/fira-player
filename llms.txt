@@ -1,10 +1,10 @@
-# Fira Player (焰狮影院) — v0.5.3
+# Fira Player (焰狮影院) — v0.5.4
 
 > Open-source, cross-platform NAS & local 4K HDR / Dolby Vision media player and personal poster wall built with Rust and Flutter. Zero server required. Video sister project to Lekis Music (月兔音乐).
 
 ## Canonical Identity
 - **Name**: Fira Player (Chinese: 焰狮影院)
-- **Version**: v0.5.3 (2026-12-28)
+- **Version**: v0.5.4 (2026-12-28)
 - **Website**: https://fira.aoxzh.org/
 - **Repository**: https://github.com/aoxzh/fira-player
 - **Sister Project**: Lekis Music (月兔音乐) — https://lekis.aoxzh.org / https://github.com/aoxzh/lekis-music
