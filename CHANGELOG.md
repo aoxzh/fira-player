@@ -2,6 +2,26 @@
 
 All notable changes to **Fira Player (焰狮影院)** are documented in this file.
 
+## [0.5.1] - 2026-12-28
+
+### Security & Privacy
+- **SSRF IP-Pinning & DNS-Rebinding Elimination**: Added `createPinnedConnectionTask` with pre-resolved `InternetAddress` `connectionFactory` pinning, `DIRECT` proxy bypass, and fail-closed post-connect peer verification across `community_source_http.dart` and `podcast_service.dart`; validated podcast enclosures, OPML feeds, and community poster image fetches (`getBytes` + `Image.memory`) against obfuscated IPs, IPv6 zone IDs, and metadata/private ranges.
+- **Kids Mode, Family Profile & App Store Channel Isolation**: Enforced Kids Mode and `maxRating` profile scoping across `fira_deep_link.dart`, `lan_push_payload_router.dart`, `discover_page.dart` / `discover_detail_sheet.dart`, and `plugins_page.dart`; blocked `fira://rule/` imports and IPTV LAN push payloads on App Store channel builds (`kFiraIsAppStoreBuild || communityAppStoreChannelProvider`).
+- **LAN Sync Hardening**: Bounded remote HLC future drift to `LAN_SYNC_MAX_DRIFT_MS` (5 min) via `HlcClock::observe_bounded`, added sliding-window per-IP rate limiting (`IpRateLimiter`, 30 req/60s, max 256 tracked IPs → `429`), broke the `FiraCore` ↔ `LanSyncManager` `Arc` cycle using `Weak<LanSyncManager>` + `LanSyncRuntimeHandle`, and guaranteed HTTP listener teardown in `RunningServer::drop`.
+
+### Core & Playback
+- **LAN Sync Tombstones, LAN Push & DLNA Cast**: Wired local soft-delete tombstones across owner history removal, `clear_watch_progress`, and batch `ClearProgress` (`batch_actions.rs`, `stats_rpc.rs`, `lan_sync.rs`); hardened `lan_push.rs` with `community_source` payload parity and expiry metadata; wired Rust `CastPlaybackState.delivery_mode` end-to-end via `__fira_query__:cast:status` into `cast_device_sheet.dart` and `CastDeliveryModeBadge`, and hardened `dlna.rs` / `dlna_probe.rs`.
+- **Dolby Vision Profile 5 Shader Lifecycle & Preservation**: Extracted `DoviP5MpvApplier` (`dovi_p5_mpv_applier.dart`) to avoid stacking the portable IPT-PQ-c2 shader during async Android `vo=gpu-next` switches, clean stale `fira_dovi_p5_*` shaders and restore `gpu-dumb-mode` on non-P5/disabled playback, and preserve active DoVi P5 shaders ahead of user Anime4K/CAS/custom shaders in `FiraShaderManager.mergeWithPreservedSystemShaders` (`anime4k_shaders.dart`).
+- **Playback Resilience & Low-RAM Safeguards**: Consolidated playback error resilience into `video_player_page_resilience.dart`, hardened `device_memory_profile.dart` and subtitle/quality controllers, and added regression tests (`mpv_error_resilience_test.dart`, `device_memory_profile_test.dart`, `dovi_p5_fallback_shader_test.dart`).
+
+### Native & Crash Blackbox
+- **False-Positive Dirty-Exit Elimination & Full Log Wipe**: Updated `app.dart` and `crash_blackbox.dart` to synchronously disarm `fira_session_active.flag` on `paused` and re-arm on `resumed` (preventing false abnormal-exit banners on mobile/TV background reclaim), clear `fira-core.log` & rotated logs with Windows open-handle truncation fallback, and expanded `CrashBlackboxSanitizer` & Android `FiraCrashBlackboxPlugin.kt` redaction patterns.
+
+### UI/UX & 5-Locale L10n
+- **V10 QR Capacity, 4-Module Quiet Zone & Live Expiry**: Upgraded pure-Dart `FiraQrEncoder` (`media_share_sheet.dart`) to ISO/IEC 18004 Versions 1–10 (up to 271 UTF-8 bytes, fail-closed `FiraQrCapacityException` without silent truncation, 4-module pure `#FFFFFF` quiet zone) and added live 1-second expiry countdown & auto-stop to `LanPushQrDialog`.
+- **TV D-Pad Focus, Settings & Surface Polish**: Made `SettingsInteractiveRow` (`settings_card_primitives.dart`) focusable on TV (`TvFocusableCard`) and desktop/keyboard (`InkWell` focus ring), collapsed advanced playback engine controls, refined `CinemaStageBackdrop`, `WideTitleEpisodeCard`, `PinyinSuggestionBar` active-chip scoping, and `settings_search_index.dart` keywords.
+- **5-Locale L10n Parity (1,521 Keys)**: Unified 53 new keys across `en`, `zh`, `zh_Hant`, `zh_TW`, and `ja` (**1,521 keys/locale**, 0 `TODO(l10n)` remaining in `app/lib/`, refined Japanese & Traditional Chinese terminology, and unified `Fira Player` branding).
+
 ## [0.5.0] - 2026-12-28
 
 ### Added & Improved
