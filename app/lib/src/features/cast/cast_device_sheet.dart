@@ -11,6 +11,7 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 import '../../widgets/fira_mascot.dart';
+import 'cast_delivery_controls.dart';
 import 'connect_device_badge.dart';
 import 'connect_remote_page.dart';
 import 'connect_remote_panel.dart';
@@ -24,6 +25,7 @@ Future<void> showCastDeviceSheet(
   String? directUri,
   String? directTitle,
   Map<String, String>? directHeaders,
+  ValueChanged<int>? onResumeLocally,
 }) {
   final l10n = AppLocalizations.of(context);
   return showFiraAdaptiveSheet<void>(
@@ -36,6 +38,7 @@ Future<void> showCastDeviceSheet(
       directUri: directUri,
       directTitle: directTitle,
       directHeaders: directHeaders,
+      onResumeLocally: onResumeLocally,
       embeddedInAdaptiveSheet: true,
     ),
   );
@@ -49,6 +52,7 @@ class CastDeviceSheet extends ConsumerStatefulWidget {
     this.directUri,
     this.directTitle,
     this.directHeaders,
+    this.onResumeLocally,
     this.embeddedInAdaptiveSheet = false,
   });
 
@@ -57,6 +61,10 @@ class CastDeviceSheet extends ConsumerStatefulWidget {
   final String? directUri;
   final String? directTitle;
   final Map<String, String>? directHeaders;
+
+  /// Optional handback callback invoked with the TV's latest `positionMs` when
+  /// the user taps "Continue on This Device".
+  final ValueChanged<int>? onResumeLocally;
   final bool embeddedInAdaptiveSheet;
 
   @override
@@ -66,8 +74,11 @@ class CastDeviceSheet extends ConsumerStatefulWidget {
 class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
   List<FiraCastDevice> _devices = const [];
   FiraCastPlaybackState? _status;
+  CastDeliveryMode _deliveryMode = CastDeliveryMode.unknown;
   bool _loading = true;
   bool _busy = false;
+  bool _probing = false;
+  String? _probeError;
   String? _busyDeviceId;
   String? _busyFiraId;
   String? _error;
@@ -128,9 +139,13 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
         core.castStatus(),
       ]);
       if (!mounted) return;
+      final nextStatus = results[1] as FiraCastPlaybackState?;
       setState(() {
         _devices = results[0] as List<FiraCastDevice>;
-        _status = results[1] as FiraCastPlaybackState?;
+        _status = nextStatus;
+        _deliveryMode = nextStatus == null
+            ? CastDeliveryMode.unknown
+            : CastDeliveryMode.classify(itemUid: nextStatus.itemUid);
         _loading = false;
       });
     } catch (e) {
@@ -189,6 +204,7 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
     try {
       final core = ref.read(firaCoreProvider);
       final FiraCastPlaybackState state;
+      CastDeliveryMode nextMode = CastDeliveryMode.unknown;
       if (widget.itemId <= 0 &&
           widget.directUri != null &&
           widget.directUri!.trim().isNotEmpty) {
@@ -217,6 +233,11 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
           throw Exception('Direct cast failed');
         }
         final m = jsonDecode(raw) as Map<String, dynamic>;
+        final uid = (m['item_uid'] as String?) ?? '';
+        nextMode = CastDeliveryMode.classify(
+          deliveryMode: m['delivery_mode'] as String?,
+          itemUid: uid,
+        );
         state = FiraCastPlaybackState(
           deviceId: (m['device_id'] as String?) ?? device.id,
           deviceName: (m['device_name'] as String?) ?? device.name,
@@ -226,7 +247,7 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
           durationMs: (m['duration_ms'] as num?)?.toInt() ?? 0,
           volume: (m['volume'] as num?)?.toDouble() ?? 1.0,
           itemId: (m['item_id'] as num?)?.toInt(),
-          itemUid: (m['item_uid'] as String?) ?? '',
+          itemUid: uid,
           title: (m['title'] as String?) ?? (widget.directTitle ?? ''),
           subtitle: (m['subtitle'] as String?) ?? '',
         );
@@ -236,9 +257,13 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
           itemId: widget.itemId,
           positionMs: widget.positionMs,
         );
+        nextMode = CastDeliveryMode.classify(itemUid: state.itemUid);
       }
       if (!mounted) return;
-      setState(() => _status = state);
+      setState(() {
+        _status = state;
+        _deliveryMode = nextMode;
+      });
       final l10n = AppLocalizations.of(context);
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
@@ -293,10 +318,83 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
     } catch (_) {}
   }
 
+  Future<void> _probeManualIp(String target) async {
+    if (_probing) return;
+    setState(() {
+      _probing = true;
+      _probeError = null;
+    });
+    try {
+      final core = ref.read(firaCoreProvider);
+      final raw = await core.getSetting(
+        '__fira_query__:cast:probe_dlna:${jsonEncode({'target': target})}',
+      );
+      if (raw == null || raw.trim().isEmpty) {
+        // TODO(l10n): castManualNotFound
+        throw Exception('No DLNA renderer found at $target');
+      }
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      final device = FiraCastDevice(
+        id: (m['id'] as String?) ?? 'dlna:$target',
+        name: (m['name'] as String?) ?? target,
+        model: m['model'] as String?,
+        kind: (m['kind'] as String?) ?? 'dlna',
+        host: (m['host'] as String?) ?? target,
+        port: (m['port'] as num?)?.toInt() ?? 80,
+        locationUrl: m['location_url'] as String?,
+      );
+      if (!mounted) return;
+      setState(() {
+        final next = [
+          device,
+          for (final d in _devices)
+            if (d.id != device.id) d,
+        ];
+        _devices = next;
+        _probing = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _probing = false;
+        _probeError = _cleanError(e);
+      });
+    }
+  }
+
+  Future<void> _resumeLocally(int positionMs) async {
+    final cb = widget.onResumeLocally;
+    if (cb == null || _busy) return;
+    setState(() => _busy = true);
+    var handbackMs = positionMs;
+    try {
+      final core = ref.read(firaCoreProvider);
+      final latest = await core.castStatus();
+      if (latest != null) handbackMs = latest.positionMs;
+      await core.castStop();
+      if (!mounted) return;
+      setState(() {
+        _status = null;
+        _deliveryMode = CastDeliveryMode.unknown;
+      });
+      cb(handbackMs);
+      Navigator.of(context).maybePop();
+    } catch (e) {
+      if (mounted) setState(() => _error = _cleanError(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _stop() async {
     try {
       await ref.read(firaCoreProvider).castStop();
-      if (mounted) setState(() => _status = null);
+      if (mounted) {
+        setState(() {
+          _status = null;
+          _deliveryMode = CastDeliveryMode.unknown;
+        });
+      }
     } catch (e) {
       if (mounted) setState(() => _error = _cleanError(e));
     }
@@ -352,6 +450,20 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (status != null) _buildActiveCard(context, l10n, status),
+                CastDeliveryControls(
+                  deliveryMode: status != null
+                      ? _deliveryMode
+                      : CastDeliveryMode.unknown,
+                  onProbeManualIp: _probeManualIp,
+                  probing: _probing,
+                  probeError: _probeError,
+                  activePositionMs: status?.positionMs,
+                  onResumeLocally: status != null && widget.onResumeLocally != null
+                      ? _resumeLocally
+                      : null,
+                  busy: _busy,
+                ),
+                const SizedBox(height: FiraSpacing.md),
                 if (_error != null && _error!.trim().isNotEmpty) ...[
                   FiraSurfaceCard(
                     isError: true,
