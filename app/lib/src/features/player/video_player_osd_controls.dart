@@ -8,6 +8,7 @@ import 'package:media_kit/media_kit.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../theme/theme.dart';
 import 'intro_skip_overlay.dart';
+import 'player_cinema_drawers.dart';
 import 'player_engine.dart';
 import 'player_features.dart';
 import 'player_platform_session.dart';
@@ -224,6 +225,8 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
     this.isDiscMenuActive = false,
     this.autoNextDismissed = false,
     this.autoAdvanceOnOutro = false,
+    this.streamInfo,
+    this.qualityPreset,
   });
 
   final double topPad;
@@ -280,6 +283,8 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
   final bool isDiscMenuActive;
   final bool autoNextDismissed;
   final bool autoAdvanceOnOutro;
+  final FiraPlaybackStreamInfo? streamInfo;
+  final PlayerQualityPreset? qualityPreset;
 
   @override
   Widget build(BuildContext context) {
@@ -476,6 +481,9 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
                   activeTrack: activeTrack,
                   telemetry: telemetryVN.value,
                   afrStatus: afrStatusListenable?.value,
+                  streamInfo: streamInfo,
+                  versionLabel: target.title,
+                  qualityPreset: qualityPreset,
                   speed: speedBoostActive ? boostSpeed : speed,
                   volume: volumeListenable?.value ?? volume,
                   position: positionVN.value,

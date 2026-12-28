@@ -350,6 +350,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     if (realTracks.isEmpty) return;
     final currentIdx = realTracks.indexWhere((t) => t.id == _activeTrack.audio.id);
     final next = realTracks[(currentIdx + 1) % realTracks.length];
+    _userChangedAudioTrack = true; _media3InitialTrackApplier?.markUserAudioChanged();
     _activeTrack = _activeTrack.copyWith(audio: next);
     _saveTrackPreferences();
     unawaited(_backendSelectAudioTrack(next));
@@ -565,8 +566,13 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   ));
 
   void _openQualitySheet() => _openModalWithOsdHold(showPlayerQualitySheet(
-    context, current: _qualityPreset, onSelected: (p) => unawaited(_applyQualityPreset(p)),
+    context, current: _qualityPreset, canTranscode: _playbackStreamInfo?.transcodable ?? false,
+    streamInfo: _playbackStreamInfo, onSelected: (p) => unawaited(_applyQualityPreset(p)),
   ));
+  Future<void> _loadPlaybackStreamInfo() async {
+    final queried = await queryPlaybackStreamInfo(core: _core, uri: _activeStreamUri);
+    if (mounted && !_teardown.isDisposed) _update(() => _playbackStreamInfo = queried ?? FiraPlaybackStreamInfo.fallbackForTarget(widget.target));
+  }
 
   void _openDanmakuSheet() => _openModalWithOsdHold(showPlayerDanmakuModal(
     context, title: widget.target.title, loadedCount: _danmakuItems.length, config: _danmakuConfig,
@@ -684,6 +690,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       unawaited(_applyShaderPreset(customPath: _customShaderPath));
     },
     onSelectAudioTrack: (t) {
+      _userChangedAudioTrack = true; _media3InitialTrackApplier?.markUserAudioChanged();
       _update(() => _activeTrack = _activeTrack.copyWith(audio: t));
       _saveTrackPreferences();
       unawaited(
@@ -856,13 +863,11 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       );
       await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
         builder: (_) => VideoPlayerPage(
-          target: resolved.$1, httpHeaders: resolved.$2, queue: nextQueue,
-          routes: widget.routes, initialRouteIndex: routeIdx,
-          onResolveRouteEpisode: widget.onResolveRouteEpisode,
+          target: resolved.$1, httpHeaders: resolved.$2, queue: nextQueue, routes: widget.routes,
+          initialRouteIndex: routeIdx, onResolveRouteEpisode: widget.onResolveRouteEpisode,
           onResolveQueueEpisode: (idx) => resolver(routeIdx, idx),
           onRequestTrickplayFrame: widget.onRequestTrickplayFrame,
-          onPreviousChannel: widget.onPreviousChannel,
-          onNextChannel: widget.onNextChannel,
+          onPreviousChannel: widget.onPreviousChannel, onNextChannel: widget.onNextChannel,
           fullscreenController: _fullscreen,
         ),
       ));
@@ -872,30 +877,30 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   }
 
   Future<void> _applyQualityPreset(PlayerQualityPreset preset) async {
-    if (preset == _qualityPreset || _teardown.isDisposed) return;
-    final resumePos = _positionVN.value;
-    _update(() => _qualityPreset = preset);
-    final nextUri = preset.buildStreamUri(widget.target.uri);
-    if (_isMedia3Active) {
-      await _androidMedia3!.open(
-        uri: nextUri,
-        httpHeaders: widget.httpHeaders,
-        start: resumePos,
-        autoPlay: _playing,
-        externalSubtitles: _mergedExternalSubtitles,
+    if (preset == _qualityPreset || _switchingQuality || _teardown.isDisposed) return;
+    _switchingQuality = true;
+    try {
+      final shouldResume = resolveBackendSwitchAutoPlay(
+        isPlaying: _playing, isBuffering: _bufferingVN.value,
+        desiredPlaying: _isMedia3Active ? (_androidMedia3?.playWhenReady ?? _desiredPlaying) : _desiredPlaying,
       );
-    } else {
-      await _player.open(
-        Media(nextUri, httpHeaders: widget.httpHeaders, start: resumePos),
-        play: _playing,
+      final settings = await PlayerEngineSettings.resolveWithDiskCacheSettings(_core, ref.read(playerEngineSettingsProvider));
+      final res = await executePlayerQualitySwitch(
+        currentPreset: _qualityPreset, requestedPreset: preset, currentUri: _activeStreamUri,
+        currentStreamInfo: _playbackStreamInfo, resumePosition: _positionVN.value, shouldResumePlayback: shouldResume,
+        renegotiate: (uri, p) => renegotiatePlaybackQuality(core: _core, uri: uri, preset: p),
+        openStream: ({required uri, required startPosition, required autoPlay}) =>
+            _reopenActiveStreamForQuality(uri: uri, startPosition: startPosition, autoPlay: autoPlay, engineSettings: settings),
       );
-    }
-    if (await _teardown.abortIfDisposed()) return;
-    if (mounted) {
-      _showTransient(FiraTransientFeedback(
-        icon: Icons.high_quality_rounded, label: preset.shortLabel, accentColor: FiraPalette.darkCinemaCyan,
-      ));
-    }
+      if (await _teardown.abortIfDisposed() || !mounted) return;
+      if (res.succeeded) {
+        _update(() { _qualityPreset = res.activePreset; _activeStreamUri = res.activeUri; _playbackStreamInfo = res.streamInfo; _desiredPlaying = shouldResume; });
+        _showTransient(FiraTransientFeedback(icon: Icons.high_quality_rounded, label: res.activePreset.shortLabel, accentColor: FiraPalette.darkCinemaCyan));
+      } else {
+        final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+        _showTransient(FiraTransientFeedback(icon: Icons.error_outline_rounded, label: zh ? '画质切换失败，已保持原画质' : 'Quality switch failed', accentColor: FiraPalette.darkFlameGold));
+      }
+    } finally { _switchingQuality = false; }
   }
 
   Future<void> _attachDiscMenuActiveObserver() async {

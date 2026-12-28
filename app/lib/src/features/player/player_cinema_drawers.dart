@@ -12,7 +12,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
+import 'player_quality_controller.dart';
 
+export 'player_quality_controller.dart';
 export 'player_seekbar_track.dart';
 
 /// Single episode entry for in-player Kazumi route/episode switching.
@@ -527,17 +529,36 @@ class _EpisodeRouteChip extends StatelessWidget {
 }
 
 /// Stream quality / bitrate selector modal (Original / 1080p / 720p / 480p).
+/// For non-transcodable local or fixed-bitrate sources ([canTranscode] == false),
+/// unavailable transcode tiers are hidden and only the original source is shown.
 Future<void> showPlayerQualitySheet(
   BuildContext context, {
   required PlayerQualityPreset current,
   required ValueChanged<PlayerQualityPreset> onSelected,
+  bool canTranscode = true,
+  FiraPlaybackStreamInfo? streamInfo,
 }) {
+  final presets = availableQualityPresetsForSource(canTranscode: canTranscode);
+  final effectiveCurrent = presets.contains(current)
+      ? current
+      : PlayerQualityPreset.original;
   return showFiraAdaptiveSheet<void>(
     context: context,
     preferSideSheetOnWide: true,
     builder: (ctx) {
       final l10n = AppLocalizations.of(ctx);
       final colors = ctx.firaColors;
+      final zh = Localizations.localeOf(ctx).languageCode.startsWith('zh');
+      final bitrateNote = streamInfo?.formatBitrateSummary(
+        requestedPreset: effectiveCurrent,
+        zh: zh,
+      );
+      final sourceSubtitleParts = <String>[
+        if (streamInfo != null) streamInfo.deliveryModeLabel(zh: zh),
+        if (!canTranscode)
+          (zh ? '本地/固定码率源，不支持转码降码率' : 'Fixed-bitrate source · Direct play only'),
+        ?bitrateNote,
+      ];
       return Material(
         type: MaterialType.transparency,
         child: SafeArea(
@@ -548,10 +569,41 @@ Future<void> showPlayerQualitySheet(
                 icon: Icons.high_quality_rounded,
                 title: l10n.playerQualityTitle,
                 accentColor: colors.cinemaCyan,
-                badgeLabel: current.shortLabel,
+                badgeLabel: effectiveCurrent.localizedLabel(l10n),
                 onClose: () => Navigator.of(ctx).pop(),
               ),
               const Divider(height: 1),
+              if (streamInfo?.versionLabel != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    FiraSpacing.lg,
+                    FiraSpacing.sm,
+                    FiraSpacing.lg,
+                    0,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          streamInfo!.versionLabel!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: colors.onSurfaceVariant,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: FiraSpacing.xs),
+                      PlayerTrackBadgePill(
+                        label: streamInfo.deliveryModeLabel(zh: zh),
+                        tone: streamInfo.isTranscoding
+                            ? PlayerTrackBadgeTone.gold
+                            : PlayerTrackBadgeTone.cyan,
+                      ),
+                    ],
+                  ),
+                ),
               Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: FiraSpacing.sm,
@@ -560,29 +612,44 @@ Future<void> showPlayerQualitySheet(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    for (final preset in PlayerQualityPreset.values)
+                    for (final preset in presets)
                       ListTile(
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(
                             FiraRadius.control,
                           ),
                         ),
-                        selected: preset == current,
+                        selected: preset == effectiveCurrent,
                         selectedTileColor: colors.accent.withValues(alpha: 0.12),
                         title: Text(
                           preset.localizedLabel(l10n),
                           style: TextStyle(
-                            fontWeight: preset == current
+                            fontWeight: preset == effectiveCurrent
                                 ? FontWeight.w700
                                 : FontWeight.w500,
                           ),
                         ),
-                        trailing: preset == current
+                        subtitle:
+                            (preset == PlayerQualityPreset.original &&
+                                sourceSubtitleParts.isNotEmpty)
+                            ? Text(
+                                sourceSubtitleParts.join(' · '),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: colors.onSurfaceVariant,
+                                  fontSize: 12,
+                                ),
+                              )
+                            : null,
+                        trailing: preset == effectiveCurrent
                             ? Icon(Icons.check_rounded, color: colors.accent)
                             : null,
                         onTap: () {
                           Navigator.of(ctx).pop();
-                          onSelected(preset);
+                          if (preset != effectiveCurrent) {
+                            onSelected(preset);
+                          }
                         },
                       ),
                   ],
