@@ -3102,6 +3102,18 @@ abstract class AppLocalizations {
   /// **'PROJECT LINKS'**
   String get aboutSectionProjectLinks;
 
+  /// No description provided for @aboutFollowAuthorXTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Follow Author on X'**
+  String get aboutFollowAuthorXTitle;
+
+  /// No description provided for @aboutLinkWebsite.
+  ///
+  /// In en, this message translates to:
+  /// **'Official Website'**
+  String get aboutLinkWebsite;
+
   /// No description provided for @aboutLinkGithubRepo.
   ///
   /// In en, this message translates to:
@@ -3119,6 +3131,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Report Issue'**
   String get aboutLinkReportIssue;
+
+  /// No description provided for @aboutLinkCopiedFallback.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not open browser; link copied to clipboard'**
+  String get aboutLinkCopiedFallback;
 
   /// No description provided for @aboutFooterCaption.
   ///

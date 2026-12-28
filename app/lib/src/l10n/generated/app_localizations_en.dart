@@ -1603,6 +1603,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get aboutSectionProjectLinks => 'PROJECT LINKS';
 
   @override
+  String get aboutFollowAuthorXTitle => 'Follow Author on X';
+
+  @override
+  String get aboutLinkWebsite => 'Official Website';
+
+  @override
   String get aboutLinkGithubRepo => 'GitHub Repo';
 
   @override
@@ -1610,6 +1616,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get aboutLinkReportIssue => 'Report Issue';
+
+  @override
+  String get aboutLinkCopiedFallback =>
+      'Could not open browser; link copied to clipboard';
 
   @override
   String aboutFooterCaption(String version) {

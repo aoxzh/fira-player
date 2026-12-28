@@ -1573,6 +1573,12 @@ class AppLocalizationsJa extends AppLocalizations {
   String get aboutSectionProjectLinks => 'プロジェクトリンク';
 
   @override
+  String get aboutFollowAuthorXTitle => '作者を X でフォロー';
+
+  @override
+  String get aboutLinkWebsite => '公式サイト';
+
+  @override
   String get aboutLinkGithubRepo => 'GitHub リポジトリ';
 
   @override
@@ -1580,6 +1586,9 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get aboutLinkReportIssue => '不具合を報告 (Issues)';
+
+  @override
+  String get aboutLinkCopiedFallback => 'ブラウザーを開けなかったため、リンクをクリップボードにコピーしました';
 
   @override
   String aboutFooterCaption(String version) {

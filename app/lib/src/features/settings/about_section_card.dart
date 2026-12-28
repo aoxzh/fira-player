@@ -10,6 +10,7 @@
 // Strictly uses tokens from `tokens.dart` (zero hardcoded hex colors) and finite
 // animations respecting `MediaQuery.disableAnimationsOf(context)`.
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -24,6 +25,9 @@ import 'app_update_dialog.dart';
 import 'app_updater.dart';
 import 'settings_card_primitives.dart';
 
+const String _kFiraAuthorHandle = '@aoxzh';
+const String _kFiraAuthorXUrl = 'https://x.com/aoxzh';
+const String _kFiraWebsiteUrl = 'https://fira.aoxzh.org';
 const String _kFiraRepoUrl = 'https://github.com/aoxzh/fira-player';
 const String _kFiraIssuesUrl = 'https://github.com/aoxzh/fira-player/issues';
 
@@ -127,7 +131,17 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
 
   Future<void> _openLink(String url) async {
     final launcher = widget.openUrl ?? openExternalUrl;
-    await launcher(url);
+    final launched = await launcher(url);
+    if (!launched) {
+      try {
+        await Clipboard.setData(ClipboardData(text: url));
+      } catch (_) {}
+      if (!mounted) return;
+      final l10n = AppLocalizations.of(context);
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(l10n.aboutLinkCopiedFallback)),
+      );
+    }
   }
 
   @override
@@ -285,11 +299,33 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
 
                 // 5. Project Links
                 SettingsSubLabel(l10n.aboutSectionProjectLinks),
+                SettingsGroupContainer(
+                  children: [
+                    SettingsInteractiveRow(
+                      key: const Key('about_follow_author_x_row'),
+                      icon: Icons.person_outline_rounded,
+                      title: l10n.aboutFollowAuthorXTitle,
+                      subtitle: '$_kFiraAuthorHandle · $_kFiraAuthorXUrl',
+                      trailing: Icon(
+                        Icons.open_in_new_rounded,
+                        size: 18,
+                        color: colors.onSurfaceVariant,
+                      ),
+                      onTap: () => _openLink(_kFiraAuthorXUrl),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: FiraSpacing.sm),
                 Wrap(
                   key: const Key('about_links_row'),
                   spacing: FiraSpacing.sm,
                   runSpacing: FiraSpacing.sm,
                   children: [
+                    _AboutLinkChip(
+                      icon: Icons.language_rounded,
+                      label: l10n.aboutLinkWebsite,
+                      onTap: () => _openLink(_kFiraWebsiteUrl),
+                    ),
                     _AboutLinkChip(
                       icon: Icons.code_rounded,
                       label: l10n.aboutLinkGithubRepo,

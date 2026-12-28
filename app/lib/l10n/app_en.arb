@@ -608,9 +608,12 @@
   "aboutBrandGalleryBadge": "3 ICONS · 8 POSES",
   "aboutLicensesSubtitle": "MPL-2.0 · LGPLv2.1+ libmpv · Isolated BD-J OpenJDK 21 LTS",
   "aboutSectionProjectLinks": "PROJECT LINKS",
+  "aboutFollowAuthorXTitle": "Follow Author on X",
+  "aboutLinkWebsite": "Official Website",
   "aboutLinkGithubRepo": "GitHub Repo",
   "aboutLinkReleaseNotes": "Release Notes",
   "aboutLinkReportIssue": "Report Issue",
+  "aboutLinkCopiedFallback": "Could not open browser; link copied to clipboard",
   "aboutFooterCaption": "Fira Player v{version} · Licensed under MPL-2.0 · Powered by Flutter, Rust & LGPL libmpv",
   "@aboutFooterCaption": {
     "placeholders": {

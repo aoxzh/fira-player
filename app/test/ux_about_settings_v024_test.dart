@@ -13,6 +13,7 @@ import 'package:fira_player/src/features/sources/remote_folder_picker.dart';
 import 'package:fira_player/src/features/sources/sources_page.dart';
 import 'package:fira_player/src/l10n/generated/app_localizations.dart';
 import 'package:fira_player/src/theme/theme.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -220,11 +221,76 @@ void main() {
         await tester.tap(find.text('Close'));
         await tester.pumpAndSettle();
 
-        // 7. Project link tap
+        // 7. Follow Author on X & Project links tap
+        await tester.ensureVisible(
+          find.byKey(const Key('about_follow_author_x_row')),
+        );
+        expect(find.text('Follow Author on X'), findsOneWidget);
+        expect(find.text('@aoxzh · https://x.com/aoxzh'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('about_follow_author_x_row')));
+        await tester.pumpAndSettle();
+        expect(openedUrls, contains('https://x.com/aoxzh'));
+
+        await tester.ensureVisible(find.text('Official Website'));
+        await tester.tap(find.text('Official Website'));
+        await tester.pumpAndSettle();
+        expect(openedUrls, contains('https://fira.aoxzh.org'));
+
         await tester.ensureVisible(find.text('GitHub Repo'));
         await tester.tap(find.text('GitHub Repo'));
         await tester.pumpAndSettle();
         expect(openedUrls, contains('https://github.com/aoxzh/fira-player'));
+      },
+    );
+
+    testWidgets(
+      'AboutSectionCard copies link and shows fallback snackbar when external URL cannot launch',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        String? copiedText;
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async {
+            if (call.method == 'Clipboard.setData') {
+              copiedText = (call.arguments as Map?)?['text'] as String?;
+            }
+            return null;
+          },
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            SystemChannels.platform,
+            null,
+          ),
+        );
+
+        await tester.pumpWidget(
+          _wrapApp(
+            SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: AboutSectionCard(openUrl: (_) async => false),
+            ),
+            core: _UxFakeCore(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(
+          find.byKey(const Key('about_follow_author_x_row')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('about_follow_author_x_row')));
+        await tester.pumpAndSettle();
+
+        expect(copiedText, 'https://x.com/aoxzh');
+        expect(
+          find.text('Could not open browser; link copied to clipboard'),
+          findsOneWidget,
+        );
       },
     );
 

@@ -1561,6 +1561,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get aboutSectionProjectLinks => '项目链接';
 
   @override
+  String get aboutFollowAuthorXTitle => '关注作者 X';
+
+  @override
+  String get aboutLinkWebsite => '官方网站';
+
+  @override
   String get aboutLinkGithubRepo => 'GitHub 仓库';
 
   @override
@@ -1568,6 +1574,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get aboutLinkReportIssue => '问题反馈 (Issues)';
+
+  @override
+  String get aboutLinkCopiedFallback => '无法直接打开浏览器，已复制链接到剪贴板';
 
   @override
   String aboutFooterCaption(String version) {
@@ -5971,6 +5980,12 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get aboutSectionProjectLinks => '專案連結';
 
   @override
+  String get aboutFollowAuthorXTitle => '追蹤作者 X';
+
+  @override
+  String get aboutLinkWebsite => '官方網站';
+
+  @override
   String get aboutLinkGithubRepo => 'GitHub 倉庫';
 
   @override
@@ -5978,6 +5993,9 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get aboutLinkReportIssue => '問題回報 (Issues)';
+
+  @override
+  String get aboutLinkCopiedFallback => '無法直接開啟瀏覽器，已複製連結到剪貼簿';
 
   @override
   String aboutFooterCaption(String version) {
@@ -10383,6 +10401,12 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   String get aboutSectionProjectLinks => '專案連結';
 
   @override
+  String get aboutFollowAuthorXTitle => '追蹤作者 X';
+
+  @override
+  String get aboutLinkWebsite => '官方網站';
+
+  @override
   String get aboutLinkGithubRepo => 'GitHub 倉庫';
 
   @override
@@ -10390,6 +10414,9 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get aboutLinkReportIssue => '問題回報 (Issues)';
+
+  @override
+  String get aboutLinkCopiedFallback => '無法直接開啟瀏覽器，已複製連結到剪貼簿';
 
   @override
   String aboutFooterCaption(String version) {
