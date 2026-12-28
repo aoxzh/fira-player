@@ -23,59 +23,19 @@ import '../library/person_detail_page.dart';
 import '../library/poster_card.dart';
 import '../sources/direct_item_detail_page.dart';
 import '../sources/direct_server_browser_page.dart';
+import 'search_profile_helper.dart';
 import 'search_tv_and_remote_widgets.dart';
 
+export 'search_profile_helper.dart'
+    show
+        decodeRecentSearchQueries,
+        kMaxRecentSearchQueries,
+        kSearchBarMaxWidth,
+        recordRecentSearchQuery,
+        resolveSearchGridMaxExtent,
+        searchRecentQueriesSettingKey;
 export 'search_tv_and_remote_widgets.dart'
     show kTvSearchKeyboardKeys, SearchRemoteServerGroup;
-
-/// SQLite setting key storing recent search queries (max 10).
-const String searchRecentQueriesSettingKey = 'search.recent_queries';
-const int kMaxRecentSearchQueries = 10;
-
-/// 平板/桌面搜索框最大宽度（居中悬浮 Liquid Glass 搜索条）。
-const double kSearchBarMaxWidth = 680.0;
-
-/// 根据自适应窗口分级计算搜索结果网格卡片最大列宽。
-double resolveSearchGridMaxExtent(FiraAdaptiveInfo adaptive) =>
-    switch (adaptive.widthClass) {
-      WindowWidthClass.compact => 164.0,
-      WindowWidthClass.medium => 176.0,
-      WindowWidthClass.expanded => 186.0,
-      WindowWidthClass.large || WindowWidthClass.extraLarge => 196.0,
-    };
-
-/// Decodes a JSON list of recent search queries safely.
-List<String> decodeRecentSearchQueries(String? raw) {
-  if (raw == null || raw.trim().isEmpty) return const [];
-  try {
-    final decoded = jsonDecode(raw);
-    if (decoded is! List) return const [];
-    final out = <String>[];
-    final seen = <String>{};
-    for (final entry in decoded) {
-      final q = entry?.toString().trim() ?? '';
-      if (q.isNotEmpty && seen.add(q.toLowerCase())) {
-        out.add(q);
-        if (out.length >= kMaxRecentSearchQueries) break;
-      }
-    }
-    return out;
-  } catch (_) {
-    return const [];
-  }
-}
-
-/// Prepends [query] into [existing], deduplicating case-insensitively and capping at 10.
-List<String> recordRecentSearchQuery(List<String> existing, String query) {
-  final trimmed = query.trim();
-  if (trimmed.isEmpty) return existing;
-  final needle = trimmed.toLowerCase();
-  return <String>[
-    trimmed,
-    for (final q in existing)
-      if (q.toLowerCase() != needle) q,
-  ].take(kMaxRecentSearchQueries).toList(growable: false);
-}
 
 enum _SearchKindFilter { all, movie, series, people, uhdHdr, remote }
 
@@ -283,45 +243,75 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final core = ref.read(firaCoreProvider);
     final needle = q.toLowerCase();
 
-    // Fire federated direct-mode remote server search concurrently so local
-    // SQLite results remain instant and never block on network I/O.
-    unawaited(_runRemoteSearch(q, gen));
+    FiraUserProfile? activeProfile;
+    try {
+      activeProfile =
+          ref.read(activeFamilyProfileProvider).asData?.value ??
+          await core.getActiveProfile();
+    } catch (_) {}
+    final scope = classifySearchProfileScope(activeProfile);
+    final isProfileScoped = scope.isProfileScoped;
+    final hasContentRatingRestriction = scope.hasContentRatingRestriction;
+
+    // Fire federated direct-mode remote server search concurrently for
+    // unrestricted profiles so local SQLite results remain instant and Kids/
+    // rating-restricted profiles never see unfiltered remote results.
+    if (!hasContentRatingRestriction) {
+      unawaited(_runRemoteSearch(q, gen));
+    }
 
     try {
-      final hits = await core.searchMedia(q);
-
-      // Match local collections by name/description.
-      var matchedCols = const <FiraCollectionSummary>[];
-      try {
-        final allCols =
-            ref.read(collectionsProvider).asData?.value ??
-            await core.listCollections();
-        matchedCols = allCols
-            .where(
-              (c) =>
-                  c.name.toLowerCase().contains(needle) ||
-                  c.description.toLowerCase().contains(needle),
+      final hits = isProfileScoped && activeProfile != null
+          ? await core.listMediaForProfile(
+              profileId: activeProfile.id,
+              query: q,
+              limit: 50,
             )
-            .toList(growable: false);
-      } catch (_) {}
+          : await core.searchMedia(q);
 
-      // Match people via existing bridge APIs.
+      // Match local collections by name/description (omitted under content-rating
+      // restrictions so restricted profiles cannot bypass via collection cards).
+      var matchedCols = const <FiraCollectionSummary>[];
+      if (!hasContentRatingRestriction) {
+        try {
+          final allCols =
+              ref.read(collectionsProvider).asData?.value ??
+              await core.listCollections();
+          matchedCols = allCols
+              .where(
+                (c) =>
+                    c.name.toLowerCase().contains(needle) ||
+                    c.description.toLowerCase().contains(needle),
+              )
+              .toList(growable: false);
+        } catch (_) {}
+      }
+
+      // Match people via existing bridge APIs (omitted under content-rating
+      // restrictions so restricted profiles cannot jump into restricted credits).
       var matchedPeople = const <FiraPersonDetail>[];
-      try {
-        final personId = await core.findPersonByName(q);
-        if (personId != null && personId > 0) {
-          final detail = await core.getPersonDetail(personId);
-          if (detail != null) {
-            matchedPeople = [detail];
+      if (!hasContentRatingRestriction) {
+        try {
+          final personId = await core.findPersonByName(q);
+          if (personId != null && personId > 0) {
+            final detail = await core.getPersonDetail(personId);
+            if (detail != null) {
+              matchedPeople = [detail];
+            }
           }
-        }
-      } catch (_) {}
+        } catch (_) {}
+      }
 
       if (!mounted || gen != _searchGen || _controller.text.trim() != q) return;
       setState(() {
         _results = hits;
         _matchedCollections = matchedCols;
         _matchedPeople = matchedPeople;
+        if (hasContentRatingRestriction) {
+          _remoteGroups = const [];
+          _searchingRemote = false;
+          _hasDirectSources = false;
+        }
         _searching = false;
         _error = null;
       });
@@ -701,6 +691,35 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       if (prev != next) {
         final q = _controller.text.trim();
         if (q.isNotEmpty) unawaited(_runSearch(q));
+      }
+    });
+
+    // Reload profile-scoped search results immediately when switching profiles.
+    ref.listen<AsyncValue<FiraUserProfile>>(activeFamilyProfileProvider, (
+      prev,
+      next,
+    ) {
+      final prevId = prev?.asData?.value.id;
+      final nextId = next.asData?.value.id;
+      if (prevId != null && nextId != null && prevId != nextId) {
+        final q = _controller.text.trim();
+        if (q.isNotEmpty) {
+          setState(() {
+            _results = const [];
+            _matchedCollections = const [];
+            _matchedPeople = const [];
+            _remoteGroups = const [];
+            _searching = true;
+          });
+          unawaited(_runSearch(q));
+        } else if (_results.isNotEmpty) {
+          setState(() {
+            _results = const [];
+            _matchedCollections = const [];
+            _matchedPeople = const [];
+            _remoteGroups = const [];
+          });
+        }
       }
     });
 

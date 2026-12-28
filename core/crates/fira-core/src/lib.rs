@@ -49,19 +49,37 @@ pub use fira_enrich::{
     WatchedHistoryEntry,
 };
 pub use fira_library::{
-    normalize_folder_path, pick_best_version_for_network, CachedSubtitleTranslation,
-    CollectionSummary, CreateProfileInput, CreditInput, CreditRole, CustomLibraryFolder,
-    CustomLibraryFolderInput, CustomLibraryInput, CustomLibrarySummary, DeletedSourceReport,
-    DuplicateVideoEntry, DuplicateVideoGroup, EnrichApplyPayload, EnrichCandidateInput,
-    EnrichCandidateRecord, GenreCount, HealthIssueItem, HealthIssueKind, HealthSummary,
-    IngestStats, IntroSegmentInput, IntroSegmentKind, IntroSegmentRecord, ItemCredit, Library,
-    LibraryFilter, LibraryHealthReport, LibraryKindFilter, LibrarySortBy, ManualMetadataOverride,
-    MediaItemDetail, MediaVersionEntry, NsfwFacetCount, NsfwFacets, NsfwItemMetadata,
-    NsfwLibraryFilter, NsfwMediaItem, NsfwMetadataUpdate, NsfwSortBy, OfflineDownloadRecord,
-    OfflineStatus, OrphanPurgeReport, PersonCreditItem, PersonDetail, ProfileWatchProgress,
-    SaveProfileProgressInput, SmartCollectionRules, SourceRecord, UpdateProfileInput, UserProfile,
-    ViewingStats, WatchedStateFilter, DEFAULT_OWNER_PROFILE_UID,
+    compute_is_watched, normalize_folder_path, pick_best_version_for_network,
+    CachedSubtitleTranslation, CollectionSummary, CreateProfileInput, CreditInput, CreditRole,
+    CustomLibraryFolder, CustomLibraryFolderInput, CustomLibraryInput, CustomLibrarySummary,
+    DeletedSourceReport, DuplicateVideoEntry, DuplicateVideoGroup, EnrichApplyPayload,
+    EnrichCandidateInput, EnrichCandidateRecord, GenreCount, HealthIssueItem, HealthIssueKind,
+    HealthSummary, IngestStats, IntroSegmentInput, IntroSegmentKind, IntroSegmentRecord,
+    ItemCredit, Library, LibraryFilter, LibraryHealthReport, LibraryKindFilter, LibrarySortBy,
+    ManualMetadataOverride, MediaItemDetail, MediaVersionEntry, NsfwFacetCount, NsfwFacets,
+    NsfwItemMetadata, NsfwLibraryFilter, NsfwMediaItem, NsfwMetadataUpdate, NsfwSortBy,
+    OfflineDownloadRecord, OfflineStatus, OrphanPurgeReport, PersonCreditItem, PersonDetail,
+    ProfileWatchProgress, SaveProfileProgressInput, SmartCollectionRules, SourceRecord,
+    UpdateProfileInput, UserProfile, ViewingStats, WatchedStateFilter, DEFAULT_OWNER_PROFILE_UID,
+    WATCHED_THRESHOLD_PERCENT,
 };
+
+/// 统一计算播放目标的续播起始位置（毫秒）。
+///
+/// - 显式「从头播放」（`start_from_beginning == true`）优先级最高，始终返回 `0`；
+/// - 已看完条目（`is_watched == true`）自动归零，避免重看时直接跳到片尾；
+/// - 其余情况保留已记录的断点 `position_ms`。
+pub fn compute_resume_position_ms(
+    position_ms: u64,
+    is_watched: bool,
+    start_from_beginning: bool,
+) -> u64 {
+    if start_from_beginning || is_watched {
+        0
+    } else {
+        position_ms
+    }
+}
 
 /// 设置键：当前激活的家庭档案 ID（默认指向 `"owner"` 主档案）。
 pub const SETTING_ACTIVE_PROFILE_ID: &str = "profile.active_id";
@@ -1395,58 +1413,78 @@ impl FiraCore {
         Ok(rec.config.scan_mode())
     }
 
-    /// 显式切换单部影视条目（电影、单集或整剧）的已看/未看状态，并同步回写媒体服务器。
+    /// 显式切换单部影视条目（电影、单集或整剧）的已看/未看状态（按当前激活家庭档案隔离；主档案同步回写媒体服务器）。
     pub async fn set_item_watched(&self, item_id: MediaItemId, watched: bool) -> Result<()> {
-        let detail = self.library.get_media_detail(item_id).await?;
-        self.library.set_item_watched(item_id, watched).await?;
+        let active = self.get_active_profile().await?;
+        self.set_item_watched_for_profile(item_id, watched, active.id)
+            .await
+    }
 
-        let uid = detail.summary.uid.0.clone();
-        let dur_ms = detail.summary.duration_ms;
-        let pos_ms = if watched { dur_ms } else { 0 };
-        if let Ok(Some((source_id, remote_item_id))) =
-            self.library.find_media_file_link_by_uid(uid).await
-        {
-            if let Ok(source) = self.library.get_source(source_id).await {
-                let is_away = self.is_network_away();
-                let insecure_tls = source.config.allow_insecure_tls();
-                if matches!(source.config.kind, SourceKind::Jellyfin | SourceKind::Emby) {
-                    if let (Ok(base_url), Some(token)) = (
-                        media_server::server_base_url_for_network(&source.config, is_away),
-                        self.resolve_password(&source.config, None)
-                            .filter(|t| !t.trim().is_empty()),
-                    ) {
-                        let kind = source.config.kind;
-                        tokio::spawn(async move {
-                            let _ = media_server::jellyfin_report_progress_with_tls(
-                                kind,
-                                &base_url,
-                                &token,
-                                &remote_item_id,
-                                pos_ms,
-                                watched,
-                                insecure_tls,
-                            )
-                            .await;
-                        });
-                    }
-                } else if source.config.kind == SourceKind::Plex {
-                    if let (Ok(base_url), Some(token)) = (
-                        media_server::server_base_url_for_network(&source.config, is_away),
-                        self.resolve_password(&source.config, None)
-                            .filter(|t| !t.trim().is_empty()),
-                    ) {
-                        tokio::spawn(async move {
-                            let _ = media_server::plex_report_progress_with_tls(
-                                &base_url,
-                                &token,
-                                &remote_item_id,
-                                pos_ms,
-                                dur_ms,
-                                watched,
-                                insecure_tls,
-                            )
-                            .await;
-                        });
+    /// 按指定家庭档案显式切换单部影视条目的已看/未看状态。
+    pub async fn set_item_watched_for_profile(
+        &self,
+        item_id: MediaItemId,
+        watched: bool,
+        profile_id: i64,
+    ) -> Result<()> {
+        let profile = self.library.get_profile(profile_id).await?;
+        let detail = self
+            .library
+            .get_media_detail_for_profile(item_id, profile.id)
+            .await?;
+        self.library
+            .set_item_watched_for_profile(item_id, watched, profile.id)
+            .await?;
+
+        if profile.uid == DEFAULT_OWNER_PROFILE_UID {
+            let uid = detail.summary.uid.0.clone();
+            let dur_ms = detail.summary.duration_ms;
+            let pos_ms = if watched { dur_ms } else { 0 };
+            if let Ok(Some((source_id, remote_item_id))) =
+                self.library.find_media_file_link_by_uid(uid).await
+            {
+                if let Ok(source) = self.library.get_source(source_id).await {
+                    let is_away = self.is_network_away();
+                    let insecure_tls = source.config.allow_insecure_tls();
+                    if matches!(source.config.kind, SourceKind::Jellyfin | SourceKind::Emby) {
+                        if let (Ok(base_url), Some(token)) = (
+                            media_server::server_base_url_for_network(&source.config, is_away),
+                            self.resolve_password(&source.config, None)
+                                .filter(|t| !t.trim().is_empty()),
+                        ) {
+                            let kind = source.config.kind;
+                            tokio::spawn(async move {
+                                let _ = media_server::jellyfin_report_progress_with_tls(
+                                    kind,
+                                    &base_url,
+                                    &token,
+                                    &remote_item_id,
+                                    pos_ms,
+                                    watched,
+                                    insecure_tls,
+                                )
+                                .await;
+                            });
+                        }
+                    } else if source.config.kind == SourceKind::Plex {
+                        if let (Ok(base_url), Some(token)) = (
+                            media_server::server_base_url_for_network(&source.config, is_away),
+                            self.resolve_password(&source.config, None)
+                                .filter(|t| !t.trim().is_empty()),
+                        ) {
+                            tokio::spawn(async move {
+                                let _ = media_server::plex_report_progress_with_tls(
+                                    &base_url,
+                                    &token,
+                                    &remote_item_id,
+                                    pos_ms,
+                                    dur_ms,
+                                    watched,
+                                    insecure_tls,
+                                )
+                                .await;
+                            });
+                        }
                     }
                 }
             }
@@ -1458,16 +1496,17 @@ impl FiraCore {
         Ok(())
     }
 
-    /// 显式切换剧集指定季全部单集的已看/未看状态，返回更新分集数。
+    /// 显式切换剧集指定季全部单集的已看/未看状态（按当前激活家庭档案隔离），返回更新分集数。
     pub async fn set_season_watched(
         &self,
         series_id: MediaItemId,
         season_number: i32,
         watched: bool,
     ) -> Result<u32> {
+        let active = self.get_active_profile().await?;
         let updated = self
             .library
-            .set_season_watched(series_id, season_number, watched)
+            .set_season_watched_for_profile(series_id, season_number, watched, active.id)
             .await?;
         let _ = self.events.send(CoreEvent::LibraryChanged {
             scope: LibraryScope::Catalog,
@@ -1475,16 +1514,33 @@ impl FiraCore {
         Ok(updated)
     }
 
-    /// 清除单个条目的「继续观看」未看完续播断点（不将其标记为已看）。
+    /// 清除单个条目的「继续观看」未看完续播断点（按当前激活家庭档案隔离，不将其标记为已看）。
     ///
-    /// 若该条目关联自 Jellyfin / Emby / Plex 且原本处于未看完进行中状态，
+    /// 若当前为主档案且该条目关联自 Jellyfin / Emby / Plex 且原本处于未看完进行中状态，
     /// 也会在后台尽力向服务端上报 `position_ms = 0, is_watched = false` 以同步移除继续观看。
     pub async fn clear_watch_progress(&self, item_id: MediaItemId) -> Result<()> {
-        let detail = self.library.get_media_detail(item_id).await?;
-        let was_in_progress = !detail.summary.is_watched && detail.summary.position_ms > 0;
-        self.library.clear_watch_progress(item_id).await?;
+        let active = self.get_active_profile().await?;
+        self.clear_watch_progress_for_profile(item_id, active.id)
+            .await
+    }
 
-        if was_in_progress {
+    /// 按指定家庭档案清除单个条目的未看完续播断点。
+    pub async fn clear_watch_progress_for_profile(
+        &self,
+        item_id: MediaItemId,
+        profile_id: i64,
+    ) -> Result<()> {
+        let profile = self.library.get_profile(profile_id).await?;
+        let detail = self
+            .library
+            .get_media_detail_for_profile(item_id, profile.id)
+            .await?;
+        let was_in_progress = !detail.summary.is_watched && detail.summary.position_ms > 0;
+        self.library
+            .clear_watch_progress_for_profile(item_id, profile.id)
+            .await?;
+
+        if profile.uid == DEFAULT_OWNER_PROFILE_UID && was_in_progress {
             let uid = detail.summary.uid.0.clone();
             let dur_ms = detail.summary.duration_ms;
             if let Ok(Some((source_id, remote_item_id))) =
@@ -1750,6 +1806,45 @@ impl FiraCore {
         limit: u32,
     ) -> Result<Vec<ProfileWatchProgress>> {
         self.library.list_profile_progress(profile_id, limit).await
+    }
+
+    /// 按当前激活家庭档案执行多语言全文检索（在分页/LIMIT 前强制执行儿童模式与分级过滤）。
+    pub async fn search_media(&self, query: &str, limit: u32) -> Result<Vec<MediaItemSummary>> {
+        let active = self.get_active_profile().await?;
+        self.library
+            .search_media_for_profile(active.id, query, limit)
+            .await
+    }
+
+    /// 按指定家庭档案执行多语言全文检索（在分页/LIMIT 前强制执行儿童模式与分级过滤）。
+    pub async fn search_media_for_profile(
+        &self,
+        profile_id: i64,
+        query: &str,
+        limit: u32,
+    ) -> Result<Vec<MediaItemSummary>> {
+        self.library
+            .search_media_for_profile(profile_id, query, limit)
+            .await
+    }
+
+    /// 按当前激活家庭档案读取条目详情（强制执行内容分级门禁并返回当前档案独立观影进度）。
+    pub async fn get_media_detail(&self, item_id: MediaItemId) -> Result<MediaItemDetail> {
+        let active = self.get_active_profile().await?;
+        self.library
+            .get_media_detail_for_profile(item_id, active.id)
+            .await
+    }
+
+    /// 按指定家庭档案读取条目详情（强制执行内容分级门禁并返回该档案独立观影进度）。
+    pub async fn get_media_detail_for_profile(
+        &self,
+        item_id: MediaItemId,
+        profile_id: i64,
+    ) -> Result<MediaItemDetail> {
+        self.library
+            .get_media_detail_for_profile(item_id, profile_id)
+            .await
     }
 
     /// 保存指定档案的观影进度记录。
@@ -3192,7 +3287,20 @@ impl FiraCore {
     /// - `SMB / WebDAV / NFS / SFTP` 网络源签发 `127.0.0.1` 回环 HTTP Range 代理 URL（凭据隔离 + 预读缓冲）；
     /// - `Jellyfin / Emby / Plex` 由回环代理在服务端注入认证头并转发 Range。
     pub async fn resolve_playback(&self, item_id: MediaItemId) -> Result<PlaybackTarget> {
-        let mut detail = self.library.get_media_detail(item_id).await?;
+        let active = self.get_active_profile().await?;
+        self.resolve_playback_for_profile(item_id, active.id).await
+    }
+
+    /// 按指定家庭档案解析播放目标（遵守内容分级门禁，并读取该档案的独立续播位置与已看归零规则）。
+    pub async fn resolve_playback_for_profile(
+        &self,
+        item_id: MediaItemId,
+        profile_id: i64,
+    ) -> Result<PlaybackTarget> {
+        let mut detail = self
+            .library
+            .get_media_detail_for_profile(item_id, profile_id)
+            .await?;
         if detail.summary.kind == MediaKind::Series {
             if let Some(next_ep) = detail
                 .episodes
@@ -3200,7 +3308,10 @@ impl FiraCore {
                 .find(|e| !e.is_watched)
                 .or_else(|| detail.episodes.first())
             {
-                detail = self.library.get_media_detail(next_ep.id).await?;
+                detail = self
+                    .library
+                    .get_media_detail_for_profile(next_ep.id, profile_id)
+                    .await?;
             } else {
                 return Err(FiraError::not_found("series has no playable episodes"));
             }
@@ -3224,13 +3335,18 @@ impl FiraCore {
                     via_proxy: false,
                     container: cached.container,
                     size_bytes,
-                    resume_position_ms: detail.summary.position_ms,
+                    resume_position_ms: compute_resume_position_ms(
+                        detail.summary.position_ms,
+                        detail.summary.is_watched,
+                        false,
+                    ),
                     duration_ms: detail.summary.duration_ms,
                     external_subtitles: bundled_subs,
                 });
             }
         }
-        self.resolve_playback_uncached(detail.summary.id).await
+        self.resolve_playback_uncached_for_profile(detail.summary.id, profile_id)
+            .await
     }
 
     /// 为指定影视条目的特定文件版本（`file_id`）解析播放目标（`SRC-09` 手动切换版本）。
@@ -3239,7 +3355,22 @@ impl FiraCore {
         item_id: MediaItemId,
         file_id: i64,
     ) -> Result<PlaybackTarget> {
-        let detail = self.library.get_media_detail(item_id).await?;
+        let active = self.get_active_profile().await?;
+        self.resolve_playback_for_file_and_profile(item_id, file_id, active.id)
+            .await
+    }
+
+    /// 按指定家庭档案为特定文件版本（`file_id`）解析播放目标。
+    pub async fn resolve_playback_for_file_and_profile(
+        &self,
+        item_id: MediaItemId,
+        file_id: i64,
+        profile_id: i64,
+    ) -> Result<PlaybackTarget> {
+        let detail = self
+            .library
+            .get_media_detail_for_profile(item_id, profile_id)
+            .await?;
         let versions = self.library.list_item_versions(detail.summary.id).await?;
         let chosen = versions
             .into_iter()
@@ -3265,7 +3396,20 @@ impl FiraCore {
         &self,
         item_id: MediaItemId,
     ) -> Result<PlaybackTarget> {
-        let mut detail = self.library.get_media_detail(item_id).await?;
+        let active = self.get_active_profile().await?;
+        self.resolve_playback_uncached_for_profile(item_id, active.id)
+            .await
+    }
+
+    pub(crate) async fn resolve_playback_uncached_for_profile(
+        &self,
+        item_id: MediaItemId,
+        profile_id: i64,
+    ) -> Result<PlaybackTarget> {
+        let mut detail = self
+            .library
+            .get_media_detail_for_profile(item_id, profile_id)
+            .await?;
         // 如果点击的是剧集主条目，自动选择上次看到或第 1 集播放
         if detail.summary.kind == MediaKind::Series {
             if let Some(next_ep) = detail
@@ -3274,7 +3418,10 @@ impl FiraCore {
                 .find(|e| !e.is_watched)
                 .or_else(|| detail.episodes.first())
             {
-                detail = self.library.get_media_detail(next_ep.id).await?;
+                detail = self
+                    .library
+                    .get_media_detail_for_profile(next_ep.id, profile_id)
+                    .await?;
             } else {
                 return Err(FiraError::not_found("series has no playable episodes"));
             }
@@ -3394,7 +3541,11 @@ impl FiraCore {
                         via_proxy: false,
                         container: "iso".to_string(),
                         size_bytes,
-                        resume_position_ms: detail.summary.position_ms,
+                        resume_position_ms: compute_resume_position_ms(
+                            detail.summary.position_ms,
+                            detail.summary.is_watched,
+                            false,
+                        ),
                         duration_ms: detail.summary.duration_ms,
                         external_subtitles,
                     });
@@ -3432,7 +3583,11 @@ impl FiraCore {
                         detail.summary.id,
                         detail.summary.uid.0,
                         detail.summary.title,
-                        detail.summary.position_ms,
+                        compute_resume_position_ms(
+                            detail.summary.position_ms,
+                            detail.summary.is_watched,
+                            false,
+                        ),
                         detail.summary.duration_ms,
                         external_subtitles,
                     )
@@ -3915,28 +4070,59 @@ impl FiraCore {
             via_proxy,
             container: eff_container,
             size_bytes: eff_size_bytes,
-            resume_position_ms: if detail.summary.is_watched {
-                0
-            } else {
-                detail.summary.position_ms
-            },
+            resume_position_ms: compute_resume_position_ms(
+                detail.summary.position_ms,
+                detail.summary.is_watched,
+                false,
+            ),
             duration_ms: detail.summary.duration_ms,
             external_subtitles,
         })
     }
 
-    /// 保存本地观影进度，并在条目来自 Jellyfin / Emby / Plex 媒体服务器时后台双向回写进度。
+    /// 保存本地观影进度（自动路由至当前激活家庭档案；仅主档案写入 `watch_progress` 并回写媒体服务器）。
     ///
     /// 防护：当播放器在首帧前关闭或出错上报 `position_ms == 0 && !is_watched` 时，
     /// 若本机已有断点或已看状态，则既不抹除本机进度也不向远端服务器回写 0。
     pub async fn save_watch_progress(&self, progress: WatchProgress) -> Result<()> {
+        self.save_watch_progress_for_profile(None, progress).await
+    }
+
+    /// 按显式捕获或当前激活的家庭档案保存观影进度：
+    /// - 家庭成员档案仅写入 `profile_watch_progress`（与默认主档案 `watch_progress` 完全隔离）；
+    /// - 默认 `"owner"` 主档案写入 `watch_progress` 并使用与本地 SQLite 完全一致的 `is_watched` 结果回写 Jellyfin/Emby/Plex。
+    pub async fn save_watch_progress_for_profile(
+        &self,
+        profile_id: Option<i64>,
+        progress: WatchProgress,
+    ) -> Result<()> {
+        let profile = match profile_id {
+            Some(id) => self.library.get_profile(id).await?,
+            None => self.get_active_profile().await?,
+        };
         let uid = progress.item_uid.clone();
         let pos_ms = progress.position_ms;
         let dur_ms = progress.duration_ms;
-        let is_watched =
-            progress.is_watched || (dur_ms > 0 && (pos_ms as f64 / dur_ms as f64) >= 0.90);
+        let computed_watched = compute_is_watched(progress.is_watched, pos_ms, dur_ms);
 
-        let skip_remote_zero_wipe = if pos_ms == 0 && !is_watched {
+        if profile.uid != DEFAULT_OWNER_PROFILE_UID {
+            self.library
+                .save_profile_progress(
+                    profile.id,
+                    SaveProfileProgressInput {
+                        media_uid: uid,
+                        position_ms: pos_ms,
+                        duration_ms: dur_ms,
+                        is_watched: Some(computed_watched),
+                        last_played_at: (progress.last_played_at > 0)
+                            .then_some(progress.last_played_at),
+                    },
+                )
+                .await?;
+            return Ok(());
+        }
+
+        let skip_remote_zero_wipe = if pos_ms == 0 && !computed_watched {
             self.library
                 .watch_progress(uid.clone())
                 .await
@@ -3948,6 +4134,19 @@ impl FiraCore {
         };
 
         self.library.save_watch_progress(progress).await?;
+        let _ = self
+            .library
+            .delete_profile_progress_row(profile.id, uid.clone())
+            .await;
+
+        let is_watched = self
+            .library
+            .watch_progress(uid.clone())
+            .await
+            .ok()
+            .flatten()
+            .map(|saved| saved.is_watched)
+            .unwrap_or(computed_watched);
 
         if skip_remote_zero_wipe {
             return Ok(());
@@ -7427,5 +7626,746 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn watched_threshold_and_resume_position_helpers_are_consistent() {
+        // Issue #15: unified 92% watched threshold across 89%, 90%, 91%, 92%, and manual mark-watched.
+        assert!(!compute_is_watched(false, 89_000, 100_000));
+        assert!(!compute_is_watched(false, 90_000, 100_000));
+        assert!(!compute_is_watched(false, 91_000, 100_000));
+        assert!(compute_is_watched(false, 92_000, 100_000));
+        assert!(compute_is_watched(false, 100_000, 100_000));
+        assert!(compute_is_watched(true, 0, 100_000));
+        assert!(compute_is_watched(true, 10_000, 100_000));
+
+        // Issue #16: watched items reset resume position to 0; start_from_beginning always wins.
+        assert_eq!(compute_resume_position_ms(95_000, true, false), 0);
+        assert_eq!(compute_resume_position_ms(95_000, true, true), 0);
+        assert_eq!(compute_resume_position_ms(50_000, false, false), 50_000);
+        assert_eq!(compute_resume_position_ms(50_000, false, true), 0);
+    }
+
+    #[tokio::test]
+    async fn kids_profile_search_and_detail_enforce_rating_filter_end_to_end() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_issue1_kids_search_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let media_dir = dir.join("movies");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        std::fs::write(media_dir.join("Dragon Chronicles (2020).mkv"), vec![0u8; 2048]).unwrap();
+        std::fs::write(media_dir.join("Dragon Chronicles Kids (2021).mkv"), vec![0u8; 2048]).unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let owner = core.get_active_profile().await.unwrap();
+        let kids = core
+            .create_profile(CreateProfileInput {
+                name: "Mia".into(),
+                avatar_color: Some("#2EC4B6".into()),
+                is_kids: true,
+                max_rating: Some("PG".into()),
+                pin: None,
+            })
+            .await
+            .unwrap();
+
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Movies".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+
+        let items = core.library().list_media(None, 20, 0).await.unwrap();
+        let r_movie = items
+            .iter()
+            .find(|m| m.title == "Dragon Chronicles")
+            .expect("r movie");
+        let pg_movie = items
+            .iter()
+            .find(|m| m.title == "Dragon Chronicles Kids")
+            .expect("pg movie");
+
+        core.set_manual_metadata_override(
+            r_movie.id,
+            ManualMetadataOverride {
+                overlay_json: Some(serde_json::json!({"content_rating": "R"})),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        core.set_manual_metadata_override(
+            pg_movie.id,
+            ManualMetadataOverride {
+                overlay_json: Some(serde_json::json!({"content_rating": "PG"})),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        // Switch to Kids profile: library, search (even with limit=1), detail, and playback block R-rated movie.
+        core.set_active_profile(kids.id).await.unwrap();
+        let kids_lib = core
+            .list_media_for_profile(kids.id, None, None, 20, 0)
+            .await
+            .unwrap();
+        assert_eq!(kids_lib.len(), 1);
+        assert_eq!(kids_lib[0].id, pg_movie.id);
+
+        let kids_search = core.search_media("Dragon Chronicles", 1).await.unwrap();
+        assert_eq!(kids_search.len(), 1);
+        assert_eq!(kids_search[0].id, pg_movie.id);
+
+        let detail_err = core.get_media_detail(r_movie.id).await.unwrap_err();
+        assert_eq!(detail_err.code, ErrorCode::PermissionDenied);
+        let play_err = core.resolve_playback(r_movie.id).await.unwrap_err();
+        assert_eq!(play_err.code, ErrorCode::PermissionDenied);
+
+        // Switch back to adult Owner profile: search & detail succeed for R-rated movie.
+        core.set_active_profile(owner.id).await.unwrap();
+        let owner_search = core.search_media("Dragon Chronicles", 10).await.unwrap();
+        assert_eq!(owner_search.len(), 2);
+        assert!(core.get_media_detail(r_movie.id).await.is_ok());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn member_and_owner_profiles_keep_completely_isolated_progress_across_all_views() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_issue2_profile_progress_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let media_dir = dir.join("movies");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        std::fs::write(media_dir.join("Interstellar (2014).mkv"), vec![0u8; 4096]).unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let owner = core.get_active_profile().await.unwrap();
+        let alex = core
+            .create_profile(CreateProfileInput {
+                name: "Alex".into(),
+                avatar_color: Some("#3A86FF".into()),
+                is_kids: false,
+                max_rating: None,
+                pin: None,
+            })
+            .await
+            .unwrap();
+
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Movies".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+
+        let movie = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 10, 0)
+            .await
+            .unwrap()
+            .pop()
+            .expect("movie");
+
+        // Create a custom library pointing at this source.
+        let custom_lib = core
+            .library()
+            .create_custom_library(CustomLibraryInput {
+                name: "Sci-Fi Vault".into(),
+                content_type: "movie".into(),
+                icon: "movie".into(),
+                accent_color: None,
+                cover_mode: "auto_collage".into(),
+                custom_cover_path: None,
+                default_view_mode: None,
+                show_on_home: true,
+                strict_kind: false,
+                hide_for_kids: false,
+                allowed_profile_ids: vec![],
+                folders: vec![CustomLibraryFolderInput {
+                    source_id: sid.0,
+                    folder_path: String::new(),
+                }],
+            })
+            .await
+            .unwrap();
+
+        // 1. Owner plays to 10:00 (600_000 / 3_600_000).
+        core.set_active_profile(owner.id).await.unwrap();
+        core.save_watch_progress_for_profile(
+            Some(owner.id),
+            WatchProgress {
+                item_uid: movie.uid.0.clone(),
+                position_ms: 600_000,
+                duration_ms: 3_600_000,
+                is_watched: false,
+                play_count: 1,
+                last_played_at: 10_000,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(core.get_media_detail(movie.id).await.unwrap().summary.position_ms, 600_000);
+        assert_eq!(core.resolve_playback(movie.id).await.unwrap().resume_position_ms, 600_000);
+        let owner_cl = core
+            .library()
+            .list_custom_library_items(
+                custom_lib.id,
+                Some(owner.id),
+                LibraryFilter {
+                    watched_state: WatchedStateFilter::InProgress,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(owner_cl.len(), 1);
+        assert_eq!(owner_cl[0].position_ms, 600_000);
+
+        // 2. Switch to Alex: Alex has NO progress yet on any view!
+        core.set_active_profile(alex.id).await.unwrap();
+        assert!(core
+            .list_continue_watching_for_profile(alex.id, 10)
+            .await
+            .unwrap()
+            .is_empty());
+        let alex_detail_0 = core.get_media_detail(movie.id).await.unwrap();
+        assert_eq!(alex_detail_0.summary.position_ms, 0);
+        assert!(!alex_detail_0.summary.is_watched);
+        assert_eq!(core.resolve_playback(movie.id).await.unwrap().resume_position_ms, 0);
+        assert!(core
+            .library()
+            .list_custom_library_items(
+                custom_lib.id,
+                Some(alex.id),
+                LibraryFilter {
+                    watched_state: WatchedStateFilter::InProgress,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap()
+            .is_empty());
+
+        // 3. Alex plays to 25:00 (1_500_000 / 3_600_000).
+        core.save_watch_progress(WatchProgress {
+            item_uid: movie.uid.0.clone(),
+            position_ms: 1_500_000,
+            duration_ms: 3_600_000,
+            is_watched: false,
+            play_count: 1,
+            last_played_at: 20_000,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+        let alex_cw = core
+            .list_continue_watching_for_profile(alex.id, 10)
+            .await
+            .unwrap();
+        assert_eq!(alex_cw.len(), 1);
+        assert_eq!(alex_cw[0].position_ms, 1_500_000);
+        assert_eq!(core.get_media_detail(movie.id).await.unwrap().summary.position_ms, 1_500_000);
+        assert_eq!(core.resolve_playback(movie.id).await.unwrap().resume_position_ms, 1_500_000);
+        let alex_cl = core
+            .library()
+            .list_custom_library_items(
+                custom_lib.id,
+                Some(alex.id),
+                LibraryFilter {
+                    watched_state: WatchedStateFilter::InProgress,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(alex_cl.len(), 1);
+        assert_eq!(alex_cl[0].position_ms, 1_500_000);
+
+        // 4. Switch back to Owner: Owner is STILL at 600_000 across all views!
+        core.set_active_profile(owner.id).await.unwrap();
+        assert_eq!(core.get_media_detail(movie.id).await.unwrap().summary.position_ms, 600_000);
+        assert_eq!(core.resolve_playback(movie.id).await.unwrap().resume_position_ms, 600_000);
+        let owner_cw = core
+            .list_continue_watching_for_profile(owner.id, 10)
+            .await
+            .unwrap();
+        assert_eq!(owner_cw.len(), 1);
+        assert_eq!(owner_cw[0].position_ms, 600_000);
+
+        // 5. Captured profile_id write while Owner is active still updates Alex, NOT Owner!
+        core.save_watch_progress_for_profile(
+            Some(alex.id),
+            WatchProgress {
+                item_uid: movie.uid.0.clone(),
+                position_ms: 1_800_000,
+                duration_ms: 3_600_000,
+                is_watched: false,
+                play_count: 1,
+                last_played_at: 30_000,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(core.get_media_detail(movie.id).await.unwrap().summary.position_ms, 600_000);
+        assert_eq!(
+            core.get_media_detail_for_profile(movie.id, alex.id)
+                .await
+                .unwrap()
+                .summary
+                .position_ms,
+            1_800_000
+        );
+
+        // 6. Alex marks watched and clears progress without touching Owner!
+        core.set_active_profile(alex.id).await.unwrap();
+        core.clear_watch_progress(movie.id).await.unwrap();
+        assert_eq!(core.get_media_detail(movie.id).await.unwrap().summary.position_ms, 0);
+        core.set_item_watched(movie.id, true).await.unwrap();
+        assert!(core.get_media_detail(movie.id).await.unwrap().summary.is_watched);
+        assert_eq!(core.resolve_playback(movie.id).await.unwrap().resume_position_ms, 0);
+
+        // Owner is still at 600_000 and unwatched!
+        core.set_active_profile(owner.id).await.unwrap();
+        let owner_final = core.get_media_detail(movie.id).await.unwrap().summary;
+        assert_eq!(owner_final.position_ms, 600_000);
+        assert!(!owner_final.is_watched);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn multi_version_resolution_returns_full_paths_and_falls_back_when_preferred_moved() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_issue6_multiversion_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let disk_a = dir.join("disk_4k");
+        let disk_b = dir.join("disk_1080p");
+        std::fs::create_dir_all(&disk_a).unwrap();
+        std::fs::create_dir_all(&disk_b).unwrap();
+
+        let file_4k = disk_a.join("Inception (2010) 2160p HDR10.mkv");
+        let file_1080 = disk_b.join("Inception (2010) 1080p.mkv");
+        let sub_1080 = disk_b.join("Inception (2010) 1080p.en.srt");
+        std::fs::write(&file_4k, vec![0u8; 8192]).unwrap();
+        std::fs::write(&file_1080, vec![0u8; 4096]).unwrap();
+        std::fs::write(&sub_1080, "1\n00:00:01,000 --> 00:00:03,000\nHello\n").unwrap();
+
+        // Confirm CWD != media source directories.
+        let cwd = std::env::current_dir().unwrap();
+        assert_ne!(cwd, disk_a);
+        assert_ne!(cwd, disk_b);
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let sid_a = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "USB 4K".into(),
+                addresses: vec![disk_a.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        let sid_b = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "SSD 1080p".into(),
+                addresses: vec![disk_b.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid_a, false).await.unwrap();
+        core.scan_source(sid_b, false).await.unwrap();
+
+        let movie = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 10, 0)
+            .await
+            .unwrap()
+            .pop()
+            .expect("merged movie");
+        let versions = core.list_item_versions(movie.id).await.unwrap();
+        assert_eq!(versions.len(), 2);
+
+        let v_1080 = versions
+            .iter()
+            .find(|v| v.source_id == sid_b)
+            .expect("1080p version");
+
+        // Explicit file_id resolution returns full absolute path + sidecar subtitle (never source-relative path).
+        let explicit = core
+            .resolve_playback_for_file(movie.id, v_1080.file_id)
+            .await
+            .unwrap();
+        assert!(Path::new(&explicit.uri).is_absolute());
+        assert!(Path::new(&explicit.uri).exists());
+        assert!(explicit.uri.contains("1080p"));
+        assert!(!explicit.external_subtitles.is_empty());
+
+        // Move/remove preferred 4K file -> auto-playback falls back to remaining 1080p version with full absolute path.
+        std::fs::remove_file(&file_4k).unwrap();
+        let fallback = core.resolve_playback(movie.id).await.unwrap();
+        assert!(Path::new(&fallback.uri).is_absolute());
+        assert!(Path::new(&fallback.uri).exists());
+        assert!(fallback.uri.contains("1080p"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn watched_state_agrees_between_local_db_and_jellyfin_plex_at_89_90_91_92_and_manual() {
+        use axum::{
+            extract::{Query, State},
+            routing::{get, post},
+            Json, Router,
+        };
+        use std::sync::Mutex;
+
+        #[derive(Default)]
+        struct RecordedCalls {
+            jellyfin_is_played: Vec<(u64, bool)>,
+            plex_scrobbles: usize,
+            plex_timelines: Vec<u64>,
+        }
+
+        let state = Arc::new(Mutex::new(RecordedCalls::default()));
+        let app = Router::new()
+            .without_v07_checks()
+            .route(
+                "/Sessions/Playing/Stopped",
+                post(
+                    |State(st): State<Arc<Mutex<RecordedCalls>>>,
+                     Json(body): Json<serde_json::Value>| async move {
+                        let ticks = body
+                            .get("PositionTicks")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(0);
+                        let is_played = body
+                            .get("IsPlayed")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
+                        st.lock()
+                            .unwrap()
+                            .jellyfin_is_played
+                            .push((ticks / 10_000, is_played));
+                        axum::http::StatusCode::NO_CONTENT
+                    },
+                ),
+            )
+            .route(
+                "/:/timeline",
+                get(
+                    |State(st): State<Arc<Mutex<RecordedCalls>>>,
+                     Query(q): Query<HashMap<String, String>>| async move {
+                        let time_ms = q
+                            .get("time")
+                            .and_then(|s| s.parse::<u64>().ok())
+                            .unwrap_or(0);
+                        st.lock().unwrap().plex_timelines.push(time_ms);
+                        axum::http::StatusCode::OK
+                    },
+                ),
+            )
+            .route(
+                "/:/scrobble",
+                get(|State(st): State<Arc<Mutex<RecordedCalls>>>| async move {
+                    st.lock().unwrap().plex_scrobbles += 1;
+                    axum::http::StatusCode::OK
+                }),
+            )
+            .with_state(state.clone());
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let base_url = format!("http://{addr}");
+
+        struct StaticTokenCreds(String);
+        impl CredentialStore for StaticTokenCreds {
+            fn get(&self, _key: &str) -> Option<String> {
+                Some(self.0.clone())
+            }
+            fn set(&self, _key: &str, _value: &str) -> Result<()> {
+                Ok(())
+            }
+            fn delete(&self, _key: &str) -> Result<()> {
+                Ok(())
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!(
+            "fira_issue15_threshold_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let core = FiraCore::open(
+            dir.join("data"),
+            Some(Arc::new(StaticTokenCreds("tok123".into()))),
+        )
+        .await
+        .unwrap();
+
+        let jf_sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Jellyfin,
+                name: "Mock Jellyfin".into(),
+                addresses: vec![base_url.clone()],
+                root_path: String::new(),
+                credential_ref: Some("cred_jf_test".into()),
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        let _ = core
+            .library()
+            .ingest_server_entries(
+                jf_sid,
+                vec![fira_library::ServerMediaEntry {
+                    uid: "server:jellyfin:mock:jf_movie_1".into(),
+                    kind: MediaKind::Movie,
+                    parent_uid: None,
+                    parent_title: None,
+                    parent_year: None,
+                    season_no: None,
+                    episode_no: None,
+                    title: "Threshold Test".into(),
+                    original_title: None,
+                    year: Some(2024),
+                    overview: None,
+                    rating: None,
+                    duration_ms: 100_000,
+                    poster_path: None,
+                    backdrop_path: None,
+                    resolution_badge: Some("1080p".into()),
+                    hdr_badge: None,
+                    video_codec: Some("h264".into()),
+                    external_id: "jf_movie_1".into(),
+                    container: "mkv".into(),
+                    size_bytes: 1024,
+                    streams: vec![],
+                    played: Some(false),
+                    playback_position_ms: Some(0),
+                    last_played_at_ms: None,
+                    is_favorite: Some(false),
+                }],
+            )
+            .await
+            .unwrap();
+
+        let movie = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 10, 0)
+            .await
+            .unwrap()
+            .pop()
+            .expect("jf movie");
+
+        // Test 89%, 90%, 91%, 92%: local SQLite and Jellyfin remote writeback must agree at every point!
+        for (pct, expected_watched) in [(89u64, false), (90, false), (91, false), (92, true)] {
+            let pos = pct * 1_000;
+            core.save_watch_progress(WatchProgress {
+                item_uid: movie.uid.0.clone(),
+                position_ms: pos,
+                duration_ms: 100_000,
+                is_watched: false,
+                play_count: 1,
+                last_played_at: 1000 + pct as i64,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+            let local = core
+                .library()
+                .watch_progress(movie.uid.0.clone())
+                .await
+                .unwrap()
+                .expect("saved progress");
+            assert_eq!(
+                local.is_watched, expected_watched,
+                "local DB watched mismatch at {pct}%"
+            );
+        }
+
+        // Wait briefly for spawned Jellyfin HTTP writeback tasks to land.
+        for _ in 0..40 {
+            if state.lock().unwrap().jellyfin_is_played.len() >= 4 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        {
+            let recorded = state.lock().unwrap();
+            assert_eq!(recorded.jellyfin_is_played.len(), 4);
+            for (pos, is_played) in &recorded.jellyfin_is_played {
+                let expected = *pos >= 92_000;
+                assert_eq!(
+                    *is_played, expected,
+                    "Jellyfin IsPlayed mismatch at position {pos}ms"
+                );
+            }
+        }
+
+        // Plex direct helper: 89/90/91% must NOT scrobble; 92% and manual is_watched=true MUST scrobble!
+        for pos in [89_000u64, 90_000, 91_000] {
+            media_server::plex_report_progress(&base_url, "ptok", "rk1", pos, 100_000, false)
+                .await
+                .unwrap();
+        }
+        assert_eq!(state.lock().unwrap().plex_scrobbles, 0);
+
+        media_server::plex_report_progress(&base_url, "ptok", "rk1", 92_000, 100_000, false)
+            .await
+            .unwrap();
+        assert_eq!(state.lock().unwrap().plex_scrobbles, 1);
+
+        media_server::plex_report_progress(&base_url, "ptok", "rk1", 10_000, 100_000, true)
+            .await
+            .unwrap();
+        assert_eq!(state.lock().unwrap().plex_scrobbles, 2);
+
+        server_task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn watched_movie_resumes_at_zero_online_and_from_offline_cache_and_iso() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_issue16_watched_resume_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let media_dir = dir.join("movies");
+        let cache_dir = dir.join("offline_cache");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        std::fs::create_dir_all(&cache_dir).unwrap();
+
+        let video_path = media_dir.join("Dune (2021).mkv");
+        let iso_path = media_dir.join("Blade Runner (1982).iso");
+        std::fs::write(&video_path, vec![0u8; 4096]).unwrap();
+        std::fs::write(&iso_path, vec![0u8; 4096]).unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Local".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+
+        let items = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 10, 0)
+            .await
+            .unwrap();
+        let dune = items.iter().find(|m| m.title == "Dune").expect("dune");
+        let br = items
+            .iter()
+            .find(|m| m.title == "Blade Runner")
+            .expect("iso movie");
+
+        // Save 95/100s progress (watched = true) for both movies.
+        for item in [dune, br] {
+            core.save_watch_progress(WatchProgress {
+                item_uid: item.uid.0.clone(),
+                position_ms: 95_000,
+                duration_ms: 100_000,
+                is_watched: true,
+                play_count: 1,
+                last_played_at: 5_000,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        }
+
+        // 1. Online / regular playback returns resume_position_ms == 0.
+        let online_target = core.resolve_playback(dune.id).await.unwrap();
+        assert_eq!(online_target.resume_position_ms, 0);
+
+        // 2. Local ISO playback returns resume_position_ms == 0.
+        let iso_target = core.resolve_playback(br.id).await.unwrap();
+        assert_eq!(iso_target.container, "iso");
+        assert_eq!(iso_target.resume_position_ms, 0);
+
+        // 3. Completed offline cache hit ALSO returns resume_position_ms == 0!
+        let cached_file = cache_dir.join("item_dune.mkv");
+        std::fs::write(&cached_file, vec![1u8; 4096]).unwrap();
+        core.library()
+            .upsert_offline_download(OfflineDownloadRecord {
+                item_id: dune.id,
+                item_uid: dune.uid.0.clone(),
+                file_id: None,
+                title: dune.title.clone(),
+                subtitle: None,
+                container: "mkv".into(),
+                poster_path: None,
+                local_path: cached_file.to_string_lossy().to_string(),
+                status: OfflineStatus::Completed,
+                bytes_done: 4096,
+                bytes_total: 4096,
+                source_fingerprint: None,
+                reserved_bytes: 0,
+                error: None,
+                updated_at: 6_000,
+            })
+            .await
+            .unwrap();
+
+        let offline_target = core.resolve_playback(dune.id).await.unwrap();
+        assert_eq!(offline_target.uri, cached_file.to_string_lossy());
+        assert_eq!(offline_target.resume_position_ms, 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

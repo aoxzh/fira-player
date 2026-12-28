@@ -518,7 +518,7 @@ impl FiraCore {
         item_id: MediaItemId,
         playlist_id: Option<u32>,
     ) -> Result<PlaybackTarget> {
-        let detail = self.library.get_media_detail(item_id).await?;
+        let detail = self.get_media_detail(item_id).await?;
         let source_id = detail
             .source_id
             .ok_or_else(|| FiraError::not_found("media item has no linked source file"))?;
@@ -593,7 +593,11 @@ impl FiraCore {
             via_proxy: plan.via_proxy,
             container: "m2ts".to_string(),
             size_bytes: detail.file_size,
-            resume_position_ms: detail.summary.position_ms,
+            resume_position_ms: crate::compute_resume_position_ms(
+                detail.summary.position_ms,
+                detail.summary.is_watched,
+                false,
+            ),
             duration_ms: if plan.duration_ms > 0 {
                 plan.duration_ms
             } else {

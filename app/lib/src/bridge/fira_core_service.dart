@@ -493,6 +493,22 @@ class FiraOfflineDownload {
         error: dto.error,
         updatedAt: dto.updatedAt,
       );
+
+  factory FiraOfflineDownload.fromJson(Map<String, dynamic> map) =>
+      FiraOfflineDownload(
+        itemId: (map['item_id'] as num?)?.toInt() ?? 0,
+        itemUid: (map['item_uid'] as String?) ?? '',
+        title: (map['title'] as String?) ?? '',
+        subtitle: map['subtitle'] as String?,
+        container: (map['container'] as String?) ?? '',
+        posterPath: map['poster_path'] as String?,
+        localPath: (map['local_path'] as String?) ?? '',
+        status: (map['status'] as String?) ?? 'queued',
+        bytesDone: (map['bytes_done'] as num?)?.toInt() ?? 0,
+        bytesTotal: (map['bytes_total'] as num?)?.toInt() ?? 0,
+        error: map['error'] as String?,
+        updatedAt: (map['updated_at'] as num?)?.toInt() ?? 0,
+      );
 }
 
 class FiraOfflineStorage {
@@ -1252,6 +1268,8 @@ class FiraPlaybackTarget {
     required this.resumePositionMs,
     required this.durationMs,
     this.externalSubtitles = const [],
+    this.profileId,
+    this.fileId,
   });
 
   final int itemId;
@@ -1265,6 +1283,33 @@ class FiraPlaybackTarget {
   final int resumePositionMs;
   final int durationMs;
   final List<FiraExternalSubtitle> externalSubtitles;
+
+  /// 播放会话启动时捕获的家庭档案 ID，确保退出/切档时进度始终写回发起播放的档案。
+  final int? profileId;
+
+  /// 手动或解析选中的版本文件 ID（`media_file.id`）。
+  final int? fileId;
+
+  FiraPlaybackTarget copyWith({
+    int? resumePositionMs,
+    int? profileId,
+    int? fileId,
+    String? subtitle,
+  }) => FiraPlaybackTarget(
+    itemId: itemId,
+    itemUid: itemUid,
+    title: title,
+    subtitle: subtitle ?? this.subtitle,
+    uri: uri,
+    viaProxy: viaProxy,
+    container: container,
+    sizeBytes: sizeBytes,
+    resumePositionMs: resumePositionMs ?? this.resumePositionMs,
+    durationMs: durationMs,
+    externalSubtitles: externalSubtitles,
+    profileId: profileId ?? this.profileId,
+    fileId: fileId ?? this.fileId,
+  );
 
   factory FiraPlaybackTarget.directFile(String path) {
     final name = path.split(RegExp(r'[/\\]')).last;
@@ -1282,29 +1327,34 @@ class FiraPlaybackTarget {
     );
   }
 
-  factory FiraPlaybackTarget.fromDto(rust_api.PlaybackTargetDto dto) =>
-      FiraPlaybackTarget(
-        itemId: dto.itemId,
-        itemUid: dto.itemUid,
-        title: dto.title,
-        subtitle: dto.subtitle,
-        uri: dto.uri,
-        viaProxy: dto.viaProxy,
-        container: dto.container,
-        sizeBytes: dto.sizeBytes.toInt(),
-        resumePositionMs: dto.resumePositionMs.toInt(),
-        durationMs: dto.durationMs.toInt(),
-        externalSubtitles: dto.externalSubtitles
-            .map(
-              (s) => FiraExternalSubtitle(
-                title: s.title,
-                language: s.language,
-                format: s.format,
-                uri: s.uri,
-              ),
-            )
-            .toList(),
-      );
+  factory FiraPlaybackTarget.fromDto(
+    rust_api.PlaybackTargetDto dto, {
+    int? profileId,
+    int? fileId,
+  }) => FiraPlaybackTarget(
+    itemId: dto.itemId,
+    itemUid: dto.itemUid,
+    title: dto.title,
+    subtitle: dto.subtitle,
+    uri: dto.uri,
+    viaProxy: dto.viaProxy,
+    container: dto.container,
+    sizeBytes: dto.sizeBytes.toInt(),
+    resumePositionMs: dto.resumePositionMs.toInt(),
+    durationMs: dto.durationMs.toInt(),
+    externalSubtitles: dto.externalSubtitles
+        .map(
+          (s) => FiraExternalSubtitle(
+            title: s.title,
+            language: s.language,
+            format: s.format,
+            uri: s.uri,
+          ),
+        )
+        .toList(),
+    profileId: profileId,
+    fileId: fileId,
+  );
 }
 
 
@@ -2394,6 +2444,32 @@ class FiraCoreService {
     return FiraOfflineDownload.fromDto(dto);
   }
 
+  /// 将指定影片的特定文件版本（`fileId`）加入离线缓存下载队列（与 Rust `__fira_query__:offline:enqueue_for_file` 对齐）。
+  Future<FiraOfflineDownload?> offlineEnqueueForFile(
+    int itemId, {
+    int? fileId,
+  }) async {
+    if (fileId == null) {
+      return offlineEnqueue(itemId);
+    }
+    await ensureInitialized();
+    if (!_nativeAvailable) return null;
+    final payload = jsonEncode(<String, Object?>{
+      'item_id': itemId,
+      'file_id': fileId,
+    });
+    final raw = await getSetting(
+      '__fira_query__:offline:enqueue_for_file:$payload',
+    );
+    if (raw != null && raw.trim().isNotEmpty) {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        return FiraOfflineDownload.fromJson(decoded);
+      }
+    }
+    return offlineEnqueue(itemId);
+  }
+
   Future<void> offlineCancel(int itemId) async {
     await ensureInitialized();
     if (!_nativeAvailable) return;
@@ -2681,6 +2757,22 @@ class FiraCoreService {
     return list.map(FiraMediaItem.fromDto).toList();
   }
 
+  /// 按指定家庭档案执行多语言全文搜索（在分页/LIMIT 前应用儿童/内容分级规则）。
+  Future<List<FiraMediaItem>> searchMediaForProfile(
+    int profileId,
+    String query, {
+    int limit = 50,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable || query.trim().isEmpty) return const [];
+    final list = await rust_api.searchMediaForProfile(
+      profileId: profileId,
+      query: query,
+      limit: limit,
+    );
+    return list.map(FiraMediaItem.fromDto).toList();
+  }
+
   Future<FiraMediaDetail?> getMediaDetail(int itemId) async {
     await ensureInitialized();
     if (!_nativeAvailable) return null;
@@ -2697,8 +2789,29 @@ class FiraCoreService {
   Future<FiraPlaybackTarget?> resolvePlayback(int itemId) async {
     await ensureInitialized();
     if (!_nativeAvailable) return null;
+    final effectiveProfileId = (await getActiveProfile()).id;
     final dto = await rust_api.resolvePlayback(itemId: itemId);
-    return FiraPlaybackTarget.fromDto(dto);
+    return FiraPlaybackTarget.fromDto(dto, profileId: effectiveProfileId);
+  }
+
+  /// 为指定影视条目的特定文件版本（`fileId`）解析完整播放目标（含完整路径/代理 URL 与外挂字幕）。
+  Future<FiraPlaybackTarget?> resolvePlaybackForFile(
+    int itemId,
+    int fileId, {
+    int? profileId,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable) return null;
+    final effectiveProfileId = profileId ?? (await getActiveProfile()).id;
+    final dto = await rust_api.resolvePlaybackForFile(
+      itemId: itemId,
+      fileId: fileId,
+    );
+    return FiraPlaybackTarget.fromDto(
+      dto,
+      profileId: effectiveProfileId,
+      fileId: fileId,
+    );
   }
 
   /// 为片库内蓝光原盘条目切换指定 `.mpls` 标题并生成 `.m2ts` / 虚拟 Concat 播放目标。
@@ -2734,6 +2847,23 @@ class FiraCoreService {
     await ensureInitialized();
     if (!_nativeAvailable || itemUid.startsWith('direct:')) return;
     await rust_api.saveWatchProgress(
+      itemUid: itemUid,
+      positionMs: BigInt.from(positionMs),
+      durationMs: BigInt.from(durationMs),
+    );
+  }
+
+  /// 按显式捕获的家庭档案 ID 保存观影进度（避免播放途中切换档案时写错归属）。
+  Future<void> saveWatchProgressForProfile({
+    required int profileId,
+    required String itemUid,
+    required int positionMs,
+    required int durationMs,
+  }) async {
+    await ensureInitialized();
+    if (!_nativeAvailable || itemUid.startsWith('direct:')) return;
+    await rust_api.saveWatchProgressForProfile(
+      profileId: profileId,
       itemUid: itemUid,
       positionMs: BigInt.from(positionMs),
       durationMs: BigInt.from(durationMs),
@@ -3541,6 +3671,7 @@ final mediaDetailProvider = FutureProvider.family<FiraMediaDetail?, int>((
   itemId,
 ) async {
   ref.watch(libraryRefreshTickProvider);
+  ref.watch(activeFamilyProfileProvider);
   return ref.read(firaCoreProvider).getMediaDetail(itemId);
 });
 

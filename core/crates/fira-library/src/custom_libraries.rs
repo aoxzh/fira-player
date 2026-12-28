@@ -239,6 +239,7 @@ struct CustomLibraryRow {
 #[derive(Debug, Clone)]
 struct ProfileFilterCtx {
     id: i64,
+    is_owner: bool,
     is_kids: bool,
     max_rating: Option<String>,
 }
@@ -257,13 +258,15 @@ fn load_profile_ctx(
         return Ok(None);
     };
     conn.query_row(
-        "SELECT id, is_kids, max_rating FROM user_profile WHERE id = ?1",
+        "SELECT id, uid, is_kids, max_rating FROM user_profile WHERE id = ?1",
         params![pid],
         |r| {
+            let uid: String = r.get(1)?;
             Ok(ProfileFilterCtx {
                 id: r.get(0)?,
-                is_kids: r.get::<_, i32>(1)? != 0,
-                max_rating: r.get(2)?,
+                is_owner: uid == crate::profiles::DEFAULT_OWNER_PROFILE_UID,
+                is_kids: r.get::<_, i32>(2)? != 0,
+                max_rating: r.get(3)?,
             })
         },
     )
@@ -1086,7 +1089,37 @@ impl Library {
             let needs_profile_item_filter =
                 profile.as_ref().is_some_and(ProfileFilterCtx::has_item_restriction);
 
-            let mut sql = String::from(
+            let mut values: Vec<Value> = Vec::new();
+            let progress_join = match profile.as_ref() {
+                Some(ctx) if !ctx.is_owner => {
+                    values.push(Value::Integer(ctx.id));
+                    format!(
+                        "LEFT JOIN profile_watch_progress wp ON wp.media_uid = mi.uid AND wp.profile_id = ?{}",
+                        values.len()
+                    )
+                }
+                Some(ctx) => {
+                    values.push(Value::Integer(ctx.id));
+                    let p_idx = values.len();
+                    format!(
+                        "LEFT JOIN (
+                            SELECT media_uid AS item_uid, position_ms, is_watched
+                            FROM profile_watch_progress
+                            WHERE profile_id = ?{p_idx}
+                            UNION ALL
+                            SELECT w.item_uid, w.position_ms, w.is_watched
+                            FROM watch_progress w
+                            WHERE NOT EXISTS (
+                                SELECT 1 FROM profile_watch_progress p
+                                WHERE p.profile_id = ?{p_idx} AND p.media_uid = w.item_uid
+                            )
+                        ) wp ON wp.item_uid = mi.uid"
+                    )
+                }
+                None => String::from("LEFT JOIN watch_progress wp ON wp.item_uid = mi.uid"),
+            };
+
+            let mut sql = format!(
                 "SELECT mi.id, mi.uid, mi.kind, mi.parent_id, mi.season_no, mi.episode_no,
                         mi.title, mi.original_title, mi.year,
                         CASE WHEN LENGTH(mi.overview) > 240 THEN SUBSTR(mi.overview, 1, 240) ELSE mi.overview END,
@@ -1095,13 +1128,12 @@ impl Library {
                         COALESCE(wp.is_watched, 0), mi.is_favorite, 0,
                         COALESCE(mi.overlay_json, '')
                  FROM media_item mi
-                 LEFT JOIN watch_progress wp ON wp.item_uid = mi.uid
+                 {progress_join}
                  WHERE mi.is_nsfw = 0
                    AND mi.kind IN ('movie', 'series', 'other')
                    AND mi.parent_id IS NULL
-                   AND COALESCE(mi.extra_type, '') = ''",
+                   AND COALESCE(mi.extra_type, '') = ''"
             );
-            let mut values: Vec<Value> = Vec::new();
 
             append_library_membership_clause(
                 &mut sql,

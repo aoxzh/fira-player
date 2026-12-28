@@ -1876,8 +1876,7 @@ pub async fn plex_report_progress_with_tls(
         return Err(status_err("plex timeline", resp.status()));
     }
 
-    let should_scrobble =
-        is_watched || (duration_ms > 0 && (position_ms as f64 / duration_ms as f64) >= 0.90);
+    let should_scrobble = fira_library::compute_is_watched(is_watched, position_ms, duration_ms);
     if should_scrobble {
         let mut scrobble_url = reqwest::Url::parse(&format!("{}/:/scrobble", client.base_url))
             .map_err(|e| FiraError::invalid(format!("invalid server url: {e}")))?;
