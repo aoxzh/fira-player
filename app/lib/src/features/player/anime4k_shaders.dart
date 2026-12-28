@@ -17,6 +17,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../bridge/fira_core_service.dart';
+import 'dovi_p5_fallback_shader.dart';
 
 /// 内置 GLSL 画面增强着色器预设档位。
 enum FiraShaderPreset {
@@ -162,7 +163,96 @@ class FiraShaderManager {
     return out;
   }
 
-  /// 实时下发着色器链至 `libmpv`（优先采用 Kazumi / mpv-Yaozhi `change-list glsl-shaders` 指令）。
+  /// Merges user-selected shaders (Anime4K / CAS / Shader Studio) with any
+  /// active system color-pipeline shaders (such as the portable DoVi P5
+  /// IPT-PQ-c2 shader), placing preserved DoVi P5 shaders first so color
+  /// reshaping runs before upscaling/sharpening and is never wiped.
+  static List<String> mergeWithPreservedSystemShaders({
+    required List<String> userShaderPaths,
+    List<String> existingShaderPaths = const [],
+    String? activeDoviP5ShaderPath,
+  }) {
+    final merged = <String>[];
+    final seenNorm = <String>{};
+
+    void addUnique(String raw) {
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty) return;
+      final norm = DoviP5FallbackShader.normalizeShaderPath(trimmed);
+      if (seenNorm.add(norm)) {
+        merged.add(trimmed);
+      }
+    }
+
+    for (final existing in existingShaderPaths) {
+      if (DoviP5FallbackShader.isDoviP5ShaderPath(existing)) {
+        addUnique(existing);
+      }
+    }
+    if (activeDoviP5ShaderPath != null &&
+        activeDoviP5ShaderPath.trim().isNotEmpty &&
+        DoviP5FallbackShader.isDoviP5ShaderPath(activeDoviP5ShaderPath)) {
+      addUnique(activeDoviP5ShaderPath);
+    }
+    for (final user in userShaderPaths) {
+      addUnique(user);
+    }
+    return merged;
+  }
+
+  static Future<void> _dispatchShaderList(
+    Player player,
+    List<String> userPaths, {
+    Future<String?> Function(String key)? getPropertyOverride,
+    Future<void> Function(String key, String value)? setPropertyOverride,
+    Future<void> Function(List<String> args)? commandOverride,
+  }) async {
+    final hasOverrides =
+        getPropertyOverride != null ||
+        setPropertyOverride != null ||
+        commandOverride != null;
+    final platform = player.platform;
+    if (!hasOverrides && platform is! NativePlayer) return;
+
+    String? rawExisting;
+    try {
+      if (getPropertyOverride != null) {
+        rawExisting = await getPropertyOverride('glsl-shaders');
+      } else if (platform is NativePlayer) {
+        rawExisting = await platform.getProperty('glsl-shaders');
+      }
+    } catch (_) {}
+
+    final existing = DoviP5FallbackShader.parseMpvShaderList(rawExisting);
+    final effective = mergeWithPreservedSystemShaders(
+      userShaderPaths: userPaths,
+      existingShaderPaths: existing,
+      activeDoviP5ShaderPath: DoviP5FallbackShader.activeShaderPathFor(player),
+    );
+
+    final sep = Platform.isWindows ? ';' : ':';
+    try {
+      final args = effective.isEmpty
+          ? const ['change-list', 'glsl-shaders', 'clr', '']
+          : ['change-list', 'glsl-shaders', 'set', effective.join(sep)];
+      if (commandOverride != null) {
+        await commandOverride(args);
+      } else if (platform is NativePlayer) {
+        await platform.command(args);
+      }
+    } catch (_) {
+      try {
+        if (setPropertyOverride != null) {
+          await setPropertyOverride('glsl-shaders', effective.join(sep));
+        } else if (platform is NativePlayer) {
+          await platform.setProperty('glsl-shaders', effective.join(sep));
+        }
+      } catch (_) {}
+    }
+  }
+
+  /// 实时下发着色器链至 `libmpv`（优先采用 Kazumi / mpv-Yaozhi `change-list glsl-shaders` 指令），
+  /// 并自动保留当前激活的 DoVi P5 色彩重塑着色器不被覆盖。
   static Future<void> applyToPlayer(
     Player player, {
     required FiraShaderPreset preset,
@@ -170,9 +260,15 @@ class FiraShaderManager {
     int? videoWidth,
     int? videoHeight,
     String? customShaderPath,
+    Future<String?> Function(String key)? getPropertyOverride,
+    Future<void> Function(String key, String value)? setPropertyOverride,
+    Future<void> Function(List<String> args)? commandOverride,
   }) async {
-    final platform = player.platform;
-    if (platform is! NativePlayer) return;
+    final hasOverrides =
+        getPropertyOverride != null ||
+        setPropertyOverride != null ||
+        commandOverride != null;
+    if (!hasOverrides && player.platform is! NativePlayer) return;
 
     final paths = <String>[];
     if (customShaderPath != null && customShaderPath.trim().isNotEmpty) {
@@ -186,36 +282,33 @@ class FiraShaderManager {
       paths.addAll(await materializePresetFiles(preset));
     }
 
-    final sep = Platform.isWindows ? ';' : ':';
-    try {
-      if (paths.isEmpty) {
-        await platform.command(['change-list', 'glsl-shaders', 'clr', '']);
-      } else {
-        await platform.command([
-          'change-list',
-          'glsl-shaders',
-          'set',
-          paths.join(sep),
-        ]);
-      }
-    } catch (_) {
-      try {
-        await platform.setProperty('glsl-shaders', paths.join(sep));
-      } catch (_) {}
-    }
+    await _dispatchShaderList(
+      player,
+      paths,
+      getPropertyOverride: getPropertyOverride,
+      setPropertyOverride: setPropertyOverride,
+      commandOverride: commandOverride,
+    );
   }
 
   /// Applies an ordered custom `.glsl` shader chain from Custom GLSL Shader Studio
-  /// while preserving the sub-4K frame-pacing bypass guard (`onlySub4k`).
+  /// while preserving the sub-4K frame-pacing bypass guard (`onlySub4k`) and any
+  /// active DoVi P5 portable fallback shader.
   static Future<void> applyCustomShaderChain(
     Player player, {
     required List<String> shaderPaths,
     bool onlySub4k = true,
     int? videoWidth,
     int? videoHeight,
+    Future<String?> Function(String key)? getPropertyOverride,
+    Future<void> Function(String key, String value)? setPropertyOverride,
+    Future<void> Function(List<String> args)? commandOverride,
   }) async {
-    final platform = player.platform;
-    if (platform is! NativePlayer) return;
+    final hasOverrides =
+        getPropertyOverride != null ||
+        setPropertyOverride != null ||
+        commandOverride != null;
+    if (!hasOverrides && player.platform is! NativePlayer) return;
 
     final cleaned = [
       for (final p in shaderPaths)
@@ -225,23 +318,13 @@ class FiraShaderManager {
         onlySub4k && ((videoWidth ?? 0) >= 3600 || (videoHeight ?? 0) >= 2000);
     final effective = bypassFor4k ? const <String>[] : cleaned;
 
-    final sep = Platform.isWindows ? ';' : ':';
-    try {
-      if (effective.isEmpty) {
-        await platform.command(['change-list', 'glsl-shaders', 'clr', '']);
-      } else {
-        await platform.command([
-          'change-list',
-          'glsl-shaders',
-          'set',
-          effective.join(sep),
-        ]);
-      }
-    } catch (_) {
-      try {
-        await platform.setProperty('glsl-shaders', effective.join(sep));
-      } catch (_) {}
-    }
+    await _dispatchShaderList(
+      player,
+      effective,
+      getPropertyOverride: getPropertyOverride,
+      setPropertyOverride: setPropertyOverride,
+      commandOverride: commandOverride,
+    );
   }
 }
 

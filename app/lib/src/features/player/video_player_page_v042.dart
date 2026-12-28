@@ -29,6 +29,15 @@ class _V042PlayerState {
   FiraActivePlayerSubtitleHandler? subtitleDropHandler;
   ProviderSubscription<FiraCustomShaderChain>? customShaderChainSub;
   ProviderSubscription<bool>? shaderStudioEnabledSub;
+
+  final DirectLinkExpiryRefreshGuard directLinkRefreshGuard =
+      DirectLinkExpiryRefreshGuard();
+  final StreamStallDowngradeGuard stallDowngradeGuard =
+      StreamStallDowngradeGuard();
+  Timer? stallCheckTimer;
+  Timer? doviGpuNextVerifyTimer;
+  bool? pgsDecoderSupported;
+  bool doviGpuNextFallbackVerified = false;
 }
 
 extension _VideoPlayerV042 on _VideoPlayerPageState {
@@ -120,6 +129,10 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
   }
 
   void _disposeV042Session({required bool handoff}) {
+    _v042.stallCheckTimer?.cancel();
+    _v042.stallCheckTimer = null;
+    _v042.doviGpuNextVerifyTimer?.cancel();
+    _v042.doviGpuNextVerifyTimer = null;
     _v042.customShaderChainSub?.close();
     _v042.customShaderChainSub = null;
     _v042.shaderStudioEnabledSub?.close();
@@ -304,6 +317,7 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
         _abRepeat.pointB,
       );
     }
+    unawaited(_probePgsDecoderSupportOnce());
     unawaited(_refreshMpvEditionsDelayedV042());
     if (MpvAudioDeviceController.isDesktopSupported()) {
       unawaited(_refreshDesktopAudioDevicesV042());

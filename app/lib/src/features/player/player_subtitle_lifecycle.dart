@@ -13,6 +13,7 @@ import 'player_engine.dart';
 import 'player_features.dart';
 import 'player_track_selection.dart';
 import 'series_skip_preferences.dart';
+import 'subtitle_pgs_probe.dart';
 import 'subtitle_style_sheet.dart';
 
 /// Recognized external subtitle file extensions (lowercase, without dot).
@@ -301,6 +302,9 @@ Future<SubtitleTrack> mountSubtitleTrackOnPlayer({
   FiraCoreService? core,
   Future<String?> Function(String key)? utf8SettingLookup,
   Iterable<SubtitleTrack>? existingTracks,
+  bool? pgsDecoderAvailable,
+  FiraSubtitleRenderDecision? renderDecision,
+  bool preferFlutterTextOverlay = false,
 }) async {
   Future<void> setProp(String key, String value) async {
     if (propertySetterOverride != null) {
@@ -315,19 +319,36 @@ Future<SubtitleTrack> mountSubtitleTrackOnPlayer({
     }
   }
 
-  Future<void> applyStyle() async {
+  Future<void> applyStyle({required bool ensureVisible}) async {
     if (subtitleStyle == null) return;
-    final props = subtitleStyle.toMpvProperties(includeVisibility: true);
+    final props = subtitleStyle.toMpvProperties(
+      includeVisibility: ensureVisible,
+    );
     if (propertySetterOverride != null) {
       for (final entry in props.entries) {
         await propertySetterOverride(entry.key, entry.value);
       }
       return;
     }
-    await subtitleStyle.applyToPlayer(player, ensureVisible: true);
+    await subtitleStyle.applyToPlayer(player, ensureVisible: ensureVisible);
   }
 
-  if (track.id == 'no') {
+  final effectiveDecision =
+      renderDecision ??
+      resolveSubtitleRenderDecision(
+        hasSelectedSubtitle: track.id != 'no',
+        codec: track.codec,
+        filePathOrUri: track.uri ? track.id : null,
+        isPgsOverride: isPgsSubtitleTrack(
+          codec: track.codec,
+          filePathOrUri: track.uri ? track.id : null,
+          title: track.title,
+        ),
+        pgsDecoderAvailable: pgsDecoderAvailable,
+        preferFlutterTextOverlay: preferFlutterTextOverlay,
+      );
+
+  if (track.id == 'no' || effectiveDecision.pgsUnsupportedWarning) {
     await player.setSubtitleTrack(SubtitleTrack.no());
     await setProp('sid', 'no');
     await setProp('sub-visibility', 'no');
@@ -383,10 +404,11 @@ Future<SubtitleTrack> mountSubtitleTrackOnPlayer({
     throw StateError('Subtitle data payload is empty');
   }
 
-  await setProp('sub-visibility', 'yes');
+  final subVisibility = effectiveDecision.mpvSubVisibilityValue;
+  await setProp('sub-visibility', subVisibility);
   await player.setSubtitleTrack(effectiveTrack);
-  await setProp('sub-visibility', 'yes');
-  await applyStyle();
+  await setProp('sub-visibility', subVisibility);
+  await applyStyle(ensureVisible: effectiveDecision.enableMpvSubVisibility);
   return effectiveTrack;
 }
 

@@ -804,6 +804,8 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       );
       if (await _teardown.abortIfDisposed() || !mounted) return;
       if (res.succeeded) {
+        _v042.stallDowngradeGuard.markDowngradeHandled();
+        _v042.stallDowngradeGuard.notifySeek();
         _update(() { _qualityPreset = res.activePreset; _activeStreamUri = res.activeUri; _playbackStreamInfo = res.streamInfo; _desiredPlaying = shouldResume; });
         _showTransient(FiraTransientFeedback(icon: Icons.high_quality_rounded, label: res.activePreset.shortLabel, accentColor: FiraPalette.darkCinemaCyan));
       } else {

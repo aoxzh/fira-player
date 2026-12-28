@@ -23,6 +23,8 @@ class AppDiagnosticLog {
 
   Directory? _overrideLogDir;
   Directory? _cachedLogDir;
+  Future<String> Function()? _rustLogDirProviderOverride;
+  Future<Directory> Function()? _fallbackSupportDirProviderOverride;
   Future<void> _writeChain = Future<void>.value();
   bool _hooksInstalled = false;
 
@@ -34,7 +36,27 @@ class AppDiagnosticLog {
     _writeChain = Future<void>.value();
   }
 
+  /// Overrides Rust and path_provider resolvers for unit tests.
+  @visibleForTesting
+  void setLogDirResolversForTest({
+    Future<String> Function()? rustLogDirProvider,
+    Future<Directory> Function()? fallbackSupportDirProvider,
+  }) {
+    _overrideLogDir = null;
+    _cachedLogDir = null;
+    _rustLogDirProviderOverride = rustLogDirProvider;
+    _fallbackSupportDirProviderOverride = fallbackSupportDirProvider;
+    _writeChain = Future<void>.value();
+  }
+
+  /// Exposes cached log directory for unit tests.
+  @visibleForTesting
+  Directory? get cachedLogDirForTest => _cachedLogDir;
+
   /// Resolves (and creates if needed) `<appSupportDir>/logs`.
+  ///
+  /// Only caches the directory permanently once `rust_api.getLogDir()` succeeds
+  /// so a pre-Rust boot fallback never pins a stale path.
   Future<Directory?> getLogDir() async {
     if (_overrideLogDir != null) {
       if (!_overrideLogDir!.existsSync()) {
@@ -50,11 +72,16 @@ class AppDiagnosticLog {
       }
       return _cachedLogDir;
     }
-    if (kIsWeb || Platform.environment.containsKey('FLUTTER_TEST')) {
+    final hasTestResolvers =
+        _rustLogDirProviderOverride != null ||
+        _fallbackSupportDirProviderOverride != null;
+    if (!hasTestResolvers &&
+        (kIsWeb || Platform.environment.containsKey('FLUTTER_TEST'))) {
       return null;
     }
     try {
-      final coreLogs = (await rust_api.getLogDir().timeout(
+      final rustGetter = _rustLogDirProviderOverride ?? rust_api.getLogDir;
+      final coreLogs = (await rustGetter().timeout(
         const Duration(seconds: 2),
       )).trim();
       if (coreLogs.isNotEmpty) {
@@ -69,14 +96,15 @@ class AppDiagnosticLog {
       // Fallback to path_provider when native bridge isn't initialized yet.
     }
     try {
-      final support = await getApplicationSupportDirectory().timeout(
+      final supportGetter =
+          _fallbackSupportDirProviderOverride ?? getApplicationSupportDirectory;
+      final support = await supportGetter().timeout(
         const Duration(seconds: 2),
       );
       final logs = Directory('${support.path}${Platform.pathSeparator}logs');
       if (!logs.existsSync()) {
         await logs.create(recursive: true);
       }
-      _cachedLogDir = logs;
       return logs;
     } catch (_) {
       return null;

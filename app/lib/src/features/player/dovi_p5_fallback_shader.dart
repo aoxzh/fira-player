@@ -6,10 +6,26 @@
 // `vo=gpu-next` (`libplacebo`) is unavailable. Excludes HDR10, HLG, Profile 7,
 // Profile 8, and 8-bit sources so normal videos are never mis-converted.
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show immutable, kIsWeb;
 import 'package:path_provider/path_provider.dart';
+
+/// Outcome of cross-platform Dolby Vision Profile 5 remediation on `libmpv`.
+enum DoviP5FixResult {
+  /// No change was required (non-P5 stream, already configured, or skipped).
+  none,
+
+  /// Switched to `vo=gpu-next` (`libplacebo`) + SW HEVC decode for native RPU reshaping.
+  libplaceboGpuNext,
+
+  /// Attached the portable clean-room `//!HOOK MAIN` IPT-PQ-c2 GLSL shader on `vo=gpu`.
+  portableGlslShader,
+
+  /// Removed stale `fira_dovi_p5_*` shader(s) after stream switch or toggle-off.
+  cleanedUp,
+}
 
 /// Reason explaining why [DoviP5FallbackShader] accepted or rejected a stream.
 enum DoviP5EligibilityReason {
@@ -72,6 +88,63 @@ class DoviP5ShaderOptions {
 /// eligibility guardrail helper.
 abstract final class DoviP5FallbackShader {
   static const String shaderFileName = 'fira_dovi_p5_ipt_bt709_v1.glsl';
+  static const String shaderFilePrefix = 'fira_dovi_p5_';
+
+  static final Expando<String> _activeShaderByPlayer = Expando<String>(
+    'fira_dovi_p5_active_shader',
+  );
+
+  /// Returns the currently tracked DoVi P5 fallback shader path for [player], if any.
+  static String? activeShaderPathFor(Object player) =>
+      _activeShaderByPlayer[player];
+
+  /// Records or clears the active DoVi P5 fallback shader path for [player].
+  static void setActiveShaderPathFor(Object player, String? path) {
+    final trimmed = path?.trim();
+    _activeShaderByPlayer[player] =
+        (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+  }
+
+  /// Normalizes a shader path for cross-platform deduplication.
+  static String normalizeShaderPath(String path) =>
+      path.trim().replaceAll('\\', '/');
+
+  /// Returns `true` when [path] points to a Fira portable DoVi P5 shader.
+  static bool isDoviP5ShaderPath(String path) =>
+      normalizeShaderPath(path).contains(shaderFilePrefix);
+
+  /// Parses libmpv's `glsl-shaders` property (JSON list or `;`/`:`-delimited string).
+  static List<String> parseMpvShaderList(String? raw) {
+    final trimmed = raw?.trim() ?? '';
+    if (trimmed.isEmpty) return const [];
+    if (trimmed.startsWith('[')) {
+      try {
+        final decoded = jsonDecode(trimmed);
+        if (decoded is List) {
+          return decoded
+              .map((e) => e?.toString().trim() ?? '')
+              .where((s) => s.isNotEmpty)
+              .toList(growable: false);
+        }
+      } catch (_) {}
+    }
+    if (trimmed.contains(';')) {
+      return trimmed
+          .split(';')
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList(growable: false);
+    }
+    final hasWindowsDrive = RegExp(r'^[a-zA-Z]:[\\/]').hasMatch(trimmed);
+    if (!hasWindowsDrive && trimmed.contains(':')) {
+      return trimmed
+          .split(':')
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList(growable: false);
+    }
+    return [trimmed];
+  }
 
   static final RegExp _eightBitPixFmtRe = RegExp(
     r'^(?:yuvj?420p|yuvj?422p|yuvj?444p|nv12|nv21|rgb24|bgr24|rgba|bgra|argb|abgr|rgb0|bgr0|uyvy422|yuyv422)$',

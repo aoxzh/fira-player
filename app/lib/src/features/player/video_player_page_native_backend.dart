@@ -70,6 +70,8 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
 
   Future<void> _backendSeek(Duration pos) async {
     _errorSelfHeal.notifySeekStarted();
+    _v042.stallDowngradeGuard.notifySeek();
+    _v042.stallCheckTimer?.cancel();
     if (_isMedia3Active) {
       await _androidMedia3!.seek(pos);
     } else {
@@ -473,7 +475,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         if (!_teardown.isDisposed && !_switchingKernel) _desiredPlaying = pwr;
       }),
       m3.bufferingStream.listen((v) {
-        if (!_teardown.isDisposed) _bufferingVN.value = v;
+        if (!_teardown.isDisposed) _onResilienceBufferingChanged(v, isMedia3: true);
       }),
       m3.completedStream.listen((done) {
         if (done &&
@@ -626,6 +628,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       return;
     }
     _switchingKernel = true;
+    _resetPlaybackRecoveryState();
     try {
       final previousKernel = _activeKernel;
       _androidKernelHandedOff = true;
@@ -732,16 +735,18 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       unawaited(_onV042MediaOpened(isMedia3: false));
       if (pendingSubtitleTrack != null && pendingSubtitleTrack.uri) {
         try {
+          final decision = await _evaluateSubtitleRenderDecision(pendingSubtitleTrack);
           final mountedTrack = await mountSubtitleTrackOnPlayer(
             player: _player,
             track: pendingSubtitleTrack,
             subtitleStyle: subtitleStyle,
+            renderDecision: decision,
           );
           if (mounted && !_teardown.isDisposed) {
             _update(
               () => _activeTrack = _activeTrack.copyWith(subtitle: mountedTrack),
             );
-            _saveTrackPreferences();
+            if (!decision.pgsUnsupportedWarning) _saveTrackPreferences();
           }
         } catch (_) {}
       }
@@ -761,8 +766,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
 
   Future<void> _retryPlaybackFromError() async {
     if (_teardown.isDisposed || !mounted) return;
-    _playbackErrorVN.value = null;
-    _playbackEndedVN.value = false;
+    _resetPlaybackRecoveryState(resetDirectLinkBudget: true);
     final resumePos = _positionVN.value;
     if (_isMedia3Active) {
       final allowInsecureTls =
@@ -807,8 +811,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
 
   Future<void> _switchToSoftwareDecodeAndReopen() async {
     if (_teardown.isDisposed || !mounted) return;
-    _playbackErrorVN.value = null;
-    _playbackEndedVN.value = false;
+    _resetPlaybackRecoveryState();
     final current = ref.read(playerEngineSettingsProvider);
     final swSettings = current.copyWith(hwdecMode: FiraHwdecMode.software);
     _hwdecWatcher.updateRequestedMode(FiraHwdecMode.software);

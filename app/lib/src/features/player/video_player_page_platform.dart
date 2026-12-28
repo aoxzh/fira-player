@@ -439,36 +439,12 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
       }
 
       if (!forceRecheck && _androidDv5FixApplied) return;
-      final applied =
-          await MpvEngineConfigurator.applyAndroidDolbyVisionProfile5Fix(
+      final result =
+          await MpvEngineConfigurator.applyDolbyVisionProfile5Fix(
             _player,
             settings: settings,
           );
-      if (!applied || _teardown.isDisposed || !mounted) return;
-      final firstTime = !_androidDv5FixApplied;
-      _androidDv5FixApplied = true;
-      _hwdecWatcher.setSuppressed(true);
-      unawaited(
-        AppDiagnosticLog.instance.info(
-          'Player',
-          'Android Dolby Vision Profile 5 (IPTPQc2) detected: switched to vo=gpu-next + multi-threaded SW HEVC decode for libplacebo RPU color reshaping',
-        ),
-      );
-      if (firstTime) {
-        _showTransient(
-          const FiraTransientFeedback(
-            icon: Icons.hd_rounded,
-            label: 'Dolby Vision P5 · libplacebo',
-            accentColor: FiraPalette.darkFlameGold,
-          ),
-        );
-      }
-      unawaited(
-        Future<void>.delayed(
-          const Duration(milliseconds: 450),
-          _refreshStartupFormatBadges,
-        ),
-      );
+      _handleDoviP5FixOutcome(result, settings: settings);
     } finally {
       _checkingDv5Fix = false;
     }
@@ -808,6 +784,8 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
       downloadedSubtitles: _downloadedSubs,
       sidecarsAndTargetSubtitles: _sidecarSubs,
       subtitleStyle: subtitleStyle,
+      pgsDecoderAvailable: _v042.pgsDecoderSupported,
+      onPgsUnsupported: (sub) => unawaited(_evaluateSubtitleRenderDecision(sub)),
       onSubtitleApplied: (applied) {
         if (mounted && !_teardown.isDisposed) {
           _update(() => _activeTrack = _activeTrack.copyWith(subtitle: applied));
@@ -851,13 +829,24 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
       return;
     }
     try {
+      final decision = await _evaluateSubtitleRenderDecision(track);
+      if (_teardown.isDisposed) return;
       final mountedTrack = await mountSubtitleTrackOnPlayer(
         player: _player,
         track: track,
         subtitleStyle: ref.read(subtitleStyleConfigProvider),
         core: _core,
         existingTracks: _tracks.subtitle,
+        renderDecision: decision,
       );
+      if (decision.pgsUnsupportedWarning) {
+        if (mounted && !_teardown.isDisposed) {
+          _update(
+            () => _activeTrack = _activeTrack.copyWith(subtitle: SubtitleTrack.no()),
+          );
+        }
+        return;
+      }
       if (track.uri) _markExternalSubtitleRegistered(track.id);
       if (mountedTrack.uri) _markExternalSubtitleRegistered(mountedTrack.id);
       if (!mounted || _teardown.isDisposed) return;
@@ -916,13 +905,24 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
         _saveTrackPreferences();
       }
     } else {
+      final decision = await _evaluateSubtitleRenderDecision(track);
+      if (_teardown.isDisposed) return;
       mountedTrack = await mountSubtitleTrackOnPlayer(
         player: _player,
         track: track,
         subtitleStyle: style,
         core: _core,
         existingTracks: _tracks.subtitle,
+        renderDecision: decision,
       );
+      if (decision.pgsUnsupportedWarning) {
+        if (mounted && !_teardown.isDisposed) {
+          _update(
+            () => _activeTrack = _activeTrack.copyWith(subtitle: SubtitleTrack.no()),
+          );
+        }
+        return;
+      }
       if (track.uri) _markExternalSubtitleRegistered(track.id);
       if (mountedTrack.uri) _markExternalSubtitleRegistered(mountedTrack.id);
       unawaited(_preRegisterExternalSubtitlesOnMpv());
