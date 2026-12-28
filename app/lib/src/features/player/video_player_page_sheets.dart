@@ -655,19 +655,26 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     onAudioDelayChanged: _setAudioDelaySec,
     onSubDelayChanged: _setSubDelaySec,
     onShaderPresetChanged: (preset) {
-      _customShaderPath = null; _update(() => _shaderPreset = preset);
+      _customShaderPath = null;
+      if (ref.read(customShaderChainProvider).isActive) {
+        unawaited(ref.read(customShaderChainProvider.notifier).clearChain());
+      }
+      _update(() => _shaderPreset = preset);
       _persistEngineSettings((s) => s.copyWith(shaderPreset: preset));
       unawaited(_applyShaderPreset());
     },
     onShaderOnlySub4kChanged: (v) {
       _update(() => _shaderOnlySub4k = v);
       _persistEngineSettings((s) => s.copyWith(shaderOnlySub4k: v));
+      if (_hasActiveCustomShaderChainV042) {
+        unawaited(ref.read(customShaderChainProvider.notifier).setOnlySub4k(v));
+      }
       unawaited(_applyShaderPreset(customPath: _customShaderPath));
     },
     onImportCustomShader: (p) { _customShaderPath = p; unawaited(_applyShaderPreset(customPath: p)); },
     onVideoEqChanged: _onVideoEqChanged, onResetZoom: _resetVideoZoom,
     onEngineApplied: () {
-      if (_shaderPreset != FiraShaderPreset.off || (_customShaderPath?.isNotEmpty ?? false)) {
+      if (_shaderPreset != FiraShaderPreset.off || _hasActiveCustomShaderChainV042 || (_customShaderPath?.isNotEmpty ?? false)) {
         unawaited(_applyShaderPreset(customPath: _customShaderPath));
       }
       if (_audioEnhance.hasFilters || _audioEnhance.clampedGain > 100.5) {

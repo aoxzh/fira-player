@@ -25,6 +25,7 @@ import '../library/downloads_page.dart';
 import '../library/library_health_page.dart';
 import '../library/library_state.dart';
 import '../library/media_detail_page.dart';
+import '../plugins/plugin_l10n.dart';
 import '../plugins/plugins_page.dart';
 import '../sources/open_url_dialog.dart';
 import '../stats/viewing_stats_page.dart';
@@ -160,6 +161,8 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
 
     final onlineAnimeEnabled = ref.watch(officialOnlineAnimePluginProvider);
     final iptvEnabled = ref.watch(officialIptvPluginProvider);
+    final podcastsEnabled = ref.watch(officialPodcastsPluginProvider);
+    final discoverEnabled = ref.watch(officialDiscoverPluginProvider);
     final isAppStore = ref.watch(communityAppStoreChannelProvider);
     final isKids =
         ref.watch(activeFamilyProfileProvider).asData?.value.isKids ?? false;
@@ -192,6 +195,30 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
           label: l10n.navIptv,
           icon: Icons.tv_rounded,
           onRun: () => goTab(FiraNavDestination.iptvIndex),
+        ),
+      if (podcastsEnabled)
+        _QuickAction(
+          label: pluginText(
+            context,
+            en: 'Podcasts',
+            zhHans: '播客',
+            zhHant: '播客',
+            ja: 'ポッドキャスト',
+          ),
+          icon: Icons.podcasts_rounded,
+          onRun: () => goTab(FiraNavDestination.podcastsIndex),
+        ),
+      if (discoverEnabled)
+        _QuickAction(
+          label: pluginText(
+            context,
+            en: 'Discover',
+            zhHans: '发现',
+            zhHant: '探索',
+            ja: '発見',
+          ),
+          icon: Icons.local_movies_rounded,
+          onRun: () => goTab(FiraNavDestination.discoverIndex),
         ),
       if (nsfwEnabled)
         _QuickAction(

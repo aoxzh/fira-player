@@ -239,10 +239,9 @@ class _OfficialPluginsHubCardState
               footer: podcastsEnabled
                   ? FilledButton.tonalIcon(
                       key: const Key('official_plugin_podcasts_open_btn'),
-                      onPressed: () => Navigator.of(context).push(
-                        FiraCinemaPageRoute<void>(
-                          builder: (_) => const PodcastsPage(),
-                        ),
+                      onPressed: () => _jumpToShellTab(
+                        FiraNavDestination.podcastsIndex,
+                        const PodcastsPage(),
                       ),
                       icon: const Icon(Icons.open_in_new_rounded, size: 16),
                       label: Text(
@@ -287,10 +286,9 @@ class _OfficialPluginsHubCardState
               footer: discoverEnabled
                   ? FilledButton.tonalIcon(
                       key: const Key('official_plugin_discover_open_btn'),
-                      onPressed: () => Navigator.of(context).push(
-                        FiraCinemaPageRoute<void>(
-                          builder: (_) => const DiscoverPage(),
-                        ),
+                      onPressed: () => _jumpToShellTab(
+                        FiraNavDestination.discoverIndex,
+                        const DiscoverPage(),
                       ),
                       icon: const Icon(Icons.open_in_new_rounded, size: 16),
                       label: Text(

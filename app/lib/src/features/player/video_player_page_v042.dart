@@ -27,6 +27,8 @@ class _V042PlayerState {
   String activeAudioOutputDevice = FiraAudioDevice.autoDeviceName;
 
   FiraActivePlayerSubtitleHandler? subtitleDropHandler;
+  ProviderSubscription<FiraCustomShaderChain>? customShaderChainSub;
+  ProviderSubscription<bool>? shaderStudioEnabledSub;
 }
 
 extension _VideoPlayerV042 on _VideoPlayerPageState {
@@ -49,7 +51,56 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
     unawaited(_loadPersistedSubtitleEncodingV042());
     unawaited(_resolveActiveProfileIdAndLoadBookmarksV042());
     _registerActiveSubtitleDropHandler();
+    _v042.customShaderChainSub = ref.listenManual<FiraCustomShaderChain>(
+      customShaderChainProvider,
+      (_, _) {
+        if (mounted && !_teardown.isDisposed && !_isMedia3Active) {
+          unawaited(_applyActiveShadersV042());
+        }
+      },
+    );
+    _v042.shaderStudioEnabledSub = ref.listenManual<bool>(
+      officialShaderStudioPluginProvider,
+      (_, _) {
+        if (mounted && !_teardown.isDisposed && !_isMedia3Active) {
+          unawaited(_applyActiveShadersV042());
+        }
+      },
+    );
   }
+
+  bool get _hasActiveCustomShaderChainV042 =>
+      ref.read(officialShaderStudioPluginProvider) &&
+      ref.read(customShaderChainProvider).isActive;
+
+  Future<void> _applyActiveShadersV042({String? customPath}) {
+    if (customPath == null && _hasActiveCustomShaderChainV042) {
+      final chain = ref.read(customShaderChainProvider);
+      return FiraShaderManager.applyCustomShaderChain(
+        _player,
+        shaderPaths: chain.shaderPaths,
+        onlySub4k: chain.onlySub4k,
+        videoWidth: _videoWidth,
+        videoHeight: _videoHeight,
+      );
+    }
+    return FiraShaderManager.applyToPlayer(
+      _player,
+      preset: _shaderPreset,
+      onlySub4k: _shaderOnlySub4k,
+      videoWidth: _videoWidth,
+      videoHeight: _videoHeight,
+      customShaderPath: customPath,
+    );
+  }
+
+  void _openShaderStudioSheetV042() => _openModalWithOsdHold(
+    showShaderStudioSheet(context).whenComplete(() {
+      if (mounted && !_teardown.isDisposed && !_isMedia3Active) {
+        unawaited(_applyActiveShadersV042());
+      }
+    }),
+  );
 
   Future<void> _resolveActiveProfileIdAndLoadBookmarksV042() async {
     final explicit = widget.target.profileId;
@@ -69,6 +120,10 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
   }
 
   void _disposeV042Session({required bool handoff}) {
+    _v042.customShaderChainSub?.close();
+    _v042.customShaderChainSub = null;
+    _v042.shaderStudioEnabledSub?.close();
+    _v042.shaderStudioEnabledSub = null;
     final dropHandler = _v042.subtitleDropHandler;
     _v042.subtitleDropHandler = null;
     if (dropHandler != null) {
@@ -762,6 +817,9 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
         },
         onShaderPresetChanged: (preset) {
           _customShaderPath = null;
+          if (ref.read(customShaderChainProvider).isActive) {
+            unawaited(ref.read(customShaderChainProvider.notifier).clearChain());
+          }
           _update(() => _shaderPreset = preset);
           _persistEngineSettings((s) => s.copyWith(shaderPreset: preset));
           unawaited(_applyShaderPreset());
@@ -769,6 +827,11 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
         onShaderOnlySub4kChanged: (v) {
           _update(() => _shaderOnlySub4k = v);
           _persistEngineSettings((s) => s.copyWith(shaderOnlySub4k: v));
+          if (_hasActiveCustomShaderChainV042) {
+            unawaited(
+              ref.read(customShaderChainProvider.notifier).setOnlySub4k(v),
+            );
+          }
           unawaited(_applyShaderPreset(customPath: _customShaderPath));
         },
         onSelectAudioTrack: (t) {
@@ -819,6 +882,7 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
         onSubDelayChanged: _setSubDelaySec,
         onEngineApplied: () {
           if (_shaderPreset != FiraShaderPreset.off ||
+              _hasActiveCustomShaderChainV042 ||
               (_customShaderPath?.isNotEmpty ?? false)) {
             unawaited(_applyShaderPreset(customPath: _customShaderPath));
           }
@@ -834,6 +898,7 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
         onOpenQueue:
             (_queue?.items.isNotEmpty ?? false) ? _openQueueDrawer : null,
         onOpenAdvancedEngine: _openEngineSettingsSheet,
+        onOpenShaderStudio: _openShaderStudioSheetV042,
         onSearchOnlineSubtitles: _openOnlineSubtitleSheet,
         onAiTranslateBilingual: () =>
             unawaited(_openAiBilingualTranslateDialog()),

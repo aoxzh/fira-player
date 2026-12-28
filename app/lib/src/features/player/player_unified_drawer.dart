@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_official_plugins_provider.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 import 'anime4k_shaders.dart';
@@ -123,6 +124,8 @@ class PlayerUnifiedDrawer extends StatefulWidget {
     this.onOpenChapters,
     this.onOpenQueue,
     this.onOpenAdvancedEngine,
+    this.onOpenShaderStudio,
+    this.customShaderCount = 0,
     this.onSearchOnlineSubtitles,
     this.onAiTranslateBilingual,
     this.onOpenSubtitleStyleSheet,
@@ -218,6 +221,8 @@ class PlayerUnifiedDrawer extends StatefulWidget {
   final VoidCallback? onOpenChapters;
   final VoidCallback? onOpenQueue;
   final VoidCallback? onOpenAdvancedEngine;
+  final VoidCallback? onOpenShaderStudio;
+  final int customShaderCount;
   final VoidCallback? onSearchOnlineSubtitles;
   final VoidCallback? onAiTranslateBilingual;
   final VoidCallback? onOpenSubtitleStyleSheet;
@@ -389,6 +394,8 @@ class _PlayerUnifiedDrawerState extends State<PlayerUnifiedDrawer> {
                     media3DspNotice: widget.media3DspNotice,
                     onSwitchToLibmpv: widget.onSwitchToLibmpv,
                     onOpenAdvancedEngine: widget.onOpenAdvancedEngine,
+                    onOpenShaderStudio: widget.onOpenShaderStudio,
+                    customShaderCount: widget.customShaderCount,
                   ),
                   PlayerDrawerTab.audio => AudioDrawerTab(
                     copy: copy,
@@ -608,6 +615,7 @@ Future<void> showPlayerUnifiedDrawer(
   VoidCallback? onOpenChapters,
   VoidCallback? onOpenQueue,
   VoidCallback? onOpenAdvancedEngine,
+  VoidCallback? onOpenShaderStudio,
   VoidCallback? onSearchOnlineSubtitles,
   VoidCallback? onAiTranslateBilingual,
   VoidCallback? onOpenSubtitleStyleSheet,
@@ -621,6 +629,9 @@ Future<void> showPlayerUnifiedDrawer(
         final settings = sheetRef.watch(playerEngineSettingsProvider);
         final subStyle = sheetRef.watch(subtitleStyleConfigProvider);
         final gesturePrefs = sheetRef.watch(playerGesturePrefsProvider);
+        final shaderStudioEnabled =
+            sheetRef.watch(officialShaderStudioPluginProvider);
+        final customShaderChain = sheetRef.watch(customShaderChainProvider);
         return StatefulBuilder(
           builder: (ctx, setSheetState) {
             void popAndRun(VoidCallback? fn) {
@@ -921,6 +932,11 @@ Future<void> showPlayerUnifiedDrawer(
               onOpenAdvancedEngine: onOpenAdvancedEngine == null
                   ? null
                   : () => popAndRun(onOpenAdvancedEngine),
+              onOpenShaderStudio:
+                  shaderStudioEnabled && onOpenShaderStudio != null
+                      ? () => popAndRun(onOpenShaderStudio)
+                      : null,
+              customShaderCount: customShaderChain.shaderPaths.length,
               onSearchOnlineSubtitles: onSearchOnlineSubtitles == null
                   ? null
                   : () => popAndRun(onSearchOnlineSubtitles),

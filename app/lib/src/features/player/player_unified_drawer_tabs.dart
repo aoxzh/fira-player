@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import '../plugins/plugin_l10n.dart';
 import 'anime4k_shaders.dart';
 import 'player_cinema_drawers.dart';
 import 'player_engine.dart';
@@ -678,6 +679,8 @@ class VideoDrawerTab extends StatelessWidget {
     this.media3DspNotice,
     this.onSwitchToLibmpv,
     this.onOpenAdvancedEngine,
+    this.onOpenShaderStudio,
+    this.customShaderCount = 0,
   });
 
   final PlayerDrawerCopy copy;
@@ -706,6 +709,8 @@ class VideoDrawerTab extends StatelessWidget {
   final FiraMedia3DspPolicyResult? media3DspNotice;
   final VoidCallback? onSwitchToLibmpv;
   final VoidCallback? onOpenAdvancedEngine;
+  final VoidCallback? onOpenShaderStudio;
+  final int customShaderCount;
 
   @override
   Widget build(BuildContext context) {
@@ -818,6 +823,20 @@ class VideoDrawerTab extends StatelessWidget {
           value: shaderOnlySub4k,
           onChanged: onShaderOnlySub4kChanged,
         ),
+        if (onOpenShaderStudio != null)
+          Padding(
+            padding: const EdgeInsets.only(top: FiraSpacing.xs),
+            child: OutlinedButton.icon(
+              key: const Key('drawer_open_shader_studio_btn'),
+              onPressed: onOpenShaderStudio,
+              icon: const Icon(Icons.auto_fix_high_outlined, size: 17),
+              label: Text(
+                customShaderCount > 0
+                    ? '${pluginText(context, en: 'Shader Studio', zhHans: '着色器工坊', zhHant: '著色器工坊', ja: 'シェーダースタジオ')} ($customShaderCount)'
+                    : pluginText(context, en: 'Shader Studio', zhHans: '着色器工坊', zhHant: '著色器工坊', ja: 'シェーダースタジオ'),
+              ),
+            ),
+          ),
         const SizedBox(height: FiraSpacing.sm),
 
         DrawerSectionTitle(l10n.engineHdrToneMappingLabel),
