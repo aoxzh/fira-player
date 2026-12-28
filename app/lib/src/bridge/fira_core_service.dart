@@ -498,22 +498,38 @@ class FiraOfflineDownload {
 class FiraOfflineStorage {
   const FiraOfflineStorage({
     this.usedBytes = 0,
+    this.reservedBytes = 0,
     this.quotaMb = 20480,
     this.completedCount = 0,
     this.activeCount = 0,
   });
 
   final int usedBytes;
+  final int reservedBytes;
   final int quotaMb;
   final int completedCount;
   final int activeCount;
 
-  factory FiraOfflineStorage.fromDto(rust_api.OfflineStorageDto dto) =>
+  int get totalCommittedBytes => usedBytes + reservedBytes;
+
+  factory FiraOfflineStorage.fromDto(
+    rust_api.OfflineStorageDto dto, {
+    int reservedBytes = 0,
+  }) => FiraOfflineStorage(
+    usedBytes: dto.usedBytes.toInt(),
+    reservedBytes: reservedBytes,
+    quotaMb: dto.quotaMb.toInt(),
+    completedCount: dto.completedCount.toInt(),
+    activeCount: dto.activeCount.toInt(),
+  );
+
+  factory FiraOfflineStorage.fromJson(Map<String, dynamic> json) =>
       FiraOfflineStorage(
-        usedBytes: dto.usedBytes.toInt(),
-        quotaMb: dto.quotaMb.toInt(),
-        completedCount: dto.completedCount.toInt(),
-        activeCount: dto.activeCount.toInt(),
+        usedBytes: (json['used_bytes'] as num?)?.toInt() ?? 0,
+        reservedBytes: (json['reserved_bytes'] as num?)?.toInt() ?? 0,
+        quotaMb: (json['quota_mb'] as num?)?.toInt() ?? 20480,
+        completedCount: (json['completed_count'] as num?)?.toInt() ?? 0,
+        activeCount: (json['active_count'] as num?)?.toInt() ?? 0,
       );
 }
 
@@ -2304,6 +2320,17 @@ class FiraCoreService {
   Future<FiraOfflineStorage> offlineStorage() async {
     await ensureInitialized();
     if (!_nativeAvailable) return const FiraOfflineStorage();
+    try {
+      final raw = await rust_api.getSetting(
+        key: '__fira_query__:offline:storage',
+      );
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          return FiraOfflineStorage.fromJson(decoded);
+        }
+      }
+    } catch (_) {}
     return FiraOfflineStorage.fromDto(await rust_api.offlineStorage());
   }
 
@@ -2504,6 +2531,7 @@ class FiraCoreService {
     bool metered = false,
     bool lowBattery = false,
     String? currentSsid,
+    String? connectionType,
   }) async {
     await ensureInitialized();
     if (!_nativeAvailable) {
@@ -2513,6 +2541,31 @@ class FiraCoreService {
         currentSsid: currentSsid,
         homeSsids: '',
       );
+    }
+    if (connectionType != null && connectionType.isNotEmpty) {
+      try {
+        final payload = jsonEncode(<String, Object?>{
+          'away': away,
+          'metered': metered,
+          'low_battery': lowBattery,
+          'current_ssid': currentSsid,
+          'connection_type': connectionType,
+        });
+        final raw = await rust_api.getSetting(
+          key: '__fira_query__:network:set_environment:$payload',
+        );
+        if (raw != null && raw.isNotEmpty) {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map<String, dynamic>) {
+            return FiraNetworkStatus(
+              isAway: decoded['is_away'] == true,
+              manualAway: decoded['manual_away'] == true,
+              currentSsid: decoded['current_ssid'] as String?,
+              homeSsids: (decoded['home_ssids'] as String?) ?? '',
+            );
+          }
+        }
+      } catch (_) {}
     }
     final dto = await rust_api.networkSetEnvironment(
       away: away,

@@ -13,6 +13,7 @@ import 'l10n/generated/app_localizations.dart';
 import 'layout/tv_focus.dart';
 import 'platform/fira_deep_link.dart';
 import 'platform/memory_budget.dart';
+import 'platform/network_environment_monitor.dart';
 import 'shell/app_shell.dart';
 import 'theme/theme.dart';
 import 'theme/theme_settings.dart';
@@ -59,6 +60,8 @@ class _FiraAppState extends ConsumerState<FiraApp> with WidgetsBindingObserver {
     try {
       final status = await ref.read(firaCoreStatusProvider.future);
       if (mounted && status.$1) {
+        final core = ref.read(firaCoreProvider);
+        unawaited(ref.read(networkEnvironmentMonitorProvider).start(core));
         await ref.read(autoSyncControllerProvider.notifier).onCoreReady();
       }
     } catch (_) {}
@@ -85,10 +88,16 @@ class _FiraAppState extends ConsumerState<FiraApp> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       ref.read(appLifecycleBackgroundedProvider.notifier).setBackgrounded(false);
+      unawaited(
+        ref
+            .read(networkEnvironmentMonitorProvider)
+            .onAppResumed(ref.read(firaCoreProvider)),
+      );
       ref.read(autoSyncControllerProvider.notifier).onAppResumed();
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       ref.read(appLifecycleBackgroundedProvider.notifier).setBackgrounded(true);
+      ref.read(networkEnvironmentMonitorProvider).onAppPaused();
       ref.read(nsfwVaultUnlockedProvider.notifier).lock();
       FiraMemoryBudget.trimImageCacheOnBackground();
     }
@@ -104,6 +113,11 @@ class _FiraAppState extends ConsumerState<FiraApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     ref.listen(firaCoreStatusProvider, (_, next) {
       if (next.asData?.value.$1 == true) {
+        unawaited(
+          ref
+              .read(networkEnvironmentMonitorProvider)
+              .start(ref.read(firaCoreProvider)),
+        );
         unawaited(ref.read(autoSyncControllerProvider.notifier).onCoreReady());
       }
     });

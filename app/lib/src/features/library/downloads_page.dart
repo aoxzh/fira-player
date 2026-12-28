@@ -97,6 +97,9 @@ class OfflineAutoCleanWatchedNotifier extends Notifier<bool> {
 bool isWifiOnlyMeteredError(String? error) =>
     error != null && error.toLowerCase().contains('wifi_only_metered');
 
+bool isSourceChangedError(String? error) =>
+    error != null && error.toLowerCase().contains('source_changed');
+
 enum _DownloadFilter { all, active, completed }
 
 class DownloadsPage extends ConsumerStatefulWidget {
@@ -230,11 +233,26 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
         ? storage.quotaMb
         : 20480;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final locale = Localizations.localeOf(context);
+    final isZh = locale.languageCode.toLowerCase().startsWith('zh');
+    final isHant =
+        locale.scriptCode == 'Hant' ||
+        locale.countryCode == 'TW' ||
+        locale.countryCode == 'HK';
+    final reservedLabel = isZh ? (isHant ? '預留' : '预留') : 'Reserved';
+    final sourceChangedNoticeText = isZh
+        ? (isHant
+              ? '來源檔案已變更，已中止續傳以避免檔案損壞，請重新下載。'
+              : '源文件已变更，已中止续传以避免文件损坏，请重新下载。')
+        : 'Source file changed since download started. Please re-download.';
+    final redownloadLabel = isZh ? (isHant ? '重新下載' : '重新下载') : 'Re-download';
+
     final quotaBytes = storage.quotaMb > 0
         ? storage.quotaMb * 1024 * 1024
         : 0;
+    final committedBytes = storage.totalCommittedBytes;
     final usedFraction = quotaBytes > 0
-        ? (storage.usedBytes / quotaBytes).clamp(0.0, 1.0)
+        ? (committedBytes / quotaBytes).clamp(0.0, 1.0)
         : 0.0;
 
     return Scaffold(
@@ -295,7 +313,8 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  '${l10n.offlineUsed}: ${_fmtBytes(storage.usedBytes)}',
+                                  '${l10n.offlineUsed}: ${_fmtBytes(storage.usedBytes)} · $reservedLabel: ${_fmtBytes(storage.reservedBytes)}',
+                                  key: const Key('downloads_storage_used_text'),
                                   style: Theme.of(context)
                                       .textTheme
                                       .titleSmall
@@ -637,6 +656,9 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                           final meteredBlocked = isWifiOnlyMeteredError(
                             item.error,
                           );
+                          final sourceChanged = isSourceChangedError(
+                            item.error,
+                          );
                           final progress = item.bytesTotal > 0
                               ? (item.bytesDone / item.bytesTotal).clamp(
                                   0.0,
@@ -733,6 +755,53 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                                       ],
                                     ),
                                   ),
+                                ] else if (sourceChanged) ...[
+                                  const SizedBox(height: FiraSpacing.xs),
+                                  Container(
+                                    key: Key(
+                                      'download_source_changed_notice_${item.itemId}',
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: FiraSpacing.sm,
+                                      vertical: FiraSpacing.xs,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: colors.danger.withValues(
+                                        alpha: 0.12,
+                                      ),
+                                      borderRadius: BorderRadius.circular(
+                                        FiraRadius.control,
+                                      ),
+                                      border: Border.all(
+                                        color: colors.danger.withValues(
+                                          alpha: 0.4,
+                                        ),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Icon(
+                                          Icons.sync_problem_rounded,
+                                          size: 16,
+                                          color: colors.danger,
+                                        ),
+                                        const SizedBox(width: FiraSpacing.xs),
+                                        Expanded(
+                                          child: Text(
+                                            sourceChangedNoticeText,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodySmall
+                                                ?.copyWith(
+                                                  color: colors.danger,
+                                                ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 ] else if (item.error != null &&
                                     item.error!.isNotEmpty) ...[
                                   const SizedBox(height: FiraSpacing.xs),
@@ -777,15 +846,23 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                                           item.status == 'failed')
                                         FilledButton.tonalIcon(
                                           key: Key(
-                                            'download_resume_${item.itemId}',
+                                            sourceChanged
+                                                ? 'download_redownload_${item.itemId}'
+                                                : 'download_resume_${item.itemId}',
                                           ),
                                           onPressed: () =>
                                               _resumeDownload(item),
-                                          icon: const Icon(
-                                            Icons.play_arrow_rounded,
+                                          icon: Icon(
+                                            sourceChanged
+                                                ? Icons.refresh_rounded
+                                                : Icons.play_arrow_rounded,
                                             size: 18,
                                           ),
-                                          label: Text(l10n.actionResume),
+                                          label: Text(
+                                            sourceChanged
+                                                ? redownloadLabel
+                                                : l10n.actionResume,
+                                          ),
                                         ),
                                       if (item.isActive)
                                         TextButton(

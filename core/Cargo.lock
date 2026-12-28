@@ -1160,6 +1160,7 @@ dependencies = [
 name = "fira-core"
 version = "0.4.0"
 dependencies = [
+ "async-trait",
  "axum",
  "bytes",
  "fira-enrich",

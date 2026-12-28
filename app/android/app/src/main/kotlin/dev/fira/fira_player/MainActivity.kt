@@ -16,6 +16,9 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.Icon
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -42,6 +45,7 @@ class MainActivity : FlutterActivity() {
         private const val SNIFFER_CHANNEL = "dev.fira.player/sniffer"
         private const val STORAGE_CHANNEL = "dev.fira.player/storage"
         private const val PLATFORM_CHANNEL = "dev.fira.player/platform"
+        private const val NETWORK_EVENT_CHANNEL = "dev.fira.player/network"
         private const val MEDIA_SESSION_CHANNEL = "dev.fira.player/media_session"
         private const val FRAME_RATE_CHANNEL = "dev.fira.player/frame_rate"
         private const val DEVICE_CONTROLS_CHANNEL = "fira.player/android_device_controls"
@@ -70,6 +74,8 @@ class MainActivity : FlutterActivity() {
     private var pendingNotificationPermissionResult: MethodChannel.Result? = null
     private var notificationPermissionRequested: Boolean = false
     private var platformChannel: MethodChannel? = null
+    private var networkEventChannel: EventChannel? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var deviceControlsChannel: MethodChannel? = null
     private var mediaSessionChannel: MethodChannel? = null
     private var frameRateChannel: MethodChannel? = null
@@ -436,13 +442,138 @@ class MainActivity : FlutterActivity() {
                     result.success(setScreenBrightnessInternal(null))
                 }
 
+                "isActiveNetworkMetered" -> {
+                    result.success(isActiveNetworkMeteredInternal())
+                }
+
+                "getNetworkEnvironment" -> {
+                    result.success(getNetworkEnvironmentInternal())
+                }
+
                 else -> result.notImplemented()
             }
         }
+        configureNetworkEventChannel(flutterEngine)
         registerPipControlReceiver()
         configureMediaSessionChannel(flutterEngine)
         configureFrameRateChannel(flutterEngine)
         configureDeviceControlsChannel(flutterEngine)
+    }
+
+    private fun configureNetworkEventChannel(flutterEngine: FlutterEngine) {
+        val evChannel = EventChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            NETWORK_EVENT_CHANNEL,
+        )
+        networkEventChannel = evChannel
+        evChannel.setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                if (events == null) return
+                runOnUiThread {
+                    try {
+                        events.success(getNetworkEnvironmentInternal())
+                    } catch (_: Throwable) {}
+                }
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                    ?: return
+                unregisterNetworkCallback()
+                val cb = object : ConnectivityManager.NetworkCallback() {
+                    private fun push() {
+                        val snapshot = getNetworkEnvironmentInternal()
+                        runOnUiThread {
+                            try {
+                                events.success(snapshot)
+                            } catch (_: Throwable) {}
+                        }
+                    }
+
+                    override fun onAvailable(network: Network) = push()
+                    override fun onLost(network: Network) = push()
+                    override fun onCapabilitiesChanged(
+                        network: Network,
+                        networkCapabilities: NetworkCapabilities,
+                    ) = push()
+                }
+                try {
+                    cm.registerDefaultNetworkCallback(cb)
+                    networkCallback = cb
+                } catch (_: Throwable) {}
+            }
+
+            override fun onCancel(arguments: Any?) {
+                unregisterNetworkCallback()
+            }
+        })
+    }
+
+    private fun unregisterNetworkCallback() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.unregisterNetworkCallback(cb)
+        } catch (_: Throwable) {}
+    }
+
+    private fun isActiveNetworkMeteredInternal(): Boolean {
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            if (cm.isActiveNetworkMetered) return true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                ) {
+                    return true
+                }
+            }
+            false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun getNetworkEnvironmentInternal(): Map<String, Any?> {
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            if (cm == null) {
+                return mapOf(
+                    "connectionType" to "unknown",
+                    "metered" to false,
+                    "away" to false,
+                )
+            }
+            val caps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                cm.getNetworkCapabilities(cm.activeNetwork)
+            } else {
+                null
+            }
+            val connectionType = when {
+                caps == null -> "offline"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+                else -> "unknown"
+            }
+            val metered = cm.isActiveNetworkMetered ||
+                connectionType == "cellular" ||
+                (caps != null && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+            val away = connectionType == "cellular"
+            mapOf(
+                "connectionType" to connectionType,
+                "metered" to metered,
+                "away" to away,
+            )
+        } catch (_: Throwable) {
+            mapOf(
+                "connectionType" to "unknown",
+                "metered" to false,
+                "away" to false,
+            )
+        }
     }
 
     private fun configureDeviceControlsChannel(flutterEngine: FlutterEngine) {
@@ -751,6 +882,9 @@ class MainActivity : FlutterActivity() {
         displayCapabilityProbe = null
         deviceControlsChannel?.setMethodCallHandler(null)
         deviceControlsChannel = null
+        unregisterNetworkCallback()
+        networkEventChannel?.setStreamHandler(null)
+        networkEventChannel = null
         platformChannel?.setMethodCallHandler(null)
         platformChannel = null
         super.cleanUpFlutterEngine(flutterEngine)
@@ -1154,6 +1288,9 @@ class MainActivity : FlutterActivity() {
         displayCapabilityProbe = null
         deviceControlsChannel?.setMethodCallHandler(null)
         deviceControlsChannel = null
+        unregisterNetworkCallback()
+        networkEventChannel?.setStreamHandler(null)
+        networkEventChannel = null
         platformChannel?.setMethodCallHandler(null)
         platformChannel = null
         webViewSniffer?.cancel()

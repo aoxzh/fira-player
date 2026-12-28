@@ -10,6 +10,7 @@ import 'package:flutter/services.dart' show MethodChannel;
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../platform/network_environment_monitor.dart';
 import '../../theme/theme.dart';
 
 /// Shared SQLite setting key gating cellular playback warnings (default `true`).
@@ -62,35 +63,8 @@ bool isRemotePlaybackTarget(FiraPlaybackTarget target) {
 /// - Wi-Fi / Ethernet (`wlan*`, `wifi*`, `eth*`, `en0`, `en1`, `ap*`) wins immediately.
 /// - Cellular (`rmnet*`, `ccmni*`, `pdp_ip*`, `pdp*`, `wwan*`, `seth_lte*`,
 ///   `clat*`, `v4-rmnet*`, `mobile*`) returns `true` when no Wi-Fi/LAN is active.
-bool classifyInterfacesAsCellular(Iterable<String> interfaceNames) {
-  var hasWifiOrLan = false;
-  var hasCellular = false;
-  for (final raw in interfaceNames) {
-    final name = raw.trim().toLowerCase();
-    if (name.isEmpty || name == 'lo' || name.startsWith('lo')) continue;
-    if (name.startsWith('wlan') ||
-        name.startsWith('wifi') ||
-        name.startsWith('swlan') ||
-        name.startsWith('eth') ||
-        name == 'en0' ||
-        name == 'en1') {
-      hasWifiOrLan = true;
-      break;
-    }
-    if (name.startsWith('rmnet') ||
-        name.startsWith('v4-rmnet') ||
-        name.startsWith('ccmni') ||
-        name.startsWith('pdp_ip') ||
-        name.startsWith('pdp') ||
-        name.startsWith('wwan') ||
-        name.startsWith('seth_lte') ||
-        name.startsWith('clat') ||
-        name.startsWith('mobile')) {
-      hasCellular = true;
-    }
-  }
-  return !hasWifiOrLan && hasCellular;
-}
+bool classifyInterfacesAsCellular(Iterable<String> interfaceNames) =>
+    classifyNetworkInterfaces(interfaceNames).isCellularOrMetered;
 
 /// Per-session cellular streaming data guard for mobile platforms (Android/iOS).
 class PlayerCellularGuard {
@@ -127,6 +101,14 @@ class PlayerCellularGuard {
 
     // 1. Optional native platform channel check (if host implements it).
     if (interfaceNamesLoaderOverride == null) {
+      try {
+        final rawEnv = await _channel.invokeMapMethod<Object?, Object?>(
+          'getNetworkEnvironment',
+        );
+        if (rawEnv != null && rawEnv.isNotEmpty) {
+          return FiraNetworkSnapshot.fromPlatformMap(rawEnv).isCellularOrMetered;
+        }
+      } catch (_) {}
       try {
         final metered = await _channel.invokeMethod<bool>(
           'isActiveNetworkMetered',

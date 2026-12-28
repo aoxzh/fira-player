@@ -5055,6 +5055,9 @@ mod tests {
             bytes_total: 100,
             error: None,
             updated_at: now_ms(),
+            file_id: None,
+            source_fingerprint: None,
+            reserved_bytes: 0,
         })
         .await
         .expect("offline blade");

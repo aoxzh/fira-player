@@ -1319,6 +1319,13 @@ pub fn network_set_environment(
                     away,
                     metered,
                     low_battery,
+                    connection_type: if away && metered {
+                        fira_core::NetworkConnectionType::Cellular
+                    } else if current_ssid.is_some() {
+                        fira_core::NetworkConnectionType::Wifi
+                    } else {
+                        fira_core::NetworkConnectionType::Unknown
+                    },
                     current_ssid,
                 }),
         )
