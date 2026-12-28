@@ -90,12 +90,20 @@ fn build_block_cache() -> BlockCache {
 const MAX_TRANSCODE_SUBTITLE_BYTES: u64 = 16 * 1024 * 1024;
 /// 单个 HLS 流保留的最大改写子 URL 条目数（超过后仅按 FIFO 淘汰最早的非清单/非密钥分片）。
 const MAX_HLS_SUB_URLS: usize = 8192;
+/// 单个 HLS 流保留的最大基础清单 URL 数（供长 VOD 无状态可逆分片映射复用）。
+const MAX_HLS_BASES: usize = 256;
+/// HLS 清单嗅探/改写允许的最大字节数（16 MiB）。
+const MAX_HLS_PLAYLIST_BYTES: u64 = 16 * 1024 * 1024;
+/// 无状态 VOD 分片编码允许的最大相对/绝对引用长度（字节）。
+const MAX_VOD_REF_BYTES: usize = 2048;
 
-/// 有界 HLS 子 URL 映射表：采用 FIFO 淘汰最早的分片条目，保留最近条目以及活跃 `.m3u8`/`.key` URL。
+/// 有界 HLS 子 URL 映射表：采用 FIFO 淘汰最早的分片条目，保留最近条目以及活跃 `.m3u8`/`.key` URL，
+/// 同时维护有界的基础清单 URL 表以支撑超长 VOD 清单（>8,192 分片）的 O(1) 内存无损寻址。
 struct HlsSubUrlTable {
     map: HashMap<String, String>,
     segment_fifo: VecDeque<String>,
     pinned_fifo: VecDeque<String>,
+    bases: Vec<String>,
     max_entries: usize,
 }
 
@@ -111,12 +119,29 @@ impl HlsSubUrlTable {
             map: HashMap::new(),
             segment_fifo: VecDeque::new(),
             pinned_fifo: VecDeque::new(),
+            bases: Vec::new(),
             max_entries: max_entries.max(1),
         }
     }
 
     fn get(&self, sub_id: &str) -> Option<&String> {
         self.map.get(sub_id)
+    }
+
+    fn register_base(&mut self, base_url: &str) -> Option<usize> {
+        if let Some(idx) = self.bases.iter().position(|b| b == base_url) {
+            return Some(idx);
+        }
+        if self.bases.len() >= MAX_HLS_BASES {
+            return None;
+        }
+        let idx = self.bases.len();
+        self.bases.push(base_url.to_string());
+        Some(idx)
+    }
+
+    fn get_base(&self, idx: usize) -> Option<&str> {
+        self.bases.get(idx).map(String::as_str)
     }
 
     fn insert(&mut self, sub_id: String, url: String) {
@@ -177,6 +202,7 @@ enum StreamBacking {
         headers: Vec<(String, String)>,
         sub_urls: Arc<Mutex<HlsSubUrlTable>>,
         next_sub_id: Arc<std::sync::atomic::AtomicU64>,
+        sub_key: [u8; 16],
     },
 }
 
@@ -590,6 +616,44 @@ impl LoopbackStreamProxy {
             .await
     }
 
+    /// 强制按 HLS 清单代理模式注册上游 HTTP/HTTPS 流（用于 Jellyfin / Emby 转码流等已协商为 HLS
+    /// 的上游地址，即使上游路径不含 `.m3u8` 扩展名也能完整改写子清单与相对分片路径并注入鉴权头）。
+    pub async fn register_upstream_hls_with_tls(
+        &self,
+        url: String,
+        headers: Vec<(String, String)>,
+        allow_insecure_tls: bool,
+    ) -> Result<String> {
+        let parsed = reqwest::Url::parse(url.trim())
+            .map_err(|e| FiraError::invalid(format!("invalid upstream HLS URL: {e}")))?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(FiraError::invalid(
+                "upstream HLS URL must use http or https scheme",
+            ));
+        }
+
+        let sanitized_headers = sanitize_upstream_headers(headers);
+        let client = self.state.client_follow_redirect(allow_insecure_tls)?;
+        let sub_key = random_sub_key(&self.state.rng)?;
+        let backing = StreamBacking::Hls {
+            client,
+            url: parsed.to_string(),
+            headers: sanitized_headers,
+            sub_urls: Arc::new(Mutex::new(HlsSubUrlTable::default())),
+            next_sub_id: Arc::new(std::sync::atomic::AtomicU64::new(1)),
+            sub_key,
+        };
+        self.insert_stream(
+            "stream",
+            &TokenSpec {
+                backing,
+                size: 0,
+                content_type: "application/vnd.apple.mpegurl; charset=utf-8",
+                file_name: "index.m3u8",
+            },
+        )
+    }
+
     /// 为远端 HTTP/HTTPS 视频流或 HLS (`.m3u8`) 播放列表签发本机回环代理地址，
     /// 并显式控制是否允许自签名/无效 HTTPS TLS 证书。
     pub async fn register_remote_http_stream_with_tls(
@@ -606,24 +670,7 @@ impl LoopbackStreamProxy {
             ));
         }
 
-        let sanitized_headers: Vec<(String, String)> = headers
-            .into_iter()
-            .filter_map(|(k, v)| {
-                let key = k.trim().to_string();
-                let val = v.trim().to_string();
-                if key.is_empty() || val.is_empty() {
-                    return None;
-                }
-                let lower = key.to_ascii_lowercase();
-                if matches!(
-                    lower.as_str(),
-                    "host" | "content-length" | "transfer-encoding" | "connection" | "range"
-                ) {
-                    return None;
-                }
-                Some((key, val))
-            })
-            .collect();
+        let sanitized_headers = sanitize_upstream_headers(headers);
 
         let client = self.state.client_follow_redirect(allow_insecure_tls)?;
 
@@ -631,12 +678,14 @@ impl LoopbackStreamProxy {
         let is_hls = looks_like_hls_url(&parsed);
 
         if is_hls {
+            let sub_key = random_sub_key(&self.state.rng)?;
             let backing = StreamBacking::Hls {
                 client,
                 url: parsed.to_string(),
                 headers: sanitized_headers,
                 sub_urls: Arc::new(Mutex::new(HlsSubUrlTable::default())),
                 next_sub_id: Arc::new(std::sync::atomic::AtomicU64::new(1)),
+                sub_key,
             };
             return self.insert_stream(
                 "stream",
@@ -866,6 +915,7 @@ async fn handle_stream(
         headers: ref upstream_headers,
         ref sub_urls,
         ref next_sub_id,
+        sub_key,
     } = entry.backing
     {
         if method == Method::HEAD {
@@ -876,8 +926,16 @@ async fn handle_stream(
                 .body(Body::empty())
                 .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
         }
-        return fetch_and_rewrite_hls(client, url, upstream_headers, &token, sub_urls, next_sub_id)
-            .await;
+        return fetch_and_rewrite_hls(
+            client,
+            url,
+            upstream_headers,
+            &token,
+            sub_urls,
+            next_sub_id,
+            &sub_key,
+        )
+        .await;
     }
 
     // 上游流大小未知时退化透传（仍转发 Range 与自定义请求头）。
@@ -938,6 +996,25 @@ async fn handle_stream(
             .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
     }
 
+    if let StreamBacking::Http {
+        client,
+        url,
+        headers: upstream_headers,
+    } = entry.backing
+    {
+        return upstream_range_response(
+            client,
+            url,
+            upstream_headers,
+            entry.content_type,
+            status == StatusCode::PARTIAL_CONTENT,
+            start,
+            end,
+            total_size,
+        )
+        .await;
+    }
+
     let body = match entry.backing {
         StreamBacking::Vfs { vfs, path } => vfs_body(
             vfs,
@@ -956,15 +1033,9 @@ async fn handle_stream(
                 .min(bytes.len());
             Body::from(bytes.slice(s..e_excl))
         }
-        StreamBacking::Http {
-            client,
-            url,
-            headers: upstream_headers,
-        } => match upstream_body(&client, &url, &upstream_headers, start, end).await {
-            Ok(body) => body,
-            Err(resp) => return resp,
-        },
-        StreamBacking::Hls { .. } => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        StreamBacking::Http { .. } | StreamBacking::Hls { .. } => {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
     };
 
     builder
@@ -1383,41 +1454,281 @@ fn concat_vfs_body(
     Body::from_stream(stream)
 }
 
-async fn upstream_body(
-    client: &reqwest::Client,
-    url: &str,
-    headers: &[(String, String)],
+/// 解析 HTTP `Content-Range: bytes <start>-<end>/<total|*>`。
+fn parse_content_range(raw: &str) -> Option<(u64, u64, Option<u64>)> {
+    let trimmed = raw.trim();
+    if trimmed.len() < 6 || !trimmed[..6].eq_ignore_ascii_case("bytes ") {
+        return None;
+    }
+    let rest = trimmed[6..].trim();
+    let (range_part, total_part) = rest.split_once('/')?;
+    let (start_s, end_s) = range_part.trim().split_once('-')?;
+    let start: u64 = start_s.trim().parse().ok()?;
+    let end: u64 = end_s.trim().parse().ok()?;
+    if start > end {
+        return None;
+    }
+    let total_trimmed = total_part.trim();
+    let total = if total_trimmed == "*" {
+        None
+    } else {
+        let t: u64 = total_trimmed.parse().ok()?;
+        if end >= t {
+            return None;
+        }
+        Some(t)
+    };
+    Some((start, end, total))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn upstream_range_response(
+    client: reqwest::Client,
+    url: String,
+    headers: Vec<(String, String)>,
+    content_type: &'static str,
+    partial_response: bool,
     start: u64,
     end: u64,
-) -> std::result::Result<Body, Response> {
+    total_size: u64,
+) -> Response {
     let mut req = client
-        .get(url)
+        .get(&url)
         .header(header::RANGE, format!("bytes={start}-{end}"));
-    for (name, value) in headers {
+    for (name, value) in &headers {
         req = req.header(name, value);
     }
-    let resp = match req.send().await {
+    let first_resp = match req.send().await {
         Ok(r) => r,
         Err(err) => {
             tracing::debug!(target: "fira_core::stream_proxy", error = %err, "upstream request failed");
-            return Err(StatusCode::BAD_GATEWAY.into_response());
+            return StatusCode::BAD_GATEWAY.into_response();
         }
     };
-    let status = resp.status();
-    if !(status.is_success() || status == StatusCode::PARTIAL_CONTENT) {
-        let mapped = match status {
+    let upstream_status = first_resp.status();
+    if !(upstream_status.is_success() || upstream_status == StatusCode::PARTIAL_CONTENT) {
+        let mapped = match upstream_status {
             StatusCode::NOT_FOUND => StatusCode::NOT_FOUND,
             StatusCode::RANGE_NOT_SATISFIABLE => StatusCode::RANGE_NOT_SATISFIABLE,
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => StatusCode::BAD_GATEWAY,
             _ => StatusCode::BAD_GATEWAY,
         };
-        return Err(mapped.into_response());
+        return mapped.into_response();
     }
-    if status == StatusCode::OK && start > 0 {
+    if upstream_status == StatusCode::OK && start > 0 {
         // 上游忽略了 Range 请求，直接返回了完整响应；避免返回错位数据。
-        return Err(StatusCode::BAD_GATEWAY.into_response());
+        return StatusCode::BAD_GATEWAY.into_response();
     }
-    Ok(http_stream_body(resp))
+
+    let mut eff_total = total_size;
+    let mut eff_end = end;
+    let first_is_full_ok = upstream_status == StatusCode::OK;
+
+    if upstream_status == StatusCode::PARTIAL_CONTENT {
+        if let Some(raw_cr) = first_resp
+            .headers()
+            .get(header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+        {
+            let Some((u_start, _u_end, u_total)) = parse_content_range(raw_cr) else {
+                return StatusCode::BAD_GATEWAY.into_response();
+            };
+            if u_start != start {
+                return StatusCode::BAD_GATEWAY.into_response();
+            }
+            if let Some(actual_total) = u_total {
+                if actual_total == 0 || start >= actual_total {
+                    let mut resp = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+                    if let Ok(val) = format!("bytes */{actual_total}").parse() {
+                        resp.headers_mut().insert(header::CONTENT_RANGE, val);
+                    }
+                    return resp;
+                }
+                eff_total = actual_total;
+                eff_end = end.min(actual_total - 1);
+            }
+        }
+    } else if first_is_full_ok {
+        if let Some(actual_len) = first_resp.content_length() {
+            if actual_len == 0 {
+                return Response::builder()
+                    .status(StatusCode::OK)
+                    .header(header::CONTENT_TYPE, content_type)
+                    .header(header::ACCEPT_RANGES, "bytes")
+                    .header(header::CONTENT_LENGTH, "0")
+                    .header(header::CACHE_CONTROL, "no-store")
+                    .body(Body::empty())
+                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+            }
+            if actual_len < eff_total {
+                eff_total = actual_len;
+                eff_end = end.min(actual_len - 1);
+            }
+        }
+    }
+
+    let content_len = eff_end.saturating_sub(start) + 1;
+    let downstream_status = if partial_response {
+        StatusCode::PARTIAL_CONTENT
+    } else {
+        StatusCode::OK
+    };
+
+    let mut builder = Response::builder()
+        .status(downstream_status)
+        .header(header::CONTENT_TYPE, content_type)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, content_len.to_string())
+        .header(header::CACHE_CONTROL, "no-store");
+
+    if downstream_status == StatusCode::PARTIAL_CONTENT {
+        builder = builder.header(
+            header::CONTENT_RANGE,
+            format!("bytes {start}-{eff_end}/{eff_total}"),
+        );
+    }
+
+    let body = http_range_continuation_body(
+        client,
+        url,
+        headers,
+        first_resp,
+        first_is_full_ok,
+        start,
+        eff_end,
+    );
+    builder
+        .body(body)
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+fn http_range_continuation_body(
+    client: reqwest::Client,
+    url: String,
+    headers: Vec<(String, String)>,
+    first_resp: reqwest::Response,
+    first_is_full_ok: bool,
+    start: u64,
+    eff_end: u64,
+) -> Body {
+    let (tx, rx) = mpsc::channel::<std::result::Result<Bytes, std::io::Error>>(HTTP_PREFETCH_SLOTS);
+    tokio::spawn(async move {
+        let stop_exclusive = eff_end.saturating_add(1);
+        let mut cursor = start;
+        let mut current_resp = first_resp;
+        let mut allow_continuation = !first_is_full_ok;
+
+        loop {
+            let mut forwarded_this_resp: u64 = 0;
+            let mut upstream = current_resp.bytes_stream();
+            loop {
+                let remaining = stop_exclusive.saturating_sub(cursor);
+                if remaining == 0 {
+                    return;
+                }
+                let next_chunk = tokio::select! {
+                    biased;
+                    _ = tx.closed() => return,
+                    item = upstream.next() => item,
+                };
+                match next_chunk {
+                    Some(Ok(chunk)) => {
+                        if chunk.is_empty() {
+                            continue;
+                        }
+                        let take = (chunk.len() as u64).min(remaining) as usize;
+                        let out = if take < chunk.len() {
+                            chunk.slice(..take)
+                        } else {
+                            chunk
+                        };
+                        if tx.send(Ok(out)).await.is_err() {
+                            return;
+                        }
+                        cursor = cursor.saturating_add(take as u64);
+                        forwarded_this_resp = forwarded_this_resp.saturating_add(take as u64);
+                        if cursor >= stop_exclusive {
+                            return;
+                        }
+                    }
+                    Some(Err(err)) => {
+                        let _ = tx.send(Err(std::io::Error::other(err))).await;
+                        return;
+                    }
+                    None => break,
+                }
+            }
+
+            if cursor >= stop_exclusive {
+                return;
+            }
+            if !allow_continuation || forwarded_this_resp == 0 {
+                let _ = tx
+                    .send(Err(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        format!(
+                            "upstream HTTP range ended early at offset {cursor} (expected through {eff_end})"
+                        ),
+                    )))
+                    .await;
+                return;
+            }
+
+            // 上游返回了合法短 206 分块，继续拉取剩余子区间直到完整满足 [start, eff_end]。
+            let mut req = client
+                .get(&url)
+                .header(header::RANGE, format!("bytes={cursor}-{eff_end}"));
+            for (name, value) in &headers {
+                req = req.header(name, value);
+            }
+            let next_resp = tokio::select! {
+                biased;
+                _ = tx.closed() => return,
+                res = req.send() => res,
+            };
+            let next_resp = match next_resp {
+                Ok(r) => r,
+                Err(err) => {
+                    let _ = tx.send(Err(std::io::Error::other(err))).await;
+                    return;
+                }
+            };
+            let status = next_resp.status();
+            if status != StatusCode::PARTIAL_CONTENT {
+                let _ = tx
+                    .send(Err(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        format!("upstream continuation returned unexpected status {status}"),
+                    )))
+                    .await;
+                return;
+            }
+            if let Some(raw_cr) = next_resp
+                .headers()
+                .get(header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+            {
+                match parse_content_range(raw_cr) {
+                    Some((u_start, _, _)) if u_start == cursor => {}
+                    _ => {
+                        let _ = tx
+                            .send(Err(std::io::Error::other(format!(
+                                "upstream continuation Content-Range mismatch: {raw_cr} (expected start {cursor})"
+                            ))))
+                            .await;
+                        return;
+                    }
+                }
+            }
+            current_resp = next_resp;
+            allow_continuation = true;
+        }
+    });
+
+    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|item| (item, rx))
+    });
+    Body::from_stream(stream)
 }
 
 async fn passthrough_upstream(entry: &RegisteredStream, range_header: Option<&str>) -> Response {
@@ -1494,18 +1805,14 @@ async fn handle_hls_sub(
         headers: upstream_headers,
         sub_urls,
         next_sub_id,
+        sub_key,
         ..
     } = entry.backing
     else {
         return StatusCode::NOT_FOUND.into_response();
     };
 
-    let target_url = {
-        let Ok(map) = sub_urls.lock() else {
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        };
-        map.get(&sub_id).cloned()
-    };
+    let target_url = resolve_hls_sub_url(&sub_id, &sub_urls, &sub_key);
     let Some(target_url) = target_url else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -1529,6 +1836,7 @@ async fn handle_hls_sub(
             &token,
             &sub_urls,
             &next_sub_id,
+            &sub_key,
         )
         .await;
     }
@@ -1555,12 +1863,146 @@ async fn handle_hls_sub(
     if !(upstream_status.is_success() || upstream_status == StatusCode::PARTIAL_CONTENT) {
         return StatusCode::BAD_GATEWAY.into_response();
     }
-    let content_type = resp
+    let final_url = resp.url().clone();
+    let raw_content_type = resp
         .headers()
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
-        .map(str::to_string)
+        .map(str::to_string);
+    let content_type = raw_content_type
+        .clone()
         .unwrap_or_else(|| mime_for_filename(&sub_id).to_string());
+
+    // 无扩展名子清单兜底识别（Issue #17）：
+    // 1) 上游响应 Content-Type 明确为 mpegurl；
+    // 2) 或响应类型为文本/未知/octet-stream 且首个非空分块以 `#EXTM3U` 开头。
+    if method == Method::GET && upstream_status == StatusCode::OK {
+        if is_mpegurl_content_type(raw_content_type.as_deref()) {
+            let Some(body) = read_bounded_playlist_text(resp).await else {
+                return StatusCode::BAD_GATEWAY.into_response();
+            };
+            let rewritten = rewrite_hls_manifest(
+                &body,
+                &final_url,
+                &token,
+                &sub_urls,
+                &next_sub_id,
+                &sub_key,
+            );
+            return Response::builder()
+                .status(StatusCode::OK)
+                .header(
+                    header::CONTENT_TYPE,
+                    "application/vnd.apple.mpegurl; charset=utf-8",
+                )
+                .header(header::CACHE_CONTROL, "no-store")
+                .body(Body::from(rewritten))
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+        }
+
+        let may_sniff = resp.headers().get(header::CONTENT_RANGE).is_none()
+            && resp
+                .content_length()
+                .is_none_or(|len| len <= MAX_HLS_PLAYLIST_BYTES)
+            && may_be_untyped_playlist_content_type(raw_content_type.as_deref());
+        if may_sniff {
+            let cl_hdr = resp.headers().get(header::CONTENT_LENGTH).cloned();
+            let cr_hdr = resp.headers().get(header::CONTENT_RANGE).cloned();
+            let ar_hdr = resp.headers().get(header::ACCEPT_RANGES).cloned();
+            let mut stream = resp.bytes_stream();
+            let mut first_non_empty: Option<Bytes> = None;
+            while let Some(item) = stream.next().await {
+                match item {
+                    Ok(chunk) if chunk.is_empty() => continue,
+                    Ok(chunk) => {
+                        first_non_empty = Some(chunk);
+                        break;
+                    }
+                    Err(err) => {
+                        tracing::debug!(
+                            target: "fira_core::stream_proxy",
+                            error = %err,
+                            "hls sub-resource sniff read failed"
+                        );
+                        return StatusCode::BAD_GATEWAY.into_response();
+                    }
+                }
+            }
+
+            if let Some(first) = first_non_empty {
+                if starts_with_extm3u(&first) {
+                    let mut buf = first.to_vec();
+                    while let Some(item) = stream.next().await {
+                        match item {
+                            Ok(chunk) => {
+                                if (buf.len() as u64).saturating_add(chunk.len() as u64)
+                                    > MAX_HLS_PLAYLIST_BYTES
+                                {
+                                    return StatusCode::BAD_GATEWAY.into_response();
+                                }
+                                buf.extend_from_slice(&chunk);
+                            }
+                            Err(err) => {
+                                tracing::debug!(
+                                    target: "fira_core::stream_proxy",
+                                    error = %err,
+                                    "hls sniffed playlist read failed"
+                                );
+                                return StatusCode::BAD_GATEWAY.into_response();
+                            }
+                        }
+                    }
+                    let body = String::from_utf8_lossy(&buf);
+                    let rewritten = rewrite_hls_manifest(
+                        &body,
+                        &final_url,
+                        &token,
+                        &sub_urls,
+                        &next_sub_id,
+                        &sub_key,
+                    );
+                    return Response::builder()
+                        .status(StatusCode::OK)
+                        .header(
+                            header::CONTENT_TYPE,
+                            "application/vnd.apple.mpegurl; charset=utf-8",
+                        )
+                        .header(header::CACHE_CONTROL, "no-store")
+                        .body(Body::from(rewritten))
+                        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+                }
+
+                let mut builder = Response::builder()
+                    .status(upstream_status)
+                    .header(header::CONTENT_TYPE, content_type)
+                    .header(header::CACHE_CONTROL, "no-store");
+                if let Some(cl) = cl_hdr {
+                    builder = builder.header(header::CONTENT_LENGTH, cl);
+                }
+                if let Some(cr) = cr_hdr {
+                    builder = builder.header(header::CONTENT_RANGE, cr);
+                }
+                if let Some(ar) = ar_hdr {
+                    builder = builder.header(header::ACCEPT_RANGES, ar);
+                }
+                return builder
+                    .body(http_stream_body_from_stream(Some(first), stream))
+                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+            } else {
+                let mut builder = Response::builder()
+                    .status(upstream_status)
+                    .header(header::CONTENT_TYPE, content_type)
+                    .header(header::CACHE_CONTROL, "no-store");
+                if let Some(cl) = cl_hdr {
+                    builder = builder.header(header::CONTENT_LENGTH, cl);
+                }
+                return builder
+                    .body(Body::empty())
+                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+            }
+        }
+    }
+
     let mut builder = Response::builder()
         .status(upstream_status)
         .header(header::CONTENT_TYPE, content_type)
@@ -1584,6 +2026,54 @@ async fn handle_hls_sub(
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
+async fn read_bounded_playlist_text(resp: reqwest::Response) -> Option<String> {
+    if resp
+        .content_length()
+        .is_some_and(|len| len > MAX_HLS_PLAYLIST_BYTES)
+    {
+        return None;
+    }
+    let mut buf = Vec::new();
+    let mut stream = resp.bytes_stream();
+    while let Some(item) = stream.next().await {
+        let chunk = item.ok()?;
+        if (buf.len() as u64).saturating_add(chunk.len() as u64) > MAX_HLS_PLAYLIST_BYTES {
+            return None;
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
+fn is_mpegurl_content_type(ct: Option<&str>) -> bool {
+    ct.is_some_and(|s| s.to_ascii_lowercase().contains("mpegurl"))
+}
+
+fn may_be_untyped_playlist_content_type(ct: Option<&str>) -> bool {
+    let Some(raw) = ct else {
+        return true;
+    };
+    let lower = raw
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    lower.is_empty()
+        || lower.starts_with("text/")
+        || lower == "application/octet-stream"
+        || lower == "binary/octet-stream"
+}
+
+fn starts_with_extm3u(bytes: &[u8]) -> bool {
+    let trimmed = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    let idx = trimmed
+        .iter()
+        .position(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+        .unwrap_or(trimmed.len());
+    trimmed[idx..].starts_with(b"#EXTM3U")
+}
+
 async fn fetch_and_rewrite_hls(
     client: &reqwest::Client,
     playlist_url: &str,
@@ -1591,6 +2081,7 @@ async fn fetch_and_rewrite_hls(
     token: &str,
     sub_urls: &Arc<Mutex<HlsSubUrlTable>>,
     next_sub_id: &Arc<std::sync::atomic::AtomicU64>,
+    sub_key: &[u8; 16],
 ) -> Response {
     let mut req = client.get(playlist_url);
     for (name, value) in upstream_headers {
@@ -1607,15 +2098,12 @@ async fn fetch_and_rewrite_hls(
         return StatusCode::BAD_GATEWAY.into_response();
     }
     let final_url = resp.url().clone();
-    let body = match resp.text().await {
-        Ok(t) => t,
-        Err(err) => {
-            tracing::debug!(target: "fira_core::stream_proxy", error = %err, "hls playlist body read failed");
-            return StatusCode::BAD_GATEWAY.into_response();
-        }
+    let Some(body) = read_bounded_playlist_text(resp).await else {
+        tracing::debug!(target: "fira_core::stream_proxy", "hls playlist body read failed or exceeded limit");
+        return StatusCode::BAD_GATEWAY.into_response();
     };
 
-    let rewritten = rewrite_hls_manifest(&body, &final_url, token, sub_urls, next_sub_id);
+    let rewritten = rewrite_hls_manifest(&body, &final_url, token, sub_urls, next_sub_id, sub_key);
     Response::builder()
         .status(StatusCode::OK)
         .header(
@@ -1627,14 +2115,51 @@ async fn fetch_and_rewrite_hls(
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
+fn is_vod_or_oversized_hls_manifest(manifest: &str) -> bool {
+    let mut uri_lines: usize = 0;
+    for raw_line in manifest.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            let upper = trimmed.to_ascii_uppercase();
+            if upper == "#EXT-X-ENDLIST"
+                || upper.starts_with("#EXT-X-ENDLIST:")
+                || upper.starts_with("#EXT-X-PLAYLIST-TYPE:VOD")
+            {
+                return true;
+            }
+        } else {
+            uri_lines += 1;
+            if uri_lines > MAX_HLS_SUB_URLS {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn rewrite_hls_manifest(
     manifest: &str,
     base_url: &reqwest::Url,
     token: &str,
     sub_urls: &Arc<Mutex<HlsSubUrlTable>>,
     next_sub_id: &Arc<std::sync::atomic::AtomicU64>,
+    sub_key: &[u8; 16],
 ) -> String {
+    let vod_base_id = if is_vod_or_oversized_hls_manifest(manifest) {
+        sub_urls
+            .lock()
+            .ok()
+            .and_then(|mut table| table.register_base(base_url.as_str()))
+    } else {
+        None
+    };
+    let base_dir = base_url.join("./").ok().map(|u| u.to_string());
+
     let mut out = String::with_capacity(manifest.len() + 256);
+    let mut expect_variant_playlist = false;
     for raw_line in manifest.lines() {
         let line = raw_line.trim_end_matches('\r');
         let trimmed = line.trim();
@@ -1643,13 +2168,26 @@ fn rewrite_hls_manifest(
             continue;
         }
         if trimmed.starts_with('#') {
+            let upper_prefix = trimmed.get(..26).unwrap_or(trimmed).to_ascii_uppercase();
+            if upper_prefix.starts_with("#EXT-X-STREAM-INF:") {
+                expect_variant_playlist = true;
+            }
             if trimmed.contains("URI=\"") {
+                let uri_is_playlist = upper_prefix.starts_with("#EXT-X-MEDIA:")
+                    || upper_prefix.starts_with("#EXT-X-I-FRAME-STREAM-INF:");
+                let uri_is_key = upper_prefix.starts_with("#EXT-X-KEY:")
+                    || upper_prefix.starts_with("#EXT-X-SESSION-KEY:");
                 out.push_str(&rewrite_hls_uri_attrs(
                     line,
                     base_url,
+                    base_dir.as_deref(),
                     token,
                     sub_urls,
                     next_sub_id,
+                    sub_key,
+                    vod_base_id,
+                    uri_is_playlist,
+                    uri_is_key,
                 ));
             } else {
                 out.push_str(line);
@@ -1657,8 +2195,21 @@ fn rewrite_hls_manifest(
             out.push('\n');
             continue;
         }
+        let is_playlist = expect_variant_playlist;
+        expect_variant_playlist = false;
         if let Ok(resolved) = base_url.join(trimmed) {
-            let sub_path = register_hls_sub_url(&resolved, token, sub_urls, next_sub_id);
+            let sub_path = register_hls_sub_url_with_opts(
+                &resolved,
+                base_url,
+                base_dir.as_deref(),
+                token,
+                sub_urls,
+                next_sub_id,
+                sub_key,
+                vod_base_id,
+                is_playlist,
+                false,
+            );
             out.push_str(&sub_path);
         } else {
             out.push_str(line);
@@ -1668,12 +2219,18 @@ fn rewrite_hls_manifest(
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn rewrite_hls_uri_attrs(
     line: &str,
     base_url: &reqwest::Url,
+    base_dir: Option<&str>,
     token: &str,
     sub_urls: &Arc<Mutex<HlsSubUrlTable>>,
     next_sub_id: &Arc<std::sync::atomic::AtomicU64>,
+    sub_key: &[u8; 16],
+    vod_base_id: Option<usize>,
+    force_playlist: bool,
+    force_key: bool,
 ) -> String {
     let mut result = String::with_capacity(line.len() + 64);
     let mut rest = line;
@@ -1686,7 +2243,18 @@ fn rewrite_hls_uri_attrs(
         };
         let uri_val = &after[..end_quote];
         if let Ok(resolved) = base_url.join(uri_val) {
-            let proxied = register_hls_sub_url(&resolved, token, sub_urls, next_sub_id);
+            let proxied = register_hls_sub_url_with_opts(
+                &resolved,
+                base_url,
+                base_dir,
+                token,
+                sub_urls,
+                next_sub_id,
+                sub_key,
+                vod_base_id,
+                force_playlist,
+                force_key,
+            );
             result.push_str(&proxied);
         } else {
             result.push_str(uri_val);
@@ -1698,42 +2266,275 @@ fn rewrite_hls_uri_attrs(
     result
 }
 
-fn register_hls_sub_url(
+#[allow(clippy::too_many_arguments)]
+fn register_hls_sub_url_with_opts(
     resolved: &reqwest::Url,
+    base_url: &reqwest::Url,
+    base_dir: Option<&str>,
     token: &str,
     sub_urls: &Arc<Mutex<HlsSubUrlTable>>,
     next_sub_id: &Arc<std::sync::atomic::AtomicU64>,
+    sub_key: &[u8; 16],
+    vod_base_id: Option<usize>,
+    force_playlist: bool,
+    force_key: bool,
 ) -> String {
-    let ext = if looks_like_hls_url(resolved) {
+    let ext = if force_playlist || looks_like_hls_url(resolved) {
         "m3u8"
+    } else if force_key {
+        "key"
     } else {
-        resolved
-            .path()
-            .rsplit('/')
-            .next()
-            .and_then(|seg| seg.rsplit_once('.'))
-            .map(|(_, e)| e.to_ascii_lowercase())
-            .filter(|e| {
-                !e.is_empty() && e.len() <= 6 && e.chars().all(|c| c.is_ascii_alphanumeric())
-            })
-            .as_deref()
-            .map(|e| match e {
-                "ts" => "ts",
-                "m4s" => "m4s",
-                "mp4" => "mp4",
-                "aac" => "aac",
-                "key" => "key",
-                "vtt" => "vtt",
-                _ => "bin",
-            })
-            .unwrap_or("ts")
+        infer_hls_segment_ext(resolved)
     };
+
+    // 长 VOD 清单分片（非子清单、非密钥）采用有界基础 URL + HMAC 认证可逆编码，
+    // 保证无论分片数量是否超过 8,192（如 10,000+ 分片长片），任意历史分片与回跳 Seek 均 O(1) 内存无损可寻址。
+    if let Some(base_id) = vod_base_id {
+        if ext != "m3u8" && ext != "key" {
+            let compact = compact_vod_ref(resolved, base_url, base_dir);
+            if let Some(sub_id) = encode_vod_sub_id(base_id, compact, ext, sub_key) {
+                return format!("/hls/{token}/{sub_id}");
+            }
+        }
+    }
+
     let seq = next_sub_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let sub_id = format!("s{seq}.{ext}");
     if let Ok(mut table) = sub_urls.lock() {
         table.insert(sub_id.clone(), resolved.to_string());
     }
     format!("/hls/{token}/{sub_id}")
+}
+
+#[cfg(test)]
+fn register_hls_sub_url(
+    resolved: &reqwest::Url,
+    token: &str,
+    sub_urls: &Arc<Mutex<HlsSubUrlTable>>,
+    next_sub_id: &Arc<std::sync::atomic::AtomicU64>,
+) -> String {
+    let dummy_key = [0u8; 16];
+    register_hls_sub_url_with_opts(
+        resolved,
+        resolved,
+        None,
+        token,
+        sub_urls,
+        next_sub_id,
+        &dummy_key,
+        None,
+        false,
+        false,
+    )
+}
+
+fn infer_hls_segment_ext(resolved: &reqwest::Url) -> &'static str {
+    resolved
+        .path()
+        .rsplit('/')
+        .next()
+        .and_then(|seg| seg.rsplit_once('.'))
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .filter(|e| !e.is_empty() && e.len() <= 6 && e.chars().all(|c| c.is_ascii_alphanumeric()))
+        .as_deref()
+        .map(|e| match e {
+            "ts" => "ts",
+            "m4s" => "m4s",
+            "mp4" => "mp4",
+            "aac" => "aac",
+            "key" => "key",
+            "vtt" => "vtt",
+            _ => "bin",
+        })
+        .unwrap_or("ts")
+}
+
+fn compact_vod_ref<'a>(
+    resolved: &'a reqwest::Url,
+    base_url: &reqwest::Url,
+    base_dir: Option<&str>,
+) -> &'a str {
+    if let Some(dir) = base_dir {
+        if let Some(rel) = resolved.as_str().strip_prefix(dir) {
+            if !rel.is_empty()
+                && !rel.starts_with('?')
+                && !rel.starts_with('#')
+                && !rel.starts_with('/')
+                && base_url.join(rel).ok().as_ref() == Some(resolved)
+            {
+                return rel;
+            }
+        }
+    }
+    resolved.as_str()
+}
+
+fn vod_mac_tag(sub_key: &[u8; 16], base_id: usize, payload: &[u8]) -> [u8; 8] {
+    let hmac_key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, sub_key);
+    let mut ctx = ring::hmac::Context::with_key(&hmac_key);
+    ctx.update(&(base_id as u64).to_be_bytes());
+    ctx.update(b":");
+    ctx.update(payload);
+    let digest = ctx.sign();
+    let mut tag = [0u8; 8];
+    tag.copy_from_slice(&digest.as_ref()[..8]);
+    tag
+}
+
+fn vod_xor_mask(sub_key: &[u8; 16], base_id: usize, tag: &[u8; 8], buf: &mut [u8]) {
+    let mut counter: u32 = 0;
+    let mut offset = 0usize;
+    while offset < buf.len() {
+        let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+        ctx.update(sub_key);
+        ctx.update(&(base_id as u64).to_be_bytes());
+        ctx.update(tag);
+        ctx.update(&counter.to_be_bytes());
+        let block = ctx.finish();
+        let bytes = block.as_ref();
+        let take = (buf.len() - offset).min(bytes.len());
+        for i in 0..take {
+            buf[offset + i] ^= bytes[i];
+        }
+        offset += take;
+        counter = counter.wrapping_add(1);
+    }
+}
+
+fn encode_vod_sub_id(
+    base_id: usize,
+    compact_ref: &str,
+    ext: &str,
+    sub_key: &[u8; 16],
+) -> Option<String> {
+    let raw = compact_ref.as_bytes();
+    if raw.is_empty() || raw.len() > MAX_VOD_REF_BYTES {
+        return None;
+    }
+    let tag = vod_mac_tag(sub_key, base_id, raw);
+    let mut masked = raw.to_vec();
+    vod_xor_mask(sub_key, base_id, &tag, &mut masked);
+    let mut blob = Vec::with_capacity(8 + masked.len());
+    blob.extend_from_slice(&tag);
+    blob.extend_from_slice(&masked);
+    let encoded = base64url_encode(&blob);
+    Some(format!("v{base_id}_{encoded}.{ext}"))
+}
+
+fn resolve_hls_sub_url(
+    sub_id: &str,
+    sub_urls: &Arc<Mutex<HlsSubUrlTable>>,
+    sub_key: &[u8; 16],
+) -> Option<String> {
+    if let Some(rest) = sub_id.strip_prefix('v') {
+        if let Some((base_s, body_with_ext)) = rest.split_once('_') {
+            if let Ok(base_id) = base_s.parse::<usize>() {
+                let encoded = body_with_ext
+                    .rsplit_once('.')
+                    .map(|(b, _)| b)
+                    .unwrap_or(body_with_ext);
+                let blob = base64url_decode(encoded)?;
+                if blob.len() <= 8 {
+                    return None;
+                }
+                let mut tag = [0u8; 8];
+                tag.copy_from_slice(&blob[..8]);
+                let mut payload = blob[8..].to_vec();
+                vod_xor_mask(sub_key, base_id, &tag, &mut payload);
+                let expected_tag = vod_mac_tag(sub_key, base_id, &payload);
+                if tag != expected_tag {
+                    return None;
+                }
+                let compact_ref = std::str::from_utf8(&payload).ok()?;
+                let base_str = {
+                    let table = sub_urls.lock().ok()?;
+                    table.get_base(base_id)?.to_string()
+                };
+                let base = reqwest::Url::parse(&base_str).ok()?;
+                return base.join(compact_ref).ok().map(|u| u.to_string());
+            }
+        }
+    }
+    let table = sub_urls.lock().ok()?;
+    table.get(sub_id).cloned()
+}
+
+fn base64url_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3F) as usize] as char);
+        }
+    }
+    out
+}
+
+fn base64url_decode(input: &str) -> Option<Vec<u8>> {
+    let bytes = input.as_bytes();
+    if bytes.is_empty() || bytes.len() % 4 == 1 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+    for chunk in bytes.chunks(4) {
+        let mut vals = [0u32; 4];
+        for (i, &b) in chunk.iter().enumerate() {
+            vals[i] = match b {
+                b'A'..=b'Z' => (b - b'A') as u32,
+                b'a'..=b'z' => (b - b'a' + 26) as u32,
+                b'0'..=b'9' => (b - b'0' + 52) as u32,
+                b'-' => 62,
+                b'_' => 63,
+                _ => return None,
+            };
+        }
+        let triple = (vals[0] << 18) | (vals[1] << 12) | (vals[2] << 6) | vals[3];
+        out.push(((triple >> 16) & 0xFF) as u8);
+        if chunk.len() >= 3 {
+            out.push(((triple >> 8) & 0xFF) as u8);
+        }
+        if chunk.len() == 4 {
+            out.push((triple & 0xFF) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn sanitize_upstream_headers(headers: Vec<(String, String)>) -> Vec<(String, String)> {
+    headers
+        .into_iter()
+        .filter_map(|(k, v)| {
+            let key = k.trim().to_string();
+            let val = v.trim().to_string();
+            if key.is_empty() || val.is_empty() {
+                return None;
+            }
+            let lower = key.to_ascii_lowercase();
+            if matches!(
+                lower.as_str(),
+                "host" | "content-length" | "transfer-encoding" | "connection" | "range"
+            ) {
+                return None;
+            }
+            Some((key, val))
+        })
+        .collect()
+}
+
+fn random_sub_key(rng: &SystemRandom) -> Result<[u8; 16]> {
+    let mut key = [0u8; 16];
+    rng.fill(&mut key)
+        .map_err(|_| FiraError::internal("failed to generate HLS sub key"))?;
+    Ok(key)
 }
 
 fn looks_like_hls_url(url: &reqwest::Url) -> bool {
@@ -1758,10 +2559,21 @@ fn infer_remote_filename(url: &reqwest::Url) -> String {
 }
 
 fn http_stream_body(resp: reqwest::Response) -> Body {
+    http_stream_body_from_stream(None, resp.bytes_stream())
+}
+
+fn http_stream_body_from_stream<S>(first_chunk: Option<Bytes>, mut upstream: S) -> Body
+where
+    S: futures_util::Stream<Item = reqwest::Result<Bytes>> + Unpin + Send + 'static,
+{
     // 使用有界后台预读通道平滑上游网络抖动；当 libmpv Seek 断开连接时 `tx.closed()` 立即中止旧拉取。
     let (tx, rx) = mpsc::channel::<std::result::Result<Bytes, std::io::Error>>(HTTP_PREFETCH_SLOTS);
     tokio::spawn(async move {
-        let mut upstream = resp.bytes_stream();
+        if let Some(first) = first_chunk {
+            if !first.is_empty() && tx.send(Ok(first)).await.is_err() {
+                return;
+            }
+        }
         loop {
             let next_chunk = tokio::select! {
                 biased;
@@ -2946,5 +3758,613 @@ mod tests {
             reads_after_first,
             "cached blocks must hold full 256 KiB data after short-read assembly"
         );
+    }
+
+    #[tokio::test]
+    async fn upstream_chunked_short_206_responses_satisfy_full_range_and_seeks() {
+        let payload: Arc<Vec<u8>> = Arc::new(b"0123456789ABCDEF".to_vec()); // 16 bytes
+        let shrunk_payload: Arc<Vec<u8>> = Arc::new(b"0123456789AB".to_vec()); // 12 bytes
+
+        let p_get = Arc::clone(&payload);
+        let p_head = Arc::clone(&payload);
+        let s_get = Arc::clone(&shrunk_payload);
+
+        let app = Router::new()
+            .route(
+                "/chunked.bin",
+                get(move |headers: HeaderMap| {
+                    let data = Arc::clone(&p_get);
+                    async move {
+                        let total = data.len() as u64;
+                        let range = headers
+                            .get(header::RANGE)
+                            .and_then(|v| v.to_str().ok())
+                            .and_then(|h| parse_byte_range(h, total));
+                        if let Some((start, end)) = range {
+                            // Simulate upstream capping every 206 response to at most 4 bytes.
+                            let chunk_end = end.min(start.saturating_add(3)).min(total - 1);
+                            let body = data[start as usize..=chunk_end as usize].to_vec();
+                            let len = body.len();
+                            let mut resp =
+                                (StatusCode::PARTIAL_CONTENT, Body::from(body)).into_response();
+                            resp.headers_mut().insert(
+                                header::CONTENT_RANGE,
+                                HeaderValue::from_str(&format!(
+                                    "bytes {start}-{chunk_end}/{total}"
+                                ))
+                                .unwrap(),
+                            );
+                            resp.headers_mut()
+                                .insert(header::CONTENT_LENGTH, HeaderValue::from(len));
+                            return resp;
+                        }
+                        (StatusCode::OK, Body::from(data.as_ref().clone())).into_response()
+                    }
+                })
+                .head(move || {
+                    let data = Arc::clone(&p_head);
+                    async move {
+                        let mut resp = (StatusCode::OK, Body::empty()).into_response();
+                        resp.headers_mut()
+                            .insert(header::CONTENT_LENGTH, HeaderValue::from(data.len()));
+                        resp
+                    }
+                }),
+            )
+            .route(
+                "/shrunk.bin",
+                get(move |headers: HeaderMap| {
+                    let data = Arc::clone(&s_get);
+                    async move {
+                        let total = data.len() as u64;
+                        let range = headers
+                            .get(header::RANGE)
+                            .and_then(|v| v.to_str().ok())
+                            .and_then(|h| parse_byte_range(h, total));
+                        if let Some((start, end)) = range {
+                            let chunk_end = end.min(start.saturating_add(3)).min(total - 1);
+                            let body = data[start as usize..=chunk_end as usize].to_vec();
+                            let len = body.len();
+                            let mut resp =
+                                (StatusCode::PARTIAL_CONTENT, Body::from(body)).into_response();
+                            resp.headers_mut().insert(
+                                header::CONTENT_RANGE,
+                                HeaderValue::from_str(&format!(
+                                    "bytes {start}-{chunk_end}/{total}"
+                                ))
+                                .unwrap(),
+                            );
+                            resp.headers_mut()
+                                .insert(header::CONTENT_LENGTH, HeaderValue::from(len));
+                            return resp;
+                        }
+                        (StatusCode::RANGE_NOT_SATISFIABLE, Body::empty()).into_response()
+                    }
+                }),
+            );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let proxy = LoopbackStreamProxy::start().await.expect("proxy");
+        let url = proxy
+            .register_upstream_video(
+                format!("http://{addr}/chunked.bin"),
+                Vec::new(),
+                None,
+                Some("chunked.bin".to_string()),
+            )
+            .await
+            .expect("register");
+
+        let client = reqwest::Client::new();
+
+        // 1. Open-ended seek Range: bytes=8- (requires 2 upstream 4-byte 206 chunks)
+        let r1 = client
+            .get(&url)
+            .header(header::RANGE, "bytes=8-")
+            .send()
+            .await
+            .expect("r1");
+        assert_eq!(r1.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            r1.headers()
+                .get(header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok()),
+            Some("bytes 8-15/16")
+        );
+        assert_eq!(
+            r1.headers()
+                .get(header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok()),
+            Some("8")
+        );
+        assert_eq!(r1.bytes().await.expect("r1 bytes").as_ref(), b"89ABCDEF");
+
+        // 2. Consecutive seek Range: bytes=3-12 (requires 3 upstream chunks: 3-6, 7-10, 11-12)
+        let r2 = client
+            .get(&url)
+            .header(header::RANGE, "bytes=3-12")
+            .send()
+            .await
+            .expect("r2");
+        assert_eq!(r2.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            r2.headers()
+                .get(header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok()),
+            Some("bytes 3-12/16")
+        );
+        assert_eq!(
+            r2.headers()
+                .get(header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok()),
+            Some("10")
+        );
+        assert_eq!(r2.bytes().await.expect("r2 bytes").as_ref(), b"3456789ABC");
+
+        // 3. Consecutive tail seek Range: bytes=14-
+        let r3 = client
+            .get(&url)
+            .header(header::RANGE, "bytes=14-")
+            .send()
+            .await
+            .expect("r3");
+        assert_eq!(r3.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            r3.headers()
+                .get(header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok()),
+            Some("bytes 14-15/16")
+        );
+        assert_eq!(
+            r3.headers()
+                .get(header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok()),
+            Some("2")
+        );
+        assert_eq!(r3.bytes().await.expect("r3 bytes").as_ref(), b"EF");
+
+        // 4. Full GET without Range header (still stitched across 4-byte 206 chunks)
+        let r4 = client.get(&url).send().await.expect("r4");
+        assert_eq!(r4.status(), StatusCode::OK);
+        assert_eq!(
+            r4.headers()
+                .get(header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok()),
+            Some("16")
+        );
+        assert_eq!(
+            r4.bytes().await.expect("r4 bytes").as_ref(),
+            b"0123456789ABCDEF"
+        );
+
+        // 5. Upstream actual total smaller than stale size_hint (16 -> 12) adjusts headers accurately
+        let shrunk_url = proxy
+            .register_upstream_video(
+                format!("http://{addr}/shrunk.bin"),
+                Vec::new(),
+                Some(16),
+                Some("shrunk.bin".to_string()),
+            )
+            .await
+            .expect("register shrunk");
+        let r5 = client
+            .get(&shrunk_url)
+            .header(header::RANGE, "bytes=8-")
+            .send()
+            .await
+            .expect("r5");
+        assert_eq!(r5.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            r5.headers()
+                .get(header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok()),
+            Some("bytes 8-11/12")
+        );
+        assert_eq!(
+            r5.headers()
+                .get(header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok()),
+            Some("4")
+        );
+        assert_eq!(r5.bytes().await.expect("r5 bytes").as_ref(), b"89AB");
+    }
+
+    #[tokio::test]
+    async fn hls_three_level_nested_extensionless_subplaylists_with_query_params() {
+        use axum::extract::RawQuery;
+
+        let app = Router::new()
+            .route(
+                "/root/master.m3u8",
+                get(|headers: HeaderMap| async move {
+                    if headers.get("x-cdn-auth").and_then(|v| v.to_str().ok()) != Some("hls-secret")
+                    {
+                        return (StatusCode::FORBIDDEN, Body::empty()).into_response();
+                    }
+                    let body = concat!(
+                        "#EXTM3U\n",
+                        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Eng\",URI=\"audio/track?lang=en\"\n",
+                        "#EXT-X-STREAM-INF:BANDWIDTH=4000000,AUDIO=\"aud\"\n",
+                        "variants/hd?profile=main&id=1\n",
+                    );
+                    (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")],
+                        body,
+                    )
+                        .into_response()
+                }),
+            )
+            .route(
+                "/root/variants/hd",
+                get(|headers: HeaderMap, RawQuery(q): RawQuery| async move {
+                    if headers.get("x-cdn-auth").and_then(|v| v.to_str().ok()) != Some("hls-secret")
+                        || q.as_deref() != Some("profile=main&id=1")
+                    {
+                        return (StatusCode::BAD_REQUEST, Body::empty()).into_response();
+                    }
+                    // Level 2 points to Level 3 via an extensionless relative path with query params,
+                    // plus an untagged extensionless manifest path tested via Content-Type / #EXTM3U sniffing.
+                    let body = concat!(
+                        "#EXTM3U\n",
+                        "#EXT-X-STREAM-INF:BANDWIDTH=2000000\n",
+                        "../nested/level3?q=42\n",
+                    );
+                    (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, "text/plain")],
+                        body,
+                    )
+                        .into_response()
+                }),
+            )
+            .route(
+                "/root/nested/level3",
+                get(|headers: HeaderMap, RawQuery(q): RawQuery| async move {
+                    if headers.get("x-cdn-auth").and_then(|v| v.to_str().ok()) != Some("hls-secret")
+                        || q.as_deref() != Some("q=42")
+                    {
+                        return (StatusCode::BAD_REQUEST, Body::empty()).into_response();
+                    }
+                    let body = concat!(
+                        "#EXTM3U\n",
+                        "#EXT-X-TARGETDURATION:4\n",
+                        "#EXTINF:4.0,\n",
+                        "chunks/seg0.ts?sig=abc\n",
+                        "#EXTINF:4.0,\n",
+                        "untagged_sub?mode=sniff\n",
+                        "#EXT-X-ENDLIST\n",
+                    );
+                    (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, "text/plain")],
+                        body,
+                    )
+                        .into_response()
+                }),
+            )
+            .route(
+                "/root/nested/untagged_sub",
+                get(|headers: HeaderMap, RawQuery(q): RawQuery| async move {
+                    if headers.get("x-cdn-auth").and_then(|v| v.to_str().ok()) != Some("hls-secret")
+                        || q.as_deref() != Some("mode=sniff")
+                    {
+                        return (StatusCode::BAD_REQUEST, Body::empty()).into_response();
+                    }
+                    let body = concat!(
+                        "#EXTM3U\n",
+                        "#EXT-X-TARGETDURATION:4\n",
+                        "#EXTINF:4.0,\n",
+                        "chunks/seg1.ts?sig=def\n",
+                        "#EXT-X-ENDLIST\n",
+                    );
+                    (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, "text/plain")],
+                        body,
+                    )
+                        .into_response()
+                }),
+            )
+            .route(
+                "/root/nested/chunks/seg0.ts",
+                get(|headers: HeaderMap, RawQuery(q): RawQuery| async move {
+                    if headers.get("x-cdn-auth").and_then(|v| v.to_str().ok()) != Some("hls-secret")
+                        || q.as_deref() != Some("sig=abc")
+                    {
+                        return (StatusCode::BAD_REQUEST, Body::empty()).into_response();
+                    }
+                    (StatusCode::OK, b"LEVEL3-SEG0-BYTES".as_slice()).into_response()
+                }),
+            )
+            .route(
+                "/root/nested/chunks/seg1.ts",
+                get(|headers: HeaderMap, RawQuery(q): RawQuery| async move {
+                    if headers.get("x-cdn-auth").and_then(|v| v.to_str().ok()) != Some("hls-secret")
+                        || q.as_deref() != Some("sig=def")
+                    {
+                        return (StatusCode::BAD_REQUEST, Body::empty()).into_response();
+                    }
+                    (StatusCode::OK, b"SNIFFED-SEG1-BYTES".as_slice()).into_response()
+                }),
+            )
+            .route(
+                "/root/audio/track",
+                get(|headers: HeaderMap, RawQuery(q): RawQuery| async move {
+                    if headers.get("x-cdn-auth").and_then(|v| v.to_str().ok()) != Some("hls-secret")
+                        || q.as_deref() != Some("lang=en")
+                    {
+                        return (StatusCode::BAD_REQUEST, Body::empty()).into_response();
+                    }
+                    let body = concat!(
+                        "#EXTM3U\n",
+                        "#EXT-X-TARGETDURATION:4\n",
+                        "#EXTINF:4.0,\n",
+                        "a0.aac?tok=a1\n",
+                        "#EXT-X-ENDLIST\n",
+                    );
+                    (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")],
+                        body,
+                    )
+                        .into_response()
+                }),
+            )
+            .route(
+                "/root/audio/a0.aac",
+                get(|headers: HeaderMap, RawQuery(q): RawQuery| async move {
+                    if headers.get("x-cdn-auth").and_then(|v| v.to_str().ok()) != Some("hls-secret")
+                        || q.as_deref() != Some("tok=a1")
+                    {
+                        return (StatusCode::BAD_REQUEST, Body::empty()).into_response();
+                    }
+                    (StatusCode::OK, b"AUDIO-AAC-BYTES".as_slice()).into_response()
+                }),
+            );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let proxy = LoopbackStreamProxy::start().await.expect("proxy");
+        let master_url = proxy
+            .register_remote_http_stream(
+                format!("http://{addr}/root/master.m3u8"),
+                vec![("X-Cdn-Auth".to_string(), "hls-secret".to_string())],
+            )
+            .await
+            .expect("register master");
+        let proxy_base = reqwest::Url::parse(&master_url).expect("base");
+
+        // Level 1 -> Level 2 (extensionless variant + extensionless audio media playlist)
+        let master_text = reqwest::get(&master_url)
+            .await
+            .expect("get master")
+            .text()
+            .await
+            .expect("master text");
+        let level2_rel = master_text
+            .lines()
+            .find(|l| !l.trim().is_empty() && !l.trim().starts_with('#'))
+            .expect("level2 uri");
+        assert!(
+            level2_rel.ends_with(".m3u8"),
+            "EXT-X-STREAM-INF extensionless variant must be registered as .m3u8, got {level2_rel}"
+        );
+
+        let audio_rel = master_text
+            .lines()
+            .find(|l| l.starts_with("#EXT-X-MEDIA:"))
+            .and_then(|l| l.split("URI=\"").nth(1))
+            .and_then(|s| s.split('"').next())
+            .expect("audio uri");
+        assert!(
+            audio_rel.ends_with(".m3u8"),
+            "EXT-X-MEDIA extensionless playlist must be registered as .m3u8, got {audio_rel}"
+        );
+
+        // Verify audio playlist -> audio segment
+        let audio_playlist_url = proxy_base.join(audio_rel).unwrap();
+        let audio_m3u8 = reqwest::get(audio_playlist_url)
+            .await
+            .expect("get audio m3u8")
+            .text()
+            .await
+            .expect("audio text");
+        let audio_seg_rel = audio_m3u8
+            .lines()
+            .find(|l| !l.trim().is_empty() && !l.trim().starts_with('#'))
+            .expect("audio seg");
+        let audio_seg_resp = reqwest::get(proxy_base.join(audio_seg_rel).unwrap())
+            .await
+            .expect("get audio seg");
+        assert_eq!(audio_seg_resp.status(), StatusCode::OK);
+        assert_eq!(
+            audio_seg_resp.bytes().await.unwrap().as_ref(),
+            b"AUDIO-AAC-BYTES"
+        );
+
+        // Level 2 -> Level 3 (extensionless nested variant)
+        let level2_text = reqwest::get(proxy_base.join(level2_rel).unwrap())
+            .await
+            .expect("get level2")
+            .text()
+            .await
+            .expect("level2 text");
+        let level3_rel = level2_text
+            .lines()
+            .find(|l| !l.trim().is_empty() && !l.trim().starts_with('#'))
+            .expect("level3 uri");
+        assert!(
+            level3_rel.ends_with(".m3u8"),
+            "nested EXT-X-STREAM-INF variant must be registered as .m3u8, got {level3_rel}"
+        );
+
+        // Level 3 -> seg0.ts + untagged extensionless sub-playlist (sniffed via #EXTM3U)
+        let level3_text = reqwest::get(proxy_base.join(level3_rel).unwrap())
+            .await
+            .expect("get level3")
+            .text()
+            .await
+            .expect("level3 text");
+        let level3_uris: Vec<&str> = level3_text
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.trim().starts_with('#'))
+            .collect();
+        assert_eq!(level3_uris.len(), 2);
+
+        let seg0_resp = reqwest::get(proxy_base.join(level3_uris[0]).unwrap())
+            .await
+            .expect("get seg0");
+        assert_eq!(seg0_resp.status(), StatusCode::OK);
+        assert_eq!(
+            seg0_resp.bytes().await.unwrap().as_ref(),
+            b"LEVEL3-SEG0-BYTES"
+        );
+
+        // Second entry is untagged extensionless `untagged_sub?mode=sniff` served as text/plain;
+        // #EXTM3U body sniffing must rewrite it using real upstream base URL so chunks/seg1.ts resolves!
+        let sniffed_resp = reqwest::get(proxy_base.join(level3_uris[1]).unwrap())
+            .await
+            .expect("get untagged sub");
+        assert_eq!(sniffed_resp.status(), StatusCode::OK);
+        let sniffed_text = sniffed_resp.text().await.expect("sniffed text");
+        let seg1_rel = sniffed_text
+            .lines()
+            .find(|l| !l.trim().is_empty() && !l.trim().starts_with('#'))
+            .expect("seg1 uri");
+        let seg1_resp = reqwest::get(proxy_base.join(seg1_rel).unwrap())
+            .await
+            .expect("get seg1");
+        assert_eq!(seg1_resp.status(), StatusCode::OK);
+        assert_eq!(
+            seg1_resp.bytes().await.unwrap().as_ref(),
+            b"SNIFFED-SEG1-BYTES"
+        );
+    }
+
+    #[tokio::test]
+    async fn hls_long_vod_playlist_over_8192_segments_never_evicts_first_segment() {
+        use axum::extract::RawQuery;
+
+        const TOTAL_SEGMENTS: usize = 8193;
+        let mut manifest =
+            String::from("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:2\n");
+        for i in 0..TOTAL_SEGMENTS {
+            manifest.push_str(&format!("#EXTINF:2.0,\nseg_{i:05}.ts?k=v{i}\n"));
+        }
+        manifest.push_str("#EXT-X-ENDLIST\n");
+        let manifest = Arc::new(manifest);
+
+        let m_srv = Arc::clone(&manifest);
+        let app = Router::new()
+            .route(
+                "/vod/index.m3u8",
+                get(move || {
+                    let body = Arc::clone(&m_srv);
+                    async move {
+                        (
+                            StatusCode::OK,
+                            [(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")],
+                            body.as_ref().clone(),
+                        )
+                    }
+                }),
+            )
+            .route(
+                "/vod/{seg}",
+                get(|AxumPath(seg): AxumPath<String>, RawQuery(q): RawQuery| async move {
+                    let idx_str = seg
+                        .strip_prefix("seg_")
+                        .and_then(|s| s.strip_suffix(".ts"))
+                        .unwrap_or("");
+                    let Ok(idx) = idx_str.parse::<usize>() else {
+                        return (StatusCode::NOT_FOUND, Body::empty()).into_response();
+                    };
+                    if q.as_deref() != Some(format!("k=v{idx}").as_str()) {
+                        return (StatusCode::BAD_REQUEST, Body::empty()).into_response();
+                    }
+                    (StatusCode::OK, format!("VOD_SEG_{idx:05}_DATA")).into_response()
+                }),
+            );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let proxy = LoopbackStreamProxy::start().await.expect("proxy");
+        let playlist_url = proxy
+            .register_remote_http_stream(format!("http://{addr}/vod/index.m3u8"), Vec::new())
+            .await
+            .expect("register vod");
+        let proxy_base = reqwest::Url::parse(&playlist_url).expect("base");
+
+        let rewritten = reqwest::get(&playlist_url)
+            .await
+            .expect("get vod playlist")
+            .text()
+            .await
+            .expect("vod text");
+        let seg_uris: Vec<&str> = rewritten
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.trim().starts_with('#'))
+            .collect();
+        assert_eq!(seg_uris.len(), TOTAL_SEGMENTS);
+        assert!(
+            !seg_uris[0].contains("k=v0"),
+            "encoded VOD segment path must not expose raw query parameters"
+        );
+
+        // Segment #0, #1, #8192, and seeking back to #0 must all return 200 with exact bytes.
+        for (idx, expected) in [
+            (0usize, "VOD_SEG_00000_DATA"),
+            (1usize, "VOD_SEG_00001_DATA"),
+            (8192usize, "VOD_SEG_08192_DATA"),
+            (0usize, "VOD_SEG_00000_DATA"),
+        ] {
+            let resp = reqwest::get(proxy_base.join(seg_uris[idx]).unwrap())
+                .await
+                .expect("get vod seg");
+            assert_eq!(resp.status(), StatusCode::OK, "segment #{idx} failed");
+            assert_eq!(resp.text().await.expect("seg body"), expected);
+        }
+
+        // Tampered VOD token must be rejected with 404 (HMAC verification).
+        let token = seg_uris[0].split('/').nth(2).expect("token");
+        let tampered_resp = reqwest::get(
+            proxy_base
+                .join(&format!("/hls/{token}/v0_AAAAAAAAAAAAAAAA.ts"))
+                .unwrap(),
+        )
+        .await
+        .expect("tampered get");
+        assert_eq!(tampered_resp.status(), StatusCode::NOT_FOUND);
+
+        // Verify memory stayed strictly bounded (0 per-segment map entries for VOD!).
+        let map_guard = proxy.state.tokens.lock().expect("tokens lock");
+        let entry = map_guard.get(token).expect("token entry");
+        let mut verified_hls = false;
+        if let StreamBacking::Hls { ref sub_urls, .. } = entry.backing {
+            let table = sub_urls.lock().expect("sub_urls lock");
+            assert!(
+                table.map.len() <= MAX_HLS_SUB_URLS,
+                "HLS map exceeded cap: {}",
+                table.map.len()
+            );
+            assert_eq!(table.map.len(), 0, "VOD segments should use O(1) base table");
+            assert_eq!(table.bases.len(), 1);
+            verified_hls = true;
+        }
+        assert!(verified_hls, "expected StreamBacking::Hls");
     }
 }
