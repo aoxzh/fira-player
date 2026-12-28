@@ -772,6 +772,7 @@ void openPlayerCastSheet(
   String? directUri,
   String? directTitle,
   Map<String, String>? directHeaders,
+  ValueChanged<int>? onResumeLocally,
 }) {
   final hasDirect = directUri != null && directUri.trim().isNotEmpty;
   if (itemId <= 0 && !hasDirect) {
@@ -788,6 +789,7 @@ void openPlayerCastSheet(
       directUri: directUri,
       directTitle: directTitle,
       directHeaders: directHeaders,
+      onResumeLocally: onResumeLocally,
     ),
   );
 }

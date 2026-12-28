@@ -17,10 +17,12 @@ import '../library/enrich_review_sheet.dart';
 import '../library/library_health_page.dart';
 import '../player/player_shortcuts_sheet.dart';
 import '../plugins/plugins_page.dart';
+import '../sources/lan_push_payload_router.dart';
 import 'about_section_card.dart';
 import 'bluray_menu_settings_card.dart';
 import 'desktop_tray_card.dart';
 import 'family_profiles_card.dart';
+import 'lan_sync_card.dart';
 import 'media_integrations_card.dart';
 import 'playback_engine_card.dart';
 import 'scrobbler_settings_card.dart';
@@ -723,6 +725,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       if (showSync) ...[
                         const SyncSettingsCard(),
                         const SizedBox(height: FiraSpacing.md),
+                        const LanSyncCard(),
+                        const SizedBox(height: FiraSpacing.md),
                       ],
                       if (showScrobbler) ...[
                         const ScrobblerSettingsCard(),
@@ -730,6 +734,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       ],
                       if (showConnect) ...[
                         const ConnectSettingsCard(),
+                        const SizedBox(height: FiraSpacing.md),
+                        const LanPushSettingsEntryCard(),
                         const SizedBox(height: FiraSpacing.md),
                       ],
                       if (showDlna) const DlnaReceiverCard(),

@@ -2,136 +2,27 @@
 // Open Source & Third-Party Licenses and Runtime Diagnostics modals for About.
 // Strictly uses `tokens.dart` (zero hardcoded hex colors) and finite animations.
 
-import 'dart:io';
-
-import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
-import '../../bridge/app_diagnostic_log.dart';
+import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/tech_badge.dart';
 import 'app_updater.dart';
+import 'crash_diagnostics_sheet.dart';
 import 'settings_card_primitives.dart';
 
-/// Opens the structured Runtime Diagnostics preview modal.
+/// Opens the structured Runtime Diagnostics preview modal via [CrashDiagnosticsSheet].
 Future<void> showAboutDiagnosticsModal(
   BuildContext context, {
   required int? proxyPort,
-}) async {
-  final tail = await AppDiagnosticLog.instance.readCombinedTail(
-    maxChars: 16000,
-  );
-  final dir = await AppDiagnosticLog.instance.getLogDir();
-  if (!context.mounted) return;
-  final osLabel = kIsWeb ? 'Web' : Platform.operatingSystem.toUpperCase();
-  await showDialog<void>(
-    context: context,
-    builder: (ctx) {
-      final l10n = AppLocalizations.of(ctx);
-      final colors = ctx.firaColors;
-      final textTheme = Theme.of(ctx).textTheme;
-      final contentText = tail.isEmpty ? l10n.aboutDiagnosticsEmpty : tail;
-      return AlertDialog(
-        key: const Key('about_diagnostics_dialog'),
-        title: Row(
-          children: [
-            SettingsIconBadge(
-              icon: Icons.terminal_rounded,
-              tint: colors.cinemaCyan,
-              size: 32,
-              iconSize: 16,
-            ),
-            const SizedBox(width: FiraSpacing.sm),
-            Expanded(
-              child: Text(l10n.aboutDiagnosticsTitle),
-            ),
-          ],
-        ),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560, maxHeight: 420),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Wrap(
-                spacing: FiraSpacing.xs + 2,
-                runSpacing: FiraSpacing.xs,
-                children: [
-                  const TechBadge(
-                    label: 'v$kFiraAppVersion',
-                    tone: TechBadgeTone.flame,
-                  ),
-                  TechBadge(label: osLabel, tone: TechBadgeTone.cyan),
-                  if (proxyPort != null)
-                    TechBadge(label: 'PROXY 127.0.0.1:$proxyPort'),
-                ],
-              ),
-              if (dir != null) ...[
-                const SizedBox(height: FiraSpacing.sm),
-                Text(
-                  dir.path,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                    fontFamily: 'monospace',
-                  ),
-                ),
-              ],
-              const SizedBox(height: FiraSpacing.md),
-              Flexible(
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(FiraSpacing.md),
-                  decoration: BoxDecoration(
-                    color: colors.surfaceVariant,
-                    borderRadius: BorderRadius.circular(FiraRadius.sm),
-                    border: Border.all(
-                      color: colors.hairlineBorder,
-                      width: 0.75,
-                    ),
-                  ),
-                  child: SingleChildScrollView(
-                    child: SelectableText(
-                      contentText,
-                      style: textTheme.bodySmall?.copyWith(
-                        fontFamily: 'monospace',
-                        height: 1.45,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton.icon(
-            onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: contentText));
-              if (ctx.mounted) {
-                ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
-                  SnackBar(
-                    content: Text(l10n.aboutDiagnosticsCopied),
-                  ),
-                );
-              }
-            },
-            icon: const Icon(Icons.copy_rounded, size: 16),
-            label: Text(l10n.commonCopy),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(l10n.connectClose),
-          ),
-        ],
-      );
-    },
-  );
-}
+  FiraCoreService? core,
+}) => showCrashDiagnosticsSheet(
+  context,
+  proxyPort: proxyPort,
+  core: core,
+);
 
 /// Opens the structured Open Source & Third-Party Licenses modal.
 Future<void> showAboutLicensesModal(BuildContext context) async {

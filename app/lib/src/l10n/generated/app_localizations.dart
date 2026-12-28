@@ -8421,6 +8421,504 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Shader Studio'**
   String get shaderStudioTitle;
+
+  /// No description provided for @castManualIpHint.
+  ///
+  /// In en, this message translates to:
+  /// **'TV IP or UPnP URL (e.g. 192.168.1.88)'**
+  String get castManualIpHint;
+
+  /// No description provided for @castManualConnect.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect'**
+  String get castManualConnect;
+
+  /// No description provided for @castManualNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'No DLNA renderer found at {target}'**
+  String castManualNotFound(String target);
+
+  /// No description provided for @castModeDirectBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct playback · TV streams directly'**
+  String get castModeDirectBanner;
+
+  /// No description provided for @castModeRelayBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'LAN relay active · keep device awake'**
+  String get castModeRelayBanner;
+
+  /// No description provided for @castResumeLocally.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue on This Device'**
+  String get castResumeLocally;
+
+  /// No description provided for @searchPinyinSuggestionsLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Local Suggestions'**
+  String get searchPinyinSuggestionsLabel;
+
+  /// No description provided for @lanPushTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Send from Phone (LAN QR)'**
+  String get lanPushTitle;
+
+  /// No description provided for @lanPushSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan with your phone camera on the same Wi-Fi to send URLs, subtitles, server addresses, or a TMDB key.'**
+  String get lanPushSubtitle;
+
+  /// No description provided for @lanPushScanHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Open this link on a phone on the same Wi-Fi to view and copy the sanitized Markdown report.'**
+  String get lanPushScanHint;
+
+  /// No description provided for @lanPushReceivedToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Received from phone: {kind}'**
+  String lanPushReceivedToast(String kind);
+
+  /// No description provided for @lanPushSecurityNote.
+  ///
+  /// In en, this message translates to:
+  /// **'One-time 192-bit token on local Wi-Fi only. Port closes immediately when this dialog closes.'**
+  String get lanPushSecurityNote;
+
+  /// No description provided for @lanPushRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry'**
+  String get lanPushRetry;
+
+  /// No description provided for @crashBlackboxTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Crash & Playback Diagnostics'**
+  String get crashBlackboxTitle;
+
+  /// No description provided for @crashBlackboxAbnormalExit.
+  ///
+  /// In en, this message translates to:
+  /// **'ABNORMAL EXIT'**
+  String get crashBlackboxAbnormalExit;
+
+  /// No description provided for @crashBlackboxNormalExit.
+  ///
+  /// In en, this message translates to:
+  /// **'NORMAL EXIT'**
+  String get crashBlackboxNormalExit;
+
+  /// No description provided for @crashBlackboxQrExport.
+  ///
+  /// In en, this message translates to:
+  /// **'QR Export'**
+  String get crashBlackboxQrExport;
+
+  /// No description provided for @crashBlackboxQrTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan QR to Export to Phone'**
+  String get crashBlackboxQrTitle;
+
+  /// No description provided for @crashBlackboxQrUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'LAN QR export requires an active local core.'**
+  String get crashBlackboxQrUnavailable;
+
+  /// No description provided for @crashBlackboxClearLogs.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear Logs'**
+  String get crashBlackboxClearLogs;
+
+  /// No description provided for @crashBlackboxClearedToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Local diagnostic logs cleared.'**
+  String get crashBlackboxClearedToast;
+
+  /// No description provided for @lanSyncTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'LAN Watch-Progress Sync'**
+  String get lanSyncTitle;
+
+  /// No description provided for @lanSyncSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatically discover FirePlayer devices on the same Wi-Fi to merge watch history and resume positions without a NAS or server.'**
+  String get lanSyncSubtitle;
+
+  /// No description provided for @lanSyncEnable.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable LAN progress sync'**
+  String get lanSyncEnable;
+
+  /// No description provided for @lanSyncPrivacyNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Progress Only · Zero Credentials'**
+  String get lanSyncPrivacyNote;
+
+  /// No description provided for @lanSyncPeersOnline.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 device online} other{{count} devices online}}'**
+  String lanSyncPeersOnline(int count);
+
+  /// No description provided for @lanSyncNoPeers.
+  ///
+  /// In en, this message translates to:
+  /// **'Listening on local Wi-Fi… Open FirePlayer on another device on the same network.'**
+  String get lanSyncNoPeers;
+
+  /// No description provided for @lanSyncSyncNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync Now'**
+  String get lanSyncSyncNow;
+
+  /// No description provided for @lanSyncMergedToast.
+  ///
+  /// In en, this message translates to:
+  /// **'LAN sync complete · merged {merged} updates from {peers} devices'**
+  String lanSyncMergedToast(int merged, int peers);
+
+  /// No description provided for @playerDoviShaderFallback.
+  ///
+  /// In en, this message translates to:
+  /// **'Dolby Vision P5 Fallback Shader'**
+  String get playerDoviShaderFallback;
+
+  /// No description provided for @playerDoviShaderFallbackDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Apply portable IPT-PQ-c2 color mapping on vo=gpu when gpu-next is unavailable (excludes HDR10, HLG, P7/P8, and 8-bit).'**
+  String get playerDoviShaderFallbackDesc;
+
+  /// No description provided for @playerLowRamProfileBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Low-RAM Adaptive Profile'**
+  String get playerLowRamProfileBadge;
+
+  /// No description provided for @playerPgsUnsupportedHint.
+  ///
+  /// In en, this message translates to:
+  /// **'This build lacks a PGS bitmap subtitle decoder; select a text subtitle track instead.'**
+  String get playerPgsUnsupportedHint;
+
+  /// No description provided for @playerLinkRefreshedToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Stream link expired — refreshed automatically.'**
+  String get playerLinkRefreshedToast;
+
+  /// No description provided for @playerStallDowngradePrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Frequent buffering detected. Lower stream quality for smoother playback?'**
+  String get playerStallDowngradePrompt;
+
+  /// No description provided for @communitySourceUnofficialBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Community · Unofficial'**
+  String get communitySourceUnofficialBadge;
+
+  /// No description provided for @communityBridgeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Community Source Bridge'**
+  String get communityBridgeTitle;
+
+  /// No description provided for @communitySourcesCountSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} user-imported source(s)'**
+  String communitySourcesCountSubtitle(int count);
+
+  /// No description provided for @communityAddSourceTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Add Community Source'**
+  String get communityAddSourceTitle;
+
+  /// No description provided for @communityAddSourceBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Add Source'**
+  String get communityAddSourceBtn;
+
+  /// No description provided for @communityRevokeTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Revoke consent & clear sources'**
+  String get communityRevokeTooltip;
+
+  /// No description provided for @communitySourceRevokedSnack.
+  ///
+  /// In en, this message translates to:
+  /// **'Consent revoked and all imported community sources cleared.'**
+  String get communitySourceRevokedSnack;
+
+  /// No description provided for @communityImportSuccessSnack.
+  ///
+  /// In en, this message translates to:
+  /// **'Imported {count} community source(s).'**
+  String communityImportSuccessSnack(int count);
+
+  /// No description provided for @communityUnavailableKidsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Blocked in Kids Mode'**
+  String get communityUnavailableKidsTitle;
+
+  /// No description provided for @communityUnavailableKidsBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Third-party community sources are automatically disabled while Kids Mode is active.'**
+  String get communityUnavailableKidsBody;
+
+  /// No description provided for @communityUnavailableAppStoreTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Unavailable on App Store Build'**
+  String get communityUnavailableAppStoreTitle;
+
+  /// No description provided for @communityUnavailableAppStoreBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Community Source Bridge is disabled in App Store distribution builds.'**
+  String get communityUnavailableAppStoreBody;
+
+  /// No description provided for @communityConsentGateTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Disabled by Default · Informed Consent Required'**
+  String get communityConsentGateTitle;
+
+  /// No description provided for @communityConsentGateBody.
+  ///
+  /// In en, this message translates to:
+  /// **'FirePlayer ships zero built-in feeds or subscriptions. Enable this neutral parser only if you intend to import your own community-authored JSON/XML sources.'**
+  String get communityConsentGateBody;
+
+  /// No description provided for @communityReviewDisclaimerBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Review Disclaimer & Enable'**
+  String get communityReviewDisclaimerBtn;
+
+  /// No description provided for @communityUnofficialBannerBody.
+  ///
+  /// In en, this message translates to:
+  /// **'User-supplied third-party feeds · Not affiliated with, verified, or hosted by FirePlayer.'**
+  String get communityUnofficialBannerBody;
+
+  /// No description provided for @communitySearchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search inside {name}...'**
+  String communitySearchHint(String name);
+
+  /// No description provided for @communityCategoryAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All'**
+  String get communityCategoryAll;
+
+  /// No description provided for @communityEmptySourcesTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'No Community Sources Added'**
+  String get communityEmptySourcesTitle;
+
+  /// No description provided for @communityEmptySourcesBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap \"Add Source\" above to import a user-supplied JSON/XML feed URL or subscription manifest.'**
+  String get communityEmptySourcesBody;
+
+  /// No description provided for @communitySourcePausedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Source Disabled'**
+  String get communitySourcePausedTitle;
+
+  /// No description provided for @communityNoResultsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'No Videos Found'**
+  String get communityNoResultsTitle;
+
+  /// No description provided for @communityPrevPageBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Prev'**
+  String get communityPrevPageBtn;
+
+  /// No description provided for @communityNextPageBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Next'**
+  String get communityNextPageBtn;
+
+  /// No description provided for @communityToggleSourceDisable.
+  ///
+  /// In en, this message translates to:
+  /// **'Disable Source'**
+  String get communityToggleSourceDisable;
+
+  /// No description provided for @communityToggleSourceEnable.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable Source'**
+  String get communityToggleSourceEnable;
+
+  /// No description provided for @communityRemoveSourceMenu.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove Source'**
+  String get communityRemoveSourceMenu;
+
+  /// No description provided for @communityImportTabFeedUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'Feed URL'**
+  String get communityImportTabFeedUrl;
+
+  /// No description provided for @communityImportTabSubUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'Subscription'**
+  String get communityImportTabSubUrl;
+
+  /// No description provided for @communityImportTabPasteJson.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste JSON'**
+  String get communityImportTabPasteJson;
+
+  /// No description provided for @communitySourceNameLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Source Name'**
+  String get communitySourceNameLabel;
+
+  /// No description provided for @communityPasteJsonLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Subscription Manifest JSON or Source JSON'**
+  String get communityPasteJsonLabel;
+
+  /// No description provided for @communityQrImportBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'QR / Phone Push'**
+  String get communityQrImportBtn;
+
+  /// No description provided for @communityImportSubmitBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Import'**
+  String get communityImportSubmitBtn;
+
+  /// No description provided for @communityNoPlayableEpisodes.
+  ///
+  /// In en, this message translates to:
+  /// **'No playable http/https episodes available for this item.'**
+  String get communityNoPlayableEpisodes;
+
+  /// No description provided for @communityDisclaimerTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Community Source Bridge Disclaimer'**
+  String get communityDisclaimerTitle;
+
+  /// No description provided for @communityDisclaimerIntro.
+  ///
+  /// In en, this message translates to:
+  /// **'Please read carefully before enabling or importing any external community source.'**
+  String get communityDisclaimerIntro;
+
+  /// No description provided for @communityDisclaimerClause1Title.
+  ///
+  /// In en, this message translates to:
+  /// **'1. Neutral Protocol Parser Only'**
+  String get communityDisclaimerClause1Title;
+
+  /// No description provided for @communityDisclaimerClause1Body.
+  ///
+  /// In en, this message translates to:
+  /// **'FirePlayer only provides a neutral, generic protocol parser for community-authored JSON/XML VOD feeds and subscription manifests. FirePlayer does not host, index, proxy, or cache third-party media streams.'**
+  String get communityDisclaimerClause1Body;
+
+  /// No description provided for @communityDisclaimerClause2Title.
+  ///
+  /// In en, this message translates to:
+  /// **'2. Strictly Unofficial Third-Party Origin'**
+  String get communityDisclaimerClause2Title;
+
+  /// No description provided for @communityDisclaimerClause2Body.
+  ///
+  /// In en, this message translates to:
+  /// **'All rules, feeds, subscriptions, metadata, and playback URLs come exclusively from community or user-supplied sources. They are NOT official, NOT affiliated with, NOT verified, and NOT endorsed by FirePlayer.'**
+  String get communityDisclaimerClause2Body;
+
+  /// No description provided for @communityDisclaimerClause3Title.
+  ///
+  /// In en, this message translates to:
+  /// **'3. Zero Bundled Content & Strict Gating'**
+  String get communityDisclaimerClause3Title;
+
+  /// No description provided for @communityDisclaimerClause3Body.
+  ///
+  /// In en, this message translates to:
+  /// **'FirePlayer ships with zero built-in community sources or default subscriptions. This bridge is disabled by default, unavailable on App Store builds, blocked in Kids Mode, and can be revoked at any time to clear all imported sources.'**
+  String get communityDisclaimerClause3Body;
+
+  /// No description provided for @communityDisclaimerClause4Title.
+  ///
+  /// In en, this message translates to:
+  /// **'4. User Legal & Copyright Responsibility'**
+  String get communityDisclaimerClause4Title;
+
+  /// No description provided for @communityDisclaimerClause4Body.
+  ///
+  /// In en, this message translates to:
+  /// **'You are solely responsible for verifying that every source you import and every stream you play complies with applicable copyright, licensing, and local laws in your jurisdiction.'**
+  String get communityDisclaimerClause4Body;
+
+  /// No description provided for @communityDisclaimerAcceptCheckbox.
+  ///
+  /// In en, this message translates to:
+  /// **'I understand all community sources are unofficial third-party content not provided by FirePlayer, and I accept full legal & copyright responsibility.'**
+  String get communityDisclaimerAcceptCheckbox;
+
+  /// No description provided for @communityDisclaimerCancelBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel'**
+  String get communityDisclaimerCancelBtn;
+
+  /// No description provided for @communityDisclaimerConfirmBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Accept & Enable'**
+  String get communityDisclaimerConfirmBtn;
 }
 
 class _AppLocalizationsDelegate

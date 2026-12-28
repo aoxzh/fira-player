@@ -2363,5 +2363,140 @@
   "libraryBatchExitSelect": "Done Selecting",
   "bookmarksHubTitle": "Video Bookmarks",
   "openLocalPlaylistLabel": "Open Local Playlist",
-  "shaderStudioTitle": "Shader Studio"
+  "shaderStudioTitle": "Shader Studio",
+  "castManualIpHint": "TV IP or UPnP URL (e.g. 192.168.1.88)",
+  "castManualConnect": "Connect",
+  "castManualNotFound": "No DLNA renderer found at {target}",
+  "@castManualNotFound": {
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "castModeDirectBanner": "Direct playback · TV streams directly",
+  "castModeRelayBanner": "LAN relay active · keep device awake",
+  "castResumeLocally": "Continue on This Device",
+  "searchPinyinSuggestionsLabel": "Local Suggestions",
+  "lanPushTitle": "Send from Phone (LAN QR)",
+  "lanPushSubtitle": "Scan with your phone camera on the same Wi-Fi to send URLs, subtitles, server addresses, or a TMDB key.",
+  "lanPushScanHint": "Open this link on a phone on the same Wi-Fi to view and copy the sanitized Markdown report.",
+  "lanPushReceivedToast": "Received from phone: {kind}",
+  "@lanPushReceivedToast": {
+    "placeholders": {
+      "kind": {
+        "type": "String"
+      }
+    }
+  },
+  "lanPushSecurityNote": "One-time 192-bit token on local Wi-Fi only. Port closes immediately when this dialog closes.",
+  "lanPushRetry": "Retry",
+  "crashBlackboxTitle": "Crash & Playback Diagnostics",
+  "crashBlackboxAbnormalExit": "ABNORMAL EXIT",
+  "crashBlackboxNormalExit": "NORMAL EXIT",
+  "crashBlackboxQrExport": "QR Export",
+  "crashBlackboxQrTitle": "Scan QR to Export to Phone",
+  "crashBlackboxQrUnavailable": "LAN QR export requires an active local core.",
+  "crashBlackboxClearLogs": "Clear Logs",
+  "crashBlackboxClearedToast": "Local diagnostic logs cleared.",
+  "lanSyncTitle": "LAN Watch-Progress Sync",
+  "lanSyncSubtitle": "Automatically discover FirePlayer devices on the same Wi-Fi to merge watch history and resume positions without a NAS or server.",
+  "lanSyncEnable": "Enable LAN progress sync",
+  "lanSyncPrivacyNote": "Progress Only · Zero Credentials",
+  "lanSyncPeersOnline": "{count, plural, =1{1 device online} other{{count} devices online}}",
+  "@lanSyncPeersOnline": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "lanSyncNoPeers": "Listening on local Wi-Fi… Open FirePlayer on another device on the same network.",
+  "lanSyncSyncNow": "Sync Now",
+  "lanSyncMergedToast": "LAN sync complete · merged {merged} updates from {peers} devices",
+  "@lanSyncMergedToast": {
+    "placeholders": {
+      "merged": {
+        "type": "int"
+      },
+      "peers": {
+        "type": "int"
+      }
+    }
+  },
+  "playerDoviShaderFallback": "Dolby Vision P5 Fallback Shader",
+  "playerDoviShaderFallbackDesc": "Apply portable IPT-PQ-c2 color mapping on vo=gpu when gpu-next is unavailable (excludes HDR10, HLG, P7/P8, and 8-bit).",
+  "playerLowRamProfileBadge": "Low-RAM Adaptive Profile",
+  "playerPgsUnsupportedHint": "This build lacks a PGS bitmap subtitle decoder; select a text subtitle track instead.",
+  "playerLinkRefreshedToast": "Stream link expired — refreshed automatically.",
+  "playerStallDowngradePrompt": "Frequent buffering detected. Lower stream quality for smoother playback?",
+  "communitySourceUnofficialBadge": "Community · Unofficial",
+  "communityBridgeTitle": "Community Source Bridge",
+  "communitySourcesCountSubtitle": "{count} user-imported source(s)",
+  "@communitySourcesCountSubtitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "communityAddSourceTitle": "Add Community Source",
+  "communityAddSourceBtn": "Add Source",
+  "communityRevokeTooltip": "Revoke consent & clear sources",
+  "communitySourceRevokedSnack": "Consent revoked and all imported community sources cleared.",
+  "communityImportSuccessSnack": "Imported {count} community source(s).",
+  "@communityImportSuccessSnack": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "communityUnavailableKidsTitle": "Blocked in Kids Mode",
+  "communityUnavailableKidsBody": "Third-party community sources are automatically disabled while Kids Mode is active.",
+  "communityUnavailableAppStoreTitle": "Unavailable on App Store Build",
+  "communityUnavailableAppStoreBody": "Community Source Bridge is disabled in App Store distribution builds.",
+  "communityConsentGateTitle": "Disabled by Default · Informed Consent Required",
+  "communityConsentGateBody": "FirePlayer ships zero built-in feeds or subscriptions. Enable this neutral parser only if you intend to import your own community-authored JSON/XML sources.",
+  "communityReviewDisclaimerBtn": "Review Disclaimer & Enable",
+  "communityUnofficialBannerBody": "User-supplied third-party feeds · Not affiliated with, verified, or hosted by FirePlayer.",
+  "communitySearchHint": "Search inside {name}...",
+  "@communitySearchHint": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "communityCategoryAll": "All",
+  "communityEmptySourcesTitle": "No Community Sources Added",
+  "communityEmptySourcesBody": "Tap \"Add Source\" above to import a user-supplied JSON/XML feed URL or subscription manifest.",
+  "communitySourcePausedTitle": "Source Disabled",
+  "communityNoResultsTitle": "No Videos Found",
+  "communityPrevPageBtn": "Prev",
+  "communityNextPageBtn": "Next",
+  "communityToggleSourceDisable": "Disable Source",
+  "communityToggleSourceEnable": "Enable Source",
+  "communityRemoveSourceMenu": "Remove Source",
+  "communityImportTabFeedUrl": "Feed URL",
+  "communityImportTabSubUrl": "Subscription",
+  "communityImportTabPasteJson": "Paste JSON",
+  "communitySourceNameLabel": "Source Name",
+  "communityPasteJsonLabel": "Subscription Manifest JSON or Source JSON",
+  "communityQrImportBtn": "QR / Phone Push",
+  "communityImportSubmitBtn": "Import",
+  "communityNoPlayableEpisodes": "No playable http/https episodes available for this item.",
+  "communityDisclaimerTitle": "Community Source Bridge Disclaimer",
+  "communityDisclaimerIntro": "Please read carefully before enabling or importing any external community source.",
+  "communityDisclaimerClause1Title": "1. Neutral Protocol Parser Only",
+  "communityDisclaimerClause1Body": "FirePlayer only provides a neutral, generic protocol parser for community-authored JSON/XML VOD feeds and subscription manifests. FirePlayer does not host, index, proxy, or cache third-party media streams.",
+  "communityDisclaimerClause2Title": "2. Strictly Unofficial Third-Party Origin",
+  "communityDisclaimerClause2Body": "All rules, feeds, subscriptions, metadata, and playback URLs come exclusively from community or user-supplied sources. They are NOT official, NOT affiliated with, NOT verified, and NOT endorsed by FirePlayer.",
+  "communityDisclaimerClause3Title": "3. Zero Bundled Content & Strict Gating",
+  "communityDisclaimerClause3Body": "FirePlayer ships with zero built-in community sources or default subscriptions. This bridge is disabled by default, unavailable on App Store builds, blocked in Kids Mode, and can be revoked at any time to clear all imported sources.",
+  "communityDisclaimerClause4Title": "4. User Legal & Copyright Responsibility",
+  "communityDisclaimerClause4Body": "You are solely responsible for verifying that every source you import and every stream you play complies with applicable copyright, licensing, and local laws in your jurisdiction.",
+  "communityDisclaimerAcceptCheckbox": "I understand all community sources are unofficial third-party content not provided by FirePlayer, and I accept full legal & copyright responsibility.",
+  "communityDisclaimerCancelBtn": "Cancel",
+  "communityDisclaimerConfirmBtn": "Accept & Enable"
 }

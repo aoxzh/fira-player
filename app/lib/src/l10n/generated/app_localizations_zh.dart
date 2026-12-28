@@ -4497,6 +4497,280 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get shaderStudioTitle => '着色器工坊';
+
+  @override
+  String get castManualIpHint => '电视 IP 或 UPnP 地址（如 192.168.1.88）';
+
+  @override
+  String get castManualConnect => '连接';
+
+  @override
+  String castManualNotFound(String target) {
+    return '在 $target 未发现 DLNA 投屏设备';
+  }
+
+  @override
+  String get castModeDirectBanner => '直连播放 · 电视直接拉流';
+
+  @override
+  String get castModeRelayBanner => '局域网中转中 · 请保持设备唤醒';
+
+  @override
+  String get castResumeLocally => '在本机继续播放';
+
+  @override
+  String get searchPinyinSuggestionsLabel => '本地联想建议';
+
+  @override
+  String get lanPushTitle => '手机扫码推送（局域网）';
+
+  @override
+  String get lanPushSubtitle => '在同一 Wi-Fi 下使用手机扫码，即可推送链接、字幕、服务器地址或 TMDB 密钥。';
+
+  @override
+  String get lanPushScanHint => '在同一 Wi-Fi 下用手机打开此链接，即可查看并复制已脱敏的 Markdown 报告。';
+
+  @override
+  String lanPushReceivedToast(String kind) {
+    return '已收到手机推送：$kind';
+  }
+
+  @override
+  String get lanPushSecurityNote => '仅限局域网并采用一次性 192 位令牌，关闭此弹窗后立即关闭端口。';
+
+  @override
+  String get lanPushRetry => '重试';
+
+  @override
+  String get crashBlackboxTitle => '崩溃与播放诊断';
+
+  @override
+  String get crashBlackboxAbnormalExit => '异常退出';
+
+  @override
+  String get crashBlackboxNormalExit => '正常退出';
+
+  @override
+  String get crashBlackboxQrExport => '扫码导出';
+
+  @override
+  String get crashBlackboxQrTitle => '扫码导出报告到手机';
+
+  @override
+  String get crashBlackboxQrUnavailable => '局域网扫码导出需要本地核心处于运行状态。';
+
+  @override
+  String get crashBlackboxClearLogs => '清空日志';
+
+  @override
+  String get crashBlackboxClearedToast => '本地诊断日志已清空。';
+
+  @override
+  String get lanSyncTitle => '局域网进度同步';
+
+  @override
+  String get lanSyncSubtitle =>
+      '自动发现同一 Wi-Fi 下的 FirePlayer 设备，无需 NAS 或服务器即可合并观影记录与续播进度。';
+
+  @override
+  String get lanSyncEnable => '启用局域网进度同步';
+
+  @override
+  String get lanSyncPrivacyNote => '仅同步进度 · 零凭据传输';
+
+  @override
+  String lanSyncPeersOnline(int count) {
+    return '已发现 $count 台在线设备';
+  }
+
+  @override
+  String get lanSyncNoPeers => '正在监听本地 Wi-Fi… 请在同一网络下的另一台设备上打开 FirePlayer。';
+
+  @override
+  String get lanSyncSyncNow => '立即同步';
+
+  @override
+  String lanSyncMergedToast(int merged, int peers) {
+    return '局域网同步完成 · 已合并来自 $peers 台设备的 $merged 条进度';
+  }
+
+  @override
+  String get playerDoviShaderFallback => '杜比视界 P5 便携着色器回退';
+
+  @override
+  String get playerDoviShaderFallbackDesc =>
+      '当 gpu-next 不可用时，在 vo=gpu 上启用便携 IPT-PQ-c2 色彩映射（自动排除 HDR10、HLG、P7/P8 与 8-bit 片源）。';
+
+  @override
+  String get playerLowRamProfileBadge => '低内存自适应档位';
+
+  @override
+  String get playerPgsUnsupportedHint => '当前播放引擎缺少 PGS 图形字幕解码器，请改选文本字幕轨。';
+
+  @override
+  String get playerLinkRefreshedToast => '播放链接已过期，已自动静默刷新。';
+
+  @override
+  String get playerStallDowngradePrompt => '检测到频繁卡顿缓冲，是否降低画质以获得更流畅播放？';
+
+  @override
+  String get communitySourceUnofficialBadge => '社区 · 非官方';
+
+  @override
+  String get communityBridgeTitle => '通用社区源桥接';
+
+  @override
+  String communitySourcesCountSubtitle(int count) {
+    return '已导入 $count 个用户自选源';
+  }
+
+  @override
+  String get communityAddSourceTitle => '添加社区源';
+
+  @override
+  String get communityAddSourceBtn => '添加源';
+
+  @override
+  String get communityRevokeTooltip => '撤回同意并清空全部源';
+
+  @override
+  String get communitySourceRevokedSnack => '已撤回同意并清空全部已导入的社区源。';
+
+  @override
+  String communityImportSuccessSnack(int count) {
+    return '已导入 $count 个社区源。';
+  }
+
+  @override
+  String get communityUnavailableKidsTitle => '儿童模式下已屏蔽';
+
+  @override
+  String get communityUnavailableKidsBody => '启用儿童模式时，所有第三方社区源均会自动关闭并隐藏。';
+
+  @override
+  String get communityUnavailableAppStoreTitle => 'App Store 版本不可用';
+
+  @override
+  String get communityUnavailableAppStoreBody =>
+      '通用社区源桥接在 App Store 发行版中已完全关闭。';
+
+  @override
+  String get communityConsentGateTitle => '默认关闭 · 需阅读并同意免责声明';
+
+  @override
+  String get communityConsentGateBody =>
+      'FirePlayer 零内置任何点播源或订阅列表。仅当您希望自行导入第三方社区编写的通用 JSON/XML 源时再启用此中立解析器。';
+
+  @override
+  String get communityReviewDisclaimerBtn => '阅读免责声明并启用';
+
+  @override
+  String get communityUnofficialBannerBody =>
+      '用户自备第三方社区源 · 与 FirePlayer 无关，非官方审核或托管内容。';
+
+  @override
+  String communitySearchHint(String name) {
+    return '在 $name 中搜索...';
+  }
+
+  @override
+  String get communityCategoryAll => '全部';
+
+  @override
+  String get communityEmptySourcesTitle => '尚未添加社区源';
+
+  @override
+  String get communityEmptySourcesBody =>
+      '点击上方“添加源”，导入您自备的通用 JSON/XML 点播源地址或订阅清单。';
+
+  @override
+  String get communitySourcePausedTitle => '该源已停用';
+
+  @override
+  String get communityNoResultsTitle => '暂无匹配内容';
+
+  @override
+  String get communityPrevPageBtn => '上一页';
+
+  @override
+  String get communityNextPageBtn => '下一页';
+
+  @override
+  String get communityToggleSourceDisable => '停用该源';
+
+  @override
+  String get communityToggleSourceEnable => '启用该源';
+
+  @override
+  String get communityRemoveSourceMenu => '删除该源';
+
+  @override
+  String get communityImportTabFeedUrl => '点播源 URL';
+
+  @override
+  String get communityImportTabSubUrl => '订阅链接';
+
+  @override
+  String get communityImportTabPasteJson => '粘贴 JSON';
+
+  @override
+  String get communitySourceNameLabel => '源名称';
+
+  @override
+  String get communityPasteJsonLabel => '订阅清单 JSON 或单源 JSON';
+
+  @override
+  String get communityQrImportBtn => '扫码 / 手机推送';
+
+  @override
+  String get communityImportSubmitBtn => '导入';
+
+  @override
+  String get communityNoPlayableEpisodes => '该条目暂无可用的 http/https 播放剧集。';
+
+  @override
+  String get communityDisclaimerTitle => '通用社区源桥接免责声明';
+
+  @override
+  String get communityDisclaimerIntro => '在启用该功能或导入任何外部社区源之前，请仔细阅读以下条款。';
+
+  @override
+  String get communityDisclaimerClause1Title => '1. 仅提供中立的通用协议解析器';
+
+  @override
+  String get communityDisclaimerClause1Body =>
+      'FirePlayer 仅提供用于解析社区编写的通用 JSON/XML 点播源与订阅清单的中立协议解析器，不托管、不索引、不代理也不缓存任何第三方媒体流。';
+
+  @override
+  String get communityDisclaimerClause2Title => '2. 全部来源均来自第三方社区（非官方）';
+
+  @override
+  String get communityDisclaimerClause2Body =>
+      '所有规则、点播源、订阅清单、元数据及播放地址均完全由社区或用户自行提供，并非官方内容，与 FirePlayer 没有任何关联，也不代表 FirePlayer 的认可或担保。';
+
+  @override
+  String get communityDisclaimerClause3Title => '3. 零内置源与严格访问隔离';
+
+  @override
+  String get communityDisclaimerClause3Body =>
+      'FirePlayer 不内置任何社区源或默认订阅列表。该桥接模块默认关闭，在 App Store 版本中完全不可用，在儿童模式下自动屏蔽，且您可随时撤回同意并一键清空所有已导入源。';
+
+  @override
+  String get communityDisclaimerClause4Title => '4. 用户自行承担法律与版权合规责任';
+
+  @override
+  String get communityDisclaimerClause4Body =>
+      '您需自行核实并承担所导入的每一个第三方源及播放内容在您所在地区的版权、许可及相关法律法规合规责任。';
+
+  @override
+  String get communityDisclaimerAcceptCheckbox =>
+      '我已了解所有社区源均为非官方第三方内容，与 FirePlayer 无关，并愿自行承担全部法律与版权合规责任。';
+
+  @override
+  String get communityDisclaimerCancelBtn => '取消';
+
+  @override
+  String get communityDisclaimerConfirmBtn => '同意并启用';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -8995,6 +9269,281 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get shaderStudioTitle => '著色器工坊';
+
+  @override
+  String get castManualIpHint => '電視 IP 或 UPnP 位址（如 192.168.1.88）';
+
+  @override
+  String get castManualConnect => '連線';
+
+  @override
+  String castManualNotFound(String target) {
+    return '在 $target 未發現 DLNA 投放裝置';
+  }
+
+  @override
+  String get castModeDirectBanner => '直連播放 · 電視直接串流';
+
+  @override
+  String get castModeRelayBanner => '區域網路中繼中 · 請保持裝置喚醒';
+
+  @override
+  String get castResumeLocally => '在本機繼續播放';
+
+  @override
+  String get searchPinyinSuggestionsLabel => '本機聯想建議';
+
+  @override
+  String get lanPushTitle => '手機掃碼推送（區域網路）';
+
+  @override
+  String get lanPushSubtitle => '在同一 Wi-Fi 下使用手機掃碼，即可推送網址、字幕、伺服器位址或 TMDB 金鑰。';
+
+  @override
+  String get lanPushScanHint =>
+      '在同一 Wi-Fi 下用手機開啟此連結，即可檢視並複製已去識別化的 Markdown 報告。';
+
+  @override
+  String lanPushReceivedToast(String kind) {
+    return '已收到手機推送：$kind';
+  }
+
+  @override
+  String get lanPushSecurityNote => '僅限區域網路並採用一次性 192 位元權杖，關閉此視窗後立即關閉連接埠。';
+
+  @override
+  String get lanPushRetry => '重試';
+
+  @override
+  String get crashBlackboxTitle => '當機與播放診斷';
+
+  @override
+  String get crashBlackboxAbnormalExit => '異常結束';
+
+  @override
+  String get crashBlackboxNormalExit => '正常結束';
+
+  @override
+  String get crashBlackboxQrExport => '掃碼匯出';
+
+  @override
+  String get crashBlackboxQrTitle => '掃碼匯出報告到手機';
+
+  @override
+  String get crashBlackboxQrUnavailable => '區域網路掃碼匯出需要本機核心處於執行狀態。';
+
+  @override
+  String get crashBlackboxClearLogs => '清除日誌';
+
+  @override
+  String get crashBlackboxClearedToast => '本機診斷日誌已清除。';
+
+  @override
+  String get lanSyncTitle => '區域網路進度同步';
+
+  @override
+  String get lanSyncSubtitle =>
+      '自動探索同一 Wi-Fi 下的 FirePlayer 裝置，無需 NAS 或伺服器即可合併觀影紀錄與續播進度。';
+
+  @override
+  String get lanSyncEnable => '啟用區域網路進度同步';
+
+  @override
+  String get lanSyncPrivacyNote => '僅同步進度 · 零憑證傳輸';
+
+  @override
+  String lanSyncPeersOnline(int count) {
+    return '已探索 $count 台線上裝置';
+  }
+
+  @override
+  String get lanSyncNoPeers => '正在監聽本機 Wi-Fi… 請在同一網路下的另一台裝置上開啟 FirePlayer。';
+
+  @override
+  String get lanSyncSyncNow => '立即同步';
+
+  @override
+  String lanSyncMergedToast(int merged, int peers) {
+    return '區域網路同步完成 · 已合併來自 $peers 台裝置的 $merged 筆進度';
+  }
+
+  @override
+  String get playerDoviShaderFallback => '杜比視界 P5 攜帶式著色器回退';
+
+  @override
+  String get playerDoviShaderFallbackDesc =>
+      '當 gpu-next 無法使用時，於 vo=gpu 啟用攜帶式 IPT-PQ-c2 色彩對應（自動排除 HDR10、HLG、P7/P8 與 8-bit 來源）。';
+
+  @override
+  String get playerLowRamProfileBadge => '低記憶體自適應設定檔';
+
+  @override
+  String get playerPgsUnsupportedHint => '目前播放引擎缺少 PGS 圖形字幕解碼器，請改選文字字幕軌。';
+
+  @override
+  String get playerLinkRefreshedToast => '串流連結已過期，已自動靜默重新整理。';
+
+  @override
+  String get playerStallDowngradePrompt => '偵測到頻繁緩衝卡頓，是否降低畫質以獲得更流暢播放？';
+
+  @override
+  String get communitySourceUnofficialBadge => '社群 · 非官方';
+
+  @override
+  String get communityBridgeTitle => '通用社群來源橋接';
+
+  @override
+  String communitySourcesCountSubtitle(int count) {
+    return '已匯入 $count 個使用者自選來源';
+  }
+
+  @override
+  String get communityAddSourceTitle => '新增社群來源';
+
+  @override
+  String get communityAddSourceBtn => '新增來源';
+
+  @override
+  String get communityRevokeTooltip => '撤回同意並清除全部來源';
+
+  @override
+  String get communitySourceRevokedSnack => '已撤回同意並清除全部已匯入的社群來源。';
+
+  @override
+  String communityImportSuccessSnack(int count) {
+    return '已匯入 $count 個社群來源。';
+  }
+
+  @override
+  String get communityUnavailableKidsTitle => '兒童模式下已封鎖';
+
+  @override
+  String get communityUnavailableKidsBody => '啟用兒童模式時，所有第三方社群來源均會自動關閉並隱藏。';
+
+  @override
+  String get communityUnavailableAppStoreTitle => 'App Store 版本不可用';
+
+  @override
+  String get communityUnavailableAppStoreBody =>
+      '通用社群來源橋接在 App Store 發行版中已完全關閉。';
+
+  @override
+  String get communityConsentGateTitle => '預設關閉 · 須閱讀並同意免責聲明';
+
+  @override
+  String get communityConsentGateBody =>
+      'FirePlayer 零內建任何隨選來源或訂閱清單。僅當您希望自行匯入第三方社群編寫的通用 JSON/XML 來源時再啟用此中立解析器。';
+
+  @override
+  String get communityReviewDisclaimerBtn => '閱讀免責聲明並啟用';
+
+  @override
+  String get communityUnofficialBannerBody =>
+      '使用者自備第三方社群來源 · 與 FirePlayer 無關，非官方審核或託管內容。';
+
+  @override
+  String communitySearchHint(String name) {
+    return '在 $name 中搜尋...';
+  }
+
+  @override
+  String get communityCategoryAll => '全部';
+
+  @override
+  String get communityEmptySourcesTitle => '尚未新增社群來源';
+
+  @override
+  String get communityEmptySourcesBody =>
+      '點擊上方「新增來源」，匯入您自備的通用 JSON/XML 隨選來源網址或訂閱清單。';
+
+  @override
+  String get communitySourcePausedTitle => '此來源已停用';
+
+  @override
+  String get communityNoResultsTitle => '暫無相符內容';
+
+  @override
+  String get communityPrevPageBtn => '上一頁';
+
+  @override
+  String get communityNextPageBtn => '下一頁';
+
+  @override
+  String get communityToggleSourceDisable => '停用此來源';
+
+  @override
+  String get communityToggleSourceEnable => '啟用此來源';
+
+  @override
+  String get communityRemoveSourceMenu => '移除此來源';
+
+  @override
+  String get communityImportTabFeedUrl => '隨選來源 URL';
+
+  @override
+  String get communityImportTabSubUrl => '訂閱連結';
+
+  @override
+  String get communityImportTabPasteJson => '貼上 JSON';
+
+  @override
+  String get communitySourceNameLabel => '來源名稱';
+
+  @override
+  String get communityPasteJsonLabel => '訂閱清單 JSON 或單一來源 JSON';
+
+  @override
+  String get communityQrImportBtn => '掃碼 / 手機推送';
+
+  @override
+  String get communityImportSubmitBtn => '匯入';
+
+  @override
+  String get communityNoPlayableEpisodes => '此項目暫無可用的 http/https 播放劇集。';
+
+  @override
+  String get communityDisclaimerTitle => '通用社群來源橋接免責聲明';
+
+  @override
+  String get communityDisclaimerIntro => '在啟用此功能或匯入任何外部社群來源之前，請仔細閱讀以下條款。';
+
+  @override
+  String get communityDisclaimerClause1Title => '1. 僅提供中立的通用協定解析器';
+
+  @override
+  String get communityDisclaimerClause1Body =>
+      'FirePlayer 僅提供用於解析社群編寫的通用 JSON/XML 隨選來源與訂閱清單的中立協定解析器，不託管、不索引、不代理亦不快取任何第三方媒體串流。';
+
+  @override
+  String get communityDisclaimerClause2Title => '2. 全部來源均來自第三方社群（非官方）';
+
+  @override
+  String get communityDisclaimerClause2Body =>
+      '所有規則、隨選來源、訂閱清單、中繼資料與播放網址皆完全由社群或使用者自行提供，並非官方內容，與 FirePlayer 無任何關聯，亦不代表 FirePlayer 之認可或擔保。';
+
+  @override
+  String get communityDisclaimerClause3Title => '3. 零內建來源與嚴格存取隔離';
+
+  @override
+  String get communityDisclaimerClause3Body =>
+      'FirePlayer 不內建任何社群來源或預設訂閱清單。此橋接模組預設關閉，於 App Store 版本完全隱藏不可用，於兒童模式自動封鎖，且您可隨時撤回同意並一鍵清除所有已匯入來源。';
+
+  @override
+  String get communityDisclaimerClause4Title => '4. 使用者自行承擔法律與著作權合規責任';
+
+  @override
+  String get communityDisclaimerClause4Body =>
+      '您須自行查核並承擔所匯入的每一個第三方來源與播放內容在您所在地區的著作權、授權及相關法律法規合規責任。';
+
+  @override
+  String get communityDisclaimerAcceptCheckbox =>
+      '我已瞭解所有社群來源均為非官方第三方內容，與 FirePlayer 無關，並願自行承擔全部法律與著作權合規責任。';
+
+  @override
+  String get communityDisclaimerCancelBtn => '取消';
+
+  @override
+  String get communityDisclaimerConfirmBtn => '同意並啟用';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -13492,4 +14041,279 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get shaderStudioTitle => '著色器工坊';
+
+  @override
+  String get castManualIpHint => '電視 IP 或 UPnP 位址（如 192.168.1.88）';
+
+  @override
+  String get castManualConnect => '連線';
+
+  @override
+  String castManualNotFound(String target) {
+    return '在 $target 未發現 DLNA 投放裝置';
+  }
+
+  @override
+  String get castModeDirectBanner => '直連播放 · 電視直接串流';
+
+  @override
+  String get castModeRelayBanner => '區域網路中繼中 · 請保持裝置喚醒';
+
+  @override
+  String get castResumeLocally => '在本機繼續播放';
+
+  @override
+  String get searchPinyinSuggestionsLabel => '本機聯想建議';
+
+  @override
+  String get lanPushTitle => '手機掃碼推送（區域網路）';
+
+  @override
+  String get lanPushSubtitle => '在同一 Wi-Fi 下使用手機掃碼，即可推送網址、字幕、伺服器位址或 TMDB 金鑰。';
+
+  @override
+  String get lanPushScanHint =>
+      '在同一 Wi-Fi 下用手機開啟此連結，即可檢視並複製已去識別化的 Markdown 報告。';
+
+  @override
+  String lanPushReceivedToast(String kind) {
+    return '已收到手機推送：$kind';
+  }
+
+  @override
+  String get lanPushSecurityNote => '僅限區域網路並採用一次性 192 位元權杖，關閉此視窗後立即關閉連接埠。';
+
+  @override
+  String get lanPushRetry => '重試';
+
+  @override
+  String get crashBlackboxTitle => '當機與播放診斷';
+
+  @override
+  String get crashBlackboxAbnormalExit => '異常結束';
+
+  @override
+  String get crashBlackboxNormalExit => '正常結束';
+
+  @override
+  String get crashBlackboxQrExport => '掃碼匯出';
+
+  @override
+  String get crashBlackboxQrTitle => '掃碼匯出報告到手機';
+
+  @override
+  String get crashBlackboxQrUnavailable => '區域網路掃碼匯出需要本機核心處於執行狀態。';
+
+  @override
+  String get crashBlackboxClearLogs => '清除日誌';
+
+  @override
+  String get crashBlackboxClearedToast => '本機診斷日誌已清除。';
+
+  @override
+  String get lanSyncTitle => '區域網路進度同步';
+
+  @override
+  String get lanSyncSubtitle =>
+      '自動探索同一 Wi-Fi 下的 FirePlayer 裝置，無需 NAS 或伺服器即可合併觀影紀錄與續播進度。';
+
+  @override
+  String get lanSyncEnable => '啟用區域網路進度同步';
+
+  @override
+  String get lanSyncPrivacyNote => '僅同步進度 · 零憑證傳輸';
+
+  @override
+  String lanSyncPeersOnline(int count) {
+    return '已探索 $count 台線上裝置';
+  }
+
+  @override
+  String get lanSyncNoPeers => '正在監聽本機 Wi-Fi… 請在同一網路下的另一台裝置上開啟 FirePlayer。';
+
+  @override
+  String get lanSyncSyncNow => '立即同步';
+
+  @override
+  String lanSyncMergedToast(int merged, int peers) {
+    return '區域網路同步完成 · 已合併來自 $peers 台裝置的 $merged 筆進度';
+  }
+
+  @override
+  String get playerDoviShaderFallback => '杜比視界 P5 攜帶式著色器回退';
+
+  @override
+  String get playerDoviShaderFallbackDesc =>
+      '當 gpu-next 無法使用時，於 vo=gpu 啟用攜帶式 IPT-PQ-c2 色彩對應（自動排除 HDR10、HLG、P7/P8 與 8-bit 來源）。';
+
+  @override
+  String get playerLowRamProfileBadge => '低記憶體自適應設定檔';
+
+  @override
+  String get playerPgsUnsupportedHint => '目前播放引擎缺少 PGS 圖形字幕解碼器，請改選文字字幕軌。';
+
+  @override
+  String get playerLinkRefreshedToast => '串流連結已過期，已自動靜默重新整理。';
+
+  @override
+  String get playerStallDowngradePrompt => '偵測到頻繁緩衝卡頓，是否降低畫質以獲得更流暢播放？';
+
+  @override
+  String get communitySourceUnofficialBadge => '社群 · 非官方';
+
+  @override
+  String get communityBridgeTitle => '通用社群來源橋接';
+
+  @override
+  String communitySourcesCountSubtitle(int count) {
+    return '已匯入 $count 個使用者自選來源';
+  }
+
+  @override
+  String get communityAddSourceTitle => '新增社群來源';
+
+  @override
+  String get communityAddSourceBtn => '新增來源';
+
+  @override
+  String get communityRevokeTooltip => '撤回同意並清除全部來源';
+
+  @override
+  String get communitySourceRevokedSnack => '已撤回同意並清除全部已匯入的社群來源。';
+
+  @override
+  String communityImportSuccessSnack(int count) {
+    return '已匯入 $count 個社群來源。';
+  }
+
+  @override
+  String get communityUnavailableKidsTitle => '兒童模式下已封鎖';
+
+  @override
+  String get communityUnavailableKidsBody => '啟用兒童模式時，所有第三方社群來源均會自動關閉並隱藏。';
+
+  @override
+  String get communityUnavailableAppStoreTitle => 'App Store 版本不可用';
+
+  @override
+  String get communityUnavailableAppStoreBody =>
+      '通用社群來源橋接在 App Store 發行版中已完全關閉。';
+
+  @override
+  String get communityConsentGateTitle => '預設關閉 · 須閱讀並同意免責聲明';
+
+  @override
+  String get communityConsentGateBody =>
+      'FirePlayer 零內建任何隨選來源或訂閱清單。僅當您希望自行匯入第三方社群編寫的通用 JSON/XML 來源時再啟用此中立解析器。';
+
+  @override
+  String get communityReviewDisclaimerBtn => '閱讀免責聲明並啟用';
+
+  @override
+  String get communityUnofficialBannerBody =>
+      '使用者自備第三方社群來源 · 與 FirePlayer 無關，非官方審核或託管內容。';
+
+  @override
+  String communitySearchHint(String name) {
+    return '在 $name 中搜尋...';
+  }
+
+  @override
+  String get communityCategoryAll => '全部';
+
+  @override
+  String get communityEmptySourcesTitle => '尚未新增社群來源';
+
+  @override
+  String get communityEmptySourcesBody =>
+      '點擊上方「新增來源」，匯入您自備的通用 JSON/XML 隨選來源網址或訂閱清單。';
+
+  @override
+  String get communitySourcePausedTitle => '此來源已停用';
+
+  @override
+  String get communityNoResultsTitle => '暫無相符內容';
+
+  @override
+  String get communityPrevPageBtn => '上一頁';
+
+  @override
+  String get communityNextPageBtn => '下一頁';
+
+  @override
+  String get communityToggleSourceDisable => '停用此來源';
+
+  @override
+  String get communityToggleSourceEnable => '啟用此來源';
+
+  @override
+  String get communityRemoveSourceMenu => '移除此來源';
+
+  @override
+  String get communityImportTabFeedUrl => '隨選來源 URL';
+
+  @override
+  String get communityImportTabSubUrl => '訂閱連結';
+
+  @override
+  String get communityImportTabPasteJson => '貼上 JSON';
+
+  @override
+  String get communitySourceNameLabel => '來源名稱';
+
+  @override
+  String get communityPasteJsonLabel => '訂閱清單 JSON 或單一來源 JSON';
+
+  @override
+  String get communityQrImportBtn => '掃碼 / 手機推送';
+
+  @override
+  String get communityImportSubmitBtn => '匯入';
+
+  @override
+  String get communityNoPlayableEpisodes => '此項目暫無可用的 http/https 播放劇集。';
+
+  @override
+  String get communityDisclaimerTitle => '通用社群來源橋接免責聲明';
+
+  @override
+  String get communityDisclaimerIntro => '在啟用此功能或匯入任何外部社群來源之前，請仔細閱讀以下條款。';
+
+  @override
+  String get communityDisclaimerClause1Title => '1. 僅提供中立的通用協定解析器';
+
+  @override
+  String get communityDisclaimerClause1Body =>
+      'FirePlayer 僅提供用於解析社群編寫的通用 JSON/XML 隨選來源與訂閱清單的中立協定解析器，不託管、不索引、不代理亦不快取任何第三方媒體串流。';
+
+  @override
+  String get communityDisclaimerClause2Title => '2. 全部來源均來自第三方社群（非官方）';
+
+  @override
+  String get communityDisclaimerClause2Body =>
+      '所有規則、隨選來源、訂閱清單、中繼資料與播放網址皆完全由社群或使用者自行提供，並非官方內容，與 FirePlayer 無任何關聯，亦不代表 FirePlayer 之認可或擔保。';
+
+  @override
+  String get communityDisclaimerClause3Title => '3. 零內建來源與嚴格存取隔離';
+
+  @override
+  String get communityDisclaimerClause3Body =>
+      'FirePlayer 不內建任何社群來源或預設訂閱清單。此橋接模組預設關閉，於 App Store 版本完全隱藏不可用，於兒童模式自動封鎖，且您可隨時撤回同意並一鍵清除所有已匯入來源。';
+
+  @override
+  String get communityDisclaimerClause4Title => '4. 使用者自行承擔法律與著作權合規責任';
+
+  @override
+  String get communityDisclaimerClause4Body =>
+      '您須自行查核並承擔所匯入的每一個第三方來源與播放內容在您所在地區的著作權、授權及相關法律法規合規責任。';
+
+  @override
+  String get communityDisclaimerAcceptCheckbox =>
+      '我已瞭解所有社群來源均為非官方第三方內容，與 FirePlayer 無關，並願自行承擔全部法律與著作權合規責任。';
+
+  @override
+  String get communityDisclaimerCancelBtn => '取消';
+
+  @override
+  String get communityDisclaimerConfirmBtn => '同意並啟用';
 }

@@ -28,6 +28,7 @@ import '../../theme/theme.dart';
 import '../cast/connect_runtime.dart';
 import '../plugins/shader_studio_sheet.dart';
 import '../settings/auto_sync_controller.dart';
+import '../settings/lan_sync_controller.dart';
 import 'android_brightness.dart';
 import 'android_media3_engine.dart';
 import 'android_player_device_bridge.dart';
@@ -39,6 +40,7 @@ import 'desktop_platform_bridge.dart';
 import 'disc_menu_interactive_layer.dart';
 import 'live_thumbnail_preview.dart';
 import 'media_kit_lazy_init.dart';
+import 'mpv_error_resilience.dart';
 import 'pc_native_hdr_surface.dart';
 import 'playback_backend_resolver.dart';
 import 'player_audio_devices.dart';
@@ -53,6 +55,7 @@ import 'player_hwdec_fallback_watcher.dart';
 import 'player_online_subtitle_sheet.dart';
 import 'player_pro_controls.dart';
 import 'player_remote_subtitle_browser.dart';
+import 'player_render_snapshot.dart';
 import 'player_session_helpers.dart';
 import 'player_settings_sheet.dart';
 import 'player_subtitle_lifecycle.dart';
@@ -255,6 +258,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   late final PlayerSleepTimerController _sleepTimer;
   late final SyncPlayController _syncPlay;
   late final AutoSyncController _autoSyncController;
+  late final LanSyncController _lanSyncNotifier;
+  final _errorSelfHeal = MpvStreamErrorSelfHealState();
   PlayerQualityPreset _qualityPreset = PlayerQualityPreset.original;
   final List<StreamSubscription<dynamic>> _subs = [];
 
@@ -269,6 +274,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     _connectNotifier = ref.read(connectRuntimeProvider.notifier);
     _refreshTickNotifier = ref.read(libraryRefreshTickProvider.notifier);
     _autoSyncController = ref.read(autoSyncControllerProvider.notifier);
+    _lanSyncNotifier = ref.read(lanSyncControllerProvider.notifier);
     _fullscreen = widget.fullscreenController ?? DesktopFullscreenController();
     _androidPip = widget.androidPipController ?? AndroidPipController();
     _androidBrightness = AndroidScreenBrightnessController();
@@ -375,17 +381,11 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
           unawaited(_fallbackFromNativeDiscMenu(fallbackUri));
           return;
         }
-        // 忽略播放正常进行时的非致命属性提示，避免视频已流畅渲染却被报错条遮挡。
-        final activelyRendering =
-            _playing &&
-            _positionVN.value > const Duration(milliseconds: 500) &&
-            (_videoWidth ?? 0) > 0;
-        if (!activelyRendering) {
-          _playbackErrorVN.value = msg;
-        }
+        final nextErr = _errorSelfHeal.onError(msg, activelyRendering: _playing && _positionVN.value > const Duration(milliseconds: 500) && (_videoWidth ?? 0) > 0);
+        if (nextErr != null) _playbackErrorVN.value = nextErr;
       }
     }));
-    _subs.add(_player.stream.buffering.listen((v) { if (!_teardown.isDisposed && !_isMedia3Active) _bufferingVN.value = v; }));
+    _subs.add(_player.stream.buffering.listen((v) { if (!_teardown.isDisposed && !_isMedia3Active) { _bufferingVN.value = v; _errorSelfHeal.notifyBufferingChanged(v); } }));
     _subs.add(_player.stream.completed.listen((done) {
       if (done && mounted && !_teardown.isDisposed && !_isMedia3Active && !_playbackEndedVN.value && !_sleepTimer.handleEpisodeCompleted()) _handlePlaybackCompleted();
     }));
@@ -439,6 +439,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
       if (v != null && v > 0) _syncAndroidAutoPip();
       if (v != null && v > 0 && !_startupBadgeShown) {
         _startupBadgeShown = true;
+        unawaited(recordFirstFrameRenderSnapshot(_player, _videoParams, v, _videoHeight));
         if (!_initialVideoProbeRan) {
           _initialVideoProbeRan = true;
           unawaited(_maybeApplyAndroidDolbyVisionProfile5Fix());
@@ -472,12 +473,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
 
   void _onPositionUpdate(Duration pos) {
     if (_teardown.isDisposed) return;
-    if (_playbackErrorVN.value != null &&
-        _playing &&
-        pos > const Duration(milliseconds: 500) &&
-        (_videoWidth ?? 0) > 0) {
-      _playbackErrorVN.value = null;
-    }
+    if (_errorSelfHeal.onPositionTick(position: pos, isPlaying: _playing, isBuffering: _bufferingVN.value, hasVideoFrame: (_videoWidth ?? 0) > 0, playbackSpeed: _speed)) { _playbackErrorVN.value = null; }
     if (_abRepeat.shouldLoop(pos)) {
       final now = DateTime.now();
       if (now.difference(_lastAbSeekAt) >= const Duration(milliseconds: 350)) {
@@ -697,6 +693,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
       if (!handoff) () => _connectNotifier.setPlayerActive(false),
       if (!handoff) () => unawaited(reportPlayerConnectIdle(_core)),
       () => unawaited(_persistProgress(fromDispose: true)),
+      () => _lanSyncNotifier.scheduleSyncOnPlaybackExit(),
     ]));
     for (final n in <ChangeNotifier>[
       _positionVN, _durationVN, _bufferVN, _bufferingVN, _osdVisibleVN,
@@ -858,7 +855,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                             onOpenDanmaku: _openDanmakuSheet, onCaptureScreenshot: () => unawaited(_captureScreenshot()),
                             onOpenProControls: _openProControlsSheet, onToggleMiniWindow: () => unawaited(_toggleDesktopPip()),
                             onOpenEngineSettings: () => _openUnifiedCinemaDrawer(PlayerDrawerTab.playback),
-                            onOpenCast: () => openPlayerCastSheet(context, itemId: widget.target.itemId, positionMs: _positionVN.value.inMilliseconds, directUri: widget.target.uri, directTitle: widget.target.title, directHeaders: widget.httpHeaders),
+                            onOpenCast: () => openPlayerCastSheet(context, itemId: widget.target.itemId, positionMs: _positionVN.value.inMilliseconds, directUri: widget.target.uri, directTitle: widget.target.title, directHeaders: widget.httpHeaders, onResumeLocally: (posMs) { unawaited(_backendSeek(Duration(milliseconds: posMs))); unawaited(_backendPlay()); }),
                             onToggleStatsHud: () { _toggleStatsHud(); _scheduleHideOsd(); }, onToggleLock: _toggleScreenLock,
                           ),
                         )),
@@ -985,7 +982,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                 topPad: topPad,
                 onRetry: () => unawaited(_retryPlaybackFromError()),
                 onSwitchSwDecode: () => unawaited(_switchToSoftwareDecodeAndReopen()),
-                onDismiss: () => _playbackErrorVN.value = null,
+                onDismiss: () { _errorSelfHeal.clearError(); _playbackErrorVN.value = null; },
                 onExit: () => unawaited(_exitPlayer()),
               ),
             ],

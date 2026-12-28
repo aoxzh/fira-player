@@ -580,6 +580,14 @@ void main() {
           find.byKey(const Key('search_remote_server_header_42')),
           findsOneWidget,
         );
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('search_remote_server_header_43')),
+          160,
+          scrollable: find.descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(Scrollable),
+          ).first,
+        );
         expect(
           find.byKey(const Key('search_remote_server_header_43')),
           findsOneWidget,

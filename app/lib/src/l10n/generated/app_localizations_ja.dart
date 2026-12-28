@@ -4547,4 +4547,287 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get shaderStudioTitle => 'シェーダースタジオ';
+
+  @override
+  String get castManualIpHint => 'テレビの IP または UPnP URL（例: 192.168.1.88）';
+
+  @override
+  String get castManualConnect => '接続';
+
+  @override
+  String castManualNotFound(String target) {
+    return '$target に DLNA レンダラーが見つかりません';
+  }
+
+  @override
+  String get castModeDirectBanner => 'ダイレクト再生 · テレビが直接ストリーミング';
+
+  @override
+  String get castModeRelayBanner => 'LAN リレー中 · 端末のスリープを防止してください';
+
+  @override
+  String get castResumeLocally => 'この端末で続きを再生';
+
+  @override
+  String get searchPinyinSuggestionsLabel => 'ローカル検索候補';
+
+  @override
+  String get lanPushTitle => 'スマホから送信（LAN QR）';
+
+  @override
+  String get lanPushSubtitle =>
+      '同じ Wi-Fi 上のスマホでスキャンし、URL・字幕・サーバー住所・TMDB キーを送信できます。';
+
+  @override
+  String get lanPushScanHint =>
+      '同じ Wi-Fi 上のスマホでこのリンクを開くと、匿名化済み Markdown レポートを表示・コピーできます。';
+
+  @override
+  String lanPushReceivedToast(String kind) {
+    return 'スマホから受信しました：$kind';
+  }
+
+  @override
+  String get lanPushSecurityNote =>
+      'ローカル Wi-Fi 専用・使い捨て 192 ビットトークン。ダイアログを閉じると即座にポートを閉じます。';
+
+  @override
+  String get lanPushRetry => '再試行';
+
+  @override
+  String get crashBlackboxTitle => 'クラッシュと再生診断';
+
+  @override
+  String get crashBlackboxAbnormalExit => '異常終了';
+
+  @override
+  String get crashBlackboxNormalExit => '正常終了';
+
+  @override
+  String get crashBlackboxQrExport => 'QR エクスポート';
+
+  @override
+  String get crashBlackboxQrTitle => 'QR をスキャンしてスマホへ出力';
+
+  @override
+  String get crashBlackboxQrUnavailable => 'LAN QR 出力にはアクティブなローカルコアが必要です。';
+
+  @override
+  String get crashBlackboxClearLogs => 'ログを消去';
+
+  @override
+  String get crashBlackboxClearedToast => 'ローカル診断ログを消去しました。';
+
+  @override
+  String get lanSyncTitle => 'LAN 再生履歴同期';
+
+  @override
+  String get lanSyncSubtitle =>
+      '同じ Wi-Fi 上の FirePlayer 端末を自動検出し、NAS やサーバー不要で視聴履歴と再生位置を統合します。';
+
+  @override
+  String get lanSyncEnable => 'LAN 再生履歴同期を有効にする';
+
+  @override
+  String get lanSyncPrivacyNote => '再生位置のみ · 認証情報ゼロ';
+
+  @override
+  String lanSyncPeersOnline(int count) {
+    return '$count 台の端末がオンライン';
+  }
+
+  @override
+  String get lanSyncNoPeers =>
+      'ローカル Wi-Fi で待機中… 同じネットワーク上の別端末で FirePlayer を開いてください。';
+
+  @override
+  String get lanSyncSyncNow => '今すぐ同期';
+
+  @override
+  String lanSyncMergedToast(int merged, int peers) {
+    return 'LAN 同期完了 · $peers 台の端末から $merged 件の進捗を統合しました';
+  }
+
+  @override
+  String get playerDoviShaderFallback => 'Dolby Vision P5 代替シェーダー';
+
+  @override
+  String get playerDoviShaderFallbackDesc =>
+      'gpu-next が利用できない場合、vo=gpu で IPT-PQ-c2 色空間変換を適用します（HDR10・HLG・P7/P8・8-bit は自動除外）。';
+
+  @override
+  String get playerLowRamProfileBadge => '低メモリ自動最適化プロファイル';
+
+  @override
+  String get playerPgsUnsupportedHint =>
+      'このビルドには PGS 画像字幕デコーダーが含まれていません。テキスト字幕トラックを選択してください。';
+
+  @override
+  String get playerLinkRefreshedToast => 'ストリーム URL の有効期限が切れたため、自動で再取得しました。';
+
+  @override
+  String get playerStallDowngradePrompt =>
+      '頻繁なバッファリングを検出しました。滑らかに再生するため画質を下げますか？';
+
+  @override
+  String get communitySourceUnofficialBadge => 'コミュニティ · 非公式';
+
+  @override
+  String get communityBridgeTitle => 'コミュニティソースブリッジ';
+
+  @override
+  String communitySourcesCountSubtitle(int count) {
+    return '$count 件のインポート済みソース';
+  }
+
+  @override
+  String get communityAddSourceTitle => 'コミュニティソースを追加';
+
+  @override
+  String get communityAddSourceBtn => 'ソース追加';
+
+  @override
+  String get communityRevokeTooltip => '同意を撤回し全ソースを削除';
+
+  @override
+  String get communitySourceRevokedSnack =>
+      '同意を撤回し、インポート済みのコミュニティソースをすべて削除しました。';
+
+  @override
+  String communityImportSuccessSnack(int count) {
+    return '$count 件のコミュニティソースをインポートしました。';
+  }
+
+  @override
+  String get communityUnavailableKidsTitle => 'キッズモードでは利用不可';
+
+  @override
+  String get communityUnavailableKidsBody =>
+      'キッズモードが有効な間は、サードパーティ製コミュニティソースは自動的に無効化されます。';
+
+  @override
+  String get communityUnavailableAppStoreTitle => 'App Store 版では利用不可';
+
+  @override
+  String get communityUnavailableAppStoreBody =>
+      'コミュニティソースブリッジは App Store 配布ビルドでは無効化されています。';
+
+  @override
+  String get communityConsentGateTitle => '初期設定は無効 · 免責事項への同意が必要';
+
+  @override
+  String get communityConsentGateBody =>
+      'FirePlayer には初期フィードや購読リストは含まれません。ご自身でコミュニティ作成の JSON/XML ソースをインポートする場合のみ有効化してください。';
+
+  @override
+  String get communityReviewDisclaimerBtn => '免責事項を確認して有効化';
+
+  @override
+  String get communityUnofficialBannerBody =>
+      'ユーザー提供のサードパーティソース · FirePlayer とは無関係であり、検証・ホストされていません。';
+
+  @override
+  String communitySearchHint(String name) {
+    return '$name 内を検索...';
+  }
+
+  @override
+  String get communityCategoryAll => 'すべて';
+
+  @override
+  String get communityEmptySourcesTitle => 'コミュニティソースが未追加です';
+
+  @override
+  String get communityEmptySourcesBody =>
+      '上の「ソース追加」から、ご自身で用意した JSON/XML フィード URL や購読マニフェストを追加してください。';
+
+  @override
+  String get communitySourcePausedTitle => 'ソースが無効です';
+
+  @override
+  String get communityNoResultsTitle => '動画が見つかりません';
+
+  @override
+  String get communityPrevPageBtn => '前へ';
+
+  @override
+  String get communityNextPageBtn => '次へ';
+
+  @override
+  String get communityToggleSourceDisable => 'ソースを無効化';
+
+  @override
+  String get communityToggleSourceEnable => 'ソースを有効化';
+
+  @override
+  String get communityRemoveSourceMenu => 'ソースを削除';
+
+  @override
+  String get communityImportTabFeedUrl => 'フィード URL';
+
+  @override
+  String get communityImportTabSubUrl => '購読 URL';
+
+  @override
+  String get communityImportTabPasteJson => 'JSON 貼付';
+
+  @override
+  String get communitySourceNameLabel => 'ソース名';
+
+  @override
+  String get communityPasteJsonLabel => '購読マニフェスト JSON または単一ソース JSON';
+
+  @override
+  String get communityQrImportBtn => 'QR / スマホ送信';
+
+  @override
+  String get communityImportSubmitBtn => 'インポート';
+
+  @override
+  String get communityNoPlayableEpisodes => '再生可能な http/https エピソードがありません。';
+
+  @override
+  String get communityDisclaimerTitle => 'コミュニティソースブリッジ免責事項';
+
+  @override
+  String get communityDisclaimerIntro =>
+      '機能を有効化または外部コミュニティソースをインポートする前に、以下の内容を必ずご確認ください。';
+
+  @override
+  String get communityDisclaimerClause1Title => '1. 中立的な汎用プロトコル解析のみを提供';
+
+  @override
+  String get communityDisclaimerClause1Body =>
+      'FirePlayer はコミュニティ作成の汎用 JSON/XML VOD フィードおよび購読マニフェストを解析する中立的なパーサーのみを提供し、第三者のメディア配信をホスト・索引・中継・キャッシュしません。';
+
+  @override
+  String get communityDisclaimerClause2Title => '2. すべて非公式のサードパーティ・コミュニティ提供';
+
+  @override
+  String get communityDisclaimerClause2Body =>
+      'すべてのルール、フィード、購読リスト、メタデータおよび再生 URL はコミュニティまたはユーザー自身の提供によるものであり、FirePlayer の公式機能ではなく、提携・検証・推奨されたものではありません。';
+
+  @override
+  String get communityDisclaimerClause3Title => '3. プリインストールソースなし・厳格な制限';
+
+  @override
+  String get communityDisclaimerClause3Body =>
+      'FirePlayer には初期設定のコミュニティソースや購読リストは一切含まれません。本機能は初期状態で無効であり、App Store 版およびキッズモードでは利用できません。いつでも同意を撤回し全ソースを削除できます。';
+
+  @override
+  String get communityDisclaimerClause4Title => '4. 法令・著作権遵守に関するユーザー責任';
+
+  @override
+  String get communityDisclaimerClause4Body =>
+      'インポートするすべてのソースおよび再生するストリームが、お住まいの地域の著作権法・ライセンスおよび関連法令に適合していることの確認と責任は、すべてユーザーご自身に帰属します。';
+
+  @override
+  String get communityDisclaimerAcceptCheckbox =>
+      'すべてのコミュニティソースが FirePlayer とは無関係な非公式サードパーティ製であることを理解し、法令・著作権上の全責任を負うことに同意します。';
+
+  @override
+  String get communityDisclaimerCancelBtn => 'キャンセル';
+
+  @override
+  String get communityDisclaimerConfirmBtn => '同意して有効化';
 }

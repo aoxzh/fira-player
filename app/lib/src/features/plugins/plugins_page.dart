@@ -16,6 +16,7 @@ import '../../widgets/fira_mascot.dart';
 import '../../widgets/fira_motion.dart';
 import '../anime/community_sources_consent.dart';
 import '../anime/kazumi_rules_sheet.dart';
+import 'community_source_entry_card.dart';
 import 'official_plugins_hub_card.dart';
 import 'plugin_browser_page.dart';
 import 'plugin_gallery_sheet.dart';
@@ -321,6 +322,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                           busy: _busy,
                         ),
                         const SizedBox(height: FiraSpacing.lg),
+                        CommunitySourceEntryCard(channel: effectiveChannel),
                         FiraSectionHeader(
                           title: l10n.pluginsCommunityHeader,
                         ),

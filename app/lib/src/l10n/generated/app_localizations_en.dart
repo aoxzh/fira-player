@@ -4628,4 +4628,303 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get shaderStudioTitle => 'Shader Studio';
+
+  @override
+  String get castManualIpHint => 'TV IP or UPnP URL (e.g. 192.168.1.88)';
+
+  @override
+  String get castManualConnect => 'Connect';
+
+  @override
+  String castManualNotFound(String target) {
+    return 'No DLNA renderer found at $target';
+  }
+
+  @override
+  String get castModeDirectBanner => 'Direct playback · TV streams directly';
+
+  @override
+  String get castModeRelayBanner => 'LAN relay active · keep device awake';
+
+  @override
+  String get castResumeLocally => 'Continue on This Device';
+
+  @override
+  String get searchPinyinSuggestionsLabel => 'Local Suggestions';
+
+  @override
+  String get lanPushTitle => 'Send from Phone (LAN QR)';
+
+  @override
+  String get lanPushSubtitle =>
+      'Scan with your phone camera on the same Wi-Fi to send URLs, subtitles, server addresses, or a TMDB key.';
+
+  @override
+  String get lanPushScanHint =>
+      'Open this link on a phone on the same Wi-Fi to view and copy the sanitized Markdown report.';
+
+  @override
+  String lanPushReceivedToast(String kind) {
+    return 'Received from phone: $kind';
+  }
+
+  @override
+  String get lanPushSecurityNote =>
+      'One-time 192-bit token on local Wi-Fi only. Port closes immediately when this dialog closes.';
+
+  @override
+  String get lanPushRetry => 'Retry';
+
+  @override
+  String get crashBlackboxTitle => 'Crash & Playback Diagnostics';
+
+  @override
+  String get crashBlackboxAbnormalExit => 'ABNORMAL EXIT';
+
+  @override
+  String get crashBlackboxNormalExit => 'NORMAL EXIT';
+
+  @override
+  String get crashBlackboxQrExport => 'QR Export';
+
+  @override
+  String get crashBlackboxQrTitle => 'Scan QR to Export to Phone';
+
+  @override
+  String get crashBlackboxQrUnavailable =>
+      'LAN QR export requires an active local core.';
+
+  @override
+  String get crashBlackboxClearLogs => 'Clear Logs';
+
+  @override
+  String get crashBlackboxClearedToast => 'Local diagnostic logs cleared.';
+
+  @override
+  String get lanSyncTitle => 'LAN Watch-Progress Sync';
+
+  @override
+  String get lanSyncSubtitle =>
+      'Automatically discover FirePlayer devices on the same Wi-Fi to merge watch history and resume positions without a NAS or server.';
+
+  @override
+  String get lanSyncEnable => 'Enable LAN progress sync';
+
+  @override
+  String get lanSyncPrivacyNote => 'Progress Only · Zero Credentials';
+
+  @override
+  String lanSyncPeersOnline(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count devices online',
+      one: '1 device online',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get lanSyncNoPeers =>
+      'Listening on local Wi-Fi… Open FirePlayer on another device on the same network.';
+
+  @override
+  String get lanSyncSyncNow => 'Sync Now';
+
+  @override
+  String lanSyncMergedToast(int merged, int peers) {
+    return 'LAN sync complete · merged $merged updates from $peers devices';
+  }
+
+  @override
+  String get playerDoviShaderFallback => 'Dolby Vision P5 Fallback Shader';
+
+  @override
+  String get playerDoviShaderFallbackDesc =>
+      'Apply portable IPT-PQ-c2 color mapping on vo=gpu when gpu-next is unavailable (excludes HDR10, HLG, P7/P8, and 8-bit).';
+
+  @override
+  String get playerLowRamProfileBadge => 'Low-RAM Adaptive Profile';
+
+  @override
+  String get playerPgsUnsupportedHint =>
+      'This build lacks a PGS bitmap subtitle decoder; select a text subtitle track instead.';
+
+  @override
+  String get playerLinkRefreshedToast =>
+      'Stream link expired — refreshed automatically.';
+
+  @override
+  String get playerStallDowngradePrompt =>
+      'Frequent buffering detected. Lower stream quality for smoother playback?';
+
+  @override
+  String get communitySourceUnofficialBadge => 'Community · Unofficial';
+
+  @override
+  String get communityBridgeTitle => 'Community Source Bridge';
+
+  @override
+  String communitySourcesCountSubtitle(int count) {
+    return '$count user-imported source(s)';
+  }
+
+  @override
+  String get communityAddSourceTitle => 'Add Community Source';
+
+  @override
+  String get communityAddSourceBtn => 'Add Source';
+
+  @override
+  String get communityRevokeTooltip => 'Revoke consent & clear sources';
+
+  @override
+  String get communitySourceRevokedSnack =>
+      'Consent revoked and all imported community sources cleared.';
+
+  @override
+  String communityImportSuccessSnack(int count) {
+    return 'Imported $count community source(s).';
+  }
+
+  @override
+  String get communityUnavailableKidsTitle => 'Blocked in Kids Mode';
+
+  @override
+  String get communityUnavailableKidsBody =>
+      'Third-party community sources are automatically disabled while Kids Mode is active.';
+
+  @override
+  String get communityUnavailableAppStoreTitle =>
+      'Unavailable on App Store Build';
+
+  @override
+  String get communityUnavailableAppStoreBody =>
+      'Community Source Bridge is disabled in App Store distribution builds.';
+
+  @override
+  String get communityConsentGateTitle =>
+      'Disabled by Default · Informed Consent Required';
+
+  @override
+  String get communityConsentGateBody =>
+      'FirePlayer ships zero built-in feeds or subscriptions. Enable this neutral parser only if you intend to import your own community-authored JSON/XML sources.';
+
+  @override
+  String get communityReviewDisclaimerBtn => 'Review Disclaimer & Enable';
+
+  @override
+  String get communityUnofficialBannerBody =>
+      'User-supplied third-party feeds · Not affiliated with, verified, or hosted by FirePlayer.';
+
+  @override
+  String communitySearchHint(String name) {
+    return 'Search inside $name...';
+  }
+
+  @override
+  String get communityCategoryAll => 'All';
+
+  @override
+  String get communityEmptySourcesTitle => 'No Community Sources Added';
+
+  @override
+  String get communityEmptySourcesBody =>
+      'Tap \"Add Source\" above to import a user-supplied JSON/XML feed URL or subscription manifest.';
+
+  @override
+  String get communitySourcePausedTitle => 'Source Disabled';
+
+  @override
+  String get communityNoResultsTitle => 'No Videos Found';
+
+  @override
+  String get communityPrevPageBtn => 'Prev';
+
+  @override
+  String get communityNextPageBtn => 'Next';
+
+  @override
+  String get communityToggleSourceDisable => 'Disable Source';
+
+  @override
+  String get communityToggleSourceEnable => 'Enable Source';
+
+  @override
+  String get communityRemoveSourceMenu => 'Remove Source';
+
+  @override
+  String get communityImportTabFeedUrl => 'Feed URL';
+
+  @override
+  String get communityImportTabSubUrl => 'Subscription';
+
+  @override
+  String get communityImportTabPasteJson => 'Paste JSON';
+
+  @override
+  String get communitySourceNameLabel => 'Source Name';
+
+  @override
+  String get communityPasteJsonLabel =>
+      'Subscription Manifest JSON or Source JSON';
+
+  @override
+  String get communityQrImportBtn => 'QR / Phone Push';
+
+  @override
+  String get communityImportSubmitBtn => 'Import';
+
+  @override
+  String get communityNoPlayableEpisodes =>
+      'No playable http/https episodes available for this item.';
+
+  @override
+  String get communityDisclaimerTitle => 'Community Source Bridge Disclaimer';
+
+  @override
+  String get communityDisclaimerIntro =>
+      'Please read carefully before enabling or importing any external community source.';
+
+  @override
+  String get communityDisclaimerClause1Title =>
+      '1. Neutral Protocol Parser Only';
+
+  @override
+  String get communityDisclaimerClause1Body =>
+      'FirePlayer only provides a neutral, generic protocol parser for community-authored JSON/XML VOD feeds and subscription manifests. FirePlayer does not host, index, proxy, or cache third-party media streams.';
+
+  @override
+  String get communityDisclaimerClause2Title =>
+      '2. Strictly Unofficial Third-Party Origin';
+
+  @override
+  String get communityDisclaimerClause2Body =>
+      'All rules, feeds, subscriptions, metadata, and playback URLs come exclusively from community or user-supplied sources. They are NOT official, NOT affiliated with, NOT verified, and NOT endorsed by FirePlayer.';
+
+  @override
+  String get communityDisclaimerClause3Title =>
+      '3. Zero Bundled Content & Strict Gating';
+
+  @override
+  String get communityDisclaimerClause3Body =>
+      'FirePlayer ships with zero built-in community sources or default subscriptions. This bridge is disabled by default, unavailable on App Store builds, blocked in Kids Mode, and can be revoked at any time to clear all imported sources.';
+
+  @override
+  String get communityDisclaimerClause4Title =>
+      '4. User Legal & Copyright Responsibility';
+
+  @override
+  String get communityDisclaimerClause4Body =>
+      'You are solely responsible for verifying that every source you import and every stream you play complies with applicable copyright, licensing, and local laws in your jurisdiction.';
+
+  @override
+  String get communityDisclaimerAcceptCheckbox =>
+      'I understand all community sources are unofficial third-party content not provided by FirePlayer, and I accept full legal & copyright responsibility.';
+
+  @override
+  String get communityDisclaimerCancelBtn => 'Cancel';
+
+  @override
+  String get communityDisclaimerConfirmBtn => 'Accept & Enable';
 }

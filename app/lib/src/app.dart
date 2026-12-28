@@ -9,6 +9,7 @@ import 'bridge/fira_core_service.dart';
 import 'bridge/fira_official_plugins_provider.dart';
 import 'features/cast/connect_runtime.dart';
 import 'features/settings/auto_sync_controller.dart';
+import 'features/settings/crash_blackbox.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'layout/tv_focus.dart';
 import 'platform/fira_deep_link.dart';
@@ -100,6 +101,9 @@ class _FiraAppState extends ConsumerState<FiraApp> with WidgetsBindingObserver {
       ref.read(networkEnvironmentMonitorProvider).onAppPaused();
       ref.read(nsfwVaultUnlockedProvider.notifier).lock();
       FiraMemoryBudget.trimImageCacheOnBackground();
+    } else if (state == AppLifecycleState.detached &&
+        CrashBlackbox.instance.isSessionStarted) {
+      unawaited(CrashBlackbox.instance.endSessionCleanly());
     }
   }
 

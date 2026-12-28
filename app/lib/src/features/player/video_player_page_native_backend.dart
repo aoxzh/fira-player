@@ -69,6 +69,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
   }
 
   Future<void> _backendSeek(Duration pos) async {
+    _errorSelfHeal.notifySeekStarted();
     if (_isMedia3Active) {
       await _androidMedia3!.seek(pos);
     } else {
