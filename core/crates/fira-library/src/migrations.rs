@@ -337,6 +337,14 @@ WHERE s.entity IN ('collection', 'playlist')
 GROUP BY s.entity_id;
 "#;
 
+const MIGRATION_0015_OFFLINE_RELIABILITY: &str = r#"
+-- Fira Player（焰狮影院）离线下载版本身份、断点指纹与配额预留（Migration 0015）
+
+ALTER TABLE offline_download ADD COLUMN file_id INTEGER;
+ALTER TABLE offline_download ADD COLUMN source_fingerprint TEXT;
+ALTER TABLE offline_download ADD COLUMN reserved_bytes INTEGER NOT NULL DEFAULT 0;
+"#;
+
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_initial.sql")),
     (2, include_str!("../migrations/0002_enrich.sql")),
@@ -352,6 +360,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (12, MIGRATION_0012_JELLYFIN_EXTRAS),
     (13, MIGRATION_0013_CUSTOM_LIBRARIES),
     (14, MIGRATION_0014_SYNC_PENDING_AND_TOMBSTONES),
+    (15, MIGRATION_0015_OFFLINE_RELIABILITY),
 ];
 
 /// 执行所有未应用的 SQL 迁移，返回是否发生了结构变更。
@@ -666,6 +675,18 @@ mod tests {
                 )
                 .expect("check migration 14 index");
             assert_eq!(exists, 1, "missing index {idx}");
+        }
+
+        // 验证 Migration 15 的离线下载扩展列已创建
+        for col in ["file_id", "source_fingerprint", "reserved_bytes"] {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info('offline_download') WHERE name = ?1",
+                    rusqlite::params![col],
+                    |r| r.get(0),
+                )
+                .expect("check migration 15 offline_download column");
+            assert_eq!(exists, 1, "missing offline_download column {col}");
         }
     }
 }

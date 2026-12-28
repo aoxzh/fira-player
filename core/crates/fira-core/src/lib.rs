@@ -87,8 +87,8 @@ pub use kazumi::{KazumiPlaybackResolution, KazumiRuleSearchGroup, StoredKazumiRu
 pub use local_discovery::LocalMediaFolder;
 pub use media_server::{MediaServerConfig, NegotiatedPlaybackStream, StreamDeliveryMode};
 pub use network::{
-    evaluate_network_away, has_remote_address, order_addresses_for_network, NetworkEnvironment,
-    NetworkStatus, SETTING_HOME_SSIDS, SETTING_MANUAL_AWAY,
+    evaluate_network_away, has_remote_address, order_addresses_for_network, NetworkConnectionType,
+    NetworkEnvironment, NetworkStatus, SETTING_HOME_SSIDS, SETTING_MANUAL_AWAY,
 };
 pub use nsfw_plugin::{
     official_nsfw_plugin_info, official_nsfw_plugin_manifest, validate_custom_nsfw_endpoint_url,
@@ -98,7 +98,8 @@ pub use nsfw_plugin::{
     SETTING_NSFW_PIN_HASH, SETTING_NSFW_TMDB_R18,
 };
 pub use offline::{
-    OfflineStorageSummary, DEFAULT_OFFLINE_QUOTA_MB, OFFLINE_WIFI_ONLY_BLOCKED_ERR,
+    OfflineSourceIdentity, OfflineStorageSummary, DEFAULT_OFFLINE_QUOTA_MB,
+    OFFLINE_QUOTA_EXCEEDED_ERR, OFFLINE_SOURCE_CHANGED_ERR, OFFLINE_WIFI_ONLY_BLOCKED_ERR,
     SETTING_NETWORK_METERED, SETTING_OFFLINE_QUOTA_MB, SETTING_OFFLINE_WIFI_ONLY,
 };
 pub use plugins::InstalledPluginInfo;
@@ -646,6 +647,10 @@ impl FiraCore {
         if key.starts_with("__fira_query__:playback:") {
             return self.handle_playback_setting_query(&key).await;
         }
+        if key.starts_with("__fira_query__:offline:") || key.starts_with("__fira_query__:network:")
+        {
+            return self.try_handle_offline_query(&key).await;
+        }
         if key.starts_with("__fira_query__:")
             || key.starts_with(custom_libraries::CMD_RESULT_CUSTOM_LIBS_PREFIX)
             || key.starts_with(subtitles_danmaku::CMD_RESULT_SUBTITLE_PREFIX)
@@ -933,7 +938,15 @@ impl FiraCore {
                     .await?;
                 Ok(())
             }
-            _ => self.library.set_setting(key, value).await,
+            _ => {
+                let is_offline_net_key =
+                    key == SETTING_OFFLINE_WIFI_ONLY || key == SETTING_NETWORK_METERED;
+                self.library.set_setting(key, value).await?;
+                if is_offline_net_key {
+                    self.reconcile_offline_downloads_for_network().await;
+                }
+                Ok(())
+            }
         }
     }
 
@@ -1291,12 +1304,14 @@ impl FiraCore {
         })
     }
 
-    /// 更新平台注入的网络环境（蜂窝 / Wi-Fi SSID / 电量）并刷新故障转移顺序。
+    /// 更新平台注入的网络环境（蜂窝 / Wi-Fi / 有线 / 计费 / SSID / 电量），刷新故障转移顺序并实时重评估离线下载策略。
     pub async fn set_network_environment(&self, env: NetworkEnvironment) -> Result<NetworkStatus> {
         if let Ok(mut guard) = self.network_env.write() {
             *guard = env;
         }
-        self.network_status().await
+        let status = self.network_status().await?;
+        self.reconcile_offline_downloads_for_network().await;
+        Ok(status)
     }
 
     /// 更新家庭 Wi-Fi SSID 列表与手动外出模式开关。

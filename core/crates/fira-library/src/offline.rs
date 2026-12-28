@@ -6,7 +6,7 @@
 
 use crate::db::DbResultExt;
 use crate::Library;
-use fira_types::{now_ms, MediaItemId, Result};
+use fira_types::{now_ms, FiraError, MediaItemId, Result};
 use rusqlite::{params, OptionalExtension};
 
 /// 离线任务状态。
@@ -79,6 +79,12 @@ pub struct OfflineDownloadRecord {
     pub error: Option<String>,
     /// 最近更新时间（Unix 毫秒）。
     pub updated_at: i64,
+    /// 关联的具体文件版本 ID（`media_file.id`）。
+    pub file_id: Option<i64>,
+    /// 持久化源文件版本指纹（JSON：`file_id`/`etag`/`size_bytes`/`mtime_ms`/断点边界哈希）。
+    pub source_fingerprint: Option<String>,
+    /// 当前为配额预留的字节数（排队/下载中为预计或已写最大值，暂停为实际局部字节，完成/失败/取消为 0）。
+    pub reserved_bytes: u64,
 }
 
 fn map_offline_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<OfflineDownloadRecord> {
@@ -96,21 +102,34 @@ fn map_offline_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<OfflineDownloadRec
         bytes_total: r.get::<_, i64>(9)?.max(0) as u64,
         error: r.get(10)?,
         updated_at: r.get(11)?,
+        file_id: r.get(12)?,
+        source_fingerprint: r.get(13)?,
+        reserved_bytes: r.get::<_, i64>(14)?.max(0) as u64,
     })
 }
+
+const OFFLINE_SELECT_COLS: &str = "item_id, item_uid, title, subtitle, container, poster_path,
+    local_path, status, bytes_done, bytes_total, error, updated_at,
+    file_id, source_fingerprint, reserved_bytes";
+
+const COMMITTED_BYTES_EXPR: &str = "COALESCE(SUM(
+    CASE status
+        WHEN 'completed' THEN bytes_done
+        WHEN 'queued' THEN CASE WHEN reserved_bytes > bytes_done THEN reserved_bytes ELSE bytes_done END
+        WHEN 'downloading' THEN CASE WHEN reserved_bytes > bytes_done THEN reserved_bytes ELSE bytes_done END
+        WHEN 'paused' THEN bytes_done
+        ELSE 0
+    END
+), 0)";
 
 impl Library {
     /// 列出全部离线缓存记录（按最近更新倒序）。
     pub async fn list_offline_downloads(&self) -> Result<Vec<OfflineDownloadRecord>> {
         self.read(|conn| {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT item_id, item_uid, title, subtitle, container, poster_path,
-                            local_path, status, bytes_done, bytes_total, error, updated_at
-                     FROM offline_download
-                     ORDER BY updated_at DESC",
-                )
-                .db()?;
+            let sql = format!(
+                "SELECT {OFFLINE_SELECT_COLS} FROM offline_download ORDER BY updated_at DESC"
+            );
+            let mut stmt = conn.prepare(&sql).db()?;
             let rows = stmt.query_map([], map_offline_row).db()?;
             let mut out = Vec::new();
             for r in rows {
@@ -127,16 +146,12 @@ impl Library {
         item_id: MediaItemId,
     ) -> Result<Option<OfflineDownloadRecord>> {
         self.read(move |conn| {
-            conn.query_row(
-                "SELECT item_id, item_uid, title, subtitle, container, poster_path,
-                        local_path, status, bytes_done, bytes_total, error, updated_at
-                 FROM offline_download
-                 WHERE item_id = ?1",
-                params![item_id.0],
-                map_offline_row,
-            )
-            .optional()
-            .db()
+            let sql = format!(
+                "SELECT {OFFLINE_SELECT_COLS} FROM offline_download WHERE item_id = ?1"
+            );
+            conn.query_row(&sql, params![item_id.0], map_offline_row)
+                .optional()
+                .db()
         })
         .await
     }
@@ -147,8 +162,9 @@ impl Library {
             conn.execute(
                 "INSERT INTO offline_download(
                     item_id, item_uid, title, subtitle, container, poster_path,
-                    local_path, status, bytes_done, bytes_total, error, updated_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                    local_path, status, bytes_done, bytes_total, error, updated_at,
+                    file_id, source_fingerprint, reserved_bytes
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
                  ON CONFLICT(item_id) DO UPDATE SET
                     item_uid = excluded.item_uid,
                     title = excluded.title,
@@ -160,7 +176,10 @@ impl Library {
                     bytes_done = excluded.bytes_done,
                     bytes_total = excluded.bytes_total,
                     error = excluded.error,
-                    updated_at = excluded.updated_at",
+                    updated_at = excluded.updated_at,
+                    file_id = excluded.file_id,
+                    source_fingerprint = excluded.source_fingerprint,
+                    reserved_bytes = excluded.reserved_bytes",
                 params![
                     rec.item_id.0,
                     rec.item_uid,
@@ -174,6 +193,9 @@ impl Library {
                     rec.bytes_total as i64,
                     rec.error,
                     rec.updated_at,
+                    rec.file_id,
+                    rec.source_fingerprint,
+                    rec.reserved_bytes as i64,
                 ],
             )
             .db()?;
@@ -182,7 +204,168 @@ impl Library {
         .await
     }
 
-    /// 更新下载进度与状态。
+    /// 在单个 SQLite 事务中原子地检查配额并预留字节数、写入或更新离线任务记录。
+    ///
+    /// 配额核算排除 `rec.item_id` 自身，确保暂停恢复或失败重试不会重复扣费：
+    /// - `completed`: 计入 `bytes_done`
+    /// - `queued` / `downloading`: 计入 `MAX(reserved_bytes, bytes_done)`
+    /// - `paused`: 计入实际局部字节 `bytes_done`
+    /// - `failed` / `cancelled`: 0（已释放预留）
+    pub async fn reserve_and_upsert_offline_download(
+        &self,
+        mut rec: OfflineDownloadRecord,
+        quota_bytes: u64,
+    ) -> Result<OfflineDownloadRecord> {
+        self.write(move |conn| {
+            let tx = conn.transaction().db()?;
+            let other_committed: i64 = tx
+                .query_row(
+                    &format!(
+                        "SELECT {COMMITTED_BYTES_EXPR} FROM offline_download WHERE item_id != ?1"
+                    ),
+                    params![rec.item_id.0],
+                    |r| r.get(0),
+                )
+                .db()?;
+            let other_committed = other_committed.max(0) as u64;
+            let requested = match rec.status {
+                OfflineStatus::Queued | OfflineStatus::Downloading => {
+                    rec.reserved_bytes.max(rec.bytes_total).max(rec.bytes_done)
+                }
+                OfflineStatus::Paused => rec.bytes_done,
+                OfflineStatus::Completed => rec.bytes_done,
+                OfflineStatus::Failed | OfflineStatus::Cancelled => 0,
+            };
+            if quota_bytes > 0 && other_committed.saturating_add(requested) > quota_bytes {
+                return Err(FiraError::invalid(format!(
+                    "offline_quota_exceeded: offline cache quota exceeded \
+                     (committed={other_committed}, requested={requested}, quota={quota_bytes}); \
+                     raise quota or remove old downloads"
+                )));
+            }
+            rec.reserved_bytes = match rec.status {
+                OfflineStatus::Queued | OfflineStatus::Downloading => requested,
+                OfflineStatus::Paused => rec.bytes_done,
+                OfflineStatus::Completed | OfflineStatus::Failed | OfflineStatus::Cancelled => 0,
+            };
+            tx.execute(
+                "INSERT INTO offline_download(
+                    item_id, item_uid, title, subtitle, container, poster_path,
+                    local_path, status, bytes_done, bytes_total, error, updated_at,
+                    file_id, source_fingerprint, reserved_bytes
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                 ON CONFLICT(item_id) DO UPDATE SET
+                    item_uid = excluded.item_uid,
+                    title = excluded.title,
+                    subtitle = excluded.subtitle,
+                    container = excluded.container,
+                    poster_path = excluded.poster_path,
+                    local_path = excluded.local_path,
+                    status = excluded.status,
+                    bytes_done = excluded.bytes_done,
+                    bytes_total = excluded.bytes_total,
+                    error = excluded.error,
+                    updated_at = excluded.updated_at,
+                    file_id = excluded.file_id,
+                    source_fingerprint = excluded.source_fingerprint,
+                    reserved_bytes = excluded.reserved_bytes",
+                params![
+                    rec.item_id.0,
+                    rec.item_uid,
+                    rec.title,
+                    rec.subtitle,
+                    rec.container,
+                    rec.poster_path,
+                    rec.local_path,
+                    rec.status.as_str(),
+                    rec.bytes_done as i64,
+                    rec.bytes_total as i64,
+                    rec.error,
+                    rec.updated_at,
+                    rec.file_id,
+                    rec.source_fingerprint,
+                    rec.reserved_bytes as i64,
+                ],
+            )
+            .db()?;
+            tx.commit().db()?;
+            Ok(rec)
+        })
+        .await
+    }
+
+    /// 在单个 SQLite 事务中校验未知长度或增长中任务的配额，并原子更新预留字节数。
+    pub async fn check_and_reserve_offline_bytes(
+        &self,
+        item_id: MediaItemId,
+        bytes_done: u64,
+        bytes_total: u64,
+        quota_bytes: u64,
+    ) -> Result<()> {
+        let now = now_ms();
+        self.write(move |conn| {
+            let tx = conn.transaction().db()?;
+            let other_committed: i64 = tx
+                .query_row(
+                    &format!(
+                        "SELECT {COMMITTED_BYTES_EXPR} FROM offline_download WHERE item_id != ?1"
+                    ),
+                    params![item_id.0],
+                    |r| r.get(0),
+                )
+                .db()?;
+            let other_committed = other_committed.max(0) as u64;
+            let needed = bytes_total.max(bytes_done);
+            if quota_bytes > 0 && other_committed.saturating_add(needed) > quota_bytes {
+                return Err(FiraError::invalid(format!(
+                    "offline_quota_exceeded: offline cache quota exceeded while downloading \
+                     (committed={other_committed}, needed={needed}, quota={quota_bytes}); \
+                     raise quota or remove old downloads"
+                )));
+            }
+            tx.execute(
+                "UPDATE offline_download
+                 SET bytes_done = ?1,
+                     bytes_total = ?2,
+                     reserved_bytes = CASE WHEN reserved_bytes > ?3 THEN reserved_bytes ELSE ?3 END,
+                     updated_at = ?4
+                 WHERE item_id = ?5 AND status IN ('queued', 'downloading')",
+                params![
+                    bytes_done as i64,
+                    bytes_total as i64,
+                    needed as i64,
+                    now,
+                    item_id.0,
+                ],
+            )
+            .db()?;
+            tx.commit().db()?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// 更新持久化源文件版本指纹。
+    pub async fn update_offline_source_fingerprint(
+        &self,
+        item_id: MediaItemId,
+        source_fingerprint: Option<String>,
+    ) -> Result<()> {
+        let now = now_ms();
+        self.write(move |conn| {
+            conn.execute(
+                "UPDATE offline_download
+                 SET source_fingerprint = ?1, updated_at = ?2
+                 WHERE item_id = ?3",
+                params![source_fingerprint, now, item_id.0],
+            )
+            .db()?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// 更新下载进度与状态，并按状态同步维护 `reserved_bytes`（取消/失败/完成释放预留，暂停保留实际局部字节）。
     pub async fn update_offline_progress(
         &self,
         item_id: MediaItemId,
@@ -193,20 +376,73 @@ impl Library {
     ) -> Result<()> {
         let now = now_ms();
         self.write(move |conn| {
-            conn.execute(
-                "UPDATE offline_download
-                 SET status = ?1, bytes_done = ?2, bytes_total = ?3, error = ?4, updated_at = ?5
-                 WHERE item_id = ?6",
-                params![
-                    status.as_str(),
-                    bytes_done as i64,
-                    bytes_total as i64,
-                    error,
-                    now,
-                    item_id.0,
-                ],
-            )
-            .db()?;
+            match status {
+                OfflineStatus::Queued | OfflineStatus::Downloading => {
+                    let needed = bytes_total.max(bytes_done) as i64;
+                    conn.execute(
+                        "UPDATE offline_download
+                         SET status = ?1,
+                             bytes_done = ?2,
+                             bytes_total = ?3,
+                             error = ?4,
+                             reserved_bytes = CASE WHEN reserved_bytes > ?5 THEN reserved_bytes ELSE ?5 END,
+                             updated_at = ?6
+                         WHERE item_id = ?7",
+                        params![
+                            status.as_str(),
+                            bytes_done as i64,
+                            bytes_total as i64,
+                            error,
+                            needed,
+                            now,
+                            item_id.0,
+                        ],
+                    )
+                    .db()?;
+                }
+                OfflineStatus::Paused => {
+                    conn.execute(
+                        "UPDATE offline_download
+                         SET status = ?1,
+                             bytes_done = ?2,
+                             bytes_total = ?3,
+                             error = ?4,
+                             reserved_bytes = ?2,
+                             updated_at = ?5
+                         WHERE item_id = ?6",
+                        params![
+                            status.as_str(),
+                            bytes_done as i64,
+                            bytes_total as i64,
+                            error,
+                            now,
+                            item_id.0,
+                        ],
+                    )
+                    .db()?;
+                }
+                OfflineStatus::Completed | OfflineStatus::Failed | OfflineStatus::Cancelled => {
+                    conn.execute(
+                        "UPDATE offline_download
+                         SET status = ?1,
+                             bytes_done = ?2,
+                             bytes_total = ?3,
+                             error = ?4,
+                             reserved_bytes = 0,
+                             updated_at = ?5
+                         WHERE item_id = ?6",
+                        params![
+                            status.as_str(),
+                            bytes_done as i64,
+                            bytes_total as i64,
+                            error,
+                            now,
+                            item_id.0,
+                        ],
+                    )
+                    .db()?;
+                }
+            }
             Ok(())
         })
         .await
@@ -239,6 +475,28 @@ impl Library {
             let total: i64 = conn
                 .query_row(
                     "SELECT COALESCE(SUM(bytes_done), 0) FROM offline_download WHERE status = 'completed'",
+                    [],
+                    |r| r.get(0),
+                )
+                .db()?;
+            Ok(total.max(0) as u64)
+        })
+        .await
+    }
+
+    /// 统计当前排队/下载中预留字节数 + 已暂停任务实际局部字节数。
+    pub async fn offline_reserved_bytes(&self) -> Result<u64> {
+        self.read(|conn| {
+            let total: i64 = conn
+                .query_row(
+                    "SELECT COALESCE(SUM(
+                        CASE status
+                            WHEN 'queued' THEN CASE WHEN reserved_bytes > bytes_done THEN reserved_bytes ELSE bytes_done END
+                            WHEN 'downloading' THEN CASE WHEN reserved_bytes > bytes_done THEN reserved_bytes ELSE bytes_done END
+                            WHEN 'paused' THEN bytes_done
+                            ELSE 0
+                        END
+                    ), 0) FROM offline_download",
                     [],
                     |r| r.get(0),
                 )
