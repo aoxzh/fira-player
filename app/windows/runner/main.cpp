@@ -11,6 +11,27 @@
 
 namespace {
 
+std::wstring Utf16FromUtf8(const std::string& utf8_string) {
+  if (utf8_string.empty()) {
+    return std::wstring();
+  }
+  const int input_length = static_cast<int>(utf8_string.size());
+  const int target_length = ::MultiByteToWideChar(
+      CP_UTF8, MB_ERR_INVALID_CHARS, utf8_string.data(), input_length,
+      nullptr, 0);
+  if (target_length <= 0) {
+    return std::wstring();
+  }
+  std::wstring utf16_string(static_cast<size_t>(target_length), L'\0');
+  const int converted_length = ::MultiByteToWideChar(
+      CP_UTF8, MB_ERR_INVALID_CHARS, utf8_string.data(), input_length,
+      utf16_string.data(), target_length);
+  if (converted_length <= 0) {
+    return std::wstring();
+  }
+  return utf16_string;
+}
+
 // Normalize Windows CLI startup arguments ("Open With" file paths, relative
 // paths, and direct URLs) before passing them to Dart `main(List<String> args)`.
 std::vector<std::string> NormalizeLaunchArguments(
@@ -25,13 +46,17 @@ std::vector<std::string> NormalizeLaunchArguments(
       normalized.push_back(std::move(arg));
       continue;
     }
-    std::error_code ec;
-    std::filesystem::path candidate = std::filesystem::u8path(arg);
-    if (candidate.is_relative() && std::filesystem::exists(candidate, ec)) {
-      std::filesystem::path resolved = std::filesystem::absolute(candidate, ec);
-      if (!ec) {
-        normalized.push_back(Utf8FromUtf16(resolved.wstring().c_str()));
-        continue;
+    std::wstring wide_arg = Utf16FromUtf8(arg);
+    if (!wide_arg.empty()) {
+      std::error_code ec;
+      std::filesystem::path candidate(wide_arg);
+      if (candidate.is_relative() && std::filesystem::exists(candidate, ec)) {
+        std::filesystem::path resolved =
+            std::filesystem::absolute(candidate, ec);
+        if (!ec) {
+          normalized.push_back(Utf8FromUtf16(resolved.wstring().c_str()));
+          continue;
+        }
       }
     }
     normalized.push_back(std::move(arg));
