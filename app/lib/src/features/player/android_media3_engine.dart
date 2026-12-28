@@ -11,7 +11,100 @@ import '../../bridge/fira_library_bridge_ext.dart';
 import '../../rust/api.dart' as rust_api;
 import 'player_engine_types.dart';
 import 'player_pro_controls.dart';
+import 'player_subtitle_lifecycle.dart';
 import 'subtitle_style_sheet.dart';
+
+/// Resolves whether a live backend switch (`libmpv <-> Media3` or fallback)
+/// or stream quality re-negotiation should resume playback (`true`) or stay
+/// paused (`false`).
+///
+/// Unlike initial player open (which uses `widget.autoPlay`), live switches
+/// preserve the user's current playback intent:
+/// - Actively playing -> `true`
+/// - Buffering -> honors explicit [desiredPlaying] when known, else `true`
+/// - Manually paused / idle -> `false`
+bool resolveBackendSwitchAutoPlay({
+  required bool isPlaying,
+  required bool isBuffering,
+  bool? desiredPlaying,
+}) {
+  if (isPlaying) return true;
+  if (isBuffering) return desiredPlaying ?? true;
+  return false;
+}
+
+/// One-shot coordinator that applies detail-page pre-selected audio/subtitle
+/// tracks on Android Media3 when the first valid tracks event arrives, while
+/// ensuring subsequent track refresh events preserve manual user selections.
+class Media3InitialTrackApplier {
+  Media3InitialTrackApplier({
+    this.initialAudioIndex,
+    this.initialSubtitleIndex,
+  }) : _audioApplied = initialAudioIndex == null,
+       _subtitleApplied = initialSubtitleIndex == null;
+
+  final int? initialAudioIndex;
+  final int? initialSubtitleIndex;
+
+  bool _audioApplied;
+  bool _subtitleApplied;
+
+  bool get isAudioPending => !_audioApplied;
+  bool get isSubtitlePending => !_subtitleApplied;
+
+  void markUserAudioChanged() {
+    _audioApplied = true;
+  }
+
+  void markUserSubtitleChanged() {
+    _subtitleApplied = true;
+  }
+
+  /// Evaluates an incoming Media3 [tracks] snapshot and returns any pending
+  /// pre-selected audio/subtitle track to apply ONCE.
+  ({AudioTrack? audio, SubtitleTrack? subtitle}) resolvePendingForTracks(
+    Tracks tracks,
+  ) {
+    if (_audioApplied && _subtitleApplied) {
+      return (audio: null, subtitle: null);
+    }
+    if (!hasRealMediaTracks(tracks)) {
+      return (audio: null, subtitle: null);
+    }
+
+    final selectableAudio = tracks.audio
+        .where((t) => t.id.isNotEmpty && t.id != 'auto' && t.id != 'no')
+        .toList(growable: false);
+    final selectableSubs = tracks.subtitle
+        .where((t) => t.id.isNotEmpty && t.id != 'auto' && t.id != 'no')
+        .toList(growable: false);
+
+    AudioTrack? audioToApply;
+    if (!_audioApplied && selectableAudio.isNotEmpty) {
+      _audioApplied = true;
+      final idx = initialAudioIndex!;
+      if (idx >= 0 && idx < selectableAudio.length) {
+        audioToApply = selectableAudio[idx];
+      }
+    }
+
+    SubtitleTrack? subtitleToApply;
+    if (!_subtitleApplied) {
+      final idx = initialSubtitleIndex!;
+      if (idx == -1) {
+        _subtitleApplied = true;
+        subtitleToApply = SubtitleTrack.no();
+      } else if (selectableSubs.isNotEmpty) {
+        _subtitleApplied = true;
+        if (idx >= 0 && idx < selectableSubs.length) {
+          subtitleToApply = selectableSubs[idx];
+        }
+      }
+    }
+
+    return (audio: audioToApply, subtitle: subtitleToApply);
+  }
+}
 
 /// Persisted setting keys shared with StorageCacheSettingsCard.
 const String _kMedia3PlaybackCacheEnabledKey = 'playback.cache_enabled';
@@ -48,6 +141,7 @@ class AndroidMedia3Engine {
   final _durationCtrl = StreamController<Duration>.broadcast();
   final _bufferCtrl = StreamController<Duration>.broadcast();
   final _playingCtrl = StreamController<bool>.broadcast();
+  final _playWhenReadyCtrl = StreamController<bool>.broadcast();
   final _bufferingCtrl = StreamController<bool>.broadcast();
   final _completedCtrl = StreamController<bool>.broadcast();
   final _widthCtrl = StreamController<int?>.broadcast();
@@ -62,6 +156,7 @@ class AndroidMedia3Engine {
   Stream<Duration> get durationStream => _durationCtrl.stream;
   Stream<Duration> get bufferStream => _bufferCtrl.stream;
   Stream<bool> get playingStream => _playingCtrl.stream;
+  Stream<bool> get playWhenReadyStream => _playWhenReadyCtrl.stream;
   Stream<bool> get bufferingStream => _bufferingCtrl.stream;
   Stream<bool> get completedStream => _completedCtrl.stream;
   Stream<int?> get widthStream => _widthCtrl.stream;
@@ -75,6 +170,7 @@ class AndroidMedia3Engine {
   Duration _lastPosition = Duration.zero;
   Duration _lastDuration = Duration.zero;
   bool _lastPlaying = false;
+  bool _lastPlayWhenReady = false;
   Tracks _lastTracks = const Tracks();
   Track _lastActiveTrack = const Track();
   List<FiraPlayerChapter> _lastChapters = const [];
@@ -87,6 +183,7 @@ class AndroidMedia3Engine {
   Duration get position => _lastPosition;
   Duration get duration => _lastDuration;
   bool get playing => _lastPlaying;
+  bool get playWhenReady => _lastPlayWhenReady;
   Tracks get tracks => _lastTracks;
   Track get activeTrack => _lastActiveTrack;
   List<FiraPlayerChapter> get chapters => _lastChapters;
@@ -318,6 +415,8 @@ class AndroidMedia3Engine {
     bool allowInsecureTls = false,
     FiraAudioPassthroughMode? audioPassthroughMode,
     String? selectedExternalSubUri,
+    int? initialAudioIndex,
+    int? initialSubtitleIndex,
   }) async {
     if (!isInitialized) return false;
     try {
@@ -340,6 +439,8 @@ class AndroidMedia3Engine {
           ),
         if (cleanSelectedSubUri != null && cleanSelectedSubUri.isNotEmpty)
           'selectedExternalSubUri': cleanSelectedSubUri,
+        'initialAudioIndex': ?initialAudioIndex,
+        'initialSubtitleIndex': ?initialSubtitleIndex,
         'externalSubtitles': [
           for (final s in externalSubtitles)
             {
@@ -350,6 +451,9 @@ class AndroidMedia3Engine {
             },
         ],
       });
+      if (ok == true) {
+        _lastPlayWhenReady = autoPlay;
+      }
       return ok == true;
     } catch (_) {
       return false;
@@ -358,6 +462,7 @@ class AndroidMedia3Engine {
 
   Future<void> play() async {
     if (!isInitialized) return;
+    _lastPlayWhenReady = true;
     try {
       await _method.invokeMethod<void>('play');
     } catch (_) {}
@@ -365,12 +470,14 @@ class AndroidMedia3Engine {
 
   Future<void> pause() async {
     if (!isInitialized) return;
+    _lastPlayWhenReady = false;
     try {
       await _method.invokeMethod<void>('pause');
     } catch (_) {}
   }
 
-  Future<void> playOrPause() => _lastPlaying ? pause() : play();
+  Future<void> playOrPause() =>
+      (_lastPlaying || _lastPlayWhenReady) ? pause() : play();
 
   Future<void> seek(Duration position) async {
     if (!isInitialized) return;
@@ -650,6 +757,7 @@ class AndroidMedia3Engine {
       _durationCtrl.close(),
       _bufferCtrl.close(),
       _playingCtrl.close(),
+      _playWhenReadyCtrl.close(),
       _bufferingCtrl.close(),
       _completedCtrl.close(),
       _widthCtrl.close(),
@@ -684,8 +792,13 @@ class AndroidMedia3Engine {
         final playing = raw['playing'] == true;
         final buffering = raw['buffering'] == true;
         final completed = raw['completed'] == true;
+        final playWhenReady = raw.containsKey('playWhenReady')
+            ? raw['playWhenReady'] == true
+            : (playing ? true : (buffering ? _lastPlayWhenReady : false));
         _lastPlaying = playing;
+        _lastPlayWhenReady = playWhenReady;
         _playingCtrl.add(playing);
+        _playWhenReadyCtrl.add(playWhenReady);
         _bufferingCtrl.add(buffering);
         if (completed) _completedCtrl.add(true);
       case 'videoSize':

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../../theme/theme.dart';
+import 'player_cinema_drawers.dart';
 import 'player_dv_badges.dart';
 import 'player_engine.dart';
 import 'player_platform_session.dart';
@@ -86,6 +87,9 @@ class VideoPlayerStatsHud extends StatelessWidget {
     this.activeTrack = const Track(),
     this.telemetry,
     this.afrStatus,
+    this.streamInfo,
+    this.versionLabel,
+    this.qualityPreset,
     required this.speed,
     required this.volume,
     required this.position,
@@ -103,6 +107,9 @@ class VideoPlayerStatsHud extends StatelessWidget {
   final Track activeTrack;
   final FiraLivePlaybackTelemetry? telemetry;
   final FiraAfrStatus? afrStatus;
+  final FiraPlaybackStreamInfo? streamInfo;
+  final String? versionLabel;
+  final PlayerQualityPreset? qualityPreset;
   final double speed;
   final double volume;
   final Duration position;
@@ -217,6 +224,32 @@ class VideoPlayerStatsHud extends StatelessWidget {
         ? '${formatPlayerDuration(buffer)} (+${bufferAhead.inSeconds}s)$cacheSpeedStr'
         : '${formatPlayerDuration(buffer)}$cacheSpeedStr';
 
+    final effectiveVersion =
+        streamInfo?.versionLabel ??
+        (versionLabel?.trim().isNotEmpty == true ? versionLabel!.trim() : null);
+    final effectiveMethod = streamInfo?.deliveryModeLabel(zh: zh);
+    final bitrateSummary = streamInfo != null
+        ? streamInfo!.formatBitrateSummary(
+            liveBitrateBps: telemetry?.videoBitrateBps,
+            requestedPreset: qualityPreset,
+            zh: zh,
+          )
+        : (qualityPreset != null &&
+                  qualityPreset != PlayerQualityPreset.original
+              ? FiraPlaybackStreamInfo(
+                  uri: '',
+                  transcodable: true,
+                  deliveryMode: 'hls_transcode',
+                  requestedBitrateBps: qualityPreset!.maxBitrateKbps != null
+                      ? qualityPreset!.maxBitrateKbps! * 1000
+                      : null,
+                ).formatBitrateSummary(
+                  liveBitrateBps: telemetry?.videoBitrateBps,
+                  requestedPreset: qualityPreset,
+                  zh: zh,
+                )
+              : null);
+
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 344),
       child: DecoratedBox(
@@ -280,6 +313,8 @@ class VideoPlayerStatsHud extends StatelessWidget {
                   FiraMetaTag(
                     label: viaProxy ? '127.0.0.1 Range Proxy' : 'Local Direct',
                   ),
+                  if (streamInfo != null)
+                    FiraMetaTag(label: streamInfo!.deliveryModeTag()),
                   if (telemetry != null)
                     FiraMetaTag(
                       label: telemetry!.isHardwareDecoding
@@ -299,6 +334,21 @@ class VideoPlayerStatsHud extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: FiraSpacing.sm),
+              if (effectiveVersion != null)
+                _HudMetricRow(
+                  label: zh ? '版本' : 'Version',
+                  value: effectiveVersion,
+                ),
+              if (effectiveMethod != null)
+                _HudMetricRow(
+                  label: zh ? '方式' : 'Method',
+                  value: effectiveMethod,
+                ),
+              if (bitrateSummary != null)
+                _HudMetricRow(
+                  label: zh ? '码率' : 'Bitrate',
+                  value: bitrateSummary,
+                ),
               _HudMetricRow(
                 label: zh ? '视频' : 'Video',
                 value: videoDetails.join(' · '),

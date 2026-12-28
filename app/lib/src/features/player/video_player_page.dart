@@ -221,7 +221,11 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   PlayerAudioEnhanceState _audioEnhance = const PlayerAudioEnhanceState();
   List<DanmakuItem> _danmakuItems = const [];
   DanmakuConfig _danmakuConfig = const DanmakuConfig();
-  bool _playing = false, _trackPrefApplied = false, _switchingEpisode = false, _autoNextDismissed = false;
+  bool _playing = false, _desiredPlaying = false, _trackPrefApplied = false, _switchingEpisode = false, _switchingQuality = false, _autoNextDismissed = false;
+  bool _userChangedAudioTrack = false, _userChangedSubtitleTrack = false;
+  Media3InitialTrackApplier? _media3InitialTrackApplier;
+  late String _activeStreamUri;
+  FiraPlaybackStreamInfo? _playbackStreamInfo;
   Tracks _tracks = const Tracks();
   Track _activeTrack = const Track();
   int? _videoWidth, _videoHeight, _autoNextSecondsLeft;
@@ -246,6 +250,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _desiredPlaying = widget.autoPlay;
+    _activeStreamUri = widget.target.uri;
     _queue = widget.queue;
     _core = ref.read(firaCoreProvider);
     _connectNotifier = ref.read(connectRuntimeProvider.notifier);
@@ -380,6 +386,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     _subs.add(_player.stream.playing.listen((v) {
       if (_teardown.isDisposed || _isMedia3Active) return;
       _playing = v; _playingVN.value = v; FiraWakelock.setKeepScreenOn(v);
+      if (!_switchingKernel) _desiredPlaying = v;
       if (v && _playbackEndedVN.value) _playbackEndedVN.value = false;
       _syncAndroidAutoPip();
       _syncPlatformMediaSession(force: true);
@@ -517,6 +524,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
       _downloadedSubs = discoveredSubs.downloaded;
       _sidecarSubs = discoveredSubs.sidecarsAndTarget;
     }
+    unawaited(_loadPlaybackStreamInfo());
     if (await _preparePlaybackKernelForOpen(engineSettings, subtitleStyle)) {
       return;
     }
@@ -928,6 +936,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                 playingListenable: _playingVN, playing: _playing, chapters: _chapters,
                 isInPipModeListenable: _androidPip.isInPipMode, isDiscMenuActive: _discMenuInteractive,
                 autoNextDismissed: _autoNextDismissed,
+                streamInfo: _playbackStreamInfo,
+                qualityPreset: _qualityPreset,
                 onSkipTo: (pos) => unawaited(_backendSeek(pos)),
                 onPlayNextEpisode: queue?.nextIndex != null
                     ? () => unawaited(_playQueuedEpisode(queue!.nextIndex!)) : null,

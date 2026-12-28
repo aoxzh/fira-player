@@ -18,27 +18,53 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       _isMedia3Active || _isPcNativeHdrActive;
 
   Future<void> _backendPlay() async {
-    if (_isMedia3Active) {
-      await _androidMedia3!.play();
-    } else {
-      await _player.play();
-    }
+    _desiredPlaying = true;
+    await (_isMedia3Active ? _androidMedia3!.play() : _player.play());
   }
 
   Future<void> _backendPause() async {
-    if (_isMedia3Active) {
-      await _androidMedia3!.pause();
-    } else {
-      await _player.pause();
-    }
+    _desiredPlaying = false;
+    await (_isMedia3Active ? _androidMedia3!.pause() : _player.pause());
   }
 
   Future<void> _backendPlayOrPause() async {
+    final shouldPause = _playing || (_bufferingVN.value && _desiredPlaying);
+    _desiredPlaying = !shouldPause;
     if (_isMedia3Active) {
-      await _androidMedia3!.playOrPause();
+      await (shouldPause ? _androidMedia3!.pause() : _androidMedia3!.play());
     } else {
-      await _player.playOrPause();
+      await (shouldPause ? _player.pause() : _player.play());
     }
+  }
+
+  FiraPlaybackTarget _buildActiveResumeTarget(Duration pos) => FiraPlaybackTarget(
+    itemId: widget.target.itemId, itemUid: widget.target.itemUid, title: widget.target.title,
+    subtitle: widget.target.subtitle, uri: _activeStreamUri, viaProxy: widget.target.viaProxy,
+    container: widget.target.container, sizeBytes: widget.target.sizeBytes,
+    resumePositionMs: pos.inMilliseconds, durationMs: widget.target.durationMs,
+    externalSubtitles: _mergedExternalSubtitles,
+  );
+
+  Future<bool> _reopenActiveStreamForQuality({
+    required String uri,
+    required Duration startPosition,
+    required bool autoPlay,
+    required PlayerEngineSettings engineSettings,
+  }) async {
+    if (_teardown.isDisposed || !mounted) return false;
+    if (_isMedia3Active) {
+      final allowInsecure = await AndroidMedia3Engine.resolveAllowInsecureTls(
+        core: _core, uri: uri, directSourceId: _directMediaRef?.sourceId,
+      );
+      return _androidMedia3!.open(
+        uri: uri, httpHeaders: widget.httpHeaders, start: startPosition, autoPlay: autoPlay,
+        externalSubtitles: _mergedExternalSubtitles, cacheEnabled: engineSettings.diskCacheEnabled,
+        cacheMaxBytes: engineSettings.diskCacheMaxGb * 1024 * 1024 * 1024,
+        allowInsecureTls: allowInsecure, audioPassthroughMode: engineSettings.effectiveAudioPassthroughMode,
+      );
+    }
+    await _player.open(Media(uri, httpHeaders: widget.httpHeaders, start: startPosition), play: autoPlay);
+    return true;
   }
 
   Future<void> _backendSeek(Duration pos) async {
@@ -346,7 +372,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
 
     final allowInsecureTls = await AndroidMedia3Engine.resolveAllowInsecureTls(
       core: _core,
-      uri: widget.target.uri,
+      uri: _activeStreamUri,
       directSourceId: _directMediaRef?.sourceId,
     );
     if (_teardown.isDisposed || !mounted) {
@@ -357,11 +383,16 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
     final appLocale = mounted
         ? Localizations.maybeLocaleOf(context)?.toLanguageTag()
         : null;
+    final effectiveInitialAudio = _userChangedAudioTrack ? null : widget.initialAudioIndex;
+    final effectiveInitialSub = _userChangedSubtitleTrack ? null : widget.initialSubtitleIndex;
+    _media3InitialTrackApplier = Media3InitialTrackApplier(
+      initialAudioIndex: effectiveInitialAudio, initialSubtitleIndex: effectiveInitialSub,
+    );
     final autoMountCandidate = selectAutoMountSubtitleCandidate(
       downloadedSubtitles: _downloadedSubs,
       sidecarsAndTargetSubtitles: _sidecarSubs,
       engineSettings: engineSettings,
-      initialSubtitleIndex: widget.initialSubtitleIndex,
+      initialSubtitleIndex: effectiveInitialSub,
       appLocale: appLocale,
     );
     final initialSelectedExternalSubUri =
@@ -370,7 +401,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
             : null;
 
     final opened = await m3.open(
-      uri: widget.target.uri,
+      uri: _activeStreamUri,
       httpHeaders: widget.httpHeaders,
       start: startPosition,
       autoPlay: autoPlay,
@@ -380,6 +411,8 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       allowInsecureTls: allowInsecureTls,
       audioPassthroughMode: engineSettings.effectiveAudioPassthroughMode,
       selectedExternalSubUri: initialSelectedExternalSubUri,
+      initialAudioIndex: effectiveInitialAudio,
+      initialSubtitleIndex: effectiveInitialSub,
     );
     if (!opened || _teardown.isDisposed || !mounted) {
       await _disposeAndroidMedia3Only();
@@ -416,6 +449,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         if (_teardown.isDisposed) return;
         _playing = v;
         _playingVN.value = v;
+        if (v && !_switchingKernel) _desiredPlaying = true;
         if (v && _playbackEndedVN.value) {
           _playbackEndedVN.value = false;
         }
@@ -431,6 +465,9 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
             sourceRectHint: _computeVideoSourceRectPhysicalPx(),
           ));
         }
+      }),
+      m3.playWhenReadyStream.listen((pwr) {
+        if (!_teardown.isDisposed && !_switchingKernel) _desiredPlaying = pwr;
       }),
       m3.bufferingStream.listen((v) {
         if (!_teardown.isDisposed) _bufferingVN.value = v;
@@ -484,7 +521,14 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         }
       }),
       m3.tracksStream.listen((v) {
-        if (!_teardown.isDisposed) _update(() => _tracks = v);
+        if (_teardown.isDisposed) return;
+        _update(() => _tracks = v);
+        final pending = _media3InitialTrackApplier?.resolvePendingForTracks(v);
+        if (pending?.audio != null) {
+          _update(() => _activeTrack = _activeTrack.copyWith(audio: pending!.audio!));
+          unawaited(_backendSelectAudioTrack(pending!.audio!));
+        }
+        if (pending?.subtitle != null) unawaited(_selectSubtitleTrack(pending!.subtitle!, persistPref: false));
       }),
       m3.activeTrackStream.listen((v) {
         if (!_teardown.isDisposed) _update(() => _activeTrack = v);
@@ -583,7 +627,14 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       final previousKernel = _activeKernel;
       _androidKernelHandedOff = true;
       final resumePos = _positionVN.value;
-      final wasPlaying = _playing;
+      final shouldResumePlayback = resolveBackendSwitchAutoPlay(
+        isPlaying: _playing,
+        isBuffering: _bufferingVN.value,
+        desiredPlaying: _isMedia3Active
+            ? (_androidMedia3?.playWhenReady ?? _desiredPlaying)
+            : _desiredPlaying,
+      );
+      _desiredPlaying = shouldResumePlayback;
       final baseSettings = ref.read(playerEngineSettingsProvider);
       final engineSettings =
           await PlayerEngineSettings.resolveWithDiskCacheSettings(
@@ -605,7 +656,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
           engineSettings: engineSettings,
           subtitleStyle: subtitleStyle,
           startPosition: resumePos,
-          autoPlay: wasPlaying || widget.autoPlay,
+          autoPlay: shouldResumePlayback,
         );
         if (ok) {
           _showTransient(
@@ -645,7 +696,6 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       if (_teardown.isDisposed || !mounted) return;
       _update(() => _activeKernel = FiraActivePlaybackKernel.libmpvTexture);
 
-      final mergedSubs = _mergedExternalSubtitles;
       if (pendingSubtitleTrack != null) {
         // Prevent auto track-preference restoration from clobbering the user's
         // explicitly selected ASS/external subtitle after Media3 -> libmpv handoff.
@@ -656,24 +706,11 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         _pendingPostSwitchSubtitle = null;
       }
 
-      final resumeTarget = FiraPlaybackTarget(
-        itemId: widget.target.itemId,
-        itemUid: widget.target.itemUid,
-        title: widget.target.title,
-        subtitle: widget.target.subtitle,
-        uri: widget.target.uri,
-        viaProxy: widget.target.viaProxy,
-        container: widget.target.container,
-        sizeBytes: widget.target.sizeBytes,
-        resumePositionMs: resumePos.inMilliseconds,
-        durationMs: widget.target.durationMs,
-        externalSubtitles: mergedSubs,
-      );
       await openPlayerMediaTarget(
         player: _player,
-        target: resumeTarget,
+        target: _buildActiveResumeTarget(resumePos),
         engineSettings: engineSettings,
-        autoPlay: wasPlaying || widget.autoPlay,
+        autoPlay: shouldResumePlayback,
         isMounted: () => mounted,
         isDisposed: () => _teardown.isDisposed,
         teardown: _teardown,
@@ -725,12 +762,12 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       final allowInsecureTls =
           await AndroidMedia3Engine.resolveAllowInsecureTls(
             core: _core,
-            uri: widget.target.uri,
+            uri: _activeStreamUri,
             directSourceId: _directMediaRef?.sourceId,
           );
       if (_teardown.isDisposed || !mounted || !_isMedia3Active) return;
       await _androidMedia3!.open(
-        uri: widget.target.uri,
+        uri: _activeStreamUri,
         httpHeaders: widget.httpHeaders,
         start: resumePos,
         autoPlay: true,
@@ -747,19 +784,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
     );
     await openPlayerMediaTarget(
       player: _player,
-      target: FiraPlaybackTarget(
-        itemId: widget.target.itemId,
-        itemUid: widget.target.itemUid,
-        title: widget.target.title,
-        subtitle: widget.target.subtitle,
-        uri: widget.target.uri,
-        viaProxy: widget.target.viaProxy,
-        container: widget.target.container,
-        sizeBytes: widget.target.sizeBytes,
-        resumePositionMs: resumePos.inMilliseconds,
-        durationMs: widget.target.durationMs,
-        externalSubtitles: _mergedExternalSubtitles,
-      ),
+      target: _buildActiveResumeTarget(resumePos),
       engineSettings: settings,
       autoPlay: true,
       isMounted: () => mounted,
@@ -801,19 +826,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
     );
     await openPlayerMediaTarget(
       player: _player,
-      target: FiraPlaybackTarget(
-        itemId: widget.target.itemId,
-        itemUid: widget.target.itemUid,
-        title: widget.target.title,
-        subtitle: widget.target.subtitle,
-        uri: widget.target.uri,
-        viaProxy: widget.target.viaProxy,
-        container: widget.target.container,
-        sizeBytes: widget.target.sizeBytes,
-        resumePositionMs: _positionVN.value.inMilliseconds,
-        durationMs: widget.target.durationMs,
-        externalSubtitles: _mergedExternalSubtitles,
-      ),
+      target: _buildActiveResumeTarget(_positionVN.value),
       engineSettings: resolved,
       autoPlay: true,
       isMounted: () => mounted,

@@ -321,6 +321,8 @@ class FiraMedia3Controller(
     private val currentExternalSubtitles = ArrayList<ExternalSubtitleSpec>()
     private var nextExternalSubtitleOrdinal: Int = 1
     private var pendingSelectExternalSubtitleId: String? = null
+    private var pendingInitialAudioIndex: Int? = null
+    private var pendingInitialSubtitleIndex: Int? = null
 
     // Track ID -> (TrackGroup, track index inside group) for instant track switching.
     private val audioTrackMap = LinkedHashMap<String, Pair<Tracks.Group, Int>>()
@@ -381,6 +383,8 @@ class FiraMedia3Controller(
                 val allowInsecureTls = call.argument<Boolean>("allowInsecureTls") ?: false
                 val passthroughMode = call.argument<String>("audioPassthroughMode")
                 val selectedExternalSubUri = call.argument<String>("selectedExternalSubUri")?.trim()?.takeIf { it.isNotEmpty() }
+                val initialAudioIndex = call.argument<Number>("initialAudioIndex")?.toInt()
+                val initialSubtitleIndex = call.argument<Number>("initialSubtitleIndex")?.toInt()
                 mainHandler.post {
                     result.success(
                         openInternal(
@@ -394,6 +398,8 @@ class FiraMedia3Controller(
                             allowInsecureTls = allowInsecureTls,
                             audioPassthroughModeArg = passthroughMode,
                             selectedExternalSubUri = selectedExternalSubUri,
+                            initialAudioIndex = initialAudioIndex,
+                            initialSubtitleIndex = initialSubtitleIndex,
                         ),
                     )
                 }
@@ -896,6 +902,8 @@ class FiraMedia3Controller(
         allowInsecureTls: Boolean = false,
         audioPassthroughModeArg: String? = null,
         selectedExternalSubUri: String? = null,
+        initialAudioIndex: Int? = null,
+        initialSubtitleIndex: Int? = null,
     ): Boolean {
         val exo = player ?: return false
         if (rawUri.isEmpty()) return false
@@ -923,6 +931,8 @@ class FiraMedia3Controller(
             hasEmittedChaptersForCurrentMedia = false
             naturalVideoAspectRatio = null
             pendingSelectExternalSubtitleId = null
+            pendingInitialAudioIndex = initialAudioIndex?.takeIf { it >= 0 }
+            pendingInitialSubtitleIndex = initialSubtitleIndex
             currentExternalSubtitles.clear()
             nextExternalSubtitleOrdinal = 1
             subtitleDelayScheduler.clearPendingAndResetHistory(clearView = true)
@@ -931,12 +941,13 @@ class FiraMedia3Controller(
                 audioPassthroughMode = FiraMedia3PassthroughHelper.normalizeMode(audioPassthroughModeArg)
             }
 
+            val disableTextInitially = initialSubtitleIndex == -1
             trackSelector?.let { sel ->
                 sel.setParameters(
                     sel.buildUponParameters()
                         .clearOverrides()
                         .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
-                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, disableTextInitially)
                         .setAudioOffloadPreferences(
                             FiraMedia3PassthroughHelper.buildAudioOffloadPreferences(
                                 mode = audioPassthroughMode,
@@ -969,7 +980,11 @@ class FiraMedia3Controller(
             }
 
             var initialSelectedSubId: String? = null
-            val desiredSubUri = selectedExternalSubUri?.trim()?.takeIf { it.isNotEmpty() }
+            val desiredSubUri = if (initialSubtitleIndex == null) {
+                selectedExternalSubUri?.trim()?.takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
             if (desiredSubUri != null) {
                 val existing = currentExternalSubtitles.firstOrNull {
                     it.uri.equals(desiredSubUri, ignoreCase = true)
@@ -1143,6 +1158,7 @@ class FiraMedia3Controller(
     ): Boolean {
         val exo = player ?: return false
         if (currentMediaUri.isNullOrBlank() || subUriRaw.isBlank()) return false
+        pendingInitialSubtitleIndex = null
         try {
             val mime = guessSubtitleMime(subUriRaw, formatHint) ?: MimeTypes.APPLICATION_SUBRIP
             val existingIndex = currentExternalSubtitles.indexOfFirst {
@@ -1443,6 +1459,7 @@ class FiraMedia3Controller(
 
     private fun selectAudioTrackInternal(id: String) {
         val selector = trackSelector ?: return
+        pendingInitialAudioIndex = null
         val builder = selector.buildUponParameters()
         if (id == "no") {
             builder.setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
@@ -1461,6 +1478,7 @@ class FiraMedia3Controller(
     private fun selectSubtitleTrackInternal(id: String) {
         val selector = trackSelector ?: return
         pendingSelectExternalSubtitleId = null
+        pendingInitialSubtitleIndex = null
         val builder = selector.buildUponParameters()
         if (id == "no") {
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -1516,6 +1534,10 @@ class FiraMedia3Controller(
             emitPlaybackState()
         }
 
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            emitPlaybackState()
+        }
+
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
             applyVolumeAndBoostInternal()
         }
@@ -1540,6 +1562,7 @@ class FiraMedia3Controller(
         }
 
         override fun onTracksChanged(tracks: Tracks) {
+            applyPendingInitialTrackSelection(tracks)
             applyPendingExternalSubtitleSelection(tracks)
             emitTracksSnapshot(tracks)
             emitTelemetrySnapshot()
@@ -1569,6 +1592,74 @@ class FiraMedia3Controller(
                 ),
             )
         }
+    }
+
+    private fun applyPendingInitialTrackSelection(tracks: Tracks) {
+        val selector = trackSelector ?: return
+        val desiredAudioIdx = pendingInitialAudioIndex
+        val desiredSubIdx = pendingInitialSubtitleIndex
+        if (desiredAudioIdx == null && desiredSubIdx == null) return
+
+        var builder: DefaultTrackSelector.Parameters.Builder? = null
+        fun ensureBuilder(): DefaultTrackSelector.Parameters.Builder {
+            return builder ?: selector.buildUponParameters().also { builder = it }
+        }
+
+        if (desiredAudioIdx != null) {
+            val audioTracks = ArrayList<Pair<Tracks.Group, Int>>()
+            for (group in tracks.groups) {
+                if (group.type != C.TRACK_TYPE_AUDIO) continue
+                for (i in 0 until group.length) {
+                    audioTracks.add(group to i)
+                }
+            }
+            if (audioTracks.isNotEmpty()) {
+                pendingInitialAudioIndex = null
+                if (desiredAudioIdx in audioTracks.indices) {
+                    val (group, trackIndex) = audioTracks[desiredAudioIdx]
+                    if (!group.isTrackSelected(trackIndex)) {
+                        ensureBuilder()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                            .addOverride(TrackSelectionOverride(group.mediaTrackGroup, listOf(trackIndex)))
+                    }
+                }
+            }
+        }
+
+        if (desiredSubIdx != null) {
+            if (desiredSubIdx == -1) {
+                if (tracks.groups.isNotEmpty()) {
+                    pendingInitialSubtitleIndex = null
+                    pendingSelectExternalSubtitleId = null
+                    ensureBuilder()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                }
+            } else {
+                val textTracks = ArrayList<Pair<Tracks.Group, Int>>()
+                for (group in tracks.groups) {
+                    if (group.type != C.TRACK_TYPE_TEXT) continue
+                    for (i in 0 until group.length) {
+                        textTracks.add(group to i)
+                    }
+                }
+                if (textTracks.isNotEmpty()) {
+                    pendingInitialSubtitleIndex = null
+                    if (desiredSubIdx in textTracks.indices) {
+                        val (group, trackIndex) = textTracks[desiredSubIdx]
+                        if (!group.isTrackSelected(trackIndex)) {
+                            ensureBuilder()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                                .addOverride(TrackSelectionOverride(group.mediaTrackGroup, listOf(trackIndex)))
+                        }
+                    }
+                }
+            }
+        }
+
+        builder?.let { selector.setParameters(it) }
     }
 
     private fun applyPendingExternalSubtitleSelection(tracks: Tracks) {
@@ -1683,6 +1774,7 @@ class FiraMedia3Controller(
             mapOf(
                 "type" to "state",
                 "playing" to exo.isPlaying,
+                "playWhenReady" to exo.playWhenReady,
                 "buffering" to (exo.playbackState == Player.STATE_BUFFERING),
                 "completed" to emitCompletedNow,
             ),
@@ -1854,6 +1946,8 @@ class FiraMedia3Controller(
         currentHeaders = emptyMap()
         currentAllowInsecureTls = false
         pendingSelectExternalSubtitleId = null
+        pendingInitialAudioIndex = null
+        pendingInitialSubtitleIndex = null
         hasEmittedCompleted = false
         hasEmittedChaptersForCurrentMedia = false
         naturalVideoAspectRatio = null

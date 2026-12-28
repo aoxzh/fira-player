@@ -598,8 +598,8 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
                 videoHeight: _videoHeight,
                 videoParams: _videoParams,
                 activeTrack: _activeTrack,
-                telemetry: _telemetryVN.value,
-                afrStatus: _platformSession.afrStatusVN.value,
+                telemetry: _telemetryVN.value, afrStatus: _platformSession.afrStatusVN.value,
+                streamInfo: _playbackStreamInfo, versionLabel: widget.target.title, qualityPreset: _qualityPreset,
                 speed: _speedBoostActive ? _boostRate : _speed,
                 volume: _volumeVN.value,
                 position: _positionVN.value,
@@ -667,9 +667,9 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
         onVolumeChanged: _setVolumeLevel,
         onToggleMute: _toggleMute,
         onSelectAudioTrack: (t) {
+          _userChangedAudioTrack = true; _media3InitialTrackApplier?.markUserAudioChanged();
           _update(() => _activeTrack = _activeTrack.copyWith(audio: t));
-          _saveTrackPreferences();
-          unawaited(_backendSelectAudioTrack(t));
+          _saveTrackPreferences(); unawaited(_backendSelectAudioTrack(t));
         },
         onSelectSubtitleTrack: (t) {
           unawaited(_selectSubtitleTrack(t));
@@ -746,6 +746,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     if (list.isEmpty) return;
     final curIdx = list.indexWhere((t) => t.id == _activeTrack.audio.id);
     final next = list[(curIdx + 1) % list.length];
+    _userChangedAudioTrack = true; _media3InitialTrackApplier?.markUserAudioChanged();
     _activeTrack = _activeTrack.copyWith(audio: next);
     _saveTrackPreferences();
     unawaited(
@@ -841,11 +842,9 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     );
   }
 
-  Future<void> _selectSubtitleTrack(
-    SubtitleTrack track, {
-    bool persistPref = true,
-  }) async {
+  Future<void> _selectSubtitleTrack(SubtitleTrack track, {bool persistPref = true}) async {
     if (_teardown.isDisposed) return;
+    if (persistPref) { _userChangedSubtitleTrack = true; _media3InitialTrackApplier?.markUserSubtitleChanged(); }
     if (_isMedia3Active) {
       final switchedToLibmpv = await _backendSelectSubtitleTrack(track);
       if (switchedToLibmpv || !mounted || _teardown.isDisposed) return;
