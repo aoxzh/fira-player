@@ -2,6 +2,39 @@
 
 All notable changes to **Fira Player (焰狮影院)** are documented in this file.
 
+## [0.4.1] - 2026-12-28
+
+### Added & Improved
+- **Cross-Module Release Gate, P95 Telemetry & Android QA**:
+  - Added automated cross-module regression release gate (`tools/run-release-gate.{sh,ps1}` and GitHub Actions `release-gate` job in `.github/workflows/ci.yml`) exercising dual-DB sync-then-scan & rename-vs-delete convergence, loopback Jellyfin/Emby HLS + short-206 Range + quality renegotiation + extensionless sub-playlists + >8192 VOD segments, and 201-item pagination/AV1/ASC sort consistency.
+  - Added `bench_p95` (`tools/bench-p95.{sh,ps1}`) and Flutter `PerfTelemetryTracker` (`app/lib/src/shared/perf_telemetry.dart`) reporting p50/p95/p99 latency for large-library first screen, playback startup, and seek recovery with explicit regression budgets.
+  - Added `docs/RELEASE_QA_CHECKLIST.md` documenting real-device Android/Android TV verification steps (Media3 Dolby Vision / HDR, initial track selection, paused backend switches, Wi-Fi-only offline gating, and quality renegotiation).
+- **Playback, Sync & Offline UI Transparency**:
+  - **Player HUD & Quality Drawer**: Displays active version badge, delivery mode (`Direct Play` / `HLS Transcode` / `Proxy` / `Local`), and actual stream bitrate alongside real server-side quality renegotiation (`Original` / `1080p` / `720p` / `480p`) with atomic rollback on error.
+  - **Sync Settings Card**: Displays applied vs. pending-match counts with one-tap **"Replay Pending"** action after scanning new sources.
+  - **Downloads Page**: Shows exact used vs. reserved quota breakdown, explicit source-changed redownload affordance, and version-specific (`file_id`) offline enqueueing.
+
+### Fixed
+- **Profiles, Parental Controls & Playback Rules (#1, #2, #6, #15, #16)**:
+  - Enforced Kids Mode / `max_rating` ceiling in both SQL search (`search_media_for_profile` before `LIMIT`) and media detail/playback resolution (`get_media_detail_for_profile`), preventing R/NC-17/unrated leaks.
+  - Isolated per-profile watch progress (`profile_watch_progress`) with session-captured `profile_id` preserved across exits, profile switches, and native backend switches so member playback never pollutes Owner progress or writes back to Jellyfin/Emby/Plex.
+  - Unified multi-version playback and offline download targeting via explicit `file_id`, standardized the **92%** auto-watched threshold across Rust and Flutter, and reset `resume_position_ms = 0` for watched items across online, ISO, and offline playback.
+- **Cross-Device Sync Reliability (#4, #5)**:
+  - Persisted unresolvable sync updates in `sync_pending_field` (Migration 14) and automatically replayed them after scans/restarts so **sync-before-scan** never drops watch progress, favorites, or collection items.
+  - Added `sync_collection_tombstone` LWW-Element-Set delete tombstones so offline renames never resurrect deleted collections across any delivery order or duplicate replay.
+- **Offline Download Integrity & Live Network Gating (#3, #10, #11)**:
+  - Bound offline downloads to `file_id` and `source_fingerprint` (Migration 15) so partial resume verifies upstream identity and cleanly flags source-changed redownloads instead of corrupting files.
+  - Made quota reservation atomic (`reserved_bytes`) against concurrent enqueues and disk usage accounting.
+  - Wired live Android `ConnectivityManager` / `NetworkEnvironmentMonitor` state into Rust `fira-core` so Wi-Fi-only gating pauses active downloads immediately when switching to cellular.
+- **Stream Proxy & Media Server Transcoding (#7, #8, #9, #17, #18)**:
+  - Fixed Jellyfin/Emby HLS transcoding (rewriting `.m3u8` master/media playlists through loopback proxy so TS/fMP4 segments serve properly instead of raw `.m3u8`), short `206 Partial Content` Range continuation loops, server-side quality renegotiation, extensionless sub-playlists, and VOD playlists exceeding 8,192 segments.
+- **Library Scanner, Facets & Pagination (#12, #13, #14)**:
+  - Added NFO fingerprint tracking in incremental scans so NFO-only edits refresh plots/metadata while reusing existing video probe data.
+  - Pushed multi-dimensional facets (codec/AV1, HDR, resolution, genre, year, status) into SQL before `LIMIT`/`OFFSET` and fixed `AddedAsc` / `RatingAsc` deterministic pagination across standard and custom libraries.
+- **Android Media3 & Player Session Polish (#9, #19, #20)**:
+  - Preserved paused state across Media3 ↔ `libmpv` / PC Native HDR backend switches (`_desiredPlaying` + `profileId`/`fileId` retention).
+  - Applied `initialAudioIndex` / `initialSubtitleIndex` deterministically once Media3 tracks load (`Media3InitialTrackApplier`) without overriding manual user selection.
+
 ## [0.4.0] - 2026-12-27
 
 ### Added
