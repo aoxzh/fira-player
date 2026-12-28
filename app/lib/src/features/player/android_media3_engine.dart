@@ -495,6 +495,18 @@ class AndroidMedia3Engine {
     try { await _method.invokeMethod<void>('setAudioPassthroughMode', {'mode': passthroughModeWireValue(mode)}); } catch (_) {}
   }
 
+  /// Updates Media3 PCM channel-mixing mode (`auto`, `stereoDownmix`, `surround51`, `mono`, `leftOnly`, `rightOnly`, `reverseStereo`).
+  Future<void> setAudioChannelMode(FiraAudioChannelMode mode) async {
+    if (!isInitialized) return;
+    try { await _method.invokeMethod<void>('setAudioChannelMode', {'mode': mode.name}); } catch (_) {}
+  }
+
+  /// Toggles speed-change pitch preservation on Media3 (`pitch = 1.0` vs `pitch = speed`).
+  Future<void> setAudioPitchCorrection(bool enabled) async {
+    if (!isInitialized) return;
+    try { await _method.invokeMethod<void>('setAudioPitchCorrection', {'enabled': enabled}); } catch (_) {}
+  }
+
   /// Sets real-time audio sync delay in milliseconds (`-5000` to `+5000` ms).
   Future<void> setAudioDelayMs(int delayMs) async {
     if (!isInitialized) return;

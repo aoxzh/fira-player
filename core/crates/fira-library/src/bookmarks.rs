@@ -313,12 +313,18 @@ mod tests {
         assert!(lib.delete_video_bookmark(b_early.id).await.unwrap());
         assert!(!lib.delete_video_bookmark(b_early.id).await.unwrap());
         assert_eq!(
-            lib.list_video_bookmarks("movie:dune", 0).await.unwrap().len(),
+            lib.list_video_bookmarks("movie:dune", 0)
+                .await
+                .unwrap()
+                .len(),
             2
         );
 
         // Delete all bookmarks for item across all profiles, leaving other items intact
-        let deleted_count = lib.delete_video_bookmarks_for_item("movie:dune").await.unwrap();
+        let deleted_count = lib
+            .delete_video_bookmarks_for_item("movie:dune")
+            .await
+            .unwrap();
         assert_eq!(deleted_count, 3); // 2 remaining in profile 0 + 1 in profile 2
         assert!(lib
             .list_video_bookmarks("movie:dune", 0)

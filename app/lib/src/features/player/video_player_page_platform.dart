@@ -374,6 +374,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     }
     if (_isMedia3Active) {
       unawaited(_backendSyncAspectRatio(settings.aspectRatio));
+      unawaited(_syncMedia3AudioSettingsV042(settings));
     }
     unawaited(_maybeApplyAndroidDolbyVisionProfile5Fix(forceRecheck: true));
   }
@@ -524,17 +525,14 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     return KeyedSubtree(
       key: _videoSurfaceKey,
       child: RepaintBoundary(
-        child: VideoTransformWrapper(
-          transform: _videoTransform,
-          child: Video(
-            controller: ctrl,
-            controls: NoVideoControls,
-            fit: _videoFit.boxFit,
-            // Single authoritative subtitle renderer: native libmpv/libass.
-            // Prevents conflicting/oversized Flutter SubtitleView overlay.
-            subtitleViewConfiguration: const SubtitleViewConfiguration(
-              visible: false,
-            ),
+        child: Video(
+          controller: ctrl,
+          controls: NoVideoControls,
+          fit: _videoFit.boxFit,
+          // Single authoritative subtitle renderer: native libmpv/libass.
+          // Prevents conflicting/oversized Flutter SubtitleView overlay.
+          subtitleViewConfiguration: const SubtitleViewConfiguration(
+            visible: false,
           ),
         ),
       ),

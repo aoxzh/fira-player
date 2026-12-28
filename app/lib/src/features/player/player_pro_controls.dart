@@ -15,6 +15,7 @@ import 'package:window_manager/window_manager.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
+import 'player_engine_types.dart';
 import 'video_player_hud.dart';
 
 /// A-B 区间复读状态（PLY-08）。
@@ -163,6 +164,7 @@ abstract final class MpvProControls {
   static String composeMpvAudioFilter(
     PlayerAudioEnhanceState state, {
     bool includeLoudnorm = false,
+    FiraAudioChannelMode channelMode = FiraAudioChannelMode.auto,
   }) {
     final lavfiParts = <String>[
       if (includeLoudnorm) 'loudnorm',
@@ -170,14 +172,17 @@ abstract final class MpvProControls {
       if (state.voiceBoost)
         'acompressor=threshold=-20dB:ratio=4:attack=5:release=50,equalizer=f=2500:width_type=o:width=2:g=4',
     ];
-    if (lavfiParts.isEmpty) return 'scaletempo2=max-speed=8';
-    return 'lavfi=[${lavfiParts.join(',')}],scaletempo2=max-speed=8';
+    final base = lavfiParts.isEmpty
+        ? 'scaletempo2=max-speed=8'
+        : 'lavfi=[${lavfiParts.join(',')}],scaletempo2=max-speed=8';
+    return mergeMpvAudioFilterWithChannelMode(base, channelMode);
   }
 
   static Future<void> applyAudioEnhance(
     Player player,
     PlayerAudioEnhanceState state, {
     bool includeLoudnorm = false,
+    FiraAudioChannelMode channelMode = FiraAudioChannelMode.auto,
   }) async {
     final platform = player.platform;
     if (platform is NativePlayer) {
@@ -187,7 +192,11 @@ abstract final class MpvProControls {
       try {
         await platform.setProperty(
           'af',
-          composeMpvAudioFilter(state, includeLoudnorm: includeLoudnorm),
+          composeMpvAudioFilter(
+            state,
+            includeLoudnorm: includeLoudnorm,
+            channelMode: channelMode,
+          ),
         );
       } catch (_) {}
     }

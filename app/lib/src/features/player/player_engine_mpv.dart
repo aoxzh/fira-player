@@ -141,14 +141,19 @@ class MpvEngineConfigurator {
     required FiraAudioChannelMode channelMode,
     required PlayerAudioEnhanceState enhance,
     required bool loudnorm,
+    bool audioPitchCorrection = true,
   }) => {
     'audio-spdif': passthroughMode.mpvSpdifValue,
     'audio-channels': channelMode.mpvAudioChannelsValue,
     'audio-normalize-downmix': channelMode.mpvNormalizeDownmixValue,
+    'audio-pitch-correction': audioPitchCorrection ? 'yes' : 'no',
     'volume-max': '200',
-    'af': MpvProControls.composeMpvAudioFilter(
-      enhance,
-      includeLoudnorm: loudnorm,
+    'af': mergeMpvAudioFilterWithChannelMode(
+      MpvProControls.composeMpvAudioFilter(
+        enhance,
+        includeLoudnorm: loudnorm,
+      ),
+      channelMode,
     ),
   };
 
@@ -159,6 +164,7 @@ class MpvEngineConfigurator {
     required FiraAudioChannelMode channelMode,
     required PlayerAudioEnhanceState enhance,
     required bool loudnorm,
+    bool audioPitchCorrection = true,
   }) async {
     final platform = player.platform;
     if (platform is NativePlayer) {
@@ -167,6 +173,7 @@ class MpvEngineConfigurator {
         channelMode: channelMode,
         enhance: enhance,
         loudnorm: loudnorm,
+        audioPitchCorrection: audioPitchCorrection,
       );
       for (final entry in props.entries) {
         try {

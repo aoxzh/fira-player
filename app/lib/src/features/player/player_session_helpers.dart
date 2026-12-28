@@ -1,6 +1,7 @@
 // 播放器会话辅助动作（媒体打开、轨道偏好读写、Connect 遥控命令、截图、AI 双语字幕、弹幕/投屏弹窗）。
 
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
@@ -588,6 +589,7 @@ Future<FiraTransientFeedback?> capturePlayerScreenshotFeedback({
   bool? zh,
   Locale? locale,
   bool includeSubtitles = true,
+  Future<Uint8List?> Function()? captureBytesOverride,
 }) async {
   final effectiveLocale =
       locale ?? (zh == true ? const Locale('zh') : const Locale('en'));
@@ -616,10 +618,12 @@ Future<FiraTransientFeedback?> capturePlayerScreenshotFeedback({
       };
 
   try {
-    final bytes = await player.screenshot(
-      format: 'image/png',
-      includeLibassSubtitles: includeSubtitles,
-    );
+    final bytes = captureBytesOverride != null
+        ? await captureBytesOverride()
+        : await player.screenshot(
+            format: 'image/png',
+            includeLibassSubtitles: includeSubtitles,
+          );
     if (bytes == null || bytes.isEmpty) return null;
     final saved = await savePlayerScreenshotBytes(bytes, title: title);
     final fileName = saved?.split(RegExp(r'[/\\]')).last;
@@ -760,20 +764,31 @@ Future<void> showPlayerDanmakuModal(
   );
 }
 
-/// 弹出投屏设备选择面板（无有效媒体 ID 时提示错误）。
+/// 弹出投屏设备选择面板（支持已入库条目及直接 URL / 未入库本地文件）。
 void openPlayerCastSheet(
   BuildContext context, {
   required int itemId,
   required int positionMs,
+  String? directUri,
+  String? directTitle,
+  Map<String, String>? directHeaders,
 }) {
-  if (itemId <= 0) {
+  final hasDirect = directUri != null && directUri.trim().isNotEmpty;
+  if (itemId <= 0 && !hasDirect) {
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(content: Text(AppLocalizations.of(context).castFailed)),
     );
     return;
   }
   unawaited(
-    showCastDeviceSheet(context, itemId: itemId, positionMs: positionMs),
+    showCastDeviceSheet(
+      context,
+      itemId: itemId,
+      positionMs: positionMs,
+      directUri: directUri,
+      directTitle: directTitle,
+      directHeaders: directHeaders,
+    ),
   );
 }
 

@@ -19,6 +19,7 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../layout/tv_focus.dart';
 import '../../platform/android_pip.dart';
+import '../../platform/file_drop.dart';
 import '../../platform/media_session_bridge.dart';
 import '../../platform/wakelock.dart';
 import '../../theme/theme.dart';
@@ -37,6 +38,8 @@ import 'live_thumbnail_preview.dart';
 import 'media_kit_lazy_init.dart';
 import 'pc_native_hdr_surface.dart';
 import 'playback_backend_resolver.dart';
+import 'player_audio_devices.dart';
+import 'player_bookmarks_sheet.dart';
 import 'player_cellular_guard.dart';
 import 'player_dual_subtitle_helper.dart';
 import 'player_engine.dart';
@@ -50,9 +53,11 @@ import 'player_remote_subtitle_browser.dart';
 import 'player_session_helpers.dart';
 import 'player_settings_sheet.dart';
 import 'player_subtitle_lifecycle.dart';
+import 'player_subtitle_nav.dart';
 import 'player_tabletop_deck.dart';
 import 'player_track_selection.dart';
 import 'player_unified_drawer.dart';
+import 'player_video_dsp.dart';
 import 'series_skip_preferences.dart';
 import 'subtitle_style_sheet.dart';
 import 'syncplay_sheet.dart';
@@ -64,6 +69,7 @@ part 'video_player_page_platform.dart';
 part 'video_player_page_native_backend.dart';
 part 'video_player_page_ergonomics.dart';
 part 'video_player_page_mobile_system.dart';
+part 'video_player_page_v042.dart';
 
 class VideoPlayerPage extends ConsumerStatefulWidget {
   const VideoPlayerPage({
@@ -153,6 +159,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   late final TrickplayFrameLoader _trickplayLoader;
   final FocusNode _focusNode = FocusNode();
   final DesktopMiniWindowController _miniWindow = DesktopMiniWindowController();
+  final _V042PlayerState _v042 = _V042PlayerState();
   late final AndroidPipController _androidPip;
   late final AndroidScreenBrightnessController _androidBrightness;
   late final AndroidPlayerDeviceBridge _androidDevice;
@@ -268,9 +275,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     _cellularGuard = widget.cellularGuard ?? PlayerCellularGuard();
     _directMediaRef = parseDirectModeItemUid(widget.target.itemUid);
     _resolvedArtworkUrl = _resolveInitialArtworkUrl();
-    _initAndroidPip();
-    _initAndroidBrightness();
-    _initMobileSystemControls();
+    _initAndroidPip(); _initAndroidBrightness(); _initMobileSystemControls(); _initV042Session();
     _sleepTimer = PlayerSleepTimerController(
       onTriggerPause: () {
         if (_teardown.isDisposed) return;
@@ -385,7 +390,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
 
     _subs.add(_player.stream.playing.listen((v) {
       if (_teardown.isDisposed || _isMedia3Active) return;
-      _playing = v; _playingVN.value = v; FiraWakelock.setKeepScreenOn(v);
+      _playing = v; _playingVN.value = v; FiraWakelock.setKeepScreenOn(v); _syncAlwaysOnTopPlaybackV042(v);
       if (!_switchingKernel) _desiredPlaying = v;
       if (v && _playbackEndedVN.value) _playbackEndedVN.value = false;
       _syncAndroidAutoPip();
@@ -562,6 +567,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
       unawaited(_loadSeriesSkipPreferences());
       unawaited(_loadPersistedIntros());
       unawaited(_loadChaptersDelayed());
+      unawaited(_onV042MediaOpened(isMedia3: false));
     }
   }
 
@@ -669,6 +675,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     _desktopMediaSub = null;
     if (desktopSub != null) unawaited(desktopSub.cancel());
     final handoff = _handingOffToReplacement;
+    _disposeV042Session(handoff: handoff);
     unawaited(_disposeNativeBackends());
     unawaited(_teardown.shutdownAndDispose(safeCleanups: [
       () => unawaited(_liveThumbController.dispose()),
@@ -736,9 +743,10 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                 volume: _volume.clamp(0.0, gesturePrefs.swipeVolumeMax.toDouble()), brightness: _brightness,
                 volumeVN: _volumeVN, brightnessVN: _brightnessVN,
                 speed: _speed, zoomScale: _videoZoom,
-                doubleTapSeekSec: gesturePrefs.doubleTapSeekSec,
-                holdBoostSpeed: gesturePrefs.holdBoostSpeed,
+                doubleTapSeekSec: gesturePrefs.doubleTapSeekSec, holdBoostSpeed: gesturePrefs.holdBoostSpeed,
                 swipeVolumeMax: gesturePrefs.swipeVolumeMax.toDouble(),
+                mouseWheelAction: gesturePrefs.mouseWheelAction, invertMouseWheel: gesturePrefs.invertMouseWheel,
+                ctrlWheelZoom: gesturePrefs.ctrlWheelZoom, mouseMiddleClickAction: gesturePrefs.mouseMiddleClickAction,
                 positionVN: _positionVN, durationVN: _durationVN,
                 onHover: () { if (!_discMenuInteractive) _revealOsd(fromHover: true); },
                 onTapToggleOsd: () { _osdVisibleVN.value = !_osdVisibleVN.value; if (_osdVisibleVN.value) _scheduleHideOsd(); },
@@ -747,10 +755,11 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                 onSeekCommit: (pos) => unawaited(_backendSeek(pos)),
                 onDoubleTapPlayPause: _handleDoubleTapPlayPause,
                 onMouseWheelVolumeDelta: (delta) => _setVolumeLevel(_volume + delta),
+                onToggleMute: _toggleMute, onTakeScreenshot: () => unawaited(_captureScreenshot()),
+                onSpeedChanged: (s) => _setPlaybackSpeed(s, showFeedback: true),
                 onDoubleClickToggleFullscreen: () => unawaited(_toggleFullscreen()),
                 onVolumeDragStart: () => unawaited(_syncAndroidHardwareVolumeFromSystem()),
-                onZoomChanged: _onPinchZoomChanged,
-                onZoomEnd: _onPinchZoomEnd,
+                onZoomChanged: _onPinchZoomChanged, onZoomEnd: _onPinchZoomEnd, onPanDelta: _handlePanViewportDragV042,
                 onBrightnessChanged: _onBrightnessGestureChanged,
                 onVolumeChanged: (v) => _applyHybridVolumeLevel(v),
                 onDragStateChanged: (mode, origin, preview) {
@@ -807,6 +816,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                             danmakuEnabled: _danmakuItems.isNotEmpty && _danmakuConfig.enabled, proControlsActive: proActive,
                             showMiniWindowToggle: _desktopPlatform.isPipSupported || _miniWindow.isSupported,
                             isMiniWindow: _desktopPlatform.isPipActive || _miniWindow.isMiniMode,
+                            showAlwaysOnTopButton: _v042.alwaysOnTop.isSupported, isAlwaysOnTop: _v042.alwaysOnTop.isPinned,
+                            onToggleAlwaysOnTop: () => unawaited(_toggleAlwaysOnTopV042()), onOpenBookmarks: _openBookmarksSheetV042,
                             showAndroidPipButton: _androidPipSupported || _desktopPlatform.isPipSupported,
                             onEnterAndroidPip: _androidPipSupported
                                 ? () => unawaited(_enterAndroidPip())
@@ -840,7 +851,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                             onOpenDanmaku: _openDanmakuSheet, onCaptureScreenshot: () => unawaited(_captureScreenshot()),
                             onOpenProControls: _openProControlsSheet, onToggleMiniWindow: () => unawaited(_toggleDesktopPip()),
                             onOpenEngineSettings: () => _openUnifiedCinemaDrawer(PlayerDrawerTab.playback),
-                            onOpenCast: () => openPlayerCastSheet(context, itemId: widget.target.itemId, positionMs: _positionVN.value.inMilliseconds),
+                            onOpenCast: () => openPlayerCastSheet(context, itemId: widget.target.itemId, positionMs: _positionVN.value.inMilliseconds, directUri: widget.target.uri, directTitle: widget.target.title, directHeaders: widget.httpHeaders),
                             onToggleStatsHud: () { _toggleStatsHud(); _scheduleHideOsd(); }, onToggleLock: _toggleScreenLock,
                           ),
                         )),
@@ -855,7 +866,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                           sliderDragMsListenable: _sliderDragMsVN, scrubPreviewPosListenable: _scrubPreviewPosVN,
                           playingListenable: _playingVN, volumeListenable: _volumeVN,
                           playing: _playing, volume: _volume, speed: _speed, speedSteps: _speedSteps,
-                          chapters: _chapters, hasPreviousEpisode: hasPrev, hasNextEpisode: hasNext,
+                          chapters: _chapters, abLoopStart: _abRepeat.pointA, abLoopEnd: _abRepeat.pointB,
+                          bookmarks: _v042.bookmarks, onTapBookmark: (bm) => unawaited(_backendSeek(bm.position)),
+                          hasPreviousEpisode: hasPrev, hasNextEpisode: hasNext,
                           hasRouteSwitcher: widget.routes.isNotEmpty && widget.onResolveRouteEpisode != null,
                           showQuickSkipOp: shouldShowQuickSkipOpButton(
                             target: widget.target, queue: queue,
@@ -932,7 +945,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                 autoSkipIntro: _autoSkipIntro || _seriesSkipPref.autoSkip,
                 autoAdvanceOnOutro: _seriesSkipPref.autoSkip && _seriesSkipPref.autoNext,
                 onMarkIntroHere: _hasOpticalDiscSupport ? null : _markCurrentAsIntro,
-                abRepeat: _abRepeat, onClearAbRepeat: () => setState(() => _abRepeat = _abRepeat.clear()),
+                abRepeat: _abRepeat, onClearAbRepeat: _clearAbLoopV042,
                 playingListenable: _playingVN, playing: _playing, chapters: _chapters,
                 isInPipModeListenable: _androidPip.isInPipMode, isDiscMenuActive: _discMenuInteractive,
                 autoNextDismissed: _autoNextDismissed,

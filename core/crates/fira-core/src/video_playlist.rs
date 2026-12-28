@@ -107,7 +107,11 @@ fn strip_utf8_bom(input: &str) -> &str {
 /// Sniffs playlist format from content when no file extension hint is provided.
 pub fn detect_playlist_format(content: &str) -> VideoPlaylistFormat {
     let trimmed = strip_utf8_bom(content).trim_start();
-    let lower_prefix: String = trimmed.chars().take(128).collect::<String>().to_ascii_lowercase();
+    let lower_prefix: String = trimmed
+        .chars()
+        .take(128)
+        .collect::<String>()
+        .to_ascii_lowercase();
     if lower_prefix.starts_with("<?xml") || lower_prefix.contains("<playlist") {
         return VideoPlaylistFormat::Xspf;
     }
@@ -401,7 +405,11 @@ pub(crate) fn handle_playlist_query(key: &str) -> Result<Option<String>> {
             .map_err(|e| FiraError::invalid(format!("invalid playlist parse json: {e}")))?;
         if let Some(content) = req.content {
             if let Some(fmt_raw) = req.format.as_deref() {
-                if fmt_raw.trim().trim_start_matches('.').eq_ignore_ascii_case("cue") {
+                if fmt_raw
+                    .trim()
+                    .trim_start_matches('.')
+                    .eq_ignore_ascii_case("cue")
+                {
                     return Err(FiraError::unsupported(
                         "CUE audio sheets are not supported in video playlists",
                     ));
@@ -439,7 +447,8 @@ fn decode_xml_entity(entity: &str) -> Option<char> {
         "apos" => Some('\''),
         _ => {
             let body = entity.strip_prefix('#')?;
-            let code = if let Some(hex) = body.strip_prefix('x').or_else(|| body.strip_prefix('X')) {
+            let code = if let Some(hex) = body.strip_prefix('x').or_else(|| body.strip_prefix('X'))
+            {
                 u32::from_str_radix(hex, 16).ok()?
             } else {
                 body.parse::<u32>().ok()?
@@ -737,8 +746,8 @@ mod tests {
             https://cdn.example.com/music/song.mp3\r\n";
 
         let base = Path::new("/media/anime");
-        let entries = parse_video_playlist(content, Some(VideoPlaylistFormat::M3u), Some(base))
-            .unwrap();
+        let entries =
+            parse_video_playlist(content, Some(VideoPlaylistFormat::M3u), Some(base)).unwrap();
         assert_eq!(entries.len(), 3);
 
         assert_eq!(entries[0].title, "Episode 01 - Arrival");
@@ -838,9 +847,12 @@ mod tests {
             data:video/mp4;base64,AAAA\n\
             safe_sub/../still_inside.mkv\n";
 
-        let entries =
-            parse_video_playlist(malicious, Some(VideoPlaylistFormat::M3u), Some(Path::new("/media/box")))
-                .unwrap();
+        let entries = parse_video_playlist(
+            malicious,
+            Some(VideoPlaylistFormat::M3u),
+            Some(Path::new("/media/box")),
+        )
+        .unwrap();
         assert_eq!(entries.len(), 1);
         assert!(entries[0].uri.ends_with("still_inside.mkv"));
         assert!(!entries[0].uri.contains(".."));
@@ -852,10 +864,7 @@ mod tests {
 
     #[test]
     fn zero_frb_query_hook_parses_file_and_inline_json() {
-        let dir = std::env::temp_dir().join(format!(
-            "fira-playlist-test-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir = std::env::temp_dir().join(format!("fira-playlist-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let m3u_path = dir.join("watch_later.m3u8");
         std::fs::write(

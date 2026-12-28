@@ -270,6 +270,7 @@ class VideoPlayerGestureLayer extends StatefulWidget {
     this.onVolumeDragStart,
     this.onZoomChanged,
     this.onZoomEnd,
+    this.onPanDelta,
     required this.onBrightnessChanged,
     required this.onVolumeChanged,
     required this.onDragStateChanged,
@@ -318,6 +319,7 @@ class VideoPlayerGestureLayer extends StatefulWidget {
   final VoidCallback? onVolumeDragStart;
   final ValueChanged<double>? onZoomChanged;
   final ValueChanged<double>? onZoomEnd;
+  final void Function(Offset delta, Size viewportSize)? onPanDelta;
   final ValueChanged<double> onBrightnessChanged;
   final ValueChanged<double> onVolumeChanged;
   final void Function(
@@ -696,6 +698,16 @@ class _VideoPlayerGestureLayerState extends State<VideoPlayerGestureLayer> {
                   return;
                 }
                 if (_dragMode == FiraDragGestureMode.zoom) return;
+
+                if (widget.onPanDelta != null &&
+                    widget.zoomScale > 1.01 &&
+                    d.pointerCount == 1) {
+                  widget.onPanDelta!(
+                    d.focalPointDelta,
+                    MediaQuery.sizeOf(context),
+                  );
+                  return;
+                }
 
                 if (_dragMode == FiraDragGestureMode.none) {
                   final total = d.localFocalPoint - _scaleStartFocal;

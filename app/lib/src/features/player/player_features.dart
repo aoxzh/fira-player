@@ -507,6 +507,14 @@ KeyEventResult dispatchPlayerKeyShortcut(
   ValueChanged<BlurayDiscNavCommand>? onDiscNavKey,
   VoidCallback? onResetSpeed,
   ValueChanged<double>? onSubDelayDelta,
+  ValueChanged<double>? onAudioDelayDelta,
+  ValueChanged<int>? onSubSeekRelative,
+  VoidCallback? onCycleAbLoop,
+  VoidCallback? onOpenBookmarks,
+  VoidCallback? onToggleAlwaysOnTop,
+  VoidCallback? onRotateVideo,
+  ValueChanged<Offset>? onPanStep,
+  VoidCallback? onPanReset,
   VoidCallback? onCycleAudioTrack,
   VoidCallback? onCycleSubtitleTrack,
   ValueChanged<int>? onQuickShaderSlot,
@@ -730,6 +738,14 @@ KeyEventResult dispatchPlayerKeyShortcut(
       onToggleFullscreen: onToggleFullscreen,
       onResetSpeed: onResetSpeed,
       onSubDelayDelta: onSubDelayDelta,
+      onAudioDelayDelta: onAudioDelayDelta,
+      onSubSeekRelative: onSubSeekRelative,
+      onCycleAbLoop: onCycleAbLoop,
+      onOpenBookmarks: onOpenBookmarks,
+      onToggleAlwaysOnTop: onToggleAlwaysOnTop,
+      onRotateVideo: onRotateVideo,
+      onPanStep: onPanStep,
+      onPanReset: onPanReset,
       onCycleAudioTrack: onCycleAudioTrack,
       onCycleSubtitleTrack: onCycleSubtitleTrack,
       onOpenShortcuts: onOpenShortcuts,
@@ -788,6 +804,14 @@ KeyEventResult _dispatchResolvedAction(
   VoidCallback? onToggleFullscreen,
   VoidCallback? onResetSpeed,
   ValueChanged<double>? onSubDelayDelta,
+  ValueChanged<double>? onAudioDelayDelta,
+  ValueChanged<int>? onSubSeekRelative,
+  VoidCallback? onCycleAbLoop,
+  VoidCallback? onOpenBookmarks,
+  VoidCallback? onToggleAlwaysOnTop,
+  VoidCallback? onRotateVideo,
+  ValueChanged<Offset>? onPanStep,
+  VoidCallback? onPanReset,
   VoidCallback? onCycleAudioTrack,
   VoidCallback? onCycleSubtitleTrack,
   VoidCallback? onOpenShortcuts,
@@ -834,6 +858,48 @@ KeyEventResult _dispatchResolvedAction(
     case PlayerHotkeyAction.subDelayPlus:
       if (onSubDelayDelta == null) return KeyEventResult.ignored;
       onSubDelayDelta(0.1);
+    case PlayerHotkeyAction.audioDelayMinus:
+      if (onAudioDelayDelta == null) return KeyEventResult.ignored;
+      onAudioDelayDelta(-0.05);
+    case PlayerHotkeyAction.audioDelayPlus:
+      if (onAudioDelayDelta == null) return KeyEventResult.ignored;
+      onAudioDelayDelta(0.05);
+    case PlayerHotkeyAction.subSeekPrev:
+      if (onSubSeekRelative == null) return KeyEventResult.ignored;
+      onSubSeekRelative(-1);
+    case PlayerHotkeyAction.subSeekNext:
+      if (onSubSeekRelative == null) return KeyEventResult.ignored;
+      onSubSeekRelative(1);
+    case PlayerHotkeyAction.subSeekRepeat:
+      if (onSubSeekRelative == null) return KeyEventResult.ignored;
+      onSubSeekRelative(0);
+    case PlayerHotkeyAction.abLoop:
+      if (onCycleAbLoop == null) return KeyEventResult.ignored;
+      onCycleAbLoop();
+    case PlayerHotkeyAction.bookmarks:
+      if (onOpenBookmarks == null) return KeyEventResult.ignored;
+      onOpenBookmarks();
+    case PlayerHotkeyAction.toggleAlwaysOnTop:
+      if (onToggleAlwaysOnTop == null) return KeyEventResult.ignored;
+      onToggleAlwaysOnTop();
+    case PlayerHotkeyAction.rotateVideo:
+      if (onRotateVideo == null) return KeyEventResult.ignored;
+      onRotateVideo();
+    case PlayerHotkeyAction.panLeft:
+      if (onPanStep == null) return KeyEventResult.ignored;
+      onPanStep(const Offset(-1, 0));
+    case PlayerHotkeyAction.panRight:
+      if (onPanStep == null) return KeyEventResult.ignored;
+      onPanStep(const Offset(1, 0));
+    case PlayerHotkeyAction.panUp:
+      if (onPanStep == null) return KeyEventResult.ignored;
+      onPanStep(const Offset(0, -1));
+    case PlayerHotkeyAction.panDown:
+      if (onPanStep == null) return KeyEventResult.ignored;
+      onPanStep(const Offset(0, 1));
+    case PlayerHotkeyAction.panReset:
+      if (onPanReset == null) return KeyEventResult.ignored;
+      onPanReset();
     case PlayerHotkeyAction.cycleAudio:
       if (onCycleAudioTrack == null) return KeyEventResult.ignored;
       onCycleAudioTrack();

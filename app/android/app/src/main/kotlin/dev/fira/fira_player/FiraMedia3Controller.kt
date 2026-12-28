@@ -30,7 +30,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Metadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
-import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
@@ -292,15 +291,21 @@ class FiraMedia3Controller(
     private var nightModeDrcEnabled: Boolean = false
     private var voiceBoostEnabled: Boolean = false
     private var audioPassthroughMode: String = FiraMedia3PassthroughHelper.MODE_OFF
+    private var audioChannelMode: String = FiraMedia3ChannelModeHelper.MODE_AUTO
+    private var audioPitchCorrection: Boolean = true
+    private var currentPlaybackSpeed: Float = 1.0f
     private val audioEffects = FiraMedia3AudioEffects()
     private val audioDelayProcessor = FiraAudioDelayProcessor()
+    private val channelMixingProcessor = FiraMedia3ChannelModeHelper.createChannelMixingProcessor()
 
     // Subtitle sync delay (cue scheduler for positive delay + parser offset for negative delay).
     private var subtitleDelayMs: Int = 0
-    private val subtitleParserFactory = FiraOffsetSubtitleParserFactory()
     private val subtitleDelayScheduler = FiraSubtitleDelayScheduler(mainHandler) { cues ->
         subtitleView?.setCues(cues)
     }
+    private val subtitleParserFactory = FiraOffsetSubtitleParserFactory(
+        onCueStartMs = { startMs -> subtitleDelayScheduler.recordSubtitleCueStart(startMs) },
+    )
 
     // Chapter extraction state (ID3 CHAP + background MKV EBML SeekHead/Chapters probe).
     private var hasEmittedChaptersForCurrentMedia: Boolean = false
@@ -442,7 +447,31 @@ class FiraMedia3Controller(
             "setRate" -> {
                 val speed = (call.argument<Number>("speed")?.toFloat())?.coerceIn(0.25f, 4.0f) ?: 1.0f
                 mainHandler.post {
-                    player?.playbackParameters = PlaybackParameters(speed)
+                    currentPlaybackSpeed = speed
+                    player?.playbackParameters = FiraMedia3ChannelModeHelper.buildPlaybackParameters(
+                        currentPlaybackSpeed,
+                        audioPitchCorrection,
+                    )
+                    result.success(true)
+                }
+            }
+            "setAudioChannelMode" -> {
+                val mode = call.argument<String>("mode")
+                mainHandler.post {
+                    audioChannelMode = FiraMedia3ChannelModeHelper.normalizeMode(mode)
+                    FiraMedia3ChannelModeHelper.configureProcessor(channelMixingProcessor, audioChannelMode)
+                    applyAudioOffloadPreferencesInternal()
+                    result.success(true)
+                }
+            }
+            "setAudioPitchCorrection" -> {
+                val enabled = call.argument<Boolean>("enabled") ?: true
+                mainHandler.post {
+                    audioPitchCorrection = enabled
+                    player?.playbackParameters = FiraMedia3ChannelModeHelper.buildPlaybackParameters(
+                        currentPlaybackSpeed,
+                        audioPitchCorrection,
+                    )
                     result.success(true)
                 }
             }
@@ -491,6 +520,29 @@ class FiraMedia3Controller(
                 mainHandler.post {
                     applySubtitleDelayInternal(delayMs)
                     result.success(true)
+                }
+            }
+            "seekToRelativeSubtitleCue" -> {
+                val delta = (call.argument<Number>("delta")?.toInt()) ?: 0
+                mainHandler.post {
+                    val exo = player
+                    if (exo == null) {
+                        result.success(false)
+                        return@post
+                    }
+                    val targetMs = subtitleDelayScheduler.findRelativeCuePositionMs(
+                        exo.currentPosition.coerceAtLeast(0L),
+                        delta,
+                    )
+                    if (targetMs != null) {
+                        hasEmittedCompleted = false
+                        subtitleDelayScheduler.clearPendingAndResetHistory(clearView = true)
+                        exo.setSeekParameters(SeekParameters.EXACT)
+                        exo.seekTo(targetMs)
+                        result.success(true)
+                    } else {
+                        result.success(false)
+                    }
                 }
             }
             "stepFrame" -> {
@@ -823,7 +875,7 @@ class FiraMedia3Controller(
                     val sinkBuilder = DefaultAudioSink.Builder(context)
                         .setAudioCapabilities(caps)
                     return sinkBuilder
-                        .setAudioProcessors(arrayOf(audioDelayProcessor))
+                        .setAudioProcessors(arrayOf(audioDelayProcessor, channelMixingProcessor))
                         .setEnableFloatOutput(enableFloatOutput)
                         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                         .build()
@@ -994,7 +1046,7 @@ class FiraMedia3Controller(
             pendingInitialSubtitleIndex = initialSubtitleIndex
             currentExternalSubtitles.clear()
             nextExternalSubtitleOrdinal = 1
-            subtitleDelayScheduler.clearPendingAndResetHistory(clearView = true)
+            subtitleDelayScheduler.clearPendingAndResetHistory(clearView = true, clearCueIndex = true)
 
             if (audioPassthroughModeArg != null) {
                 audioPassthroughMode = FiraMedia3PassthroughHelper.normalizeMode(audioPassthroughModeArg)
@@ -1260,7 +1312,8 @@ class FiraMedia3Controller(
             val updatedSource = buildCurrentMediaSource(selectedExternalSubId = spec.id) ?: return false
             pendingSelectExternalSubtitleId = spec.id
             hasEmittedCompleted = false
-            subtitleDelayScheduler.clearPendingAndResetHistory(clearView = true)
+            subtitleDelayScheduler.clearPendingAndResetHistory(clearView = true, clearCueIndex = true)
+            indexLocalExternalSubtitleCuesAsync(subUriRaw)
 
             trackSelector?.let { sel ->
                 sel.setParameters(
@@ -1319,8 +1372,31 @@ class FiraMedia3Controller(
         }
     }
 
+    private fun indexLocalExternalSubtitleCuesAsync(subUriRaw: String) {
+        val trimmed = subUriRaw.trim()
+        if (trimmed.isEmpty()) return
+        val lower = trimmed.substringBefore('?').substringBefore('#').lowercase()
+        if (!lower.endsWith(".srt") && !lower.endsWith(".vtt")) return
+        val localFile = when {
+            trimmed.startsWith("file://", ignoreCase = true) -> {
+                Uri.parse(trimmed).path?.let { File(it) }
+            }
+            !trimmed.contains("://") -> File(trimmed)
+            else -> null
+        } ?: return
+        chapterProbeExecutor.execute {
+            try {
+                if (localFile.isFile && localFile.canRead()) {
+                    subtitleDelayScheduler.loadExternalSubtitleCues(localFile, replaceExisting = true)
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     private fun hasActivePcmAudioProcessing(): Boolean =
         audioDelayProcessor.hasNonZeroDelay() ||
+            FiraMedia3ChannelModeHelper.requiresPcmChannelMixing(audioChannelMode) ||
             nightModeDrcEnabled ||
             voiceBoostEnabled ||
             requestedVolumeGain > 1.001f
@@ -1663,6 +1739,7 @@ class FiraMedia3Controller(
         val selector = trackSelector ?: return
         pendingSelectExternalSubtitleId = null
         pendingInitialSubtitleIndex = null
+        subtitleDelayScheduler.clearPendingAndResetHistory(clearView = true, clearCueIndex = true)
         val builder = selector.buildUponParameters()
         if (id == "no") {
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)

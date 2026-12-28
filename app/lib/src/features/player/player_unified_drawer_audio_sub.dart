@@ -12,6 +12,7 @@ import 'player_dual_subtitle_helper.dart';
 import 'player_engine.dart';
 import 'player_pro_controls.dart';
 import 'player_settings_sheet.dart';
+import 'player_subtitle_nav.dart';
 import 'player_track_selection.dart';
 import 'player_unified_drawer_copy.dart';
 import 'subtitle_style_sheet.dart';
@@ -352,6 +353,14 @@ class SubtitlesDrawerTab extends StatelessWidget {
     this.secondarySubDelaySec = 0.0,
     this.onSecondarySubPosChanged,
     this.onSecondarySubDelayChanged,
+    this.secondarySubAssOverride = FiraSecondarySubAssOverride.no,
+    this.onSecondarySubAssOverrideChanged,
+    this.onSwitchToLibmpv,
+    this.onPreviousSubtitleLine,
+    this.onRepeatSubtitleLine,
+    this.onNextSubtitleLine,
+    this.subtitleEncoding = FiraSubtitleEncoding.auto,
+    this.onSubtitleEncodingChanged,
     this.isMedia3Active = false,
     this.deletableSubtitleUris = const {},
     this.onDeleteDownloadedSubtitle,
@@ -377,6 +386,14 @@ class SubtitlesDrawerTab extends StatelessWidget {
   final double secondarySubDelaySec;
   final ValueChanged<int>? onSecondarySubPosChanged;
   final ValueChanged<double>? onSecondarySubDelayChanged;
+  final FiraSecondarySubAssOverride secondarySubAssOverride;
+  final ValueChanged<FiraSecondarySubAssOverride>? onSecondarySubAssOverrideChanged;
+  final VoidCallback? onSwitchToLibmpv;
+  final VoidCallback? onPreviousSubtitleLine;
+  final VoidCallback? onRepeatSubtitleLine;
+  final VoidCallback? onNextSubtitleLine;
+  final FiraSubtitleEncoding subtitleEncoding;
+  final ValueChanged<FiraSubtitleEncoding>? onSubtitleEncodingChanged;
   final bool isMedia3Active;
   final Set<String> deletableSubtitleUris;
   final Future<void> Function(FiraExternalSubtitle sub)?
@@ -552,8 +569,29 @@ class SubtitlesDrawerTab extends StatelessWidget {
           secondarySubDelaySec: secondarySubDelaySec,
           onSecondarySubPosChanged: onSecondarySubPosChanged,
           onSecondarySubDelayChanged: onSecondarySubDelayChanged,
+          secondarySubAssOverride: secondarySubAssOverride,
+          onSecondarySubAssOverrideChanged: onSecondarySubAssOverrideChanged,
+          onSwitchToLibmpv: onSwitchToLibmpv,
           isMedia3Active: isMedia3Active,
         ),
+        if (onPreviousSubtitleLine != null ||
+            onRepeatSubtitleLine != null ||
+            onNextSubtitleLine != null) ...[
+          const SizedBox(height: FiraSpacing.md),
+          SubtitleLineNavBar(
+            onPreviousLine: onPreviousSubtitleLine,
+            onRepeatLine: onRepeatSubtitleLine,
+            onNextLine: onNextSubtitleLine,
+          ),
+        ],
+        if (onSubtitleEncodingChanged != null) ...[
+          const SizedBox(height: FiraSpacing.md),
+          SubtitleEncodingSelectorRow(
+            selected: subtitleEncoding,
+            isMedia3Active: isMedia3Active,
+            onChanged: onSubtitleEncodingChanged,
+          ),
+        ],
         if (activeIsBitmap) ...[
           const SizedBox(height: FiraSpacing.sm),
           SubtitleBitmapFormatNotice(

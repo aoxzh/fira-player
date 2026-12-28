@@ -225,6 +225,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         unawaited(_loadSeriesSkipPreferences());
         unawaited(_loadPersistedIntros());
         unawaited(_loadMedia3ChaptersAndSegments());
+        unawaited(_onV042MediaOpened(isMedia3: true));
         return true;
       }
     }
@@ -660,6 +661,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
           autoPlay: shouldResumePlayback,
         );
         if (ok) {
+          unawaited(_onV042MediaOpened(isMedia3: true));
           _showTransient(
             FiraTransientFeedback(
               icon: Icons.hd_rounded,
@@ -676,6 +678,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       if (nextKernel == FiraActivePlaybackKernel.pcNativeHdrMpv) {
         final ok = await _tryStartPcNativeHdrSurface(engineSettings);
         if (ok) {
+          unawaited(_onV042MediaOpened(isMedia3: false));
           _showTransient(
             FiraTransientFeedback(
               icon: Icons.hd_rounded,
@@ -725,6 +728,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
             pendingSubtitleTrack != null || !_trackPrefApplied,
       );
       if (_teardown.isDisposed || !mounted) return;
+      unawaited(_onV042MediaOpened(isMedia3: false));
       if (pendingSubtitleTrack != null && pendingSubtitleTrack.uri) {
         try {
           final mountedTrack = await mountSubtitleTrackOnPlayer(

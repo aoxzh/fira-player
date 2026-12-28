@@ -156,7 +156,11 @@ impl DirectHeaderProxy {
         Ok(port)
     }
 
-    async fn register(&self, upstream_url: String, headers: Vec<(String, String)>) -> Result<String> {
+    async fn register(
+        &self,
+        upstream_url: String,
+        headers: Vec<(String, String)>,
+    ) -> Result<String> {
         let port = self.ensure_started().await?;
         let token = crypto::random_hex(16)?;
         let mut map = self
@@ -248,7 +252,9 @@ async fn serve_direct_header_proxy(
         Ok(r) => r,
         Err(_) => {
             let _ = stream
-                .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .write_all(
+                    b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
                 .await;
             return;
         }
@@ -1197,7 +1203,10 @@ mod tests {
         let hub = CastHub::new();
         let dev = loopback_cast_device();
         let mut headers = HashMap::new();
-        headers.insert("Referer".to_string(), "https://origin.example.com/".to_string());
+        headers.insert(
+            "Referer".to_string(),
+            "https://origin.example.com/".to_string(),
+        );
         headers.insert("Cookie".to_string(), "sid=abc123".to_string());
         headers.insert("User-Agent".to_string(), "FiraCastTest/1.0".to_string());
 
@@ -1237,10 +1246,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn unindexed_local_file_is_served_over_lan_stream_hub_with_range() {
-        let dir = std::env::temp_dir().join(format!(
-            "fira-cast-direct-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir = std::env::temp_dir().join(format!("fira-cast-direct-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("unindexed_clip.mkv");
         std::fs::write(&file, b"0123456789ABCDEF").unwrap();
@@ -1306,15 +1312,8 @@ mod tests {
         .await;
         assert!(crlf.is_err());
 
-        let cue = prepare_direct_media_item(
-            &hub,
-            &dev,
-            "album.cue",
-            None,
-            &HashMap::new(),
-            0,
-        )
-        .await;
+        let cue =
+            prepare_direct_media_item(&hub, &dev, "album.cue", None, &HashMap::new(), 0).await;
         assert_eq!(cue.unwrap_err().code, ErrorCode::Unsupported);
 
         let missing = prepare_direct_media_item(

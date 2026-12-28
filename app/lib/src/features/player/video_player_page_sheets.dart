@@ -105,10 +105,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     ));
   }
 
-  void _onVideoEqChanged(FiraVideoEqState eq) {
-    _update(() => _videoEq = eq);
-    unawaited(MpvEngineConfigurator.applyVideoEq(_player, eq));
-  }
+  void _onVideoEqChanged(FiraVideoEqState eq) => _applyVideoEqAndPersistV042(eq);
 
   void _maybePrefetchNextEpisode(Duration pos) {
     if (_teardown.isDisposed || !mounted || _switchingEpisode || _autoNextDismissed || _discMenuInteractive || _androidPip.isInPipMode.value) return;
@@ -185,6 +182,8 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       title: widget.target.title,
       locale: locale,
       includeSubtitles: includeSubs,
+      captureBytesOverride:
+          _isMedia3Active ? () => _androidMedia3!.captureScreenshot() : null,
     );
     if (feedback != null && mounted) _showTransient(feedback);
   }
@@ -238,10 +237,10 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       _update(() => _autoSkipIntro = v);
       _persistEngineSettings((s) => s.copyWith(autoSkipIntro: v));
     },
-    onSetPointA: () => _update(() => _abRepeat = _abRepeat.setA(_positionVN.value)),
-    onSetPointB: () => _update(() => _abRepeat = _abRepeat.setB(_positionVN.value)),
-    onClearAb: () => _update(() => _abRepeat = _abRepeat.clear()),
-    onTransformChanged: (next) => _update(() => _videoTransform = next),
+    onSetPointA: _setAbPointAV042,
+    onSetPointB: _setAbPointBV042,
+    onClearAb: _clearAbLoopV042,
+    onTransformChanged: _applyVideoTransformV042,
     onAudioEnhanceChanged: (next) {
       _update(() { _audioEnhance = next; _volume = next.clampedGain; _volumeVN.value = _volume; });
       _persistEngineSettings((s) => s.copyWith(
@@ -618,145 +617,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
 
   void _openUnifiedCinemaDrawer([
     PlayerDrawerTab initialTab = PlayerDrawerTab.playback,
-  ]) {
-    final binding = _hasOpticalDiscSupport
-        ? null
-        : PlayerDrawerSkipMarkBinding(
-            onMarkIntroHere: _markCurrentAsIntro,
-            onMarkOutroHere: _markRemainingAsOutro,
-          );
-    PlayerDrawerSkipMarkBinding.active = binding;
-    _openModalWithOsdHold(
-      showPlayerUnifiedDrawer(
-    context,
-    player: _player,
-    initialTab: initialTab,
-    getSpeed: () => _speed,
-    speedSteps: _VideoPlayerPageState._speedSteps,
-    getAbRepeat: () => _abRepeat,
-    sleepTimer: _sleepTimer,
-    getSeriesSkip: () => _seriesSkipPref,
-    getVideoZoom: () => _videoZoom,
-    getVideoFit: () => _videoFit,
-    getShaderPreset: () => _shaderPreset,
-    getShaderOnlySub4k: () => _shaderOnlySub4k,
-    getVideoEq: () => _videoEq,
-    getTracks: () => _tracks,
-    getActiveTrack: () => _activeTrack,
-    externalSubtitles: _mergedExternalSubtitles,
-    getExternalSubtitles: () => _mergedExternalSubtitles,
-    getAudioDelaySec: () => _audioDelaySec,
-    getSubDelaySec: () => _subDelaySec,
-    getAudioEnhance: () => _audioEnhance,
-    getSecondarySubId: () => _secondarySubId,
-    onSecondarySubChanged: (id) => unawaited(_onSecondarySubChanged(id)),
-    getSecondarySubPos: () => _secondarySubPos,
-    getSecondarySubDelaySec: () => _secondarySubDelaySec,
-    onSecondarySubPosChanged: _onSecondarySubPosChanged,
-    onSecondarySubDelayChanged: _onSecondarySubDelayChanged,
-    getIsMedia3Active: () => _isMedia3Active,
-    getDeletableSubtitleUris: () => _deletableDownloadedSubtitleUris,
-    onDeleteDownloadedSubtitle: _deleteDownloadedSubtitle,
-    onBrowseRemoteSubtitles: _openRemoteSubtitleBrowser,
-    qualityLabel: _qualityPreset == PlayerQualityPreset.original
-        ? null
-        : _qualityPreset.shortLabel,
-    hasRouteSwitcher:
-        widget.routes.isNotEmpty && widget.onResolveRouteEpisode != null,
-    hasChapters: _chapters.isNotEmpty,
-    hasQueue: _queue != null && _queue!.items.isNotEmpty,
-    onSelectSpeed: (s) => _setPlaybackSpeed(s, showFeedback: true),
-    onSetPointA: () =>
-        _update(() => _abRepeat = _abRepeat.setA(_positionVN.value)),
-    onSetPointB: () =>
-        _update(() => _abRepeat = _abRepeat.setB(_positionVN.value)),
-    onClearAb: () => _update(() => _abRepeat = _abRepeat.clear()),
-    onSeriesSkipChanged: _onSeriesSkipPrefChanged,
-    onVideoZoomChanged: _onPinchZoomChanged,
-    onVideoFitChanged: (fit) {
-      _update(() => _videoFit = fit);
-      _backendSyncBoxFit(fit);
-      _persistEngineSettings((s) => s.copyWith(defaultVideoFit: fit));
-    },
-    onShaderPresetChanged: (preset) {
-      _customShaderPath = null;
-      _update(() => _shaderPreset = preset);
-      _persistEngineSettings((s) => s.copyWith(shaderPreset: preset));
-      unawaited(_applyShaderPreset());
-    },
-    onShaderOnlySub4kChanged: (v) {
-      _update(() => _shaderOnlySub4k = v);
-      _persistEngineSettings((s) => s.copyWith(shaderOnlySub4k: v));
-      unawaited(_applyShaderPreset(customPath: _customShaderPath));
-    },
-    onSelectAudioTrack: (t) {
-      _userChangedAudioTrack = true; _media3InitialTrackApplier?.markUserAudioChanged();
-      _update(() => _activeTrack = _activeTrack.copyWith(audio: t));
-      _saveTrackPreferences();
-      unawaited(
-        _backendSelectAudioTrack(t).then(
-          (_) => Future<void>.delayed(
-            const Duration(milliseconds: 250),
-            _refreshStartupFormatBadges,
-          ),
-        ),
-      );
-    },
-    onAudioDelayChanged: _setAudioDelaySec,
-    onAudioEnhanceChanged: (next) {
-      _update(() {
-        _audioEnhance = next;
-        _volume = next.clampedGain;
-        _volumeVN.value = _volume;
-      });
-      _persistEngineSettings((s) => s.copyWith(
-        audioGainPercent: next.clampedGain,
-        audioNightModeDrc: next.nightModeDrc,
-        audioVoiceBoost: next.voiceBoost,
-      ));
-      if (_isMedia3Active) {
-        unawaited(_backendSetVolume(_volume));
-      } else {
-        final engine = ref.read(playerEngineSettingsProvider);
-        unawaited(MpvEngineConfigurator.applyAudioOutput(
-          _player,
-          passthroughMode: engine.effectiveAudioPassthroughMode,
-          channelMode: engine.audioChannelMode,
-          enhance: next,
-          loudnorm: engine.audioLoudnorm,
-        ));
-      }
-    },
-    onSelectSubtitleTrack: (t) {
-      unawaited(_selectSubtitleTrack(t));
-    },
-    onSubDelayChanged: _setSubDelaySec,
-    onEngineApplied: () {
-      if (_shaderPreset != FiraShaderPreset.off ||
-          (_customShaderPath?.isNotEmpty ?? false)) {
-        unawaited(_applyShaderPreset(customPath: _customShaderPath));
-      }
-      unawaited(_refreshLiveTelemetryOnce());
-      _onEngineSettingsSyncedInPlayer();
-    },
-    onOpenQuality: _openQualitySheet,
-    onOpenRoutes:
-        widget.routes.isNotEmpty && widget.onResolveRouteEpisode != null
-            ? _openRoutesSheet
-            : null,
-    onOpenChapters: _chapters.isNotEmpty ? _openChaptersSheet : null,
-    onOpenQueue: (_queue?.items.isNotEmpty ?? false) ? _openQueueDrawer : null,
-    onOpenAdvancedEngine: _openEngineSettingsSheet,
-    onSearchOnlineSubtitles: _openOnlineSubtitleSheet,
-    onAiTranslateBilingual: () => unawaited(_openAiBilingualTranslateDialog()),
-    onOpenSubtitleStyleSheet: _openSubtitleStyleSheet,
-      ).whenComplete(() {
-        if (identical(PlayerDrawerSkipMarkBinding.active, binding)) {
-          PlayerDrawerSkipMarkBinding.active = null;
-        }
-      }),
-    );
-  }
+  ]) => _openUnifiedCinemaDrawerV042(initialTab);
 
   void _openEngineSettingsSheet() => _openModalWithOsdHold(showPlayerEngineSettingsModal(
     context, player: _player,
