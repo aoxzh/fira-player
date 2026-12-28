@@ -274,7 +274,10 @@ impl FiraCore {
                 error: None,
             });
         }
-        let raw_items = match client.trending(media_type, time_window, page, language).await {
+        let raw_items = match client
+            .trending(media_type, time_window, page, language)
+            .await
+        {
             Ok(list) => list,
             Err(err) => {
                 return Ok(DiscoverFeedResponse {
@@ -284,7 +287,11 @@ impl FiraCore {
                 });
             }
         };
-        let local_items = self.library.list_media(None, 2000, 0).await.unwrap_or_default();
+        let local_items = self
+            .library
+            .list_media(None, 2000, 0)
+            .await
+            .unwrap_or_default();
         Ok(DiscoverFeedResponse {
             configured: true,
             items: cross_match_discover_with_library(raw_items, &local_items),
@@ -299,7 +306,8 @@ impl FiraCore {
         language: Option<&str>,
     ) -> Result<DiscoverFeedResponse> {
         let client = self.build_discover_tmdb_client()?;
-        self.discover_upcoming_with_client(&client, page, language).await
+        self.discover_upcoming_with_client(&client, page, language)
+            .await
     }
 
     /// Testable variant injecting a mock/custom [`TmdbClient`].
@@ -326,7 +334,11 @@ impl FiraCore {
                 });
             }
         };
-        let local_items = self.library.list_media(None, 2000, 0).await.unwrap_or_default();
+        let local_items = self
+            .library
+            .list_media(None, 2000, 0)
+            .await
+            .unwrap_or_default();
         Ok(DiscoverFeedResponse {
             configured: true,
             items: cross_match_discover_with_library(raw_items, &local_items),

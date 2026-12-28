@@ -655,10 +655,7 @@ impl HostBridge {
             return Ok(());
         }
         let mut slot = self.locale.lock().map_err(|_| {
-            fira_types::FiraError::new(
-                fira_types::ErrorCode::Plugin,
-                "plugin locale lock poisoned",
-            )
+            fira_types::FiraError::new(fira_types::ErrorCode::Plugin, "plugin locale lock poisoned")
         })?;
         *slot = cleaned.to_string();
         Ok(())

@@ -1342,11 +1342,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(rt.capabilities(), &[Capability::Metadata]);
-        rt.restore_settings(BTreeMap::from([(
-            "apiKey".to_string(),
-            json!("demo-key"),
-        )]))
-        .unwrap();
+        rt.restore_settings(BTreeMap::from([("apiKey".to_string(), json!("demo-key"))]))
+            .unwrap();
         let out = rt
             .call(
                 Capability::Metadata,

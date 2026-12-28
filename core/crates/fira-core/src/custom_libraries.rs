@@ -220,7 +220,8 @@ impl FiraCore {
         if let Some(req_id) = key.strip_prefix(crate::enrich::CMD_RESULT_ENRICH_PREFIX) {
             return Ok(self.take_rpc_result(req_id));
         }
-        if let Some(req_id) = key.strip_prefix(crate::batch_actions::CMD_RESULT_LIBRARY_BATCH_PREFIX)
+        if let Some(req_id) =
+            key.strip_prefix(crate::batch_actions::CMD_RESULT_LIBRARY_BATCH_PREFIX)
         {
             return Ok(self.take_rpc_result(req_id));
         }

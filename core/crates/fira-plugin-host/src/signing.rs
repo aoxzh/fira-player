@@ -332,12 +332,8 @@ mod tests {
         assert!(!self_trust.is_officially_verified());
 
         // 仅当签名匹配固定受信任公钥列表时才返回 Official / verified=true。
-        let official_trust = verify_manifest_trust_with_keys(
-            &reordered,
-            Some(&sig_b64),
-            None,
-            &[pub_b64.as_str()],
-        );
+        let official_trust =
+            verify_manifest_trust_with_keys(&reordered, Some(&sig_b64), None, &[pub_b64.as_str()]);
         assert_eq!(official_trust, ManifestTrustLevel::Official);
         assert!(official_trust.is_officially_verified());
 

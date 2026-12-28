@@ -244,8 +244,9 @@ impl Library {
                 Some(pid) => Some(load_profile_by_id(conn, pid)?),
                 None => None,
             };
-            let needs_rating =
-                profile.as_ref().is_some_and(|p| p.is_kids || p.max_rating.is_some());
+            let needs_rating = profile
+                .as_ref()
+                .is_some_and(|p| p.is_kids || p.max_rating.is_some());
             let mut seen = HashSet::new();
             let mut allowed = Vec::new();
             for id in item_ids {
@@ -269,7 +270,13 @@ impl Library {
                 }
                 if let Some(ref prof) = profile {
                     if needs_rating
-                        && !item_allowed_for_profile_in_db(conn, prof, id, parent_id, &overlay_json)?
+                        && !item_allowed_for_profile_in_db(
+                            conn,
+                            prof,
+                            id,
+                            parent_id,
+                            &overlay_json,
+                        )?
                     {
                         continue;
                     }

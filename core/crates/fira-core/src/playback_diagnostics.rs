@@ -64,10 +64,8 @@ mod tests {
 
     #[tokio::test]
     async fn proxy_stats_query_and_release_cmd_work_over_zero_frb_setting_channel() {
-        let dir = std::env::temp_dir().join(format!(
-            "fira-proxy-diag-test-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("fira-proxy-diag-test-{}", uuid::Uuid::new_v4()));
         let bad = dir.join("missing");
         let good = dir.join("good");
         std::fs::create_dir_all(&good).unwrap();
@@ -89,8 +87,22 @@ mod tests {
             .unwrap();
 
         let client = reqwest::Client::new();
-        let _ = client.get(&uri).send().await.unwrap().bytes().await.unwrap();
-        let _ = client.get(&uri).send().await.unwrap().bytes().await.unwrap();
+        let _ = client
+            .get(&uri)
+            .send()
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        let _ = client
+            .get(&uri)
+            .send()
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
 
         let raw = core
             .get_setting(format!("{QUERY_PLAYBACK_PROXY_STATS_PREFIX}{uri}"))

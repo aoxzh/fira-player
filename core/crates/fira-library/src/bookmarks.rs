@@ -303,7 +303,10 @@ impl Library {
             let mut values: Vec<Value> = Vec::new();
             if merge_legacy {
                 values.push(Value::Integer(profile_id));
-                sql.push_str(&format!("(vb.profile_id = ?{} OR vb.profile_id = 0)", values.len()));
+                sql.push_str(&format!(
+                    "(vb.profile_id = ?{} OR vb.profile_id = 0)",
+                    values.len()
+                ));
             } else {
                 values.push(Value::Integer(profile_id));
                 sql.push_str(&format!("vb.profile_id = ?{}", values.len()));
@@ -348,9 +351,7 @@ impl Library {
                             note: r.get(5)?,
                             created_at_ms: r.get(6)?,
                             item_id,
-                            media_title: title
-                                .filter(|s| !s.trim().is_empty())
-                                .unwrap_or(item_uid),
+                            media_title: title.filter(|s| !s.trim().is_empty()).unwrap_or(item_uid),
                             media_kind: kind_raw.unwrap_or_else(|| "other".to_string()),
                             year: r.get(11)?,
                             poster_path: r.get(12)?,

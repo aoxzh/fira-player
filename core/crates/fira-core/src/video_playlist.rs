@@ -613,7 +613,9 @@ fn validate_export_output_path(raw: &str) -> Result<PathBuf> {
 fn handle_playlist_export_query(arg: &str) -> Result<Option<String>> {
     let trimmed = arg.trim();
     if trimmed.is_empty() {
-        return Err(FiraError::invalid("playlist export query argument is empty"));
+        return Err(FiraError::invalid(
+            "playlist export query argument is empty",
+        ));
     }
     if trimmed.len() > MAX_PLAYLIST_BYTES {
         return Err(FiraError::invalid(format!(
@@ -622,8 +624,10 @@ fn handle_playlist_export_query(arg: &str) -> Result<Option<String>> {
     }
 
     let (raw_entries, output_path) = if trimmed.starts_with('[') {
-        let entries: Vec<PlaylistExportEntryInput> = serde_json::from_str(trimmed)
-            .map_err(|e| FiraError::invalid(format!("invalid playlist export entries json: {e}")))?;
+        let entries: Vec<PlaylistExportEntryInput> =
+            serde_json::from_str(trimmed).map_err(|e| {
+                FiraError::invalid(format!("invalid playlist export entries json: {e}"))
+            })?;
         (entries, None)
     } else if trimmed.starts_with('{') {
         let req: PlaylistExportQuery = serde_json::from_str(trimmed)
@@ -653,7 +657,11 @@ fn handle_playlist_export_query(arg: &str) -> Result<Option<String>> {
 
     let m3u8 = serialize_m3u8_playlist(&entries);
 
-    if let Some(raw_out) = output_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(raw_out) = output_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         let out_path = validate_export_output_path(raw_out)?;
         if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)?;
@@ -1247,7 +1255,9 @@ mod tests {
             "entries": [{"uri": "/media/ep01.mkv", "title": "Ep 01"}],
             "output_path": dir.join("../evil.txt").to_string_lossy()
         });
-        assert!(handle_playlist_query(&format!("{QUERY_PLAYLIST_EXPORT_PREFIX}{bad_req}")).is_err());
+        assert!(
+            handle_playlist_query(&format!("{QUERY_PLAYLIST_EXPORT_PREFIX}{bad_req}")).is_err()
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

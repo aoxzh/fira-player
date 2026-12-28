@@ -1558,10 +1558,7 @@ async fn read_concat_full_range(
     for item in items {
         let mut rem_start = item.local_start;
         while rem_start < item.local_end {
-            let chunk = match vfs
-                .read_range(&item.path, rem_start..item.local_end)
-                .await
-            {
+            let chunk = match vfs.read_range(&item.path, rem_start..item.local_end).await {
                 Ok(c) => c,
                 Err(e) => {
                     let prefix = (!out.is_empty()).then(|| Bytes::from(out));
@@ -1683,7 +1680,8 @@ fn concat_vfs_body(
                                             None
                                         } else {
                                             let take = slice_len.min(p.len() - slice_start);
-                                            (take > 0).then(|| p.slice(slice_start..slice_start + take))
+                                            (take > 0)
+                                                .then(|| p.slice(slice_start..slice_start + take))
                                         }
                                     });
                                     return Err((sliced_partial, err));
@@ -4711,7 +4709,11 @@ mod tests {
                 })
             }
 
-            async fn read_range(&self, path: &VfsPath, range: std::ops::Range<u64>) -> Result<Bytes> {
+            async fn read_range(
+                &self,
+                path: &VfsPath,
+                range: std::ops::Range<u64>,
+            ) -> Result<Bytes> {
                 self.read_calls.fetch_add(1, Ordering::SeqCst);
                 let data = self
                     .files
@@ -4825,9 +4827,18 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(proxy.active_token_count(), 2);
-        assert_eq!(client.head(&url_b).send().await.unwrap().status(), StatusCode::NOT_FOUND);
-        assert_eq!(client.head(&url_a).send().await.unwrap().status(), StatusCode::OK);
-        assert_eq!(client.head(&url_c).send().await.unwrap().status(), StatusCode::OK);
+        assert_eq!(
+            client.head(&url_b).send().await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            client.head(&url_a).send().await.unwrap().status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            client.head(&url_c).send().await.unwrap().status(),
+            StatusCode::OK
+        );
 
         let snap = proxy.diagnostics_snapshot(Some(&url_a));
         assert_eq!(snap.max_tokens, 2);
@@ -4838,7 +4849,10 @@ mod tests {
         assert!(proxy.release_stream_url(&url_a));
         assert!(!proxy.release_stream_url(&url_a));
         assert_eq!(proxy.active_token_count(), 1);
-        assert_eq!(client.head(&url_a).send().await.unwrap().status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            client.head(&url_a).send().await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

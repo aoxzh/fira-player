@@ -1755,7 +1755,8 @@ mod tests {
         assert_eq!(plan.segment_urls.len(), 2);
         assert_eq!(plan.total_bytes, (vob1.len() + vob2.len()) as u64);
         assert_eq!(
-            core.proxy_diagnostics_snapshot(Some(&plan.playable_uri)).active_tokens,
+            core.proxy_diagnostics_snapshot(Some(&plan.playable_uri))
+                .active_tokens,
             1,
             "concat DVD ISO must register only 1 proxy token instead of redundant per-VOB tokens"
         );

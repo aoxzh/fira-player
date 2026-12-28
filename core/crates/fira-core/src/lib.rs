@@ -41,7 +41,6 @@ pub use bookmarks::{
     QUERY_BOOKMARKS_DELETE_PREFIX, QUERY_BOOKMARKS_LIST_ALL_PREFIX, QUERY_BOOKMARKS_LIST_PREFIX,
     QUERY_BOOKMARKS_PREFIX, QUERY_BOOKMARKS_UPSERT_PREFIX,
 };
-pub use stats_rpc::{CMD_SETTING_DELETE, CMD_STATS_REMOVE_HISTORY, QUERY_STATS_DETAILED_PREFIX};
 pub use custom_libraries::CustomLibraryRescanReport;
 pub use direct_mode::{
     DirectBrowsePage, DirectBrowseQuery, DirectChapter, DirectHomeSections, DirectIntroSegment,
@@ -80,6 +79,7 @@ pub use fira_library::{
     UpdateProfileInput, UserProfile, VideoBookmark, ViewingStats, WatchedStateFilter,
     DEFAULT_OWNER_PROFILE_UID, WATCHED_THRESHOLD_PERCENT,
 };
+pub use stats_rpc::{CMD_SETTING_DELETE, CMD_STATS_REMOVE_HISTORY, QUERY_STATS_DETAILED_PREFIX};
 
 /// 统一计算播放目标的续播起始位置（毫秒）。
 ///

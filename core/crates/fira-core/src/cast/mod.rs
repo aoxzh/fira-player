@@ -1537,7 +1537,10 @@ mod tests {
         let hub = CastHub::new();
         let dev = loopback_cast_device();
         let mut headers = HashMap::new();
-        headers.insert("Referer".to_string(), "https://origin.example.com/".to_string());
+        headers.insert(
+            "Referer".to_string(),
+            "https://origin.example.com/".to_string(),
+        );
 
         let (item1, _) = prepare_direct_media_item(
             &hub,
@@ -1577,10 +1580,8 @@ mod tests {
         use fira_types::{SourceConfig, SourceKind, WatchProgress};
         use std::collections::BTreeMap;
 
-        let dir = std::env::temp_dir().join(format!(
-            "fira-cast-profile-test-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("fira-cast-profile-test-{}", uuid::Uuid::new_v4()));
         let media_dir = dir.join("media");
         std::fs::create_dir_all(&media_dir).unwrap();
         std::fs::write(media_dir.join("Show.S01E01.mkv"), b"EP1-DATA").unwrap();
@@ -1603,11 +1604,7 @@ mod tests {
             .unwrap();
         core.scan_source(source_id, false).await.unwrap();
 
-        let items = core
-            .library()
-            .list_media(None, 20, 0)
-            .await
-            .unwrap();
+        let items = core.library().list_media(None, 20, 0).await.unwrap();
         let series = items
             .iter()
             .find(|i| i.kind == MediaKind::Series)

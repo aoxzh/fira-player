@@ -34,9 +34,7 @@ pub use manifest::{
     AndroidNativeSpec, Capability, Compatibility, NativeSpec, PluginKind, PluginManifest,
     RuntimeKind,
 };
-pub use permission::{
-    is_blocked_metadata_or_unspecified_host, is_loopback_host, Permissions,
-};
+pub use permission::{is_blocked_metadata_or_unspecified_host, is_loopback_host, Permissions};
 pub use rule::{
     decode_rule_import_bundle, encode_rule_share_code, RuleRuntime, RuleSpec, RULE_SHARE_PREFIX,
 };

@@ -658,7 +658,8 @@ impl Library {
             let monthly_watch_ms: Vec<MonthlyWatchBucket> = month_keys
                 .into_iter()
                 .map(|month| {
-                    let (watch_ms, items_count) = monthly_map.get(&month).copied().unwrap_or((0, 0));
+                    let (watch_ms, items_count) =
+                        monthly_map.get(&month).copied().unwrap_or((0, 0));
                     MonthlyWatchBucket {
                         month,
                         watch_ms,

@@ -297,7 +297,9 @@ fn sanitize_shader_filename(raw: &str) -> Result<String> {
         )));
     }
     if clean.starts_with('.') || clean.contains("..") {
-        return Err(FiraError::invalid(format!("invalid shader filename: {raw}")));
+        return Err(FiraError::invalid(format!(
+            "invalid shader filename: {raw}"
+        )));
     }
     Ok(clean)
 }
@@ -363,8 +365,17 @@ fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     Ok(())
 }
 
-fn load_plugin_translations(dir: &Path, manifest: &PluginManifest, locale: &str) -> BTreeMap<String, String> {
-    let Some(rel_locales) = manifest.locales.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+fn load_plugin_translations(
+    dir: &Path,
+    manifest: &PluginManifest,
+    locale: &str,
+) -> BTreeMap<String, String> {
+    let Some(rel_locales) = manifest
+        .locales
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
         return BTreeMap::new();
     };
     let mut candidates = Vec::new();
@@ -450,7 +461,8 @@ fn build_runtime(
         }
 
         // Restore persistent non-secret settings (`settings.json`) + OS keychain password secrets.
-        let mut merged_settings: BTreeMap<String, Value> = read_json_map(&dir.join("settings.json"));
+        let mut merged_settings: BTreeMap<String, Value> =
+            read_json_map(&dir.join("settings.json"));
         if let Some(store) = credentials {
             for spec in &manifest.settings {
                 if spec.kind == SettingType::Password {
@@ -896,7 +908,10 @@ impl FiraCore {
     }
 
     /// 列出第一方内置插件画廊（按渠道过滤，并标记哪些已安装）。
-    pub fn plugin_gallery_for_channel(&self, channel: DistributionChannel) -> Vec<GalleryPluginView> {
+    pub fn plugin_gallery_for_channel(
+        &self,
+        channel: DistributionChannel,
+    ) -> Vec<GalleryPluginView> {
         let installed_ids: std::collections::HashSet<String> = self
             .plugins
             .plugins
@@ -1054,7 +1069,9 @@ impl FiraCore {
             let loaded = load_installed_plugin(&target_dir, self.credentials.as_ref(), "en")?;
             if let Some(err) = &loaded.info.load_error {
                 let _ = std::fs::remove_dir_all(&target_dir);
-                return Err(FiraError::invalid(format!("rule plugin load failed: {err}")));
+                return Err(FiraError::invalid(format!(
+                    "rule plugin load failed: {err}"
+                )));
             }
             let info = loaded.info.clone();
             if let Ok(mut map) = self.plugins.plugins.write() {
@@ -1115,7 +1132,8 @@ impl FiraCore {
             if let Some(store) = self.credentials.as_ref() {
                 for spec in &plugin.manifest.settings {
                     if spec.kind == SettingType::Password {
-                        let _ = store.delete(&plugin_secret_cred_key(&plugin.manifest.id, &spec.key));
+                        let _ =
+                            store.delete(&plugin_secret_cred_key(&plugin.manifest.id, &spec.key));
                     }
                 }
             }
@@ -1160,7 +1178,11 @@ impl FiraCore {
                 kind: spec.kind.as_str().to_string(),
                 label: spec.label.clone(),
                 help: spec.help.clone(),
-                default: if is_password { None } else { spec.default.clone() },
+                default: if is_password {
+                    None
+                } else {
+                    spec.default.clone()
+                },
                 options: spec.options.clone(),
                 value,
                 has_secret,
@@ -1728,11 +1750,9 @@ impl FiraCore {
             .timeout(Duration::from_secs(20))
             .build()
             .map_err(|e| FiraError::internal(format!("build subtitle download client: {e}")))?;
-        let mut resp = client
-            .get(parsed)
-            .send()
-            .await
-            .map_err(|e| FiraError::new(ErrorCode::Network, format!("subtitle fetch failed: {e}")))?;
+        let mut resp = client.get(parsed).send().await.map_err(|e| {
+            FiraError::new(ErrorCode::Network, format!("subtitle fetch failed: {e}"))
+        })?;
         if !resp.status().is_success() {
             return Err(FiraError::new(
                 ErrorCode::Network,
@@ -1746,7 +1766,9 @@ impl FiraCore {
             .map_err(|e| FiraError::new(ErrorCode::Network, format!("subtitle read failed: {e}")))?
         {
             if bytes.len().saturating_add(chunk.len()) > MAX_SUBTITLE_DOWNLOAD_BYTES {
-                return Err(FiraError::invalid("plugin subtitle download exceeds 16 MiB"));
+                return Err(FiraError::invalid(
+                    "plugin subtitle download exceeds 16 MiB",
+                ));
             }
             bytes.extend_from_slice(&chunk);
         }
@@ -1804,7 +1826,8 @@ impl FiraCore {
                         if text.is_empty() || !time_sec.is_finite() || time_sec < 0.0 {
                             continue;
                         }
-                        let mode_code = item.get("mode").and_then(Value::as_u64).unwrap_or(1) as u32;
+                        let mode_code =
+                            item.get("mode").and_then(Value::as_u64).unwrap_or(1) as u32;
                         let color = item
                             .get("color")
                             .and_then(Value::as_u64)
@@ -1822,9 +1845,7 @@ impl FiraCore {
                         return Some(DanmakuFetchResult {
                             comments,
                             source,
-                            matched_episode_id: val
-                                .get("matchedEpisodeId")
-                                .and_then(Value::as_u64),
+                            matched_episode_id: val.get("matchedEpisodeId").and_then(Value::as_u64),
                             shift_sec: val
                                 .get("shiftSec")
                                 .and_then(Value::as_f64)
@@ -1913,10 +1934,7 @@ impl FiraCore {
                                 .get("originalTitle")
                                 .and_then(Value::as_str)
                                 .map(ToString::to_string),
-                            year: item
-                                .get("year")
-                                .and_then(Value::as_i64)
-                                .map(|y| y as i32),
+                            year: item.get("year").and_then(Value::as_i64).map(|y| y as i32),
                             overview: item
                                 .get("overview")
                                 .and_then(Value::as_str)
@@ -2002,8 +2020,7 @@ impl FiraCore {
             let cmd: PluginSettingsSetCmd = serde_json::from_str(value).map_err(|e| {
                 FiraError::invalid(format!("invalid plugin:settings:set payload: {e}"))
             })?;
-            let snap =
-                self.plugin_update_settings(&cmd.plugin_id, cmd.values, &cmd.clear_keys)?;
+            let snap = self.plugin_update_settings(&cmd.plugin_id, cmd.values, &cmd.clear_keys)?;
             let payload = serde_json::to_string(&snap)
                 .map_err(|e| FiraError::internal(format!("encode settings snapshot: {e}")))?;
             self.store_rpc_result(cmd.req_id.as_deref(), payload);
@@ -2015,8 +2032,7 @@ impl FiraCore {
             let cmd: PluginProcessGrantCmd = serde_json::from_str(value).map_err(|e| {
                 FiraError::invalid(format!("invalid plugin:process_grant payload: {e}"))
             })?;
-            let snap =
-                self.plugin_set_process_grant(&cmd.plugin_id, &cmd.program, cmd.granted)?;
+            let snap = self.plugin_set_process_grant(&cmd.plugin_id, &cmd.program, cmd.granted)?;
             let payload = serde_json::to_string(&snap)
                 .map_err(|e| FiraError::internal(format!("encode process grant snapshot: {e}")))?;
             self.store_rpc_result(cmd.req_id.as_deref(), payload);
@@ -2028,13 +2044,9 @@ impl FiraCore {
             let cmd: ShaderInstallCmd = serde_json::from_str(value).map_err(|e| {
                 FiraError::invalid(format!("invalid plugin:shader_install payload: {e}"))
             })?;
-            let pairs: Vec<(String, String)> = cmd
-                .files
-                .into_iter()
-                .map(|f| (f.name, f.content))
-                .collect();
-            let pack =
-                self.plugin_install_shader_pack(cmd.id.as_deref(), &cmd.name, &pairs)?;
+            let pairs: Vec<(String, String)> =
+                cmd.files.into_iter().map(|f| (f.name, f.content)).collect();
+            let pack = self.plugin_install_shader_pack(cmd.id.as_deref(), &cmd.name, &pairs)?;
             let payload = serde_json::to_string(&pack)
                 .map_err(|e| FiraError::internal(format!("encode shader pack: {e}")))?;
             self.store_rpc_result(cmd.req_id.as_deref(), payload);
@@ -2345,7 +2357,10 @@ mod tests {
             .invoke_subtitle_plugins_search(&SubtitleSearchQuery::new().with_title("Dune"))
             .await;
         assert_eq!(sub_hits.len(), 1);
-        let dl = core.invoke_subtitle_plugin_download(&sub_hits[0]).await.unwrap();
+        let dl = core
+            .invoke_subtitle_plugin_download(&sub_hits[0])
+            .await
+            .unwrap();
         assert!(dl.to_utf8_lossy().contains("Hi"));
 
         let dm = core
@@ -2356,15 +2371,25 @@ mod tests {
         assert_eq!(dm.comments[0].text, "Nice Dune");
 
         // Re-open FiraCore with same data_dir + credentials -> storage & keychain settings survive restart!
-        let _ = core.plugin_invoke(&info.id, "metadata", r#"{"query":"Check"}"#).await.unwrap();
+        let _ = core
+            .plugin_invoke(&info.id, "metadata", r#"{"query":"Check"}"#)
+            .await
+            .unwrap();
         drop(core);
         let core2 = FiraCore::open(dir.join("data"), Some(creds)).await.unwrap();
         let after_restart = core2
             .plugin_invoke(&info.id, "metadata", r#"{"query":"After"}"#)
             .await
             .unwrap();
-        assert!(after_restart.contains("super-secret-key/JP"), "{after_restart}");
-        assert!(after_restart.contains("\"providerId\": \"m-2\"") || after_restart.contains("\"providerId\": \"m-3\""), "{after_restart}");
+        assert!(
+            after_restart.contains("super-secret-key/JP"),
+            "{after_restart}"
+        );
+        assert!(
+            after_restart.contains("\"providerId\": \"m-2\"")
+                || after_restart.contains("\"providerId\": \"m-3\""),
+            "{after_restart}"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

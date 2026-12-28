@@ -366,9 +366,16 @@ mod tests {
             .unwrap();
 
         // Add bookmarks for Kids on both items (Kids should only see Spirited Away via global hub)
-        core.upsert_video_bookmark(None, &spirited.uid.0, kids.id, 120_000, "Bathhouse", "Magic")
-            .await
-            .unwrap();
+        core.upsert_video_bookmark(
+            None,
+            &spirited.uid.0,
+            kids.id,
+            120_000,
+            "Bathhouse",
+            "Magic",
+        )
+        .await
+        .unwrap();
         core.upsert_video_bookmark(None, &mature.uid.0, kids.id, 60_000, "Restricted", "")
             .await
             .unwrap();
@@ -407,7 +414,11 @@ mod tests {
         assert_eq!(col_items[0].id, spirited.id);
 
         // 3. Person detail hides Mature filmography for Kids
-        let person_id = core.find_person_by_name("Shared Actor").await.unwrap().unwrap();
+        let person_id = core
+            .find_person_by_name("Shared Actor")
+            .await
+            .unwrap()
+            .unwrap();
         let person = core.get_person_detail(person_id).await.unwrap();
         assert_eq!(person.credits.len(), 1);
         assert_eq!(person.credits[0].item.id, spirited.id);
@@ -472,16 +483,23 @@ mod tests {
         core.set_setting(CMD_SETTING_DELETE.to_string(), "theme.mode".to_string())
             .await
             .unwrap();
-        assert!(core.get_setting("theme.mode".to_string()).await.unwrap().is_none());
+        assert!(core
+            .get_setting("theme.mode".to_string())
+            .await
+            .unwrap()
+            .is_none());
         assert!(core
             .set_setting(CMD_SETTING_DELETE.to_string(), "sync.device_id".to_string())
             .await
             .is_err());
 
         // 9. Prefix key listing discovers dynamic series_skip.* keys and rejects secret prefixes
-        core.set_setting("series_skip.42".to_string(), r#"{"introStart":15}"#.to_string())
-            .await
-            .unwrap();
+        core.set_setting(
+            "series_skip.42".to_string(),
+            r#"{"introStart":15}"#.to_string(),
+        )
+        .await
+        .unwrap();
         let skip_keys_raw = core
             .get_setting(format!("{QUERY_SETTING_LIST_PREFIX}series_skip."))
             .await

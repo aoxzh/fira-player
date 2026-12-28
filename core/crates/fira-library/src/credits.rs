@@ -1093,8 +1093,9 @@ impl Library {
                 Some(pid) => Some(load_profile_by_id(conn, pid)?),
                 None => None,
             };
-            let needs_filter =
-                profile.as_ref().is_some_and(|p| p.is_kids || p.max_rating.is_some());
+            let needs_filter = profile
+                .as_ref()
+                .is_some_and(|p| p.is_kids || p.max_rating.is_some());
             if !needs_filter {
                 let mut stmt = conn
                     .prepare(
@@ -1180,7 +1181,11 @@ impl Library {
                     item_count,
                 })
                 .collect();
-            out.sort_by(|a, b| b.item_count.cmp(&a.item_count).then_with(|| a.name.cmp(&b.name)));
+            out.sort_by(|a, b| {
+                b.item_count
+                    .cmp(&a.item_count)
+                    .then_with(|| a.name.cmp(&b.name))
+            });
             Ok(out)
         })
         .await
