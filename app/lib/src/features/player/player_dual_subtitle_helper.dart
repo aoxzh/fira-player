@@ -98,8 +98,63 @@ Future<int> preRegisterExternalSubtitlesOnPlayer({
   return addedCount;
 }
 
+/// ASS/SSA style override policy for the secondary (dual) subtitle track,
+/// mapped directly to libmpv `secondary-sub-ass-override` (`no` | `scale` | `force`).
+///
+/// Using [scale] or [force] prevents ASS/SSA dual subtitles with hardcoded
+/// bottom-center positioning from colliding on top of the primary subtitle.
+enum FiraSecondarySubAssOverride {
+  no,
+  scale,
+  force;
+
+  /// Exact libmpv property value for `secondary-sub-ass-override`.
+  String get mpvValue => name;
+
+  /// Parses a persisted or libmpv string into [FiraSecondarySubAssOverride].
+  static FiraSecondarySubAssOverride fromMpvValue(
+    String? raw, {
+    FiraSecondarySubAssOverride fallback = FiraSecondarySubAssOverride.no,
+  }) {
+    final norm = (raw ?? '').trim().toLowerCase();
+    for (final value in FiraSecondarySubAssOverride.values) {
+      if (value.name == norm) return value;
+    }
+    return fallback;
+  }
+
+  /// Localized concise label for dual-subtitle drawer chips.
+  String localizedLabel(Locale locale) {
+    final isHant =
+        locale.scriptCode == 'Hant' ||
+        locale.countryCode == 'TW' ||
+        locale.countryCode == 'HK';
+    return switch (this) {
+      FiraSecondarySubAssOverride.no => switch (locale.languageCode) {
+        'zh' when isHant => '保留 ASS',
+        'zh' => '保留 ASS',
+        'ja' => 'ASS 維持',
+        _ => 'Keep ASS',
+      },
+      FiraSecondarySubAssOverride.scale => switch (locale.languageCode) {
+        'zh' when isHant => '縮放對齊',
+        'zh' => '缩放对齐',
+        'ja' => 'スケール',
+        _ => 'Scale',
+      },
+      FiraSecondarySubAssOverride.force => switch (locale.languageCode) {
+        'zh' when isHant => '強制防重疊',
+        'zh' => '强制防重叠',
+        'ja' => '強制上書き',
+        _ => 'Force',
+      },
+    };
+  }
+}
+
 /// Applies secondary subtitle track (`secondary-sid` + `secondary-sub-visibility`),
-/// position (`secondary-sub-pos`), and delay (`secondary-sub-delay`) on libmpv.
+/// position (`secondary-sub-pos`), delay (`secondary-sub-delay`), and ASS override
+/// (`secondary-sub-ass-override`) on libmpv.
 abstract final class DualSubtitleMpvControls {
   static const int defaultSecondaryPos = 0;
   static const int minSecondaryPos = 0;
@@ -107,6 +162,9 @@ abstract final class DualSubtitleMpvControls {
 
   static const double minSecondaryDelaySec = -5.0;
   static const double maxSecondaryDelaySec = 5.0;
+
+  static const FiraSecondarySubAssOverride defaultSecondaryAssOverride =
+      FiraSecondarySubAssOverride.no;
 
   static Future<void> _setProp(
     Player? player,
@@ -174,6 +232,21 @@ abstract final class DualSubtitleMpvControls {
       override: propertySetterOverride,
     );
   }
+
+  /// Sets libmpv `secondary-sub-ass-override` (`no` | `scale` | `force`) so
+  /// ASS/SSA secondary subtitles do not overlap primary subtitles.
+  static Future<void> setSecondaryAssOverride(
+    Player? player,
+    FiraSecondarySubAssOverride mode, {
+    MpvPropertySetter? propertySetterOverride,
+  }) async {
+    await _setProp(
+      player,
+      'secondary-sub-ass-override',
+      mode.mpvValue,
+      override: propertySetterOverride,
+    );
+  }
 }
 
 /// Option entry presented in the secondary subtitle selector (covering both
@@ -236,9 +309,105 @@ List<SecondarySubtitleOption> buildSecondarySubtitleOptions({
   return options;
 }
 
-/// Reusable dual-subtitle selector + secondary position (`secondary-sub-pos`)
-/// and delay (`secondary-sub-delay`) controls, gracefully guarded when Media3
-/// is active or no secondary subtitle track is selected.
+/// Reusable banner displayed when Android `Media3` is active so users get a
+/// clear 1-tap **"Switch to libmpv for Dual Subtitles"** action instead of
+/// silently disabled dual-subtitle controls.
+class Media3DualSubtitleSwitchBanner extends StatelessWidget {
+  const Media3DualSubtitleSwitchBanner({
+    super.key,
+    this.onSwitchToLibmpv,
+  });
+
+  final VoidCallback? onSwitchToLibmpv;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final locale = Localizations.localeOf(context);
+    final isHant =
+        locale.scriptCode == 'Hant' ||
+        locale.countryCode == 'TW' ||
+        locale.countryCode == 'HK';
+
+    final (String message, String actionLabel) = switch (locale.languageCode) {
+      'zh' when isHant => (
+        'Media3 原生 HDR 內核不支援雙字幕，切換至 libmpv 可啟用副字幕與獨立位置/延遲。',
+        '切換至 libmpv 啟用雙字幕',
+      ),
+      'zh' => (
+        'Media3 原生 HDR 内核暂不支持双字幕，切换至 libmpv 可启用副字幕与独立位置/延迟。',
+        '切换至 libmpv 启用双字幕',
+      ),
+      'ja' => (
+        'Media3 ネイティブ HDR 再生では副字幕を利用できません。libmpv に切り替えると利用できます。',
+        'libmpv に切り替えてデュアル字幕を有効化',
+      ),
+      _ => (
+        'Dual subtitles require libmpv and are unavailable while Android Media3 is active.',
+        'Switch to libmpv for Dual Subtitles',
+      ),
+    };
+
+    return Container(
+      key: const Key('media3_dual_sub_switch_banner'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(FiraSpacing.sm),
+      decoration: BoxDecoration(
+        color: colors.surfaceVariant.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(FiraRadius.control),
+        border: Border.all(color: colors.hairlineBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 1),
+                child: Icon(
+                  Icons.subtitles_outlined,
+                  size: 16,
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(width: FiraSpacing.xs),
+              Expanded(
+                child: Text(
+                  message,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (onSwitchToLibmpv != null) ...[
+            const SizedBox(height: FiraSpacing.sm),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.tonalIcon(
+                key: const Key('media3_dual_sub_switch_libmpv_btn'),
+                onPressed: onSwitchToLibmpv,
+                icon: const Icon(Icons.swap_horiz_rounded, size: 17),
+                label: Text(
+                  actionLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Reusable dual-subtitle selector + secondary position (`secondary-sub-pos`),
+/// delay (`secondary-sub-delay`), and ASS override (`secondary-sub-ass-override`)
+/// controls, with a 1-tap libmpv switch banner when Media3 is active.
 class SecondarySubtitleControlsSection extends StatelessWidget {
   const SecondarySubtitleControlsSection({
     super.key,
@@ -250,7 +419,11 @@ class SecondarySubtitleControlsSection extends StatelessWidget {
     this.secondarySubDelaySec = 0.0,
     this.onSecondarySubPosChanged,
     this.onSecondarySubDelayChanged,
+    this.secondarySubAssOverride =
+        DualSubtitleMpvControls.defaultSecondaryAssOverride,
+    this.onSecondarySubAssOverrideChanged,
     this.isMedia3Active = false,
+    this.onSwitchToLibmpv,
   });
 
   final List<SubtitleTrack> selectableTracks;
@@ -261,12 +434,15 @@ class SecondarySubtitleControlsSection extends StatelessWidget {
   final double secondarySubDelaySec;
   final ValueChanged<int>? onSecondarySubPosChanged;
   final ValueChanged<double>? onSecondarySubDelayChanged;
+  final FiraSecondarySubAssOverride secondarySubAssOverride;
+  final ValueChanged<FiraSecondarySubAssOverride>?
+  onSecondarySubAssOverrideChanged;
   final bool isMedia3Active;
+  final VoidCallback? onSwitchToLibmpv;
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final colors = context.firaColors;
     final locale = Localizations.localeOf(context);
     final isHant =
         locale.scriptCode == 'Hant' ||
@@ -289,37 +465,37 @@ class SecondarySubtitleControlsSection extends StatelessWidget {
     final (
       String sectionTitle,
       String offLabel,
-      String media3Note,
       String posLabel,
       String delayLabel,
+      String assOverrideLabel,
     ) = switch (locale.languageCode) {
       'zh' when isHant => (
         '雙語副字幕（第 2 軌道）',
         '關閉',
-        'Media3 原生 HDR 內核不支援雙字幕，切換至 libmpv 可啟用副字幕與獨立位置/延遲。',
         '副字幕位置',
         '副字幕延遲',
+        '副字幕 ASS 樣式覆寫',
       ),
       'zh' => (
         '双语副字幕（第 2 轨道）',
         '关闭',
-        'Media3 原生 HDR 内核暂不支持双字幕，切换至 libmpv 可启用副字幕与独立位置/延迟。',
         '副字幕位置',
         '副字幕延迟',
+        '副字幕 ASS 样式覆写',
       ),
       'ja' => (
         'デュアル字幕（副字幕）',
         'オフ',
-        'Media3 ネイティブ HDR 再生では副字幕を利用できません。libmpv に切り替えると利用できます。',
         '副字幕の位置',
         '副字幕の同期',
+        '副字幕 ASS 上書き',
       ),
       _ => (
         'Secondary Subtitle (Dual)',
         'Off',
-        'Dual subtitles require libmpv and are unavailable while Android Media3 is active.',
         'Secondary Position',
         'Secondary Delay',
+        'Secondary ASS Override',
       ),
     };
 
@@ -327,33 +503,8 @@ class SecondarySubtitleControlsSection extends StatelessWidget {
       return Padding(
         key: const Key('secondary_sub_media3_guard'),
         padding: const EdgeInsets.only(top: FiraSpacing.sm),
-        child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(FiraSpacing.sm),
-          decoration: BoxDecoration(
-            color: colors.surfaceVariant.withValues(alpha: 0.55),
-            borderRadius: BorderRadius.circular(FiraRadius.control),
-            border: Border.all(color: colors.hairlineBorder),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                Icons.info_outline_rounded,
-                size: 16,
-                color: colors.onSurfaceVariant,
-              ),
-              const SizedBox(width: FiraSpacing.xs),
-              Expanded(
-                child: Text(
-                  media3Note,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ],
-          ),
+        child: Media3DualSubtitleSwitchBanner(
+          onSwitchToLibmpv: onSwitchToLibmpv,
         ),
       );
     }
@@ -488,6 +639,32 @@ class SecondarySubtitleControlsSection extends StatelessWidget {
                 ),
                 icon: const Icon(Icons.add_circle_outline_rounded, size: 20),
               ),
+            ],
+          ),
+        ],
+        if (hasSecondary && onSecondarySubAssOverrideChanged != null) ...[
+          const SizedBox(height: FiraSpacing.xs),
+          DrawerSectionTitle(
+            assOverrideLabel,
+            trailing: PlayerTrackBadgePill(
+              label: secondarySubAssOverride.mpvValue.toUpperCase(),
+              tone: secondarySubAssOverride == FiraSecondarySubAssOverride.no
+                  ? PlayerTrackBadgeTone.neutral
+                  : PlayerTrackBadgeTone.cyan,
+            ),
+          ),
+          Wrap(
+            key: const Key('secondary_sub_ass_override_row'),
+            spacing: FiraSpacing.xs,
+            runSpacing: FiraSpacing.xs,
+            children: [
+              for (final mode in FiraSecondarySubAssOverride.values)
+                ChoiceChip(
+                  key: Key('secondary_sub_ass_override_${mode.name}'),
+                  label: Text(mode.localizedLabel(locale)),
+                  selected: secondarySubAssOverride == mode,
+                  onSelected: (_) => onSecondarySubAssOverrideChanged!(mode),
+                ),
             ],
           ),
         ],
