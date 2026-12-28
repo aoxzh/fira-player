@@ -345,6 +345,23 @@ ALTER TABLE offline_download ADD COLUMN source_fingerprint TEXT;
 ALTER TABLE offline_download ADD COLUMN reserved_bytes INTEGER NOT NULL DEFAULT 0;
 "#;
 
+const MIGRATION_0016_VIDEO_BOOKMARKS: &str = r#"
+-- Fira Player（焰狮影院）时间戳视频书签表与分档案索引（Migration 0016，v0.4.2）
+
+CREATE TABLE IF NOT EXISTS video_bookmark (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_uid      TEXT NOT NULL,
+    profile_id    INTEGER NOT NULL DEFAULT 0,
+    position_ms   INTEGER NOT NULL,
+    label         TEXT NOT NULL DEFAULT '',
+    note          TEXT NOT NULL DEFAULT '',
+    created_at_ms INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_video_bookmark_item_profile
+    ON video_bookmark(item_uid, profile_id, position_ms);
+"#;
+
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_initial.sql")),
     (2, include_str!("../migrations/0002_enrich.sql")),
@@ -361,6 +378,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (13, MIGRATION_0013_CUSTOM_LIBRARIES),
     (14, MIGRATION_0014_SYNC_PENDING_AND_TOMBSTONES),
     (15, MIGRATION_0015_OFFLINE_RELIABILITY),
+    (16, MIGRATION_0016_VIDEO_BOOKMARKS),
 ];
 
 /// 执行所有未应用的 SQL 迁移，返回是否发生了结构变更。
@@ -687,6 +705,44 @@ mod tests {
                 )
                 .expect("check migration 15 offline_download column");
             assert_eq!(exists, 1, "missing offline_download column {col}");
+        }
+
+        // 验证 Migration 16 的视频书签表与分档案位置索引已创建
+        let bm_table: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'video_bookmark'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("check migration 16 video_bookmark table");
+        assert_eq!(bm_table, 1, "missing video_bookmark table");
+
+        let bm_idx: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_video_bookmark_item_profile'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("check migration 16 video_bookmark index");
+        assert_eq!(bm_idx, 1, "missing idx_video_bookmark_item_profile index");
+
+        for col in [
+            "id",
+            "item_uid",
+            "profile_id",
+            "position_ms",
+            "label",
+            "note",
+            "created_at_ms",
+        ] {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info('video_bookmark') WHERE name = ?1",
+                    rusqlite::params![col],
+                    |r| r.get(0),
+                )
+                .expect("check video_bookmark column");
+            assert_eq!(exists, 1, "missing video_bookmark column {col}");
         }
     }
 }
