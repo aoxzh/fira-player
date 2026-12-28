@@ -83,7 +83,7 @@ pub const MAX_STACK_SIZE: usize = 1024 * 1024;
 const MODULE_NAME: &str = "plugin.js";
 
 /// 全部能力，按声明顺序排列（`capabilities()` 返回时按这个顺序，便于测试和展示稳定）。
-pub(crate) const ALL_CAPABILITIES: [Capability; 11] = [
+pub(crate) const ALL_CAPABILITIES: [Capability; 14] = [
     Capability::Search,
     Capability::Browse,
     Capability::Stream,
@@ -95,6 +95,9 @@ pub(crate) const ALL_CAPABILITIES: [Capability; 11] = [
     Capability::Scrobble,
     Capability::ImportPlaylist,
     Capability::Video,
+    Capability::Subtitle,
+    Capability::Danmaku,
+    Capability::Metadata,
 ];
 
 /// 插件抛出的结构化错误（PLG-07）。界面据此引导用户。
@@ -155,6 +158,9 @@ pub(crate) fn capability_name(capability: Capability) -> &'static str {
         Capability::Scrobble => "scrobble",
         Capability::ImportPlaylist => "importPlaylist",
         Capability::Video => "video",
+        Capability::Subtitle => "subtitle",
+        Capability::Danmaku => "danmaku",
+        Capability::Metadata => "metadata",
     }
 }
 
@@ -252,6 +258,36 @@ pub trait PluginRuntime: Send + Sync {
         capability: Capability,
         params: serde_json::Value,
     ) -> Result<serde_json::Value>;
+
+    /// 导出插件私有存储快照（用于宿主落盘持久化）。
+    fn storage_snapshot(&self) -> Result<BTreeMap<String, String>> {
+        Ok(BTreeMap::new())
+    }
+
+    /// 恢复插件私有存储。
+    fn restore_storage(&self, _entries: BTreeMap<String, String>) -> Result<()> {
+        Ok(())
+    }
+
+    /// 导出插件当前设置项快照。
+    fn settings_snapshot(&self) -> Result<BTreeMap<String, serde_json::Value>> {
+        Ok(BTreeMap::new())
+    }
+
+    /// 恢复持久化插件设置项（含从系统钥匙串读回的密码字段）。
+    fn restore_settings(&self, _values: BTreeMap<String, serde_json::Value>) -> Result<()> {
+        Ok(())
+    }
+
+    /// 设置当前运行时语言环境（`host.app.locale`）。
+    fn set_locale(&self, _locale: &str) -> Result<()> {
+        Ok(())
+    }
+
+    /// 注入插件本地化词典（`host.t(...)`）。
+    fn set_translations(&self, _values: BTreeMap<String, String>) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// JS 运行时。
@@ -539,6 +575,21 @@ impl JsRuntime {
         self.host.set_translations(values)
     }
 
+    /// Snapshot current plugin settings.
+    pub fn settings_snapshot(&self) -> Result<BTreeMap<String, serde_json::Value>> {
+        self.host.settings_snapshot()
+    }
+
+    /// Restore persisted plugin settings.
+    pub fn restore_settings(&self, values: BTreeMap<String, serde_json::Value>) -> Result<()> {
+        self.host.restore_settings(values)
+    }
+
+    /// Set the active UI locale exposed via `host.app.locale`.
+    pub fn set_locale(&self, locale: &str) -> Result<()> {
+        self.host.set_locale(locale)
+    }
+
     /// 当前的调用超时。
     pub fn call_timeout(&self) -> Duration {
         self.call_timeout
@@ -553,6 +604,30 @@ impl PluginRuntime for JsRuntime {
 
     fn capabilities(&self) -> &[Capability] {
         &self.capabilities
+    }
+
+    fn storage_snapshot(&self) -> Result<BTreeMap<String, String>> {
+        self.host.storage_snapshot()
+    }
+
+    fn restore_storage(&self, entries: BTreeMap<String, String>) -> Result<()> {
+        self.host.restore_storage(entries)
+    }
+
+    fn settings_snapshot(&self) -> Result<BTreeMap<String, serde_json::Value>> {
+        self.host.settings_snapshot()
+    }
+
+    fn restore_settings(&self, values: BTreeMap<String, serde_json::Value>) -> Result<()> {
+        self.host.restore_settings(values)
+    }
+
+    fn set_locale(&self, locale: &str) -> Result<()> {
+        self.host.set_locale(locale)
+    }
+
+    fn set_translations(&self, values: BTreeMap<String, String>) -> Result<()> {
+        self.host.set_translations(values)
     }
 
     async fn call(

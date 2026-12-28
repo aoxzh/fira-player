@@ -213,6 +213,21 @@ impl WasmRuntime {
         self.host.set_translations(values)
     }
 
+    /// 导出设置项快照。
+    pub fn settings_snapshot(&self) -> Result<BTreeMap<String, serde_json::Value>> {
+        self.host.settings_snapshot()
+    }
+
+    /// 恢复持久化设置项。
+    pub fn restore_settings(&self, values: BTreeMap<String, serde_json::Value>) -> Result<()> {
+        self.host.restore_settings(values)
+    }
+
+    /// 设置当前运行时语言环境。
+    pub fn set_locale(&self, locale: &str) -> Result<()> {
+        self.host.set_locale(locale)
+    }
+
     /// 内部验证：只尝试用受限 `Linker` 与 `StoreLimits` 实例化一次（捕获缺失导入 / 超限内存）。
     fn verify_instantiation(&self) -> Result<()> {
         let mut store = self.new_store(self.call_timeout)?;
@@ -254,6 +269,30 @@ impl PluginRuntime for WasmRuntime {
 
     fn capabilities(&self) -> &[Capability] {
         &self.capabilities
+    }
+
+    fn storage_snapshot(&self) -> Result<BTreeMap<String, String>> {
+        self.host.storage_snapshot()
+    }
+
+    fn restore_storage(&self, entries: BTreeMap<String, String>) -> Result<()> {
+        self.host.restore_storage(entries)
+    }
+
+    fn settings_snapshot(&self) -> Result<BTreeMap<String, serde_json::Value>> {
+        self.host.settings_snapshot()
+    }
+
+    fn restore_settings(&self, values: BTreeMap<String, serde_json::Value>) -> Result<()> {
+        self.host.restore_settings(values)
+    }
+
+    fn set_locale(&self, locale: &str) -> Result<()> {
+        self.host.set_locale(locale)
+    }
+
+    fn set_translations(&self, values: BTreeMap<String, String>) -> Result<()> {
+        self.host.set_translations(values)
     }
 
     async fn call(

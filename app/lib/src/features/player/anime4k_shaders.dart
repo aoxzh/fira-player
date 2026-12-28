@@ -6,12 +6,17 @@
 // libmpv `change-list glsl-shaders set/clr` (exact Kazumi & mpv-Yaozhi API),
 // defaulting to auto-bypass on >=4K video to protect 4K60 frame pacing.
 
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
+
+import '../../bridge/fira_core_service.dart';
 
 /// 内置 GLSL 画面增强着色器预设档位。
 enum FiraShaderPreset {
@@ -199,4 +204,186 @@ class FiraShaderManager {
       } catch (_) {}
     }
   }
+
+  /// Applies an ordered custom `.glsl` shader chain from Custom GLSL Shader Studio
+  /// while preserving the sub-4K frame-pacing bypass guard (`onlySub4k`).
+  static Future<void> applyCustomShaderChain(
+    Player player, {
+    required List<String> shaderPaths,
+    bool onlySub4k = true,
+    int? videoWidth,
+    int? videoHeight,
+  }) async {
+    final platform = player.platform;
+    if (platform is! NativePlayer) return;
+
+    final cleaned = [
+      for (final p in shaderPaths)
+        if (p.trim().isNotEmpty) p.trim(),
+    ];
+    final bypassFor4k =
+        onlySub4k && ((videoWidth ?? 0) >= 3600 || (videoHeight ?? 0) >= 2000);
+    final effective = bypassFor4k ? const <String>[] : cleaned;
+
+    final sep = Platform.isWindows ? ';' : ':';
+    try {
+      if (effective.isEmpty) {
+        await platform.command(['change-list', 'glsl-shaders', 'clr', '']);
+      } else {
+        await platform.command([
+          'change-list',
+          'glsl-shaders',
+          'set',
+          effective.join(sep),
+        ]);
+      }
+    } catch (_) {
+      try {
+        await platform.setProperty('glsl-shaders', effective.join(sep));
+      } catch (_) {}
+    }
+  }
+}
+
+/// Parsed `//!DESC` and `//!HOOK` header metadata from a libmpv `.glsl` shader file.
+@immutable
+class FiraGlslHeaderInfo {
+  const FiraGlslHeaderInfo({this.desc, this.hooks = const []});
+
+  final String? desc;
+  final List<String> hooks;
+}
+
+/// Parses `//!DESC` and `//!HOOK` lines from the top of a `.glsl` shader file.
+FiraGlslHeaderInfo parseGlslShaderHeaders(String glslContent) {
+  String? desc;
+  final hooks = <String>[];
+  final lines = glslContent.split(RegExp(r'\r\n|\n|\r'));
+  for (final raw in lines.take(64)) {
+    final line = raw.trim();
+    if (line.startsWith('//!DESC')) {
+      final val = line.substring('//!DESC'.length).trim();
+      if (val.isNotEmpty && desc == null) desc = val;
+    } else if (line.startsWith('//!HOOK')) {
+      final val = line.substring('//!HOOK'.length).trim();
+      if (val.isNotEmpty && !hooks.contains(val)) hooks.add(val);
+    }
+  }
+  return FiraGlslHeaderInfo(desc: desc, hooks: List.unmodifiable(hooks));
+}
+
+/// Setting key storing the user's ordered custom GLSL shader chain.
+const String kCustomShaderChainSettingKey =
+    'plugins.shader_studio.active_chain_json';
+
+/// Ordered custom GLSL shader chain configuration for Custom GLSL Shader Studio.
+@immutable
+class FiraCustomShaderChain {
+  const FiraCustomShaderChain({
+    this.shaderPaths = const [],
+    this.onlySub4k = true,
+  });
+
+  final List<String> shaderPaths;
+  final bool onlySub4k;
+
+  bool get isActive => shaderPaths.isNotEmpty;
+
+  FiraCustomShaderChain copyWith({
+    List<String>? shaderPaths,
+    bool? onlySub4k,
+  }) => FiraCustomShaderChain(
+    shaderPaths: shaderPaths ?? this.shaderPaths,
+    onlySub4k: onlySub4k ?? this.onlySub4k,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'shaderPaths': shaderPaths,
+    'onlySub4k': onlySub4k,
+  };
+
+  factory FiraCustomShaderChain.fromJson(Map<String, dynamic> json) =>
+      FiraCustomShaderChain(
+        shaderPaths: [
+          for (final p in (json['shaderPaths'] as List? ?? const []))
+            if (p.toString().trim().isNotEmpty) p.toString().trim(),
+        ],
+        onlySub4k: json['onlySub4k'] != false,
+      );
+}
+
+final customShaderChainProvider =
+    NotifierProvider<CustomShaderChainNotifier, FiraCustomShaderChain>(
+      CustomShaderChainNotifier.new,
+    );
+
+class CustomShaderChainNotifier extends Notifier<FiraCustomShaderChain> {
+  bool _loaded = false;
+
+  @override
+  FiraCustomShaderChain build() {
+    if (!_loaded) {
+      _loaded = true;
+      unawaited(_hydrate());
+    }
+    return const FiraCustomShaderChain();
+  }
+
+  Future<void> _hydrate() async {
+    try {
+      final raw = await ref
+          .read(firaCoreProvider)
+          .getSetting(kCustomShaderChainSettingKey);
+      if (raw == null || raw.trim().isEmpty || !ref.mounted) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        state = FiraCustomShaderChain.fromJson(decoded);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _persist(FiraCustomShaderChain next) async {
+    state = next;
+    try {
+      await ref
+          .read(firaCoreProvider)
+          .setSetting(kCustomShaderChainSettingKey, jsonEncode(next.toJson()));
+    } catch (_) {}
+  }
+
+  Future<void> addShader(String path) async {
+    final trimmed = path.trim();
+    if (trimmed.isEmpty || state.shaderPaths.contains(trimmed)) return;
+    await _persist(state.copyWith(shaderPaths: [...state.shaderPaths, trimmed]));
+  }
+
+  Future<void> removeShader(String path) async {
+    await _persist(
+      state.copyWith(
+        shaderPaths: state.shaderPaths
+            .where((p) => p != path)
+            .toList(growable: false),
+      ),
+    );
+  }
+
+  Future<void> moveShader(int index, int delta) async {
+    final nextIdx = index + delta;
+    if (index < 0 ||
+        index >= state.shaderPaths.length ||
+        nextIdx < 0 ||
+        nextIdx >= state.shaderPaths.length) {
+      return;
+    }
+    final list = List<String>.from(state.shaderPaths);
+    final item = list.removeAt(index);
+    list.insert(nextIdx, item);
+    await _persist(state.copyWith(shaderPaths: list));
+  }
+
+  Future<void> setOnlySub4k(bool onlySub4k) =>
+      _persist(state.copyWith(onlySub4k: onlySub4k));
+
+  Future<void> clearChain() =>
+      _persist(state.copyWith(shaderPaths: const []));
 }

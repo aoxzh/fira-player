@@ -10,6 +10,7 @@
 // - `fira://open?url=<https_url>`（严格仅允许安全的 https:// 公网/非回环链接）
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,6 +18,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../bridge/app_diagnostic_log.dart';
 import '../bridge/fira_core_service.dart';
+import '../bridge/fira_library_bridge_ext.dart';
+import '../features/anime/community_sources_consent.dart';
 import '../features/library/media_detail_page.dart';
 import '../features/player/video_player_page.dart';
 import '../features/search/search_page.dart';
@@ -28,6 +31,7 @@ import '../theme/theme.dart';
 import '../widgets/fira_motion.dart';
 
 const int kMaxDeepLinkLength = 2048;
+const int kMaxRuleShareDeepLinkLength = 64 * 1024;
 const int kMaxDeepLinkSearchQueryLength = 200;
 
 final RegExp _controlCharsPattern = RegExp(r'[\x00-\x1F\x7F]');
@@ -151,6 +155,37 @@ final class FiraDeepLinkOpenUrl extends FiraDeepLink {
   String toString() => 'FiraDeepLinkOpenUrl(url: $url)';
 }
 
+/// `fira://rule/<base64url>` — 声明式规则分享码（仅在开源渠道经预览确认后导入）。
+@immutable
+final class FiraDeepLinkRuleImport extends FiraDeepLink {
+  const FiraDeepLinkRuleImport({
+    required this.shareCode,
+    this.previewName,
+    this.previewId,
+    this.previewDomains = const [],
+  });
+
+  final String shareCode;
+  final String? previewName;
+  final String? previewId;
+  final List<String> previewDomains;
+
+  @override
+  String toUriString() => shareCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FiraDeepLinkRuleImport && shareCode == other.shareCode;
+
+  @override
+  int get hashCode => shareCode.hashCode;
+
+  @override
+  String toString() =>
+      'FiraDeepLinkRuleImport(id: $previewId, name: $previewName)';
+}
+
 /// 深度链接解析与校验结果。
 @immutable
 class FiraDeepLinkValidation {
@@ -237,7 +272,9 @@ FiraDeepLinkValidation validateFiraDeepLink(String raw) {
   if (trimmed.isEmpty) {
     return const FiraDeepLinkValidation.rejected(FiraDeepLinkRejection.empty);
   }
-  if (trimmed.length > kMaxDeepLinkLength) {
+  final isRuleShare = trimmed.toLowerCase().startsWith('fira://rule/');
+  final maxLen = isRuleShare ? kMaxRuleShareDeepLinkLength : kMaxDeepLinkLength;
+  if (trimmed.length > maxLen) {
     return const FiraDeepLinkValidation.rejected(FiraDeepLinkRejection.tooLong);
   }
   if (_controlCharsPattern.hasMatch(trimmed)) {
@@ -345,6 +382,58 @@ FiraDeepLinkValidation validateFiraDeepLink(String raw) {
       }
       return FiraDeepLinkValidation.ok(FiraDeepLinkOpenUrl(url: targetUri));
 
+    case 'rule':
+      if (segments.length != 1) {
+        return const FiraDeepLinkValidation.rejected(
+          FiraDeepLinkRejection.malformedUri,
+        );
+      }
+      final encoded = segments.first.trim();
+      if (encoded.isEmpty ||
+          !RegExp(r'^[A-Za-z0-9_-]+={0,2}$').hasMatch(encoded)) {
+        return const FiraDeepLinkValidation.rejected(
+          FiraDeepLinkRejection.malformedUri,
+        );
+      }
+      String? previewName;
+      String? previewId;
+      var previewDomains = const <String>[];
+      try {
+        final padded = base64Url.normalize(encoded);
+        final decodedText = utf8.decode(base64Url.decode(padded));
+        final parsedJson = jsonDecode(decodedText);
+        if (parsedJson is! Map<String, dynamic>) {
+          return const FiraDeepLinkValidation.rejected(
+            FiraDeepLinkRejection.malformedUri,
+          );
+        }
+        previewId = parsedJson['id']?.toString().trim();
+        previewName = parsedJson['name']?.toString().trim();
+        final perms = parsedJson['permissions'];
+        if (perms is Map && perms['network'] is List) {
+          previewDomains = [
+            for (final d in (perms['network'] as List)) d.toString(),
+          ];
+        } else if (parsedJson['baseUrl'] is String) {
+          final baseUri = Uri.tryParse(parsedJson['baseUrl'].toString());
+          if (baseUri != null && baseUri.host.isNotEmpty) {
+            previewDomains = [baseUri.host];
+          }
+        }
+      } catch (_) {
+        return const FiraDeepLinkValidation.rejected(
+          FiraDeepLinkRejection.malformedUri,
+        );
+      }
+      return FiraDeepLinkValidation.ok(
+        FiraDeepLinkRuleImport(
+          shareCode: 'fira://rule/$encoded',
+          previewName: previewName,
+          previewId: previewId,
+          previewDomains: previewDomains,
+        ),
+      );
+
     default:
       return const FiraDeepLinkValidation.rejected(FiraDeepLinkRejection.unknownRoute);
   }
@@ -404,6 +493,14 @@ String describeFiraDeepLink(Locale locale, FiraDeepLink link) {
       zhHant: '開啟 HTTPS 連結（${url.host}）',
       ja: 'HTTPS ストリームを開く（${url.host}）',
     ),
+    FiraDeepLinkRuleImport(:final previewName, :final previewId) =>
+      deepLinkLocalized(
+        locale,
+        en: 'Import Rule Plugin (${previewName ?? previewId ?? "Rule"})',
+        zhHans: '导入声明式规则插件（${previewName ?? previewId ?? "规则"}）',
+        zhHant: '匯入宣告式規則外掛（${previewName ?? previewId ?? "規則"}）',
+        ja: 'ルールプラグインをインポート（${previewName ?? previewId ?? "ルール"}）',
+      ),
   };
 }
 
@@ -564,6 +661,7 @@ Future<bool> dispatchRawFiraDeepLink(
   @visibleForTesting void Function(FiraMediaDetail detail)? onOpenDetailForTest,
   @visibleForTesting void Function(String query)? onOpenSearchForTest,
   @visibleForTesting void Function(Uri url)? onOpenUrlForTest,
+  @visibleForTesting void Function(FiraDeepLinkRuleImport rule)? onImportRuleForTest,
 }) async {
   final locale = Localizations.localeOf(context);
   final validation = validateFiraDeepLink(rawUri);
@@ -586,6 +684,7 @@ Future<bool> dispatchRawFiraDeepLink(
     onOpenDetailForTest: onOpenDetailForTest,
     onOpenSearchForTest: onOpenSearchForTest,
     onOpenUrlForTest: onOpenUrlForTest,
+    onImportRuleForTest: onImportRuleForTest,
   );
 }
 
@@ -599,6 +698,7 @@ Future<bool> dispatchFiraDeepLink(
   @visibleForTesting void Function(FiraMediaDetail detail)? onOpenDetailForTest,
   @visibleForTesting void Function(String query)? onOpenSearchForTest,
   @visibleForTesting void Function(Uri url)? onOpenUrlForTest,
+  @visibleForTesting void Function(FiraDeepLinkRuleImport rule)? onImportRuleForTest,
 }) async {
   final core = ref.read(firaCoreProvider);
   final locale = Localizations.localeOf(context);
@@ -689,8 +789,18 @@ Future<bool> dispatchFiraDeepLink(
         return false;
       }
       FiraPlaybackTarget? target;
+      int activeProfileId = 1;
       try {
-        target = await core.resolvePlayback(matched.id);
+        final profile = await ref.read(activeFamilyProfileProvider.future);
+        if (profile.id > 0) activeProfileId = profile.id;
+      } catch (_) {}
+      try {
+        final resolved = await core.resolvePlayback(matched.id);
+        if (resolved != null) {
+          target = resolved.copyWith(
+            profileId: resolved.profileId ?? activeProfileId,
+          );
+        }
       } catch (_) {}
       if (!context.mounted) return false;
       if (target == null) {
@@ -753,6 +863,102 @@ Future<bool> dispatchFiraDeepLink(
         return true;
       }
       return showOpenUrlPlaybackDialog(context, initialUrl: url.toString());
+
+    case FiraDeepLinkRuleImport():
+      final isAppStore = ref.read(communityAppStoreChannelProvider);
+      if (isAppStore) {
+        showSnack(
+          deepLinkLocalized(
+            locale,
+            en: 'Rule plugins are disabled in App Store builds.',
+            zhHans: '应用商店版本不支持导入社区规则插件。',
+            zhHant: '應用程式商店版本不支援匯入社群規則外掛。',
+            ja: 'アプリストア版ではルールプラグインのインポートは無効です。',
+          ),
+        );
+        return false;
+      }
+      if (onImportRuleForTest != null) {
+        onImportRuleForTest(link);
+        return true;
+      }
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          key: const Key('deeplink_rule_import_dialog'),
+          title: Text(
+            deepLinkLocalized(
+              locale,
+              en: 'Import Rule Plugin?',
+              zhHans: '确认导入声明式规则插件？',
+              zhHant: '確認匯入宣告式規則外掛？',
+              ja: 'ルールプラグインをインポートしますか？',
+            ),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (link.previewName != null && link.previewName!.isNotEmpty)
+                Text(
+                  link.previewName!,
+                  style: Theme.of(ctx).textTheme.titleMedium,
+                ),
+              if (link.previewId != null && link.previewId!.isNotEmpty) ...[
+                const SizedBox(height: FiraSpacing.xs),
+                Text(
+                  link.previewId!,
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+              ],
+              if (link.previewDomains.isNotEmpty) ...[
+                const SizedBox(height: FiraSpacing.sm),
+                Text(
+                  deepLinkLocalized(
+                    locale,
+                    en: 'Network domains: ${link.previewDomains.join(", ")}',
+                    zhHans: '允许访问域名：${link.previewDomains.join(", ")}',
+                    zhHant: '允許存取網域：${link.previewDomains.join(", ")}',
+                    ja: '許可ドメイン: ${link.previewDomains.join(", ")}',
+                  ),
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(AppLocalizations.of(ctx).connectCancel),
+            ),
+            FilledButton(
+              key: const Key('deeplink_rule_import_confirm_btn'),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(AppLocalizations.of(ctx).connectAdd),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !context.mounted) return false;
+      try {
+        final imported = await core.pluginImportRule(link.shareCode);
+        ref.invalidate(pluginsProvider);
+        ref.invalidate(channelPluginsProvider('open_source'));
+        ref.read(libraryRefreshTickProvider.notifier).bump();
+        showSnack(
+          deepLinkLocalized(
+            locale,
+            en: 'Imported ${imported.length} rule plugin(s).',
+            zhHans: '已导入 ${imported.length} 条规则插件。',
+            zhHant: '已匯入 ${imported.length} 條規則外掛。',
+            ja: '${imported.length} 件のルールプラグインをインポートしました。',
+          ),
+        );
+        return true;
+      } catch (e) {
+        showSnack('$e');
+        return false;
+      }
   }
 }
 

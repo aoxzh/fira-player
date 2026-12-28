@@ -1,5 +1,7 @@
 // 插件管理页：支持声明式 JSON 规则（API 1.3）、QuickJS 与 wasmi WASM 插件管理与在线测试。
 
+import 'dart:async';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,8 +13,14 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
+import '../../widgets/fira_motion.dart';
+import '../anime/community_sources_consent.dart';
 import '../anime/kazumi_rules_sheet.dart';
 import 'official_plugins_hub_card.dart';
+import 'plugin_browser_page.dart';
+import 'plugin_gallery_sheet.dart';
+import 'plugin_l10n.dart';
+import 'plugin_settings_sheet.dart';
 
 class PluginsPage extends ConsumerStatefulWidget {
   const PluginsPage({super.key});
@@ -25,9 +33,20 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
   bool _busy = false;
   String _channel = 'open_source';
 
+  @override
+  void initState() {
+    super.initState();
+    final isAppStore = ref.read(communityAppStoreChannelProvider);
+    _channel = isAppStore ? 'app_store' : 'open_source';
+  }
+
+  String _effectiveChannel(bool isAppStoreBuild) =>
+      isAppStoreBuild ? 'app_store' : _channel;
+
   void _refresh() {
+    final eff = _effectiveChannel(ref.read(communityAppStoreChannelProvider));
     ref.invalidate(pluginsProvider);
-    ref.invalidate(channelPluginsProvider(_channel));
+    ref.invalidate(channelPluginsProvider(eff));
     ref.read(libraryRefreshTickProvider.notifier).bump();
   }
 
@@ -153,7 +172,9 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     final colors = context.firaColors;
     final adaptive = FiraAdaptiveInfo.of(context);
     final gutter = adaptive.horizontalGutter;
-    final pluginsAsync = ref.watch(channelPluginsProvider(_channel));
+    final isAppStoreBuild = ref.watch(communityAppStoreChannelProvider);
+    final effectiveChannel = _effectiveChannel(isAppStoreBuild);
+    final pluginsAsync = ref.watch(channelPluginsProvider(effectiveChannel));
 
     final isCompactBar = MediaQuery.sizeOf(context).width < 600;
     final canPop = Navigator.of(context).canPop();
@@ -166,7 +187,9 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
       enabled: !_busy,
       icon: Icon(Icons.more_horiz_rounded, color: colors.onSurfaceVariant),
       onSelected: (action) {
-        if (action == 'kazumi') {
+        if (action == 'gallery') {
+          unawaited(showPluginGallerySheet(context, channel: effectiveChannel));
+        } else if (action == 'kazumi') {
           showKazumiRulesSheet(context);
         } else if (action == 'folder') {
           _installFromFolder();
@@ -175,6 +198,24 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
         }
       },
       itemBuilder: (_) => [
+        PopupMenuItem(
+          value: 'gallery',
+          child: Row(
+            children: [
+              const Icon(Icons.storefront_rounded, size: 18),
+              const SizedBox(width: FiraSpacing.sm),
+              Text(
+                pluginText(
+                  context,
+                  en: 'Plugin Gallery',
+                  zhHans: '第一方插件画廊',
+                  zhHant: '第一方外掛畫廊',
+                  ja: 'プラグインギャラリー',
+                ),
+              ),
+            ],
+          ),
+        ),
         PopupMenuItem(
           value: 'folder',
           child: Row(
@@ -185,17 +226,18 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
             ],
           ),
         ),
-        PopupMenuItem(
-          value: 'kazumi',
-          child: Row(
-            children: [
-              const Icon(Icons.live_tv_rounded, size: 18),
-              const SizedBox(width: FiraSpacing.sm),
-              Text(l10n.animeManageRules),
-            ],
+        if (effectiveChannel == 'open_source')
+          PopupMenuItem(
+            value: 'kazumi',
+            child: Row(
+              children: [
+                const Icon(Icons.live_tv_rounded, size: 18),
+                const SizedBox(width: FiraSpacing.sm),
+                Text(l10n.animeManageRules),
+              ],
+            ),
           ),
-        ),
-        if (_channel == 'open_source')
+        if (effectiveChannel == 'open_source')
           PopupMenuItem(
             value: 'pd_example',
             child: Row(
@@ -236,20 +278,22 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                         : null,
                     title: l10n.pluginsTitle,
                     actions: [
-                      if (isCompactBar)
-                        IconButton(
-                          key: const Key('plugins_compact_import_btn'),
-                          tooltip: l10n.pluginsImportRule,
-                          onPressed: _busy ? null : _importRule,
-                          icon: const Icon(Icons.code_rounded),
-                        )
-                      else
-                        FilledButton.icon(
-                          key: const Key('plugins_compact_import_btn'),
-                          onPressed: _busy ? null : _importRule,
-                          icon: const Icon(Icons.code_rounded, size: 17),
-                          label: Text(l10n.pluginsImportRule),
-                        ),
+                      if (effectiveChannel == 'open_source') ...[
+                        if (isCompactBar)
+                          IconButton(
+                            key: const Key('plugins_compact_import_btn'),
+                            tooltip: l10n.pluginsImportRule,
+                            onPressed: _busy ? null : _importRule,
+                            icon: const Icon(Icons.code_rounded),
+                          )
+                        else
+                          FilledButton.icon(
+                            key: const Key('plugins_compact_import_btn'),
+                            onPressed: _busy ? null : _importRule,
+                            icon: const Icon(Icons.code_rounded, size: 17),
+                            label: Text(l10n.pluginsImportRule),
+                          ),
+                      ],
                       overflowMenu,
                     ],
                   ),
@@ -272,7 +316,10 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        OfficialPluginsHubCard(channel: _channel, busy: _busy),
+                        OfficialPluginsHubCard(
+                          channel: effectiveChannel,
+                          busy: _busy,
+                        ),
                         const SizedBox(height: FiraSpacing.lg),
                         FiraSectionHeader(
                           title: l10n.pluginsCommunityHeader,
@@ -284,36 +331,72 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                           alignment: WrapAlignment.spaceBetween,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            SegmentedButton<String>(
-                              key: const Key('plugins_channel_selector'),
-                              segments: [
-                                ButtonSegment(
-                                  value: 'open_source',
-                                  label: Text(l10n.pluginsChannelOpenSource),
-                                ),
-                                ButtonSegment(
-                                  value: 'app_store',
-                                  label: Text(l10n.pluginsChannelAppStore),
-                                ),
-                              ],
-                              selected: {_channel},
-                              onSelectionChanged: (set) =>
-                                  setState(() => _channel = set.first),
-                            ),
-                            if (_channel == 'open_source')
-                              OutlinedButton.icon(
-                                key: const Key('plugins_install_pd_example_btn'),
-                                onPressed: _busy
-                                    ? null
-                                    : _installPublicDomainExample,
-                                icon: const Icon(Icons.public_rounded, size: 17),
-                                label: Text(l10n.pluginsInstallPdExampleBtn),
+                            if (!isAppStoreBuild)
+                              SegmentedButton<String>(
+                                key: const Key('plugins_channel_selector'),
+                                segments: [
+                                  ButtonSegment(
+                                    value: 'open_source',
+                                    label: Text(l10n.pluginsChannelOpenSource),
+                                  ),
+                                  ButtonSegment(
+                                    value: 'app_store',
+                                    label: Text(l10n.pluginsChannelAppStore),
+                                  ),
+                                ],
+                                selected: {effectiveChannel},
+                                onSelectionChanged: (set) =>
+                                    setState(() => _channel = set.first),
                               ),
+                            Wrap(
+                              spacing: FiraSpacing.sm,
+                              runSpacing: FiraSpacing.xs,
+                              children: [
+                                FilledButton.tonalIcon(
+                                  key: const Key('plugins_gallery_btn'),
+                                  onPressed: _busy
+                                      ? null
+                                      : () => unawaited(
+                                          showPluginGallerySheet(
+                                            context,
+                                            channel: effectiveChannel,
+                                          ),
+                                        ),
+                                  icon: const Icon(
+                                    Icons.storefront_rounded,
+                                    size: 17,
+                                  ),
+                                  label: Text(
+                                    pluginText(
+                                      context,
+                                      en: 'Plugin Gallery',
+                                      zhHans: '插件画廊',
+                                      zhHant: '外掛畫廊',
+                                      ja: 'ギャラリー',
+                                    ),
+                                  ),
+                                ),
+                                if (effectiveChannel == 'open_source')
+                                  OutlinedButton.icon(
+                                    key: const Key(
+                                      'plugins_install_pd_example_btn',
+                                    ),
+                                    onPressed: _busy
+                                        ? null
+                                        : _installPublicDomainExample,
+                                    icon: const Icon(
+                                      Icons.public_rounded,
+                                      size: 17,
+                                    ),
+                                    label: Text(l10n.pluginsInstallPdExampleBtn),
+                                  ),
+                              ],
+                            ),
                           ],
                         ),
                         const SizedBox(height: FiraSpacing.sm),
                         Text(
-                          _channel == 'app_store'
+                          effectiveChannel == 'app_store'
                               ? l10n.pluginsAppStorePolicyNote
                               : l10n.pluginsNote,
                           style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -379,6 +462,14 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
                         }
                       },
                       onTest: () => _testInvoke(plugins[i]),
+                      onBrowse: () => Navigator.of(context).push(
+                        FiraCinemaPageRoute<void>(
+                          builder: (_) => PluginBrowserPage(plugin: plugins[i]),
+                        ),
+                      ),
+                      onSettings: () => unawaited(
+                        showPluginSettingsSheet(context, plugin: plugins[i]),
+                      ),
                       onExport: () => _exportRuleCode(plugins[i]),
                       onUninstall: () => _confirmUninstall(plugins[i]),
                     ),
@@ -407,6 +498,8 @@ class _PluginItemCard extends StatelessWidget {
     required this.busy,
     required this.onToggle,
     required this.onTest,
+    required this.onBrowse,
+    required this.onSettings,
     required this.onExport,
     required this.onUninstall,
   });
@@ -416,6 +509,8 @@ class _PluginItemCard extends StatelessWidget {
   final bool busy;
   final ValueChanged<bool> onToggle;
   final VoidCallback onTest;
+  final VoidCallback onBrowse;
+  final VoidCallback onSettings;
   final VoidCallback onExport;
   final VoidCallback onUninstall;
 
@@ -518,6 +613,38 @@ class _PluginItemCard extends StatelessWidget {
               spacing: FiraSpacing.xs,
               runSpacing: FiraSpacing.xs,
               children: [
+                if (p.enabled &&
+                    (p.capabilities.contains('browse') ||
+                        (p.capabilities.contains('search') &&
+                            p.capabilities.contains('stream'))))
+                  TextButton.icon(
+                    key: Key('plugin_item_browse_${p.id}'),
+                    onPressed: onBrowse,
+                    icon: const Icon(Icons.explore_rounded, size: 16),
+                    label: Text(
+                      pluginText(
+                        context,
+                        en: 'Browse',
+                        zhHans: '浏览播放',
+                        zhHant: '瀏覽播放',
+                        ja: '閲覧',
+                      ),
+                    ),
+                  ),
+                TextButton.icon(
+                  key: Key('plugin_item_settings_${p.id}'),
+                  onPressed: onSettings,
+                  icon: const Icon(Icons.tune_rounded, size: 16),
+                  label: Text(
+                    pluginText(
+                      context,
+                      en: 'Settings',
+                      zhHans: '设置与权限',
+                      zhHant: '設定與權限',
+                      ja: '設定と権限',
+                    ),
+                  ),
+                ),
                 if (p.enabled && p.capabilities.isNotEmpty)
                   TextButton.icon(
                     onPressed: onTest,
@@ -607,11 +734,20 @@ class _PluginInvokeDialog extends ConsumerStatefulWidget {
 
 class _PluginInvokeDialogState extends ConsumerState<_PluginInvokeDialog> {
   late String _capability;
-  final TextEditingController _paramsCtrl = TextEditingController(
-    text: '{"query":"Dune"}',
-  );
+  late final TextEditingController _paramsCtrl;
   bool _running = false;
   String? _output;
+
+  static String defaultParamsForCapability(String cap) => switch (cap) {
+    'browse' => '{"path":"","limit":20}',
+    'stream' => '{"id":"demo","quality":"high"}',
+    'subtitle' => '{"action":"search","title":"Dune","language":"zh-Hans"}',
+    'danmaku' => '{"title":"Frieren","episodeNo":1}',
+    'metadata' => '{"query":"Interstellar","year":2014,"mediaKind":"movie"}',
+    'video' => '{"url":"https://archive.org/details/night_of_the_living_dead"}',
+    'lyrics' => '{"title":"Sample","artist":"Artist"}',
+    _ => '{"query":"Dune","limit":10}',
+  };
 
   @override
   void initState() {
@@ -619,6 +755,9 @@ class _PluginInvokeDialogState extends ConsumerState<_PluginInvokeDialog> {
     _capability = widget.plugin.capabilities.isNotEmpty
         ? widget.plugin.capabilities.first
         : '';
+    _paramsCtrl = TextEditingController(
+      text: defaultParamsForCapability(_capability),
+    );
   }
 
   @override
@@ -669,7 +808,12 @@ class _PluginInvokeDialogState extends ConsumerState<_PluginInvokeDialog> {
                       DropdownMenuItem(value: c, child: Text(c)),
                   ],
                   onChanged: (v) {
-                    if (v != null) setState(() => _capability = v);
+                    if (v != null) {
+                      setState(() {
+                        _capability = v;
+                        _paramsCtrl.text = defaultParamsForCapability(v);
+                      });
+                    }
                   },
                 ),
               const SizedBox(height: FiraSpacing.sm),

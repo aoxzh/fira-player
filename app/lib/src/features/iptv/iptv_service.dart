@@ -20,22 +20,149 @@ export 'iptv_models.dart';
 typedef IptvHttpFetcher =
     Future<String> Function(String url, {Map<String, String> headers});
 
-/// Default pure-Dart bounded HTTP(S) text fetcher (handles optional `.gz`).
+/// Maximum decompressed XMLTV / M3U size after gzip expansion (64 MiB, prevents gzip bombs).
+const int kIptvMaxDecompressedBytes = 64 * 1024 * 1024;
+
+/// Returns true when [rawHost] targets cloud metadata (`169.254.0.0/16`,
+/// `fd00:ec2::254`, `fe80::/10`, `metadata.google.internal`) or unspecified IPs
+/// (`0.0.0.0`, `::`). Private LAN hosts (e.g. NAS/HDHomeRun) remain permitted.
+bool isBlockedIptvMetadataHost(String rawHost) {
+  var host = rawHost.trim().toLowerCase();
+  if (host.startsWith('[') && host.endsWith(']')) {
+    host = host.substring(1, host.length - 1);
+  }
+  final zoneIdx = host.indexOf('%');
+  if (zoneIdx >= 0) {
+    host = host.substring(0, zoneIdx);
+  }
+  if (host.isEmpty ||
+      host == '0.0.0.0' ||
+      host == '::' ||
+      host == '0:0:0:0:0:0:0:0' ||
+      host == 'metadata' ||
+      host == 'metadata.google.internal' ||
+      host == 'metadata.goog' ||
+      host.endsWith('.metadata.google.internal') ||
+      host == 'instance-data') {
+    return true;
+  }
+  final ip = InternetAddress.tryParse(host);
+  if (ip != null) {
+    final b = ip.rawAddress;
+    if (ip.type == InternetAddressType.IPv4 && b.length == 4) {
+      return _isBlockedIptvMetadataIpv4(b);
+    } else if (ip.type == InternetAddressType.IPv6 && b.length == 16) {
+      final mappedV4 = _unwrapIpv4MappedBytes(b);
+      if (mappedV4 != null) return _isBlockedIptvMetadataIpv4(mappedV4);
+      final isUnspec = b.every((x) => x == 0);
+      final isLinkLocal = b[0] == 0xfe && (b[1] & 0xc0) == 0x80;
+      final isMulticast = b[0] == 0xff;
+      final isAwsImds =
+          b[0] == 0xfd && b[1] == 0x00 && b[2] == 0x0e && b[3] == 0xc2;
+      if (isUnspec || isLinkLocal || isMulticast || isAwsImds) return true;
+    }
+  }
+  return false;
+}
+
+List<int>? _unwrapIpv4MappedBytes(List<int> b) {
+  if (b.length != 16) return null;
+  for (var i = 0; i < 10; i++) {
+    if (b[i] != 0) return null;
+  }
+  if (b[10] != 0xff || b[11] != 0xff) return null;
+  return b.sublist(12, 16);
+}
+
+bool _isBlockedIptvMetadataIpv4(List<int> b) {
+  if (b[0] == 0) return true; // 0.0.0.0/8
+  if (b[0] == 169 && b[1] == 254) return true; // 169.254.0.0/16 metadata
+  if (b[0] == 255 && b[1] == 255 && b[2] == 255 && b[3] == 255) return true;
+  if (b[0] >= 224 && b[0] <= 239) return true; // multicast
+  return false;
+}
+
+/// Validates an HTTP(S) IPTV/EPG URI against SSRF cloud-metadata & credential rules.
+Uri validateIptvFetchUri(String rawUrl) {
+  final uri = Uri.tryParse(rawUrl.trim());
+  if (uri == null ||
+      (uri.scheme != 'http' && uri.scheme != 'https') ||
+      uri.host.isEmpty) {
+    throw FormatException('Only http/https IPTV URLs are allowed: $rawUrl');
+  }
+  if (uri.userInfo.isNotEmpty) {
+    throw const FormatException(
+      'Embedded credentials in IPTV/EPG URLs are not allowed.',
+    );
+  }
+  if (isBlockedIptvMetadataHost(uri.host)) {
+    throw FormatException(
+      'Blocked unsafe metadata/unspecified host in IPTV URL: ${uri.host}',
+    );
+  }
+  return uri;
+}
+
+/// Decompresses gzip bytes with a hard [maxBytes] cap to defeat gzip bombs.
+List<int> decodeBoundedGzip(
+  List<int> compressed, {
+  int maxBytes = kIptvMaxDecompressedBytes,
+}) {
+  final out = <int>[];
+  final sink = ByteConversionSink.withCallback((chunk) {
+    if (out.length + chunk.length > maxBytes) {
+      throw FormatException(
+        'Decompressed IPTV/EPG payload exceeds ${maxBytes ~/ (1024 * 1024)} MiB limit.',
+      );
+    }
+    out.addAll(chunk);
+  });
+  final byteSink = gzip.decoder.startChunkedConversion(sink);
+  const slice = 16 * 1024;
+  for (var offset = 0; offset < compressed.length; offset += slice) {
+    final end = (offset + slice).clamp(0, compressed.length);
+    byteSink.add(compressed.sublist(offset, end));
+  }
+  byteSink.close();
+  return out;
+}
+
+/// Default pure-Dart bounded, SSRF-guarded HTTP(S) text fetcher (handles optional `.gz`).
 Future<String> defaultIptvHttpFetch(
   String url, {
   Map<String, String> headers = const {},
 }) async {
-  final uri = Uri.tryParse(url.trim());
-  if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
-    throw FormatException('Only http/https IPTV URLs are allowed: $url');
-  }
+  var currentUri = validateIptvFetchUri(url);
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
   try {
-    final req = await client.getUrl(uri);
-    headers.forEach(req.headers.set);
-    final resp = await req.close().timeout(const Duration(seconds: 20));
+    HttpClientResponse? resp;
+    for (var hop = 0; hop <= 5; hop++) {
+      final req = await client.getUrl(currentUri);
+      req.followRedirects = false;
+      if (hop == 0) {
+        headers.forEach(req.headers.set);
+      }
+      final candidate = await req.close().timeout(const Duration(seconds: 20));
+      if (const {301, 302, 303, 307, 308}.contains(candidate.statusCode)) {
+        final loc = candidate.headers.value(HttpHeaders.locationHeader)?.trim();
+        await candidate.drain<void>().catchError((_) {});
+        if (loc == null || loc.isEmpty || hop == 5) {
+          throw HttpException(
+            'Too many or invalid redirects (${candidate.statusCode})',
+            uri: currentUri,
+          );
+        }
+        currentUri = validateIptvFetchUri(currentUri.resolve(loc).toString());
+        continue;
+      }
+      resp = candidate;
+      break;
+    }
+    if (resp == null) {
+      throw HttpException('Failed to fetch IPTV payload', uri: currentUri);
+    }
     if (resp.statusCode >= 400) {
-      throw HttpException('HTTP ${resp.statusCode}', uri: uri);
+      throw HttpException('HTTP ${resp.statusCode}', uri: currentUri);
     }
     const maxBytes = 24 * 1024 * 1024;
     final bytes = <int>[];
@@ -45,21 +172,22 @@ Future<String> defaultIptvHttpFetch(
         throw const FormatException('IPTV/EPG payload exceeds 24 MiB limit.');
       }
     }
-    final isGzip =
-        bytes.length >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b;
-    final decodedBytes = isGzip ? gzip.decode(bytes) : bytes;
+    final isGzip = bytes.length >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b;
+    final decodedBytes = isGzip ? decodeBoundedGzip(bytes) : bytes;
     return utf8.decode(decodedBytes, allowMalformed: true);
   } finally {
     client.close(force: true);
   }
 }
 
-/// Validates an HTTP/HTTPS stream or EPG URL.
+/// Validates an HTTP/HTTPS stream or EPG URL (blocks metadata/unspecified hosts).
 bool isValidIptvHttpUrl(String raw) {
   final uri = Uri.tryParse(raw.trim());
   return uri != null &&
       (uri.scheme == 'http' || uri.scheme == 'https') &&
-      uri.host.isNotEmpty;
+      uri.host.isNotEmpty &&
+      uri.userInfo.isEmpty &&
+      !isBlockedIptvMetadataHost(uri.host);
 }
 
 final RegExp _iptvBracketTagPattern = RegExp(

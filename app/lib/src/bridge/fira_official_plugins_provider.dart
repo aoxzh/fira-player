@@ -1,10 +1,13 @@
 // Riverpod providers for Fira Player's 3 Official Modular Plugins (ALL strictly OFF
 // by default) plus the in-memory Private Vault unlock session state.
 //
-// Official Modular Plugins:
-// 1. Online Anime (Kazumi JSON rule engine) — `plugins.official_online_anime_enabled`
-// 2. IPTV Live TV (M3U/M3U8 & XMLTV EPG) — `plugins.official_iptv_enabled`
-// 3. NSFW Online Metadata & Private Vault (Peach-Mitao + MHTI) — managed by Rust core
+// Official Modular Plugins (ALL strictly OFF by default):
+// 1. Video Podcasts & RSS/OPML Feeds — `plugins.official_podcasts_enabled` (App Store SAFE)
+// 2. Cinema Discovery & Trailers Hub — `plugins.official_discover_enabled` (App Store SAFE)
+// 3. Custom GLSL Shader Studio — `plugins.official_shader_studio_enabled` (App Store SAFE)
+// 4. Online Anime (Kazumi JSON rule engine) — `plugins.official_online_anime_enabled`
+// 5. IPTV Live TV (M3U/M3U8 & XMLTV EPG) — `plugins.official_iptv_enabled`
+// 6. NSFW Online Metadata & Private Vault (Peach-Mitao + MHTI) — managed by Rust core
 
 import 'dart:async';
 
@@ -12,6 +15,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'fira_core_service.dart';
 import 'fira_nsfw_bridge_ext.dart';
+
+/// Persisted SQLite setting key for the Official Video Podcasts & RSS/OPML plugin.
+const String kOfficialPodcastsPluginSettingKey =
+    'plugins.official_podcasts_enabled';
+
+/// Persisted SQLite setting key for the Official Cinema Discovery & Trailers Hub plugin.
+const String kOfficialDiscoverPluginSettingKey =
+    'plugins.official_discover_enabled';
+
+/// Persisted SQLite setting key for the Official Custom GLSL Shader Studio plugin.
+const String kOfficialShaderStudioPluginSettingKey =
+    'plugins.official_shader_studio_enabled';
 
 /// Persisted SQLite setting key for the Official Online Anime (Kazumi) plugin.
 const String kOfficialOnlineAnimePluginSettingKey =
@@ -215,6 +230,156 @@ class OfficialNsfwPluginConfigNotifier extends Notifier<FiraNsfwPluginConfig> {
     }
     return hasPin;
   }
+}
+
+/// Official Video Podcasts & RSS/OPML Feeds plugin toggle — strictly OFF by default.
+final officialPodcastsPluginProvider =
+    NotifierProvider<OfficialPodcastsPluginNotifier, bool>(
+      OfficialPodcastsPluginNotifier.new,
+    );
+
+class OfficialPodcastsPluginNotifier extends Notifier<bool> {
+  bool _loaded = false;
+  bool _disposed = false;
+
+  @override
+  bool build() {
+    _disposed = false;
+    ref.onDispose(() => _disposed = true);
+    if (!_loaded) {
+      _loaded = true;
+      unawaited(_hydrate());
+    }
+    return false;
+  }
+
+  Future<void> _hydrate() async {
+    try {
+      final saved = await ref
+          .read(firaCoreProvider)
+          .getSetting(kOfficialPodcastsPluginSettingKey);
+      if (_disposed) return;
+      if (saved == 'true' || saved == '1') {
+        state = true;
+      } else if (saved == 'false' || saved == '0') {
+        state = false;
+      }
+    } catch (_) {}
+  }
+
+  Future<void> setEnabled(bool enabled) async {
+    state = enabled;
+    try {
+      await ref
+          .read(firaCoreProvider)
+          .setSetting(
+            kOfficialPodcastsPluginSettingKey,
+            enabled ? 'true' : 'false',
+          );
+    } catch (_) {}
+  }
+
+  Future<void> set(bool enabled) => setEnabled(enabled);
+}
+
+/// Official Cinema Discovery & Trailers Hub plugin toggle — strictly OFF by default.
+final officialDiscoverPluginProvider =
+    NotifierProvider<OfficialDiscoverPluginNotifier, bool>(
+      OfficialDiscoverPluginNotifier.new,
+    );
+
+class OfficialDiscoverPluginNotifier extends Notifier<bool> {
+  bool _loaded = false;
+  bool _disposed = false;
+
+  @override
+  bool build() {
+    _disposed = false;
+    ref.onDispose(() => _disposed = true);
+    if (!_loaded) {
+      _loaded = true;
+      unawaited(_hydrate());
+    }
+    return false;
+  }
+
+  Future<void> _hydrate() async {
+    try {
+      final saved = await ref
+          .read(firaCoreProvider)
+          .getSetting(kOfficialDiscoverPluginSettingKey);
+      if (_disposed) return;
+      if (saved == 'true' || saved == '1') {
+        state = true;
+      } else if (saved == 'false' || saved == '0') {
+        state = false;
+      }
+    } catch (_) {}
+  }
+
+  Future<void> setEnabled(bool enabled) async {
+    state = enabled;
+    try {
+      await ref
+          .read(firaCoreProvider)
+          .setSetting(
+            kOfficialDiscoverPluginSettingKey,
+            enabled ? 'true' : 'false',
+          );
+    } catch (_) {}
+  }
+
+  Future<void> set(bool enabled) => setEnabled(enabled);
+}
+
+/// Official Custom GLSL Shader Studio plugin toggle — strictly OFF by default.
+final officialShaderStudioPluginProvider =
+    NotifierProvider<OfficialShaderStudioPluginNotifier, bool>(
+      OfficialShaderStudioPluginNotifier.new,
+    );
+
+class OfficialShaderStudioPluginNotifier extends Notifier<bool> {
+  bool _loaded = false;
+  bool _disposed = false;
+
+  @override
+  bool build() {
+    _disposed = false;
+    ref.onDispose(() => _disposed = true);
+    if (!_loaded) {
+      _loaded = true;
+      unawaited(_hydrate());
+    }
+    return false;
+  }
+
+  Future<void> _hydrate() async {
+    try {
+      final saved = await ref
+          .read(firaCoreProvider)
+          .getSetting(kOfficialShaderStudioPluginSettingKey);
+      if (_disposed) return;
+      if (saved == 'true' || saved == '1') {
+        state = true;
+      } else if (saved == 'false' || saved == '0') {
+        state = false;
+      }
+    } catch (_) {}
+  }
+
+  Future<void> setEnabled(bool enabled) async {
+    state = enabled;
+    try {
+      await ref
+          .read(firaCoreProvider)
+          .setSetting(
+            kOfficialShaderStudioPluginSettingKey,
+            enabled ? 'true' : 'false',
+          );
+    } catch (_) {}
+  }
+
+  Future<void> set(bool enabled) => setEnabled(enabled);
 }
 
 /// Pure in-memory Private NSFW Vault unlock state (NEVER persisted; always starts

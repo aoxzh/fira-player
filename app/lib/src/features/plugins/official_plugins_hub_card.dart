@@ -5,6 +5,8 @@
 // 2. IPTV Live TV (M3U/M3U8 playlists & XMLTV EPG)
 // 3. NSFW Online Metadata & Private Vault (Peach-Mitao + MHTI) — hidden in `app_store` channel.
 
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -16,9 +18,16 @@ import '../../shell/app_shell.dart';
 import '../../shell/glass_sidebar.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
+import '../../widgets/fira_motion.dart';
+import '../anime/online_anime_page.dart';
+import '../discover/discover_page.dart';
+import '../iptv/iptv_page.dart';
 import '../library/nsfw_vault_page.dart';
 import '../nsfw/nsfw_online_store.dart';
+import '../podcasts/podcasts_page.dart';
 import 'nsfw_disclaimer_dialog.dart';
+import 'plugin_l10n.dart';
+import 'shader_studio_sheet.dart';
 
 /// Top section of `PluginsPage` listing the 3 Official Modular Plugins.
 class OfficialPluginsHubCard extends ConsumerStatefulWidget {
@@ -69,6 +78,7 @@ class _OfficialPluginsHubCardState
           );
       if (!nextEnabled) {
         await ref.read(nsfwOnlineSearchHistoryProvider.notifier).clearAll();
+        await ref.read(nsfwOnlineSecretsProvider.notifier).clearAll();
       }
       _snack(
         nextEnabled
@@ -98,6 +108,20 @@ class _OfficialPluginsHubCardState
     );
   }
 
+  void _jumpToShellTab(int tabIndex, Widget fallbackPage) {
+    final shellActive = ref.read(firaShellActiveProvider);
+    if (shellActive && Navigator.of(context).canPop()) {
+      ref.read(firaShellRequestedTabProvider.notifier).requestTab(tabIndex);
+      Navigator.of(context).pop();
+      return;
+    }
+    unawaited(
+      Navigator.of(context).push(
+        FiraCinemaPageRoute<void>(builder: (_) => fallbackPage),
+      ),
+    );
+  }
+
   void _jumpToNsfwTab() {
     ref
         .read(firaShellRequestedTabProvider.notifier)
@@ -112,9 +136,13 @@ class _OfficialPluginsHubCardState
     final l10n = AppLocalizations.of(context);
     final onlineAnimeEnabled = ref.watch(officialOnlineAnimePluginProvider);
     final iptvEnabled = ref.watch(officialIptvPluginProvider);
+    final podcastsEnabled = ref.watch(officialPodcastsPluginProvider);
+    final discoverEnabled = ref.watch(officialDiscoverPluginProvider);
+    final shaderStudioEnabled = ref.watch(officialShaderStudioPluginProvider);
     final nsfwConfig = ref.watch(officialNsfwPluginConfigProvider);
     final shellActive = ref.watch(firaShellActiveProvider);
-    final showNsfwRow = widget.channel != 'app_store';
+    final isOpenSource = widget.channel != 'app_store';
+    final showNsfwRow = isOpenSource;
 
     return Column(
       key: const Key('official_plugins_hub_card'),
@@ -127,21 +155,34 @@ class _OfficialPluginsHubCardState
         const SizedBox(height: FiraSpacing.sm),
         FiraGroupedList(
           children: [
-            _OfficialPluginRow(
-              icon: Icons.live_tv_outlined,
-              title: l10n.officialPluginOnlineAnimeTitle,
-              subtitle: l10n.officialPluginOnlineAnimeDesc,
-              tags: const [],
-              trailing: Switch(
-                key: const Key('official_plugin_online_anime_switch'),
-                value: onlineAnimeEnabled,
-                onChanged: widget.busy
-                    ? null
-                    : (v) => ref
-                        .read(officialOnlineAnimePluginProvider.notifier)
-                        .setEnabled(v),
+            if (isOpenSource)
+              _OfficialPluginRow(
+                key: const Key('official_plugin_online_anime_row'),
+                icon: Icons.live_tv_outlined,
+                title: l10n.officialPluginOnlineAnimeTitle,
+                subtitle: l10n.officialPluginOnlineAnimeDesc,
+                tags: const [],
+                trailing: Switch(
+                  key: const Key('official_plugin_online_anime_switch'),
+                  value: onlineAnimeEnabled,
+                  onChanged: widget.busy
+                      ? null
+                      : (v) => ref
+                          .read(officialOnlineAnimePluginProvider.notifier)
+                          .setEnabled(v),
+                ),
+                footer: onlineAnimeEnabled
+                    ? FilledButton.tonalIcon(
+                        key: const Key('official_plugin_online_anime_open_btn'),
+                        onPressed: () => _jumpToShellTab(
+                          FiraNavDestination.onlineAnimeIndex,
+                          const OnlineAnimePage(),
+                        ),
+                        icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                        label: Text(l10n.navAnime),
+                      )
+                    : null,
               ),
-            ),
             _OfficialPluginRow(
               icon: Icons.tv_outlined,
               title: l10n.officialPluginIptvTitle,
@@ -156,6 +197,157 @@ class _OfficialPluginsHubCardState
                         .read(officialIptvPluginProvider.notifier)
                         .setEnabled(v),
               ),
+              footer: iptvEnabled
+                  ? FilledButton.tonalIcon(
+                      key: const Key('official_plugin_iptv_open_btn'),
+                      onPressed: () => _jumpToShellTab(
+                        FiraNavDestination.iptvIndex,
+                        const IptvPage(),
+                      ),
+                      icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                      label: Text(l10n.navIptv),
+                    )
+                  : null,
+            ),
+            _OfficialPluginRow(
+              key: const Key('official_plugin_podcasts_row'),
+              icon: Icons.podcasts_rounded,
+              title: pluginText(
+                context,
+                en: 'Video Podcasts & RSS/OPML Feeds',
+                zhHans: '视频播客与 RSS/OPML 订阅',
+                zhHant: '影片播客與 RSS/OPML 訂閱',
+                ja: 'ビデオポッドキャスト & RSS/OPML',
+              ),
+              subtitle: pluginText(
+                context,
+                en: 'Subscribe to RSS 2.0 / Atom / MediaRSS video feeds and import/export OPML 2.0. Zero bundled feeds.',
+                zhHans: '支持 RSS 2.0 / Atom / MediaRSS 视频订阅源与 OPML 2.0 导入导出，零内置第三方内容。',
+                zhHant: '支援 RSS 2.0 / Atom / MediaRSS 影片訂閱源與 OPML 2.0 匯入匯出，零內建第三方內容。',
+                ja: 'RSS 2.0 / Atom / MediaRSS フィードと OPML 2.0 に対応（バンドルなし）。',
+              ),
+              tags: const [],
+              trailing: Switch(
+                key: const Key('official_plugin_podcasts_switch'),
+                value: podcastsEnabled,
+                onChanged: widget.busy
+                    ? null
+                    : (v) => ref
+                        .read(officialPodcastsPluginProvider.notifier)
+                        .setEnabled(v),
+              ),
+              footer: podcastsEnabled
+                  ? FilledButton.tonalIcon(
+                      key: const Key('official_plugin_podcasts_open_btn'),
+                      onPressed: () => Navigator.of(context).push(
+                        FiraCinemaPageRoute<void>(
+                          builder: (_) => const PodcastsPage(),
+                        ),
+                      ),
+                      icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                      label: Text(
+                        pluginText(
+                          context,
+                          en: 'Open Podcasts',
+                          zhHans: '打开视频播客',
+                          zhHant: '開啟影片播客',
+                          ja: 'ポッドキャストを開く',
+                        ),
+                      ),
+                    )
+                  : null,
+            ),
+            _OfficialPluginRow(
+              key: const Key('official_plugin_discover_row'),
+              icon: Icons.local_movies_outlined,
+              title: pluginText(
+                context,
+                en: 'Cinema Discovery & Trailers Hub',
+                zhHans: '影院发现与官方预告片中心',
+                zhHant: '影院探索與官方預告片中心',
+                ja: 'シネマ発見 & 公式予告編ハブ',
+              ),
+              subtitle: pluginText(
+                context,
+                en: 'Browse TMDB trending & upcoming movies with local library match badges and official trailers (metadata only).',
+                zhHans: '基于个人 TMDB 密钥浏览热门与即将上映片单，自动标注本地片库已有影片并查看官方预告片。',
+                zhHant: '基於個人 TMDB 金鑰瀏覽熱門與即將上映片單，自動標註本機片庫已有影片並查看官方預告片。',
+                ja: '個人の TMDB キーでトレンド・公開予定・公式予告編を閲覧し、ローカル所持作品を強調表示します。',
+              ),
+              tags: const [],
+              trailing: Switch(
+                key: const Key('official_plugin_discover_switch'),
+                value: discoverEnabled,
+                onChanged: widget.busy
+                    ? null
+                    : (v) => ref
+                        .read(officialDiscoverPluginProvider.notifier)
+                        .setEnabled(v),
+              ),
+              footer: discoverEnabled
+                  ? FilledButton.tonalIcon(
+                      key: const Key('official_plugin_discover_open_btn'),
+                      onPressed: () => Navigator.of(context).push(
+                        FiraCinemaPageRoute<void>(
+                          builder: (_) => const DiscoverPage(),
+                        ),
+                      ),
+                      icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                      label: Text(
+                        pluginText(
+                          context,
+                          en: 'Open Discovery Hub',
+                          zhHans: '打开影院发现',
+                          zhHant: '開啟影院探索',
+                          ja: 'シネマ発見を開く',
+                        ),
+                      ),
+                    )
+                  : null,
+            ),
+            _OfficialPluginRow(
+              key: const Key('official_plugin_shader_studio_row'),
+              icon: Icons.auto_fix_high_outlined,
+              title: pluginText(
+                context,
+                en: 'Custom GLSL Shader Studio',
+                zhHans: '自定义 GLSL 着色器工坊',
+                zhHant: '自訂 GLSL 著色器工坊',
+                ja: 'カスタム GLSL シェーダースタジオ',
+              ),
+              subtitle: pluginText(
+                context,
+                en: 'Import .glsl shader packs (FSRCNNX / KrigBilateral / LUTs) and chain custom libmpv post-processing shaders.',
+                zhHans: '导入自定义 .glsl 着色器包并编排 libmpv 实时画质增强链，保留 4K 帧率自动旁路保护。',
+                zhHant: '匯入自訂 .glsl 著色器套件並編排 libmpv 即時畫質增強鏈，保留 4K 幀率自動旁路保護。',
+                ja: 'カスタム .glsl シェーダーパックをインポートして libmpv チェーンを管理します。',
+              ),
+              tags: const [],
+              trailing: Switch(
+                key: const Key('official_plugin_shader_studio_switch'),
+                value: shaderStudioEnabled,
+                onChanged: widget.busy
+                    ? null
+                    : (v) => ref
+                        .read(officialShaderStudioPluginProvider.notifier)
+                        .setEnabled(v),
+              ),
+              footer: shaderStudioEnabled
+                  ? FilledButton.tonalIcon(
+                      key: const Key('official_plugin_shader_studio_open_btn'),
+                      onPressed: () => unawaited(showShaderStudioSheet(context)),
+                      icon: const Icon(Icons.tune_rounded, size: 16),
+                      label: Text(
+                        pluginText(
+                          context,
+                          en: 'Open Shader Studio',
+                          zhHans: '打开着色器工坊',
+                          zhHant: '開啟著色器工坊',
+                          ja: 'シェーダースタジオを開く',
+                        ),
+                      ),
+                    )
+                  : null,
             ),
             if (showNsfwRow)
               _OfficialPluginRow(
