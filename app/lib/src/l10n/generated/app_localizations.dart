@@ -9249,6 +9249,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Add another folder on this host'**
   String get sourcesAddSiblingFolder;
+
+  /// No description provided for @sourcesForceRescanSource.
+  ///
+  /// In en, this message translates to:
+  /// **'Force Rescan Source'**
+  String get sourcesForceRescanSource;
+
+  /// No description provided for @sourcesScanErrorDetailTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan Error Details'**
+  String get sourcesScanErrorDetailTitle;
+
+  /// No description provided for @sourcesCopyErrorBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy Error'**
+  String get sourcesCopyErrorBtn;
+
+  /// No description provided for @sourcesErrorCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Error details copied to clipboard'**
+  String get sourcesErrorCopied;
+
+  /// No description provided for @mediaDetailMetadataLocked.
+  ///
+  /// In en, this message translates to:
+  /// **'Metadata Locked'**
+  String get mediaDetailMetadataLocked;
+
+  /// No description provided for @mediaDetailMetadataLockedHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Protected by local NFO lockdata — automatic scraping will not overwrite it.'**
+  String get mediaDetailMetadataLockedHint;
 }
 
 class _AppLocalizationsDelegate

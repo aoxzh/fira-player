@@ -130,12 +130,50 @@ const Set<String> kReusableNetworkSourceKinds = <String>{
 bool isReusableNetworkSourceKind(String kind) =>
     kReusableNetworkSourceKinds.contains(kind.trim().toLowerCase());
 
+/// Normalizes a network host/URL input into its canonical server origin
+/// (`smb://host`, `nfs://host`, `https://host:port`, `sftp://host:port`) so
+/// editing only a WebDAV/OpenList/SFTP subpath preserves credential reuse
+/// while changing server host/port immediately invalidates it.
+String parseNetworkHostOrigin(String kind, String rawHost) {
+  final k = kind.trim().toLowerCase();
+  final trimmed = rawHost.trim();
+  if (trimmed.isEmpty) return '';
+  if (k == 'smb' || k == 'nfs') {
+    return parseNetworkHostInput(k, trimmed, '').base.toLowerCase();
+  }
+  final withScheme = trimmed.contains('://')
+      ? trimmed
+      : switch (k) {
+          'sftp' => 'sftp://$trimmed',
+          'webdav' || 'openlist' => 'http://$trimmed',
+          _ => trimmed,
+        };
+  final uri = Uri.tryParse(withScheme);
+  if (uri != null && uri.host.isNotEmpty) {
+    final scheme = uri.scheme.toLowerCase();
+    final host = uri.host.toLowerCase();
+    return uri.hasPort ? '$scheme://$host:${uri.port}' : '$scheme://$host';
+  }
+  return trimmed.toLowerCase();
+}
+
 /// Extracts the displayable host/authority label for a saved network [FiraSource].
 String extractSavedNetworkHostLabel(FiraSource src) {
   final addr = src.addresses.isNotEmpty ? src.addresses.first.trim() : '';
   if (addr.isEmpty) return src.name;
-  final parsed = parseExistingNetworkAddress(src.kind, addr);
-  if (parsed.$1.isNotEmpty) return parsed.$1;
+  final k = src.kind.trim().toLowerCase();
+  if (k == 'smb' || k == 'nfs') {
+    final parsed = parseExistingNetworkAddress(k, addr);
+    if (parsed.$1.isNotEmpty) return parsed.$1;
+    return addr;
+  }
+  final withScheme = addr.contains('://')
+      ? addr
+      : (k == 'sftp' ? 'sftp://$addr' : 'http://$addr');
+  final uri = Uri.tryParse(withScheme);
+  if (uri != null && uri.host.isNotEmpty) {
+    return uri.hasPort ? '${uri.host}:${uri.port}' : uri.host;
+  }
   return addr;
 }
 

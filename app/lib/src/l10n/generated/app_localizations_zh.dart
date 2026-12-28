@@ -4951,6 +4951,25 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get sourcesAddSiblingFolder => '添加同主机其他文件夹';
+
+  @override
+  String get sourcesForceRescanSource => '强制重新扫描此源';
+
+  @override
+  String get sourcesScanErrorDetailTitle => '扫描异常详情';
+
+  @override
+  String get sourcesCopyErrorBtn => '复制错误';
+
+  @override
+  String get sourcesErrorCopied => '已复制错误详情到剪贴板';
+
+  @override
+  String get mediaDetailMetadataLocked => '元数据已锁定';
+
+  @override
+  String get mediaDetailMetadataLockedHint =>
+      '受本地 NFO lockdata 保护，自动刮削不会覆盖当前元数据。';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -9904,6 +9923,25 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get sourcesAddSiblingFolder => '新增同主機其他資料夾';
+
+  @override
+  String get sourcesForceRescanSource => '強制重新掃描此來源';
+
+  @override
+  String get sourcesScanErrorDetailTitle => '掃描異常詳情';
+
+  @override
+  String get sourcesCopyErrorBtn => '複製錯誤';
+
+  @override
+  String get sourcesErrorCopied => '已複製錯誤詳情至剪貼簿';
+
+  @override
+  String get mediaDetailMetadataLocked => '中繼資料已鎖定';
+
+  @override
+  String get mediaDetailMetadataLockedHint =>
+      '受本機 NFO lockdata 保護，自動刮削不會覆蓋目前中繼資料。';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -14856,4 +14894,23 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get sourcesAddSiblingFolder => '新增同主機其他資料夾';
+
+  @override
+  String get sourcesForceRescanSource => '強制重新掃描此來源';
+
+  @override
+  String get sourcesScanErrorDetailTitle => '掃描異常詳情';
+
+  @override
+  String get sourcesCopyErrorBtn => '複製錯誤';
+
+  @override
+  String get sourcesErrorCopied => '已複製錯誤詳情至剪貼簿';
+
+  @override
+  String get mediaDetailMetadataLocked => '中繼資料已鎖定';
+
+  @override
+  String get mediaDetailMetadataLockedHint =>
+      '受本機 NFO lockdata 保護，自動刮削不會覆蓋目前中繼資料。';
 }

@@ -6,10 +6,12 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_media_extra_metadata.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
+import 'media_detail_season_header.dart';
 import 'media_detail_split_layout.dart';
 
 export 'media_detail_episode_card.dart';
@@ -44,6 +46,7 @@ class MediaDetailHeroBanner extends StatelessWidget {
     final headerMeta = MediaDetailHeaderMeta(
       detail: detail,
       isSeries: config.isSeries,
+      extraMetadata: config.extraMetadata,
     );
     final techBadges = MediaDetailTechBadges(
       detail: detail,
@@ -288,11 +291,13 @@ class MediaDetailHeaderMeta extends StatelessWidget {
     required this.detail,
     required this.isSeries,
     this.compactTitle = false,
+    this.extraMetadata = FiraMediaExtraMetadata.empty,
   });
 
   final FiraMediaDetail detail;
   final bool isSeries;
   final bool compactTitle;
+  final FiraMediaExtraMetadata extraMetadata;
 
   @override
   Widget build(BuildContext context) {
@@ -312,11 +317,11 @@ class MediaDetailHeaderMeta extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          summary.title,
-          maxLines: compactTitle ? 2 : 3,
-          overflow: TextOverflow.ellipsis,
-          style:
+        MediaDetailClearlogoOrTitle(
+          title: summary.title,
+          clearlogoPath: extraMetadata.localClearlogo,
+          compactTitle: compactTitle,
+          titleStyle:
               (compactTitle ? textTheme.titleLarge : textTheme.headlineMedium)
                   ?.copyWith(
                     color: primaryInk,
@@ -377,6 +382,7 @@ class MediaDetailHeaderMeta extends StatelessWidget {
               Text(detail.container.trim().toUpperCase(), style: metaStyle),
             if (detail.fileSize > 0)
               Text(formatMediaFileSize(detail.fileSize), style: metaStyle),
+            if (extraMetadata.lockData) const MediaDetailMetadataLockedBadge(),
           ],
         ),
       ],

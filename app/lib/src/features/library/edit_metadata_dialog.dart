@@ -16,19 +16,28 @@ import '../../widgets/fira_adaptive_sheet.dart';
 Future<bool?> showEditMetadataDialog(
   BuildContext context, {
   required FiraMediaItem item,
+  bool isMetadataLocked = false,
 }) {
   return showFiraAdaptiveDialog<bool>(
     context: context,
-    builder: (_) => EditMetadataDialog(item: item),
+    builder: (_) => EditMetadataDialog(
+      item: item,
+      isMetadataLocked: isMetadataLocked,
+    ),
   );
 }
 
 /// Clean Flame Cinema modal for manually overriding media item metadata
 /// and external IDs via `FiraCoreService.applyManualMetadataOverride`.
 class EditMetadataDialog extends ConsumerStatefulWidget {
-  const EditMetadataDialog({super.key, required this.item});
+  const EditMetadataDialog({
+    super.key,
+    required this.item,
+    this.isMetadataLocked = false,
+  });
 
   final FiraMediaItem item;
+  final bool isMetadataLocked;
 
   @override
   ConsumerState<EditMetadataDialog> createState() => _EditMetadataDialogState();
@@ -257,6 +266,48 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (widget.isMetadataLocked) ...[
+              FiraSurfaceCard(
+                key: const Key('edit_meta_locked_notice'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: FiraSpacing.md,
+                  vertical: FiraSpacing.sm,
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.lock_outline_rounded,
+                      size: 16,
+                      color: colors.accent,
+                    ),
+                    const SizedBox(width: FiraSpacing.sm),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            l10n.mediaDetailMetadataLocked,
+                            style: textTheme.labelMedium?.copyWith(
+                              color: colors.accent,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            l10n.mediaDetailMetadataLockedHint,
+                            style: textTheme.bodySmall?.copyWith(
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: FiraSpacing.md),
+            ],
             if (_errorMessage != null) ...[
               FiraSurfaceCard(
                 key: const Key('edit_meta_error_banner'),

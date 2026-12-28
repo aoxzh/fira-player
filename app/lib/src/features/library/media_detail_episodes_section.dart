@@ -5,11 +5,13 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_media_extra_metadata.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/tv_focus.dart';
 import '../../theme/theme.dart';
 import 'episode_layout_heuristic.dart';
 import 'media_detail_episode_card.dart';
+import 'media_detail_season_header.dart';
 import 'season_subtitle_batch_sheet.dart';
 
 enum _EpisodeFilterMode { all, unwatched }
@@ -108,6 +110,7 @@ class MediaDetailEpisodesSection extends StatefulWidget {
     this.batchSubtitlesRunning = false,
     this.batchSubtitlesProgressLabel,
     this.initialViewMode = EpisodeListViewMode.cards,
+    this.extraMetadata = FiraMediaExtraMetadata.empty,
   });
 
   final List<int> seasonKeys;
@@ -129,6 +132,7 @@ class MediaDetailEpisodesSection extends StatefulWidget {
   final bool batchSubtitlesRunning;
   final String? batchSubtitlesProgressLabel;
   final EpisodeListViewMode initialViewMode;
+  final FiraMediaExtraMetadata extraMetadata;
 
   @override
   State<MediaDetailEpisodesSection> createState() =>
@@ -226,8 +230,14 @@ class _MediaDetailEpisodesSectionState
         ? visibleEpisodes
         : rangeChunks[safeRangeIndex].episodes;
 
-    String seasonLabel(int s) =>
-        s == 0 ? l10n.mediaDetailSpecials : l10n.mediaDetailSeasonNumber(s);
+    String seasonLabel(int s) => formatSeasonChipLabel(
+      s,
+      widget.extraMetadata.seasonFor(s),
+      l10n,
+    );
+    final activeSeasonMeta = widget.activeSeason != null
+        ? widget.extraMetadata.seasonFor(widget.activeSeason!)
+        : null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -445,6 +455,13 @@ class _MediaDetailEpisodesSectionState
                 ),
             ],
           ),
+          if (activeSeasonMeta != null && activeSeasonMeta.hasDisplayContent) ...[
+            const SizedBox(height: FiraSpacing.sm),
+            MediaDetailSeasonHeaderCard(
+              seasonMeta: activeSeasonMeta,
+              fallbackTitle: seasonLabel(widget.activeSeason!),
+            ),
+          ],
         ],
         if (rangeChunks.isNotEmpty) ...[
           const SizedBox(height: FiraSpacing.sm),

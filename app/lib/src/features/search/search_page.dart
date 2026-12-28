@@ -606,9 +606,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         );
 
     return CustomScrollView(
-      key: ValueKey(
-        'search_grouped_${movies.length}_${series.length}_${_matchedCollections.length}_${_matchedPeople.length}_${_remoteHitCount}_$_searchingRemote',
-      ),
+      key: const ValueKey('search_grouped'),
       slivers: [
         if (movies.isNotEmpty) ...[
           headerSliver(const Key('search_section_movies'), l10n.libraryMovies, movies.length),
@@ -813,7 +811,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       );
     } else {
       body = GridView.builder(
-        key: ValueKey('search_grid_${_filter.name}_${filtered.length}'),
+        key: ValueKey('search_grid_${_filter.name}'),
         padding: EdgeInsets.fromLTRB(gutter, FiraSpacing.sm, gutter, bottomClearance),
         gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
           maxCrossAxisExtent: maxGridExtent,

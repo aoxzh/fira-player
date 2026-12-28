@@ -1522,5 +1522,11 @@
   "engineAdvancedTuningSubtitle": "硬體解碼、HDR 色調映射、音訊直通、快取與 mpv.conf",
   "qrPayloadTooLongError": "連結過長，無法產生 QR Code，請直接複製連結。",
   "networkReuseSavedHostHeading": "複用已儲存的 NAS / 伺服器（免重複輸入 IP 與密碼）",
-  "sourcesAddSiblingFolder": "新增同主機其他資料夾"
+  "sourcesAddSiblingFolder": "新增同主機其他資料夾",
+  "sourcesForceRescanSource": "強制重新掃描此來源",
+  "sourcesScanErrorDetailTitle": "掃描異常詳情",
+  "sourcesCopyErrorBtn": "複製錯誤",
+  "sourcesErrorCopied": "已複製錯誤詳情至剪貼簿",
+  "mediaDetailMetadataLocked": "中繼資料已鎖定",
+  "mediaDetailMetadataLockedHint": "受本機 NFO lockdata 保護，自動刮削不會覆蓋目前中繼資料。"
 }

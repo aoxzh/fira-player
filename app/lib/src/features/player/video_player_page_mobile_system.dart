@@ -299,6 +299,7 @@ extension _VideoPlayerMobileSystem on _VideoPlayerPageState {
       locked: _locked,
       osdVisible: _osdVisibleVN.value && !_locked,
       hasOsdButtonFocus: hasOsdButtonFocus,
+      enableOsdArrowFocusTraversal: context.uiProfile.isTv,
       onShowOsd: _revealOsd,
       onOsdInteraction: _scheduleHideOsd,
       onMediaPlay: () {

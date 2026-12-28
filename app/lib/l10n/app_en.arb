@@ -2605,5 +2605,11 @@
   "engineAdvancedTuningSubtitle": "Hardware decoding, HDR tone mapping, passthrough, cache & mpv.conf",
   "qrPayloadTooLongError": "Link is too long for a QR code. Use Copy instead.",
   "networkReuseSavedHostHeading": "Reuse saved NAS / server (skip IP & password)",
-  "sourcesAddSiblingFolder": "Add another folder on this host"
+  "sourcesAddSiblingFolder": "Add another folder on this host",
+  "sourcesForceRescanSource": "Force Rescan Source",
+  "sourcesScanErrorDetailTitle": "Scan Error Details",
+  "sourcesCopyErrorBtn": "Copy Error",
+  "sourcesErrorCopied": "Error details copied to clipboard",
+  "mediaDetailMetadataLocked": "Metadata Locked",
+  "mediaDetailMetadataLockedHint": "Protected by local NFO lockdata — automatic scraping will not overwrite it."
 }

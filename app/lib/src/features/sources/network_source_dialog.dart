@@ -15,8 +15,10 @@ export 'saved_nas_preset_helper.dart'
     show
         buildEncodedSmbAddress,
         dedupeSavedNetworkHostTemplates,
+        extractSavedNetworkHostLabel,
         parseExistingNetworkAddress,
         parseNetworkHostInput,
+        parseNetworkHostOrigin,
         suggestFolderSourceName;
 
 /// 弹窗结果：保存成功返回源 ID，取消返回 `null`。
@@ -75,6 +77,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
   String? _reusedCredRef;
   int? _reusedTemplateId;
   String? _reusedTemplateHostBase;
+  String? _reusedTemplateUsername;
   String _scanMode = 'all';
   bool _listingShares = false;
   bool _discoveringLan = false;
@@ -94,6 +97,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
     _reusedCredRef = null;
     _reusedTemplateId = null;
     _reusedTemplateHostBase = null;
+    _reusedTemplateUsername = null;
   }
 
   void _applySavedTemplate(FiraSource tpl, {bool fromInit = false}) {
@@ -101,7 +105,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
       tpl.kind,
       tpl.addresses.isNotEmpty ? tpl.addresses.first : '',
     );
-    final hostBase = parseNetworkHostInput(tpl.kind, parsed.$1, '').base.toLowerCase();
+    final hostBase = parseNetworkHostOrigin(tpl.kind, parsed.$1);
     final guest =
         tpl.kind == 'smb' &&
         (tpl.username == null || tpl.username!.isEmpty) &&
@@ -115,6 +119,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
       _reusedCredRef = tpl.credentialRef;
       _reusedTemplateId = tpl.id;
       _reusedTemplateHostBase = hostBase;
+      _reusedTemplateUsername = (tpl.username ?? '').trim();
       _replacePassword = false;
       _guest = guest;
       _shares = const [];
@@ -653,11 +658,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                 enabled: !busy,
                 onChanged: (value) {
                   if (_reusedTemplateHostBase == null) return;
-                  final currentBase = parseNetworkHostInput(
-                    _kind,
-                    value,
-                    '',
-                  ).base.toLowerCase();
+                  final currentBase = parseNetworkHostOrigin(_kind, value);
                   if (currentBase != _reusedTemplateHostBase) {
                     setState(_clearReusedTemplate);
                   }
@@ -692,8 +693,15 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                 ),
               if (_kind != 'nfs' && !(_kind == 'smb' && _guest)) ...[
                 TextField(
+                  key: const Key('network_source_username_field'),
                   controller: _userCtrl,
                   enabled: !busy,
+                  onChanged: (value) {
+                    if (_reusedTemplateUsername == null) return;
+                    if (value.trim() != _reusedTemplateUsername) {
+                      setState(_clearReusedTemplate);
+                    }
+                  },
                   decoration: InputDecoration(
                     labelText: l10n.networkUsernameOptional,
                   ),

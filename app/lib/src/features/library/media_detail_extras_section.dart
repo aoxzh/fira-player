@@ -4,6 +4,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_media_extra_metadata.dart';
 import '../../theme/theme.dart';
 import 'media_detail_episodes_section.dart';
 import 'media_detail_hero.dart';
@@ -616,6 +617,7 @@ class MediaDetailEpisodesBlock extends StatelessWidget {
     this.onMarkSeasonUnwatched,
     this.onPreloadNextUnwatched,
     this.preloadingEpisodes = false,
+    this.extraMetadata = FiraMediaExtraMetadata.empty,
   });
 
   final String downloadSeasonLabel;
@@ -637,6 +639,7 @@ class MediaDetailEpisodesBlock extends StatelessWidget {
   final VoidCallback? onMarkSeasonUnwatched;
   final VoidCallback? onPreloadNextUnwatched;
   final bool preloadingEpisodes;
+  final FiraMediaExtraMetadata extraMetadata;
 
   @override
   Widget build(BuildContext context) {
@@ -674,6 +677,7 @@ class MediaDetailEpisodesBlock extends StatelessWidget {
           onMarkSeasonUnwatched: onMarkSeasonUnwatched,
           onPreloadNextUnwatched: onPreloadNextUnwatched,
           preloadingEpisodes: preloadingEpisodes,
+          extraMetadata: extraMetadata,
         ),
       ],
     );

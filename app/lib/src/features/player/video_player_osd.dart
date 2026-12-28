@@ -78,6 +78,8 @@ class VideoPlayerTopBar extends StatelessWidget {
     required this.onOpenCast,
     required this.onToggleStatsHud,
     required this.onToggleLock,
+    this.onMenuOpened,
+    this.onMenuClosed,
   });
 
   final FiraPlaybackTarget target;
@@ -128,6 +130,8 @@ class VideoPlayerTopBar extends StatelessWidget {
   final VoidCallback onOpenCast;
   final VoidCallback onToggleStatsHud;
   final VoidCallback onToggleLock;
+  final VoidCallback? onMenuOpened;
+  final VoidCallback? onMenuClosed;
 
   @override
   Widget build(BuildContext context) {
@@ -380,6 +384,8 @@ class VideoPlayerTopBar extends StatelessWidget {
                   PopupMenuButton<String>(
                     key: const Key('osd_top_more_menu_btn'),
                     tooltip: l10n.playerOsdMore,
+                    onOpened: onMenuOpened,
+                    onCanceled: onMenuClosed,
                     icon: Icon(
                       Icons.more_horiz_rounded,
                       color: hasAnyActiveOverflowFeature
@@ -388,6 +394,7 @@ class VideoPlayerTopBar extends StatelessWidget {
                       size: 21,
                     ),
                     onSelected: (v) {
+                      onMenuClosed?.call();
                       switch (v) {
                         case 'queue':
                           onOpenQueue?.call();
@@ -587,6 +594,8 @@ class VideoPlayerBottomBar extends StatelessWidget {
     required this.onOpenAudioTracks,
     required this.onOpenSubtitleTracks,
     this.onOpenUnifiedTracks,
+    this.onMenuOpened,
+    this.onMenuClosed,
   });
 
   final Listenable timelineListenable;
@@ -637,6 +646,8 @@ class VideoPlayerBottomBar extends StatelessWidget {
   final VoidCallback onOpenAudioTracks;
   final VoidCallback onOpenSubtitleTracks;
   final VoidCallback? onOpenUnifiedTracks;
+  final VoidCallback? onMenuOpened;
+  final VoidCallback? onMenuClosed;
 
   @override
   Widget build(BuildContext context) {
@@ -895,7 +906,12 @@ class VideoPlayerBottomBar extends StatelessWidget {
                         PopupMenuButton<double>(
                           key: const Key('osd_speed_btn'),
                           tooltip: l10n.playerSpeed,
-                          onSelected: onSelectSpeed,
+                          onOpened: onMenuOpened,
+                          onCanceled: onMenuClosed,
+                          onSelected: (s) {
+                            onSelectSpeed(s);
+                            onMenuClosed?.call();
+                          },
                           itemBuilder: (_) => [
                             for (final s in speedSteps)
                               PopupMenuItem<double>(value: s, child: Text('${s}x')),

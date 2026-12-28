@@ -158,7 +158,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   }
 
   void _onScroll() {
-    if (_loadingMore || _exhausted || !_scrollController.hasClients) return;
+    if (_loadingMore || _exhausted || _scrollController.positions.length != 1) {
+      return;
+    }
     final pos = _scrollController.position;
     if (pos.maxScrollExtent <= 0) return;
     if (pos.pixels >= pos.maxScrollExtent - 360) {
@@ -875,7 +877,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               Widget content;
               if (prefs.viewMode == LibraryViewMode.folder) {
                 content = NestedScrollView(
-                  key: ValueKey('lib_folder_${filterTransitionKey}_${items.length}'),
+                  key: ValueKey('lib_folder_$filterTransitionKey'),
                   headerSliverBuilder: (_, _) => headerSlivers,
                   body: LibraryFolderView(
                     items: items,
@@ -916,7 +918,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 );
               } else {
                 content = LibraryMediaScrollView(
-                  key: ValueKey('lib_content_${filterTransitionKey}_${items.length}'),
+                  key: ValueKey('lib_content_$filterTransitionKey'),
                   scrollController: _scrollController,
                   headerSlivers: headerSlivers,
                   items: items,

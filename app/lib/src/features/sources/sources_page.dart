@@ -21,7 +21,6 @@ import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/fira_motion.dart';
-import '../../widgets/fira_task_progress_banner.dart';
 import '../library/library_state.dart';
 import 'bluray_folder_opener.dart';
 import 'direct_server_browser_page.dart';
@@ -32,45 +31,11 @@ import 'network_source_dialog.dart';
 import 'open_url_dialog.dart';
 import 'remote_folder_picker.dart';
 import 'server_source_dialog.dart';
+import 'source_item_card.dart';
 import 'source_speed_test_dialog.dart';
 
-String _loc4(Locale l, String en, String zhHans, String zhHant, String ja) =>
-    switch (l.languageCode.toLowerCase()) {
-      'ja' => ja,
-      'zh' =>
-        (l.scriptCode == 'Hant' || l.countryCode == 'TW' || l.countryCode == 'HK')
-            ? zhHant
-            : zhHans,
-      _ => en,
-    };
-
-PopupMenuItem<String> _sourceMenuItem(
-  String value,
-  IconData icon,
-  String label, {
-  Key? key,
-  Color? color,
-  bool enabled = true,
-}) => PopupMenuItem<String>(
-  key: key,
-  value: value,
-  enabled: enabled,
-  child: Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Icon(icon, size: 18, color: color),
-      const SizedBox(width: FiraSpacing.sm),
-      Flexible(
-        child: Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: color != null ? TextStyle(color: color) : null,
-        ),
-      ),
-    ],
-  ),
-);
+export 'source_item_card.dart'
+    show showSourceScanErrorDialog, sourceScanModeLabel, supportsSourceSpeedTest;
 
 class SourcesPage extends ConsumerStatefulWidget {
   const SourcesPage({super.key});
@@ -126,7 +91,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     }
   }
 
-  Future<void> _scanSource(int sourceId, {String? sourceName}) async {
+  Future<void> _scanSource(int sourceId, {String? sourceName, bool force = false}) async {
     if (_deletingIds.contains(sourceId) || _deletedIds.contains(sourceId)) return;
     final l10n = AppLocalizations.of(context);
     final resolvedName = sourceName ??
@@ -135,11 +100,18 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     progress.startScan(sourceId: sourceId, sourceName: resolvedName);
     setState(() => _scanningIds.add(sourceId));
     try {
-      final (added, updated) = await ref.read(firaCoreProvider).scanSource(sourceId);
+      final core = ref.read(firaCoreProvider);
+      final (added, updated) = force
+          ? await core.rescanSource(sourceId, force: true)
+          : await core.scanSource(sourceId);
       if (_deletedIds.contains(sourceId)) { progress.clearScan(); return; }
       progress.finishScan(sourceId: sourceId, sourceName: resolvedName, added: added, updated: updated);
-      unawaited(AppDiagnosticLog.instance.info('Sources', 'Scanned source #$sourceId (+$added / ~$updated)'));
-      ref.read(libraryRefreshTickProvider.notifier).bump();
+      unawaited(AppDiagnosticLog.instance.info('Sources', '${force ? 'Force-rescanned' : 'Scanned'} source #$sourceId (+$added / ~$updated)'));
+      if (force && mounted) {
+        invalidateAllLibraryProviders(ref);
+      } else {
+        ref.read(libraryRefreshTickProvider.notifier).bump();
+      }
       _snack((added == 0 && updated == 0) ? l10n.sourcesScanNoNewVideos : l10n.sourcesScanSummary(added, updated));
       if (mounted && !_deletedIds.contains(sourceId) && (added > 0 || updated > 0) && ref.read(autoEnrichAfterScanProvider)) {
         await _runAutoEnrich();
@@ -363,8 +335,8 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
       invalidateAllLibraryProviders(ref);
       _snack(
         next
-            ? _loc4(l, 'Marked "${src.name}" as private NSFW source', '已将“${src.name}”标记为私密 NSFW 媒体源', '已將「${src.name}」標記為私密 NSFW 媒體來源', '「${src.name}」をプライベート NSFW ソースに設定しました')
-            : _loc4(l, 'Removed "${src.name}" from private NSFW sources', '已取消“${src.name}”的私密 NSFW 标记', '已取消「${src.name}」的私密 NSFW 標記', '「${src.name}」のプライベート NSFW 設定を解除しました'),
+            ? sourceLoc4(l, 'Marked "${src.name}" as private NSFW source', '已将“${src.name}”标记为私密 NSFW 媒体源', '已將「${src.name}」標記為私密 NSFW 媒體來源', '「${src.name}」をプライベート NSFW ソースに設定しました')
+            : sourceLoc4(l, 'Removed "${src.name}" from private NSFW sources', '已取消“${src.name}”的私密 NSFW 标记', '已取消「${src.name}」的私密 NSFW 標記', '「${src.name}」のプライベート NSFW 設定を解除しました'),
       );
     } catch (e) {
       _snack('$e');
@@ -394,7 +366,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            group(_loc4(l, 'Media Servers', '媒体服务器', '媒體伺服器', 'メディアサーバー'), [
+            group(sourceLoc4(l, 'Media Servers', '媒体服务器', '媒體伺服器', 'メディアサーバー'), [
               FiraListRow(
                 key: const Key('sources_add_server_btn'),
                 icon: Icons.video_library_outlined,
@@ -403,7 +375,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                 onTap: () => Navigator.of(ctx).pop('server'),
               ),
             ]),
-            group(_loc4(l, 'NAS & Network Protocols', 'NAS 与网络协议', 'NAS 與網路協定', 'NAS・ネットワークプロトコル'), [
+            group(sourceLoc4(l, 'NAS & Network Protocols', 'NAS 与网络协议', 'NAS 與網路協定', 'NAS・ネットワークプロトコル'), [
               FiraListRow(
                 key: const Key('sources_add_network_btn'),
                 icon: Icons.dns_outlined,
@@ -412,7 +384,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                 onTap: () => Navigator.of(ctx).pop('network'),
               ),
             ]),
-            group(_loc4(l, 'Local Storage', '本地存储', '本機儲存', 'ローカルストレージ'), [
+            group(sourceLoc4(l, 'Local Storage', '本地存储', '本機儲存', 'ローカルストレージ'), [
               FiraListRow(
                 key: const Key('sources_add_local_btn'),
                 icon: Icons.folder_open_rounded,
@@ -426,7 +398,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
                 onTap: () => Navigator.of(ctx).pop('auto_local'),
               ),
             ]),
-            group(_loc4(l, 'Quick Tools', '快捷工具', '快速工具', 'クイックツール'), [
+            group(sourceLoc4(l, 'Quick Tools', '快捷工具', '快速工具', 'クイックツール'), [
               FiraListRow(icon: Icons.radar_rounded, title: l10n.actionDiscoverLan, onTap: () => Navigator.of(ctx).pop('discover')),
               FiraListRow(icon: Icons.connected_tv_rounded, title: l10n.sourcesBrowseDlnaBtn, onTap: () => Navigator.of(ctx).pop('dlna')),
               FiraListRow(icon: Icons.link_rounded, title: l10n.sourcesOpenUrlBtn, onTap: () => Navigator.of(ctx).pop('url')),
@@ -443,7 +415,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     final l = Localizations.localeOf(context);
     await showFiraAdaptiveSheet<void>(
       context: context,
-      title: _loc4(l, 'Network Failover', '内外网自动切换', '內外網自動切換', 'ネットワークフェイルオーバー'),
+      title: sourceLoc4(l, 'Network Failover', '内外网自动切换', '內外網自動切換', 'ネットワークフェイルオーバー'),
       maxDialogWidth: 520,
       builder: (_) => const SingleChildScrollView(
         padding: EdgeInsets.only(bottom: FiraSpacing.md),
@@ -478,7 +450,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     final subtitle = _autoEnriching
         ? l10n.sourcesAutoEnrichingLabel
         : sources.isNotEmpty
-        ? _loc4(l, '${sources.length} configured ${sources.length == 1 ? 'source' : 'sources'}', '已配置 ${sources.length} 个媒体源', '已設定 ${sources.length} 個媒體來源', '${sources.length} 件のソースを設定済み')
+        ? sourceLoc4(l, '${sources.length} configured ${sources.length == 1 ? 'source' : 'sources'}', '已配置 ${sources.length} 个媒体源', '已設定 ${sources.length} 個媒體來源', '${sources.length} 件のソースを設定済み')
         : null;
 
     return FiraPageHeader(
@@ -523,14 +495,14 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
           icon: Icon(Icons.more_horiz_rounded, color: colors.onSurfaceVariant),
           onSelected: _dispatchSourceAction,
           itemBuilder: (_) => [
-            _sourceMenuItem('discover', Icons.radar_rounded, l10n.actionDiscoverLan, key: const Key('sources_menu_discover_lan'), enabled: !_discovering),
-            _sourceMenuItem('dlna', Icons.connected_tv_rounded, l10n.sourcesBrowseDlnaBtn, key: const Key('sources_dlna_browse_btn')),
-            _sourceMenuItem('url', Icons.link_rounded, l10n.sourcesOpenUrlBtn, key: const Key('sources_open_url_btn')),
-            _sourceMenuItem('bluray', Icons.album_outlined, l10n.sourcesOpenDiscBtn, key: const Key('sources_open_bluray_btn')),
+            buildSourceMenuItem('discover', Icons.radar_rounded, l10n.actionDiscoverLan, key: const Key('sources_menu_discover_lan'), enabled: !_discovering),
+            buildSourceMenuItem('dlna', Icons.connected_tv_rounded, l10n.sourcesBrowseDlnaBtn, key: const Key('sources_dlna_browse_btn')),
+            buildSourceMenuItem('url', Icons.link_rounded, l10n.sourcesOpenUrlBtn, key: const Key('sources_open_url_btn')),
+            buildSourceMenuItem('bluray', Icons.album_outlined, l10n.sourcesOpenDiscBtn, key: const Key('sources_open_bluray_btn')),
             const PopupMenuDivider(),
             if (sources.isNotEmpty)
-              _sourceMenuItem('force_rescan_all', Icons.restart_alt_rounded, _loc4(l, 'Force Rescan All', '强制重新扫描全部', '強制重新掃描全部', 'すべて強制再スキャン'), key: const Key('sources_menu_force_rescan_all'), enabled: !_scanningAll),
-            _sourceMenuItem('failover', Icons.swap_horiz_rounded, _loc4(l, 'Network Failover', '内外网自动切换', '內外網自動切換', 'ネットワークフェイルオーバー'), key: const Key('sources_menu_network_failover')),
+              buildSourceMenuItem('force_rescan_all', Icons.restart_alt_rounded, sourceLoc4(l, 'Force Rescan All', '强制重新扫描全部', '強制重新掃描全部', 'すべて強制再スキャン'), key: const Key('sources_menu_force_rescan_all'), enabled: !_scanningAll),
+            buildSourceMenuItem('failover', Icons.swap_horiz_rounded, sourceLoc4(l, 'Network Failover', '内外网自动切换', '內外網自動切換', 'ネットワークフェイルオーバー'), key: const Key('sources_menu_network_failover')),
           ],
         ),
       ],
@@ -614,7 +586,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
 
   Widget _buildSourceCard(BuildContext context, FiraSource src, AppLocalizations l10n, bool showNsfwToggle, FiraTaskProgressState taskProgress) {
     final activeScan = taskProgress.activeScanForSource(src.id);
-    return _SourceItemCard(
+    return SourceItemCard(
       src: src, l10n: l10n,
       scanning: _scanningIds.contains(src.id) || activeScan != null, scanProgress: activeScan,
       deleting: _deletingIds.contains(src.id), showNsfwToggle: showNsfwToggle, isNsfwMarked: _nsfwSourceFlags[src.id] ?? false,
@@ -626,6 +598,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
       onEdit: () => isMediaServerKind(src.kind) ? _openServerDialog(existing: src) : _openNetworkDialog(existing: src),
       onAddSiblingFolder: (src.kind != 'local' && !isMediaServerKind(src.kind)) ? () => _openNetworkDialog(template: src) : null,
       onScan: () => _scanSource(src.id, sourceName: src.name),
+      onForceScan: () => _scanSource(src.id, sourceName: src.name, force: true),
       onDelete: () => _confirmAndDeleteSource(src),
     );
   }
@@ -764,236 +737,6 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
           ),
         ),
       ],
-    );
-  }
-}
-
-/// Human-readable label for a source scan mode (`'direct'`, `'all'`, `'selected'`, `'on_demand'`).
-String sourceScanModeLabel(String mode, [AppLocalizations? l10n]) => switch (mode) {
-  'direct' => l10n?.sourcesScanModeDirect ?? 'Direct Mode',
-  'selected' => l10n?.sourcesScanModeSelected ?? 'Selected Folders',
-  'on_demand' => l10n?.sourcesScanModeBrowseOnly ?? 'Browse Only',
-  _ => l10n?.sourcesScanModeAll ?? 'Scan All',
-};
-
-/// Whether a source kind supports built-in network throughput speed testing.
-bool supportsSourceSpeedTest(String kind) => kind != 'local';
-
-class _SourceItemCard extends StatelessWidget {
-  const _SourceItemCard({
-    required this.src,
-    required this.l10n,
-    required this.scanning,
-    this.scanProgress,
-    this.deleting = false,
-    this.showNsfwToggle = false,
-    this.isNsfwMarked = false,
-    required this.onBrowseDirect,
-    required this.onBrowse,
-    required this.onSpeedTest,
-    required this.onPickScanMode,
-    required this.onToggleNsfw,
-    required this.onEdit,
-    this.onAddSiblingFolder,
-    required this.onScan,
-    required this.onDelete,
-  });
-
-  final FiraSource src;
-  final AppLocalizations l10n;
-  final bool scanning, deleting, showNsfwToggle, isNsfwMarked;
-  final FiraScanTaskProgress? scanProgress;
-  final VoidCallback? onBrowseDirect, onAddSiblingFolder;
-  final VoidCallback onBrowse, onSpeedTest, onPickScanMode, onToggleNsfw, onEdit, onScan;
-  final Future<void> Function() onDelete;
-
-  static String _formatLastScanned(int? rawTs, AppLocalizations l10n) {
-    if (rawTs == null || rawTs <= 0) return l10n.sourcesNeverScanned;
-    final dt = DateTime.fromMillisecondsSinceEpoch(rawTs < 100000000000 ? rawTs * 1000 : rawTs);
-    String two(int n) => n.toString().padLeft(2, '0');
-    return l10n.sourcesLastScanned('${dt.year}-${two(dt.month)}-${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)}');
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final platform = Theme.of(context).platform;
-    final isTouch =
-        platform == TargetPlatform.android || platform == TargetPlatform.iOS;
-    final hitDim = isTouch ? FiraSizes.touchTargetMin : 40.0;
-    final hitConstraints = BoxConstraints(minWidth: hitDim, minHeight: hitDim);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final l = Localizations.localeOf(context);
-    final colors = context.firaColors;
-    final isDirect = src.scanMode == 'direct';
-    final hasError = src.lastScanError != null && src.lastScanError!.trim().isNotEmpty;
-    final rootDisplay = src.rootPath.length > 28
-        ? '/…${src.rootPath.substring(src.rootPath.length - 24)}'
-        : '/${src.rootPath}';
-    final (protoLabel, protoIcon, protoColor) = resolveFiraProtocolVisual(src.kind, colors, isDark);
-    final badgeTint = hasError ? colors.danger : protoColor;
-    final (statusLabel, statusTone, statusIcon) = scanning
-        ? (l10n.sourcesScanningBadge, FiraMetaTagTone.accent, Icons.sync_rounded)
-        : hasError
-        ? (_loc4(l, 'Error', '扫描异常', '掃描異常', 'エラー'), FiraMetaTagTone.danger, Icons.error_outline_rounded)
-        : isDirect
-        ? (_loc4(l, 'Direct', '直连就绪', '直連就緒', 'ダイレクト'), FiraMetaTagTone.success, Icons.bolt_rounded)
-        : (src.lastScannedAt != null && src.lastScannedAt! > 0)
-        ? (_loc4(l, 'Ready', '已就绪', '已就緒', '準備完了'), FiraMetaTagTone.success, Icons.check_circle_outline_rounded)
-        : (_loc4(l, 'Pending', '待扫描', '待掃描', '未スキャン'), FiraMetaTagTone.neutral, Icons.schedule_rounded);
-
-    final metaParts = <String>[
-      if (src.addresses.isNotEmpty) src.addresses.first,
-      sourceScanModeLabel(src.scanMode, l10n),
-      if (src.rootPath.isNotEmpty) rootDisplay,
-      if (src.addresses.length > 1) _loc4(l, '${src.addresses.length} endpoints', '${src.addresses.length} 线路', '${src.addresses.length} 線路', '${src.addresses.length} 経路'),
-    ];
-
-    return FiraSurfaceCard(
-      margin: const EdgeInsets.only(bottom: FiraSpacing.md),
-      padding: const EdgeInsets.all(FiraSpacing.md),
-      isError: hasError,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: badgeTint.withValues(alpha: isDark ? 0.14 : 0.10),
-                  borderRadius: BorderRadius.circular(FiraRadius.control),
-                  border: Border.all(color: badgeTint.withValues(alpha: isDark ? 0.30 : 0.25), width: 0.75),
-                ),
-                child: Icon(protoIcon, size: 18, color: badgeTint),
-              ),
-              const SizedBox(width: FiraSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Strict Badge Budget: max 2 badges (Protocol + Status).
-                    Wrap(
-                      spacing: FiraSpacing.xs + 2,
-                      runSpacing: FiraSpacing.xs,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(src.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
-                        FiraProtocolBadge(key: Key('source_protocol_badge_${src.id}'), label: protoLabel, color: protoColor),
-                        FiraMetaTag(key: Key('source_status_pill_${src.id}'), label: statusLabel, icon: statusIcon, tone: statusTone),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(metaParts.join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant)),
-                    const SizedBox(height: 2),
-                    Text(
-                      isDirect ? l10n.sourcesDirectModeHint : _formatLastScanned(src.lastScannedAt, l10n),
-                      key: Key('source_last_scanned_${src.id}'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(color: colors.onSurfaceVariant),
-                    ),
-                    if (hasError)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text(l10n.sourcesLastScanError(src.lastScanError!.trim()), maxLines: 2, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colors.danger)),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          if (scanning) FiraSourceInlineScanProgress(sourceId: src.id, progress: scanProgress),
-          const SizedBox(height: FiraSpacing.sm),
-          Divider(height: 1, color: colors.hairlineBorder),
-          const SizedBox(height: FiraSpacing.xs),
-          Row(
-            children: [
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: FilledButton.tonalIcon(
-                    key: Key(onBrowseDirect != null ? 'source_browse_direct_${src.id}' : 'source_browse_${src.id}'),
-                    style: FilledButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    ),
-                    onPressed: deleting ? null : (onBrowseDirect ?? onBrowse),
-                    icon: Icon(onBrowseDirect != null ? Icons.bolt_rounded : Icons.folder_open_outlined, size: 15),
-                    label: Text(
-                      onBrowseDirect != null ? l10n.sourcesBrowseDirectBtn : l10n.sourcesActionBrowsePlay,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: FiraSpacing.xs),
-              IconButton(
-                key: Key('source_scan_${src.id}'),
-                tooltip: l10n.actionScan,
-                padding: const EdgeInsets.all(6),
-                constraints: hitConstraints,
-                onPressed: (scanning || deleting) ? null : onScan,
-                icon: scanning
-                    ? const SizedBox.square(dimension: 15, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.refresh_rounded, size: 18),
-              ),
-              if (deleting)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  child: SizedBox.square(
-                    key: Key('source_deleting_indicator_${src.id}'),
-                    dimension: 15,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: colors.danger),
-                  ),
-                )
-              else
-                PopupMenuButton<String>(
-                  key: Key('source_more_menu_${src.id}'),
-                  tooltip: l10n.mediaActionMore,
-                  padding: const EdgeInsets.all(6),
-                  constraints: hitConstraints,
-                  icon: Icon(Icons.more_horiz_rounded, size: 19, color: colors.onSurfaceVariant),
-                  onSelected: (choice) {
-                    switch (choice) {
-                      case 'rescan': onScan();
-                      case 'scan_mode': onPickScanMode();
-                      case 'speed_test': onSpeedTest();
-                      case 'add_folder': onAddSiblingFolder?.call();
-                      case 'edit': onEdit();
-                      case 'nsfw': onToggleNsfw();
-                      case 'delete': unawaited(onDelete());
-                    }
-                  },
-                  itemBuilder: (_) => [
-                    _sourceMenuItem('rescan', Icons.refresh_rounded, _loc4(l, 'Re-scan Source', '重新扫描此源', '重新掃描此來源', 'このソースを再スキャン'), key: Key('source_rescan_${src.id}'), enabled: !scanning && !deleting),
-                    _sourceMenuItem('scan_mode', Icons.tune_rounded, '${l10n.sourcesChangeScanModeTooltip} (${sourceScanModeLabel(src.scanMode, l10n)})', key: Key('source_scan_mode_${src.id}')),
-                    if (supportsSourceSpeedTest(src.kind))
-                      _sourceMenuItem('speed_test', Icons.speed_rounded, l10n.sourcesSpeedTest, key: Key('source_speed_test_${src.id}')),
-                    if (onAddSiblingFolder != null)
-                      _sourceMenuItem('add_folder', Icons.create_new_folder_outlined, l10n.sourcesAddSiblingFolder, key: Key('source_add_folder_${src.id}')),
-                    if (src.kind != 'local')
-                      _sourceMenuItem('edit', Icons.edit_outlined, l10n.sourcesActionEdit, key: Key('source_edit_${src.id}')),
-                    if (showNsfwToggle)
-                      _sourceMenuItem(
-                        'nsfw',
-                        isNsfwMarked ? Icons.lock_open_rounded : Icons.lock_outline_rounded,
-                        isNsfwMarked
-                            ? _loc4(l, 'Unmark Private NSFW', '取消私密 NSFW 标记', '取消私密 NSFW 標記', 'プライベート NSFW 解除')
-                            : _loc4(l, 'Mark as Private NSFW', '标记为私密 NSFW 源', '標記為私密 NSFW 來源', 'プライベート NSFW に設定'),
-                        key: Key('source_nsfw_toggle_${src.id}'),
-                      ),
-                    const PopupMenuDivider(),
-                    _sourceMenuItem('delete', Icons.delete_outline_rounded, l10n.sourcesActionDelete, key: Key('source_delete_${src.id}'), color: colors.danger),
-                  ],
-                ),
-            ],
-          ),
-        ],
-      ),
     );
   }
 }

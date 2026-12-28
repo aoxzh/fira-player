@@ -1522,5 +1522,11 @@
   "engineAdvancedTuningSubtitle": "ハードウェアデコード、HDRトーンマッピング、パススルー、キャッシュ、mpv.conf",
   "qrPayloadTooLongError": "リンクが長すぎて QR コードを生成できません。コピーを使用してください。",
   "networkReuseSavedHostHeading": "保存済み NAS / サーバーを再利用（IP・パスワード再入力不要）",
-  "sourcesAddSiblingFolder": "同じホストの別フォルダを追加"
+  "sourcesAddSiblingFolder": "同じホストの別フォルダを追加",
+  "sourcesForceRescanSource": "このソースを強制再スキャン",
+  "sourcesScanErrorDetailTitle": "スキャンエラー詳細",
+  "sourcesCopyErrorBtn": "エラーをコピー",
+  "sourcesErrorCopied": "エラー詳細をクリップボードにコピーしました",
+  "mediaDetailMetadataLocked": "メタデータロック済み",
+  "mediaDetailMetadataLockedHint": "ローカル NFO の lockdata で保護されているため、自動取得で上書きされません。"
 }

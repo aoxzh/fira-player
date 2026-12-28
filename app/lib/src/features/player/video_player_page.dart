@@ -54,6 +54,7 @@ import 'player_format_badges.dart';
 import 'player_gesture_prefs.dart';
 import 'player_hwdec_fallback_watcher.dart';
 import 'player_online_subtitle_sheet.dart';
+import 'player_osd_hover_region.dart';
 import 'player_pro_controls.dart';
 import 'player_remote_subtitle_browser.dart';
 import 'player_render_snapshot.dart';
@@ -214,7 +215,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   FiraPlaybackQueue? _queue;
   bool _locked = false, _showLockHint = false, _showStatsHud = false, _autoSkipIntro = false;
   bool _discMenuInteractive = false, _discMenuPinned = false, _discMenuActiveProp = true, _discFallbackAttempted = false, _startupBadgeShown = false, _androidDv5FixApplied = false, _initialVideoProbeRan = false;
-  bool _handingOffToReplacement = false, _shortcutsDialogOpen = false;
+  bool _handingOffToReplacement = false, _shortcutsDialogOpen = false, _pointerOverOsd = false;
   Future<void> Function()? _unobserveDiscMenuActive;
   Future<void> Function()? _unobserveHwdecCurrent;
   late final PlayerCellularGuard _cellularGuard;
@@ -569,11 +570,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   void _scheduleHideOsdAfter(Duration delay) {
     _hideTimer?.cancel();
     _hideTimer = Timer(delay, () {
-      if (mounted &&
-          _playing &&
-          _dragMode == FiraDragGestureMode.none &&
-          _sliderDragMsVN.value == null &&
-          (ModalRoute.of(context)?.isCurrent ?? true)) {
+      if (mounted && _playing && !_pointerOverOsd && _dragMode == FiraDragGestureMode.none &&
+          _sliderDragMsVN.value == null && (ModalRoute.of(context)?.isCurrent ?? true)) {
         _osdVisibleVN.value = false;
       }
     });
@@ -731,9 +729,13 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
         backgroundColor: _usesTransparentNativeSurface ? Colors.transparent : Colors.black,
         body: isTabletopActive && !_discMenuInteractive && !_locked
             ? _buildTabletopView(context, hasPrev: hasPrev, hasNext: hasNext)
-            : MouseRegion(
+            : PlayerCursorAutoHideRegion(
+          osdVisibleListenable: _osdVisibleVN, playingListenable: _playingVN,
+          desktopPipActiveListenable: _desktopPlatform.isPipActiveVN,
+          locked: _locked, discMenuInteractive: _discMenuInteractive,
+          isPointerOverOsd: () => _pointerOverOsd,
           onHover: (_) { if (!_discMenuInteractive) _revealOsd(fromHover: true); },
-          onExit: (_) { if (_osdVisibleVN.value) _scheduleHideOsdAfter(const Duration(milliseconds: 250)); },
+          onExit: (_) { _pointerOverOsd = false; if (_osdVisibleVN.value) _scheduleHideOsdAfter(const Duration(milliseconds: 250)); },
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -808,7 +810,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                       OsdAnimatedChrome(
                         key: const Key('osd_top_bar_chrome'),
                         visible: osdVisible, hiddenOffset: const Offset(0, -0.22),
-                        child: RepaintBoundary(child: ListenableBuilder(
+                        child: PlayerOsdHoverGuard(onHoverChanged: _onOsdChromeHoverChanged, child: RepaintBoundary(child: ListenableBuilder(
                           listenable: Listenable.merge([_sleepTimer, _syncPlay, _platformSession.afrStatusVN, _desktopPlatform.isPipActiveVN]),
                           builder: (_, _) => VideoPlayerTopBar(
                             target: widget.target, hasChapters: _chapters.isNotEmpty, showStatsHud: _showStatsHud,
@@ -852,14 +854,15 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                             onOpenEngineSettings: () => _openUnifiedCinemaDrawer(PlayerDrawerTab.playback),
                             onOpenCast: () => openPlayerCastSheet(context, itemId: widget.target.itemId, positionMs: _positionVN.value.inMilliseconds, directUri: widget.target.uri, directTitle: widget.target.title, directHeaders: widget.httpHeaders, onResumeLocally: (posMs) { unawaited(_backendSeek(Duration(milliseconds: posMs))); unawaited(_backendPlay()); }),
                             onToggleStatsHud: () { _toggleStatsHud(); _scheduleHideOsd(); }, onToggleLock: _toggleScreenLock,
+                            onMenuOpened: () => _hideTimer?.cancel(), onMenuClosed: _scheduleHideOsd,
                           ),
-                        )),
+                        ))),
                       ),
                       const Spacer(),
                       OsdAnimatedChrome(
                         key: const Key('osd_bottom_bar_chrome'),
                         visible: osdVisible, hiddenOffset: const Offset(0, 0.22),
-                        child: RepaintBoundary(child: VideoPlayerBottomBar(
+                        child: PlayerOsdHoverGuard(onHoverChanged: _onOsdChromeHoverChanged, child: RepaintBoundary(child: VideoPlayerBottomBar(
                           timelineListenable: _timelineListenable, positionVN: _positionVN,
                           durationVN: _durationVN, bufferVN: _bufferVN, osdVisibleListenable: _osdVisibleVN,
                           sliderDragMsListenable: _sliderDragMsVN, scrubPreviewPosListenable: _scrubPreviewPosVN,
@@ -906,7 +909,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                           onOpenAudioTracks: () => _openUnifiedCinemaDrawer(PlayerDrawerTab.audio),
                           onOpenSubtitleTracks: () => _openUnifiedCinemaDrawer(PlayerDrawerTab.subtitles),
                           onOpenUnifiedTracks: () => _openUnifiedCinemaDrawer(PlayerDrawerTab.subtitles),
-                        )),
+                          onMenuOpened: () => _hideTimer?.cancel(), onMenuClosed: _scheduleHideOsd,
+                        ))),
                       ),
                     ],
                   );

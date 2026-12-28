@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
+import '../../bridge/fira_media_extra_metadata.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../platform/external_player.dart';
 import '../../platform/reveal_file.dart';
@@ -41,32 +42,20 @@ class MediaDetailPage extends ConsumerStatefulWidget {
     this.initialCredits = const [],
     this.initialSimilarItems,
     this.initialVersions,
+    this.initialExtraMetadata,
     this.onEnrichTap,
     this.heroTag,
     @visibleForTesting this.onLaunchPlayerForTest,
   });
 
   final FiraMediaItem initialItem;
-
-  /// 可选预加载详情（用于离线兜底与 Widget 测试直接注入）。
   final FiraMediaDetail? initialDetail;
-
-  /// 可选预加载演职员名单（未注入时自动从 Rust `listItemCredits` 实时加载）。
   final List<MediaCreditPerson> initialCredits;
-
-  /// 可选相似影片推荐列表（未注入时自动从 Rust `listSimilarItems` 实时加载）。
   final List<FiraMediaItem>? initialSimilarItems;
-
-  /// 可选多版本列表（未注入时自动从 Rust `listItemVersions` 实时加载）。
   final List<FiraMediaVersion>? initialVersions;
-
-  /// 可选元数据重新刮削回调（由上层接入 TMDB / Bangumi 刮削流程）。
+  final FiraMediaExtraMetadata? initialExtraMetadata;
   final VoidCallback? onEnrichTap;
-
-  /// 可选 Hero 共享元素标签（仅在调用方保证页面内唯一时传入）。
   final Object? heroTag;
-
-  /// 测试钩子：拦截推入的 [VideoPlayerPage] 实例以验证参数传递（生产环境为 null）。
   @visibleForTesting
   final void Function(VideoPlayerPage page)? onLaunchPlayerForTest;
 
@@ -617,9 +606,9 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
     );
   }
 
-  Future<void> _openEditMetadata(FiraMediaItem summary) async {
+  Future<void> _openEditMetadata(FiraMediaItem summary, {bool isMetadataLocked = false}) async {
     final l10n = AppLocalizations.of(context);
-    final saved = await showEditMetadataDialog(context, item: summary);
+    final saved = await showEditMetadataDialog(context, item: summary, isMetadataLocked: isMetadataLocked);
     if (saved != true || !mounted) return;
     ref.read(libraryRefreshTickProvider.notifier).bump();
     ref.invalidate(mediaDetailProvider(widget.initialItem.id));
@@ -746,6 +735,10 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
     final manualVersion = _versionManuallySelected ? activeVersion : null;
     final credits = _resolveCredits(summary);
     final similarItems = _resolveSimilarItems(summary);
+    final extraMetadata =
+        widget.initialExtraMetadata ??
+        ref.watch(mediaExtraMetadataProvider(summary.id)).asData?.value ??
+        FiraMediaExtraMetadata.empty;
 
     final hasAudioStreams = detail.streams.any(
       (s) => s.kind.toLowerCase() == 'audio',
@@ -834,7 +827,9 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
       },
       onEnrichTap: widget.onEnrichTap,
       onFixMatch: () => _openFixMatch(summary),
-      onEditMetadata: summary.id > 0 ? () => _openEditMetadata(summary) : null,
+      onEditMetadata: summary.id > 0
+          ? () => _openEditMetadata(summary, isMetadataLocked: extraMetadata.lockData)
+          : null,
       onShowMediaInfo: () => showMediaInfoSheet(
         context,
         detail: detail,
@@ -866,6 +861,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
           ? () => _showVersionPickerSheet(versions)
           : null,
       heroTag: widget.heroTag,
+      extraMetadata: extraMetadata,
     );
 
     void onPlayEpisode(FiraMediaItem ep, List<FiraMediaItem> list) => _playItem(
@@ -978,6 +974,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
                 : null,
             similarItems: similarItems,
             onTapSimilarItem: openSimilar,
+            extraMetadata: extraMetadata,
           ),
         ),
       ),

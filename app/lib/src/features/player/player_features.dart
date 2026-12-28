@@ -588,6 +588,7 @@ KeyEventResult dispatchPlayerKeyShortcut(
   Duration seekStep = const Duration(seconds: 10),
   bool osdVisible = false,
   bool hasOsdButtonFocus = false,
+  bool enableOsdArrowFocusTraversal = true,
   VoidCallback? onShowOsd,
   VoidCallback? onOsdInteraction,
   VoidCallback? onMediaPlay,
@@ -750,10 +751,11 @@ KeyEventResult dispatchPlayerKeyShortcut(
   // and let Select/Enter activate the focused button (or play/pause if no button has focus).
   if (!ctrlPressed && !altPressed && !shiftPressed) {
     if (osdVisible) {
-      if (key == LogicalKeyboardKey.arrowUp ||
-          key == LogicalKeyboardKey.arrowDown ||
-          key == LogicalKeyboardKey.arrowLeft ||
-          key == LogicalKeyboardKey.arrowRight) {
+      if (enableOsdArrowFocusTraversal &&
+          (key == LogicalKeyboardKey.arrowUp ||
+              key == LogicalKeyboardKey.arrowDown ||
+              key == LogicalKeyboardKey.arrowLeft ||
+              key == LogicalKeyboardKey.arrowRight)) {
         onOsdInteraction?.call();
         return KeyEventResult.ignored;
       }

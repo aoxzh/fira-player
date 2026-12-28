@@ -1522,5 +1522,11 @@
   "engineAdvancedTuningSubtitle": "硬件解码、HDR 色调映射、源码直通、缓冲与 mpv.conf",
   "qrPayloadTooLongError": "链接过长，无法生成二维码，请直接复制链接。",
   "networkReuseSavedHostHeading": "复用已保存的 NAS / 服务器（免重复输入 IP 与密码）",
-  "sourcesAddSiblingFolder": "添加同主机其他文件夹"
+  "sourcesAddSiblingFolder": "添加同主机其他文件夹",
+  "sourcesForceRescanSource": "强制重新扫描此源",
+  "sourcesScanErrorDetailTitle": "扫描异常详情",
+  "sourcesCopyErrorBtn": "复制错误",
+  "sourcesErrorCopied": "已复制错误详情到剪贴板",
+  "mediaDetailMetadataLocked": "元数据已锁定",
+  "mediaDetailMetadataLockedHint": "受本地 NFO lockdata 保护，自动刮削不会覆盖当前元数据。"
 }

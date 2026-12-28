@@ -20,6 +20,7 @@ import 'player_cinema_drawers.dart';
 import 'player_dual_subtitle_helper.dart';
 import 'player_engine.dart';
 import 'player_gesture_prefs.dart';
+import 'player_osd_hover_region.dart';
 import 'player_pro_controls.dart';
 import 'player_subtitle_nav.dart';
 import 'player_unified_drawer_tabs.dart';
@@ -552,7 +553,7 @@ Future<void> showPlayerUnifiedDrawer(
   required double Function() getSubDelaySec,
   required PlayerAudioEnhanceState Function() getAudioEnhance,
   String? Function()? getSecondarySubId,
-  ValueChanged<String?>? onSecondarySubChanged,
+  FutureOr<void> Function(String?)? onSecondarySubChanged,
   int Function()? getSecondarySubPos,
   double Function()? getSecondarySubDelaySec,
   ValueChanged<int>? onSecondarySubPosChanged,
@@ -607,7 +608,7 @@ Future<void> showPlayerUnifiedDrawer(
   required ValueChanged<AudioTrack> onSelectAudioTrack,
   required ValueChanged<double> onAudioDelayChanged,
   required ValueChanged<PlayerAudioEnhanceState> onAudioEnhanceChanged,
-  required ValueChanged<SubtitleTrack> onSelectSubtitleTrack,
+  required FutureOr<void> Function(SubtitleTrack) onSelectSubtitleTrack,
   required ValueChanged<double> onSubDelayChanged,
   required VoidCallback onEngineApplied,
   VoidCallback? onOpenQuality,
@@ -624,23 +625,27 @@ Future<void> showPlayerUnifiedDrawer(
     context: context,
     preferSideSheetOnWide: true,
     isScrollControlled: true,
-    builder: (sheetCtx) => Consumer(
-      builder: (ctx, sheetRef, _) {
-        final settings = sheetRef.watch(playerEngineSettingsProvider);
-        final subStyle = sheetRef.watch(subtitleStyleConfigProvider);
-        final gesturePrefs = sheetRef.watch(playerGesturePrefsProvider);
-        final shaderStudioEnabled =
-            sheetRef.watch(officialShaderStudioPluginProvider);
-        final customShaderChain = sheetRef.watch(customShaderChainProvider);
-        return StatefulBuilder(
-          builder: (ctx, setSheetState) {
-            void popAndRun(VoidCallback? fn) {
-              if (fn == null) return;
-              Navigator.of(sheetCtx).pop();
-              fn();
-            }
+    builder: (sheetCtx) => LivePlayerDrawerStreamHost(
+      player: player,
+      builder: (ctx, triggerSheetRefresh) => Consumer(
+        builder: (ctx, sheetRef, _) {
+          final settings = sheetRef.watch(playerEngineSettingsProvider);
+          final subStyle = sheetRef.watch(subtitleStyleConfigProvider);
+          final gesturePrefs = sheetRef.watch(playerGesturePrefsProvider);
+          final shaderStudioEnabled =
+              sheetRef.watch(officialShaderStudioPluginProvider);
+          final customShaderChain = sheetRef.watch(customShaderChainProvider);
+          void setSheetState(VoidCallback fn) {
+            fn();
+            triggerSheetRefresh();
+          }
+          void popAndRun(VoidCallback? fn) {
+            if (fn == null) return;
+            Navigator.of(sheetCtx).pop();
+            fn();
+          }
 
-            return PlayerUnifiedDrawer(
+          return PlayerUnifiedDrawer(
               initialTab: initialTab,
               settings: settings,
               speed: getSpeed(),
@@ -665,8 +670,13 @@ Future<void> showPlayerUnifiedDrawer(
               onSecondarySubChanged: onSecondarySubChanged == null
                   ? null
                   : (id) {
-                      onSecondarySubChanged(id);
-                      setSheetState(() {});
+                      unawaited(
+                        Future<void>.sync(
+                          () => onSecondarySubChanged(id),
+                        ).whenComplete(() {
+                          if (ctx.mounted) setSheetState(() {});
+                        }),
+                      );
                     },
               secondarySubPos:
                   getSecondarySubPos?.call() ??
@@ -904,8 +914,13 @@ Future<void> showPlayerUnifiedDrawer(
                 setSheetState(() {});
               },
               onSelectSubtitleTrack: (t) {
-                onSelectSubtitleTrack(t);
-                setSheetState(() {});
+                unawaited(
+                  Future<void>.sync(
+                    () => onSelectSubtitleTrack(t),
+                  ).whenComplete(() {
+                    if (ctx.mounted) setSheetState(() {});
+                  }),
+                );
               },
               onSubDelayChanged: (d) {
                 onSubDelayChanged(d);
@@ -947,9 +962,8 @@ Future<void> showPlayerUnifiedDrawer(
                   ? null
                   : () => popAndRun(onOpenSubtitleStyleSheet),
             );
-          },
-        );
-      },
+        },
+      ),
     ),
   );
 }

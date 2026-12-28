@@ -763,7 +763,7 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
         getSubDelaySec: () => _subDelaySec,
         getAudioEnhance: () => _audioEnhance,
         getSecondarySubId: () => _secondarySubId,
-        onSecondarySubChanged: (id) => unawaited(_onSecondarySubChanged(id)),
+        onSecondarySubChanged: _onSecondarySubChanged,
         getSecondarySubPos: () => _secondarySubPos,
         getSecondarySubDelaySec: () => _secondarySubDelaySec,
         onSecondarySubPosChanged: _onSecondarySubPosChanged,
@@ -892,7 +892,7 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
             );
           }
         },
-        onSelectSubtitleTrack: (t) => unawaited(_selectSubtitleTrack(t)),
+        onSelectSubtitleTrack: _selectSubtitleTrack,
         onSubDelayChanged: _setSubDelaySec,
         onEngineApplied: () {
           if (_shaderPreset != FiraShaderPreset.off ||

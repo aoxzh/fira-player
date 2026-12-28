@@ -5018,4 +5018,23 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get sourcesAddSiblingFolder => '同じホストの別フォルダを追加';
+
+  @override
+  String get sourcesForceRescanSource => 'このソースを強制再スキャン';
+
+  @override
+  String get sourcesScanErrorDetailTitle => 'スキャンエラー詳細';
+
+  @override
+  String get sourcesCopyErrorBtn => 'エラーをコピー';
+
+  @override
+  String get sourcesErrorCopied => 'エラー詳細をクリップボードにコピーしました';
+
+  @override
+  String get mediaDetailMetadataLocked => 'メタデータロック済み';
+
+  @override
+  String get mediaDetailMetadataLockedHint =>
+      'ローカル NFO の lockdata で保護されているため、自動取得で上書きされません。';
 }

@@ -5131,4 +5131,23 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get sourcesAddSiblingFolder => 'Add another folder on this host';
+
+  @override
+  String get sourcesForceRescanSource => 'Force Rescan Source';
+
+  @override
+  String get sourcesScanErrorDetailTitle => 'Scan Error Details';
+
+  @override
+  String get sourcesCopyErrorBtn => 'Copy Error';
+
+  @override
+  String get sourcesErrorCopied => 'Error details copied to clipboard';
+
+  @override
+  String get mediaDetailMetadataLocked => 'Metadata Locked';
+
+  @override
+  String get mediaDetailMetadataLockedHint =>
+      'Protected by local NFO lockdata — automatic scraping will not overwrite it.';
 }

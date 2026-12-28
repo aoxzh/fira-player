@@ -6,6 +6,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_media_extra_metadata.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../platform/fira_deep_link.dart';
@@ -52,6 +53,7 @@ class MediaDetailHeroConfig {
     this.selectedVersionIndex = 0,
     this.onPickVersion,
     this.heroTag,
+    this.extraMetadata = FiraMediaExtraMetadata.empty,
   });
 
   final FiraMediaDetail detail;
@@ -89,6 +91,7 @@ class MediaDetailHeroConfig {
   final int selectedVersionIndex;
   final VoidCallback? onPickVersion;
   final Object? heroTag;
+  final FiraMediaExtraMetadata extraMetadata;
 }
 
 /// 详情页右侧/下方子分区（简介、分季剧集、演职员、相似推荐）共享配置包。
@@ -118,6 +121,7 @@ class MediaDetailSectionsConfig {
     this.bookmarksSection,
     required this.similarItems,
     required this.onTapSimilarItem,
+    this.extraMetadata = FiraMediaExtraMetadata.empty,
   });
 
   final bool overviewExpanded;
@@ -145,6 +149,7 @@ class MediaDetailSectionsConfig {
   final Widget? bookmarksSection;
   final List<FiraMediaItem> similarItems;
   final ValueChanged<FiraMediaItem> onTapSimilarItem;
+  final FiraMediaExtraMetadata extraMetadata;
 }
 
 /// 详情页铰链感知双栏容器（用于 expanded+ 平板、桌面、Book 与 SpannedVertical 折叠屏）。
@@ -306,6 +311,7 @@ class _StickyHeroLeftPane extends StatelessWidget {
                         detail: config.detail,
                         isSeries: config.isSeries,
                         compactTitle: tightWidth || tightHeight,
+                        extraMetadata: config.extraMetadata,
                       ),
                     ),
                   ],
@@ -371,6 +377,7 @@ Widget _buildEpisodesBlock(
   onMarkSeasonUnwatched: s.onMarkSeasonUnwatched,
   onPreloadNextUnwatched: s.onPreloadNextUnwatched,
   preloadingEpisodes: s.preloadingEpisodes,
+  extraMetadata: s.extraMetadata,
 );
 
 class _ScrollableDetailRightPane extends StatelessWidget {
