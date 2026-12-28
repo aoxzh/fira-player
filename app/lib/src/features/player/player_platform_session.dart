@@ -96,7 +96,9 @@ bool isIsolatedNsfwItemUid(String itemUid) {
 }
 
 /// Reports playback progress either to a Direct Mode server (`directReportProgress`)
-/// or to the local SQLite library (`saveWatchProgress`).
+/// or to the local SQLite library (`saveWatchProgress`), routing to the captured
+/// family profile (`profileId ?? target.profileId`) so member progress never
+/// overwrites the default profile.
 /// Skips persistence completely for isolated NSFW item UIDs.
 Future<bool> reportPlaybackProgressToCore({
   required FiraCoreService core,
@@ -105,6 +107,7 @@ Future<bool> reportPlaybackProgressToCore({
   required int durationMs,
   required bool isPaused,
   required bool isStopped,
+  int? profileId,
 }) async {
   if (isIsolatedNsfwItemUid(target.itemUid)) {
     return false;
@@ -121,11 +124,21 @@ Future<bool> reportPlaybackProgressToCore({
     );
     return true;
   }
-  await core.saveWatchProgress(
-    itemUid: target.itemUid,
-    positionMs: positionMs,
-    durationMs: durationMs,
-  );
+  final effectiveProfileId = profileId ?? target.profileId;
+  if (effectiveProfileId != null) {
+    await core.saveWatchProgressForProfile(
+      profileId: effectiveProfileId,
+      itemUid: target.itemUid,
+      positionMs: positionMs,
+      durationMs: durationMs,
+    );
+  } else {
+    await core.saveWatchProgress(
+      itemUid: target.itemUid,
+      positionMs: positionMs,
+      durationMs: durationMs,
+    );
+  }
   return false;
 }
 

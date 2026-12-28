@@ -23,6 +23,7 @@ import 'edit_metadata_dialog.dart';
 import 'fix_match_dialog.dart';
 import 'media_context_menu.dart';
 import 'media_detail_hero.dart';
+import 'media_detail_playback_helper.dart';
 import 'media_detail_sections.dart';
 import 'media_detail_series_skip_sheet.dart';
 import 'media_detail_split_layout.dart';
@@ -80,6 +81,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
   bool _overviewExpanded = false;
   int? _selectedSeason;
   int _selectedVersionIndex = 0;
+  bool _versionManuallySelected = false;
   int _selectedAudioIndex = 0;
   int _selectedSubtitleIndex = 0;
   bool _audioChipTouched = false;
@@ -126,42 +128,12 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
   Future<FiraPlaybackTarget?> _resolveTargetForVersion(
     FiraMediaItem item,
     FiraMediaVersion? version,
-  ) async {
-    final core = ref.read(firaCoreProvider);
-    final base = await core.resolvePlayback(item.id);
-    if (version == null || version.path.isEmpty) return base;
-    FiraPlaybackTarget? remote;
-    if (!version.isLocal) {
-      if (version.sourceId <= 0) return base;
-      remote = await core.resolveRemoteFilePlayback(
-        version.sourceId,
-        version.path,
-      );
-      if (remote == null) return base;
-    }
-    return FiraPlaybackTarget(
-      itemId: item.id,
-      itemUid: item.uid,
-      title: base?.title ?? item.title,
-      subtitle: remote != null
-          ? version.versionLabel
-          : (base?.subtitle ?? version.versionLabel),
-      uri: remote?.uri ?? version.path,
-      viaProxy: remote?.viaProxy ?? false,
-      container: version.container.isNotEmpty
-          ? version.container
-          : (remote?.container ?? ''),
-      sizeBytes: version.sizeBytes > 0
-          ? version.sizeBytes
-          : (remote?.sizeBytes ?? 0),
-      resumePositionMs: base?.resumePositionMs ?? item.positionMs,
-      durationMs: version.durationMs > 0
-          ? version.durationMs
-          : (base?.durationMs ?? item.durationMs),
-      externalSubtitles:
-          base?.externalSubtitles ?? remote?.externalSubtitles ?? const [],
-    );
-  }
+  ) => resolveMediaDetailPlaybackTarget(
+    core: ref.read(firaCoreProvider),
+    item: item,
+    version: version,
+    activeProfileId: ref.read(activeFamilyProfileProvider).asData?.value.id,
+  );
 
   Future<void> _showVersionPickerSheet(List<FiraMediaVersion> versions) async {
     final l10n = AppLocalizations.of(context);
@@ -209,7 +181,10 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
       ),
     );
     if (picked != null && mounted) {
-      setState(() => _selectedVersionIndex = picked);
+      setState(() {
+        _selectedVersionIndex = picked;
+        _versionManuallySelected = true;
+      });
     }
   }
 
@@ -233,19 +208,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
         return;
       }
       final target = startFromBeginning
-          ? FiraPlaybackTarget(
-              itemId: resolved.itemId,
-              itemUid: resolved.itemUid,
-              title: resolved.title,
-              subtitle: resolved.subtitle,
-              uri: resolved.uri,
-              viaProxy: resolved.viaProxy,
-              container: resolved.container,
-              sizeBytes: resolved.sizeBytes,
-              resumePositionMs: 0,
-              durationMs: resolved.durationMs,
-              externalSubtitles: resolved.externalSubtitles,
-            )
+          ? resolved.copyWith(resumePositionMs: 0)
           : resolved;
       if (await tryOpenLocalOpticalDiscForTarget(
         context,
@@ -288,7 +251,10 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
     }
   }
 
-  Future<void> _openInExternalPlayer(FiraMediaItem item) async {
+  Future<void> _openInExternalPlayer(
+    FiraMediaItem item, {
+    FiraMediaVersion? selectedVersion,
+  }) async {
     final l10n = AppLocalizations.of(context);
     final customPath = ref.read(customExternalPlayerPathProvider);
     final preferredId = ref.read(preferredExternalPlayerProvider);
@@ -300,7 +266,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
       return;
     }
 
-    final target = await ref.read(firaCoreProvider).resolvePlayback(item.id);
+    final target = await _resolveTargetForVersion(item, selectedVersion);
     if (!mounted) return;
     if (target == null) {
       _showSnack(l10n.externalPlayerLaunchFailed);
@@ -709,6 +675,20 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    ref.listen<AsyncValue<FiraUserProfile>>(activeFamilyProfileProvider, (
+      prev,
+      next,
+    ) {
+      final prevId = prev?.asData?.value.id;
+      final nextId = next.asData?.value.id;
+      if (prevId != null && nextId != null && prevId != nextId && mounted) {
+        setState(() {
+          _watchedOverride = null;
+          _localEpisodeWatchedOverrides.clear();
+        });
+      }
+    });
+
     final detailAsync = ref.watch(mediaDetailProvider(widget.initialItem.id));
     if (widget.initialDetail == null &&
         detailAsync.isLoading &&
@@ -720,6 +700,13 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
               widget.initialItem.kind == 'anime',
           onBack: () => Navigator.of(context).maybePop(),
         ),
+      );
+    }
+    if (widget.initialDetail == null &&
+        detailAsync.hasError &&
+        isProfileRestrictedDetailError(detailAsync.error)) {
+      return MediaDetailProfileRestrictedView(
+        onBack: () => Navigator.of(context).maybePop(),
       );
     }
     final detail =
@@ -753,6 +740,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
     final activeVersion = versions.length > 1
         ? versions[_selectedVersionIndex.clamp(0, versions.length - 1)]
         : null;
+    final manualVersion = _versionManuallySelected ? activeVersion : null;
     final credits = _resolveCredits(summary);
     final similarItems = _resolveSimilarItems(summary);
 
@@ -784,7 +772,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
       onPlayPrimary: () => _playItem(
         primaryPlayItem,
         orderedEpisodes: episodes,
-        selectedVersion: activeVersion,
+        selectedVersion: manualVersion,
         initialAudioIndex:
             _audioChipTouched && hasAudioStreams ? _selectedAudioIndex : null,
         initialSubtitleIndex:
@@ -793,7 +781,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
       onStartOver: () => _playItem(
         primaryPlayItem,
         orderedEpisodes: episodes,
-        selectedVersion: activeVersion,
+        selectedVersion: manualVersion,
         startFromBeginning: true,
         initialAudioIndex:
             _audioChipTouched && hasAudioStreams ? _selectedAudioIndex : null,
@@ -804,7 +792,15 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
           showCollectionPickerSheet(context, itemId: summary.id),
       onOfflineDownload: () async {
         try {
-          await ref.read(firaCoreProvider).offlineEnqueue(primaryPlayItem.id);
+          final core = ref.read(firaCoreProvider);
+          if (manualVersion != null && manualVersion.fileId > 0) {
+            await core.offlineEnqueueForFile(
+              primaryPlayItem.id,
+              fileId: manualVersion.fileId,
+            );
+          } else {
+            await core.offlineEnqueue(primaryPlayItem.id);
+          }
           ref.read(libraryRefreshTickProvider.notifier).bump();
           _showSnack(l10n.offlineDownloading);
         } catch (e) {
@@ -820,11 +816,15 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
         itemId: primaryPlayItem.id,
         positionMs: primaryPlayItem.positionMs,
       ),
-      onOpenExternalPlayer: () => _openInExternalPlayer(primaryPlayItem),
+      onOpenExternalPlayer: () => _openInExternalPlayer(
+        primaryPlayItem,
+        selectedVersion: manualVersion,
+      ),
       onRevealFile: () async {
-        final target = await ref
-            .read(firaCoreProvider)
-            .resolvePlayback(primaryPlayItem.id);
+        final target = await _resolveTargetForVersion(
+          primaryPlayItem,
+          manualVersion,
+        );
         if (target != null && !target.viaProxy) {
           await revealFile(target.uri);
         }

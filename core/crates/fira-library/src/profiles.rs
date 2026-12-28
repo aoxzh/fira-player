@@ -323,7 +323,7 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<UserProfile> {
     })
 }
 
-fn load_profile_by_id(conn: &Connection, id: i64) -> Result<UserProfile> {
+pub(crate) fn load_profile_by_id(conn: &Connection, id: i64) -> Result<UserProfile> {
     conn.query_row(
         "SELECT id, uid, name, avatar_color, is_kids, max_rating, pin_hash, created_at, updated_at
          FROM user_profile WHERE id = ?1",
@@ -335,7 +335,7 @@ fn load_profile_by_id(conn: &Connection, id: i64) -> Result<UserProfile> {
     .ok_or_else(|| FiraError::not_found(format!("user profile {id} not found")))
 }
 
-fn load_item_genres(conn: &Connection, item_id: i64) -> Result<Vec<String>> {
+pub(crate) fn load_item_genres(conn: &Connection, item_id: i64) -> Result<Vec<String>> {
     let mut stmt = conn
         .prepare(
             "SELECT g.name
@@ -354,12 +354,54 @@ fn load_item_genres(conn: &Connection, item_id: i64) -> Result<Vec<String>> {
     Ok(out)
 }
 
-struct ProfileMediaCandidate {
-    summary: MediaItemSummary,
-    overlay_json: String,
+/// 结合数据库内标签与所属剧集父级分级，判断条目是否允许指定家庭档案访问。
+pub(crate) fn item_allowed_for_profile_in_db(
+    conn: &Connection,
+    profile: &UserProfile,
+    item_id: i64,
+    parent_id: Option<i64>,
+    overlay_json: &str,
+) -> Result<bool> {
+    if !profile.is_kids && profile.max_rating.is_none() {
+        return Ok(true);
+    }
+    let genres = load_item_genres(conn, item_id)?;
+    if !item_allowed_for_profile(
+        profile.is_kids,
+        profile.max_rating.as_deref(),
+        overlay_json,
+        &genres,
+    ) {
+        return Ok(false);
+    }
+    if let Some(pid) = parent_id {
+        let parent_overlay: Option<String> = conn
+            .query_row(
+                "SELECT COALESCE(overlay_json, '') FROM media_item WHERE id = ?1",
+                params![pid],
+                |r| r.get(0),
+            )
+            .optional()
+            .db()?;
+        let parent_genres = load_item_genres(conn, pid)?;
+        if !item_allowed_for_profile(
+            profile.is_kids,
+            profile.max_rating.as_deref(),
+            parent_overlay.as_deref().unwrap_or(""),
+            &parent_genres,
+        ) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
-fn collect_profile_candidates(
+pub(crate) struct ProfileMediaCandidate {
+    pub(crate) summary: MediaItemSummary,
+    pub(crate) overlay_json: String,
+}
+
+pub(crate) fn collect_profile_candidates(
     stmt: &mut rusqlite::Statement<'_>,
     params: impl rusqlite::Params,
 ) -> Result<Vec<ProfileMediaCandidate>> {
@@ -699,10 +741,11 @@ impl Library {
         if media_uid.is_empty() {
             return Err(FiraError::invalid("media_uid must not be empty"));
         }
-        let mut is_watched = input.is_watched.unwrap_or(false);
-        if input.duration_ms > 0 && input.position_ms * 100 >= input.duration_ms * 92 {
-            is_watched = true;
-        }
+        let is_watched = crate::compute_is_watched(
+            input.is_watched.unwrap_or(false),
+            input.position_ms,
+            input.duration_ms,
+        );
         let last_played_at = input
             .last_played_at
             .filter(|&ts| ts > 0)
@@ -777,6 +820,313 @@ impl Library {
         .await
     }
 
+    /// 清理指定档案在单个影片上的 `profile_watch_progress` 记录（用于默认主档案以 `watch_progress` 为权威源时消除陈旧覆盖）。
+    pub async fn delete_profile_progress_row(
+        &self,
+        profile_id: i64,
+        media_uid: String,
+    ) -> Result<()> {
+        self.write(move |conn| {
+            conn.execute(
+                "DELETE FROM profile_watch_progress WHERE profile_id = ?1 AND media_uid = ?2",
+                params![profile_id, media_uid],
+            )
+            .db()?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// 按档案显式切换单个条目（电影、单集或整部剧集）的已看/未看状态：
+    /// - 默认 `"owner"` 主档案写入 `watch_progress`（兼容单用户与跨设备同步）并清理陈旧 `profile_watch_progress` 行；
+    /// - 家庭成员档案仅写入 `profile_watch_progress`，严格不污染主档案与其他成员。
+    pub async fn set_item_watched_for_profile(
+        &self,
+        item_id: MediaItemId,
+        watched: bool,
+        profile_id: i64,
+    ) -> Result<()> {
+        let profile = self.get_profile(profile_id).await?;
+        if profile.uid == DEFAULT_OWNER_PROFILE_UID {
+            self.set_item_watched(item_id, watched).await?;
+            self.write(move |conn| {
+                conn.execute(
+                    "DELETE FROM profile_watch_progress
+                     WHERE profile_id = ?1
+                       AND media_uid IN (
+                         SELECT uid FROM media_item WHERE id = ?2 OR parent_id = ?2
+                       )",
+                    params![profile_id, item_id.0],
+                )
+                .db()?;
+                Ok(())
+            })
+            .await?;
+            return Ok(());
+        }
+
+        let now = now_ms();
+        self.write(move |conn| {
+            let tx = conn.transaction().db()?;
+            let info: Option<(String, MediaKind, i64)> = tx
+                .query_row(
+                    "SELECT uid, kind, duration_ms FROM media_item WHERE id = ?1",
+                    params![item_id.0],
+                    |r| {
+                        let kind_str: String = r.get(1)?;
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            MediaKind::parse(&kind_str).unwrap_or(MediaKind::Other),
+                            r.get::<_, i64>(2)?.max(0),
+                        ))
+                    },
+                )
+                .optional()
+                .db()?;
+
+            let Some((uid, kind, duration_ms)) = info else {
+                return Err(FiraError::not_found(format!(
+                    "media item {item_id} not found"
+                )));
+            };
+
+            let mut targets = vec![(uid, duration_ms)];
+            if kind == MediaKind::Series {
+                let mut stmt = tx
+                    .prepare(
+                        "SELECT uid, duration_ms FROM media_item WHERE parent_id = ?1 AND kind = 'episode'",
+                    )
+                    .db()?;
+                let rows = stmt
+                    .query_map(params![item_id.0], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0)))
+                    })
+                    .db()?;
+                for row in rows {
+                    targets.push(row.db()?);
+                }
+            }
+
+            for (target_uid, target_dur) in targets {
+                if watched {
+                    tx.execute(
+                        "INSERT INTO profile_watch_progress
+                         (profile_id, media_uid, position_ms, duration_ms, is_watched, play_count, last_played_at)
+                         VALUES (?1, ?2, ?3, ?3, 1, 1, ?4)
+                         ON CONFLICT(profile_id, media_uid) DO UPDATE SET
+                           duration_ms = CASE
+                             WHEN profile_watch_progress.duration_ms > 0 THEN profile_watch_progress.duration_ms
+                             ELSE excluded.duration_ms
+                           END,
+                           position_ms = CASE
+                             WHEN profile_watch_progress.duration_ms > 0 THEN profile_watch_progress.duration_ms
+                             ELSE excluded.position_ms
+                           END,
+                           is_watched = 1,
+                           play_count = CASE
+                             WHEN profile_watch_progress.is_watched = 0 THEN MAX(profile_watch_progress.play_count, 0) + 1
+                             ELSE MAX(profile_watch_progress.play_count, 1)
+                           END,
+                           last_played_at = excluded.last_played_at",
+                        params![profile_id, target_uid, target_dur, now],
+                    )
+                    .db()?;
+                } else {
+                    tx.execute(
+                        "INSERT INTO profile_watch_progress
+                         (profile_id, media_uid, position_ms, duration_ms, is_watched, play_count, last_played_at)
+                         VALUES (?1, ?2, 0, ?3, 0, 0, ?4)
+                         ON CONFLICT(profile_id, media_uid) DO UPDATE SET
+                           position_ms = 0,
+                           is_watched = 0,
+                           last_played_at = excluded.last_played_at",
+                        params![profile_id, target_uid, target_dur, now],
+                    )
+                    .db()?;
+                }
+            }
+
+            tx.commit().db()?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// 按档案显式切换剧集指定季全部单集的已看/未看状态，返回更新的分集数量。
+    pub async fn set_season_watched_for_profile(
+        &self,
+        series_id: MediaItemId,
+        season_number: i32,
+        watched: bool,
+        profile_id: i64,
+    ) -> Result<u32> {
+        let profile = self.get_profile(profile_id).await?;
+        if profile.uid == DEFAULT_OWNER_PROFILE_UID {
+            let updated = self
+                .set_season_watched(series_id, season_number, watched)
+                .await?;
+            self.write(move |conn| {
+                conn.execute(
+                    "DELETE FROM profile_watch_progress
+                     WHERE profile_id = ?1
+                       AND media_uid IN (
+                         SELECT uid FROM media_item
+                         WHERE parent_id = ?2 AND kind = 'episode' AND COALESCE(season_no, 0) = ?3
+                       )",
+                    params![profile_id, series_id.0, season_number],
+                )
+                .db()?;
+                Ok(())
+            })
+            .await?;
+            return Ok(updated);
+        }
+
+        let now = now_ms();
+        self.write(move |conn| {
+            let tx = conn.transaction().db()?;
+            let mut stmt = tx
+                .prepare(
+                    "SELECT uid, duration_ms
+                     FROM media_item
+                     WHERE parent_id = ?1 AND kind = 'episode' AND COALESCE(season_no, 0) = ?2",
+                )
+                .db()?;
+            let rows = stmt
+                .query_map(params![series_id.0, season_number], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?.max(0)))
+                })
+                .db()?;
+            let mut targets = Vec::new();
+            for row in rows {
+                targets.push(row.db()?);
+            }
+            drop(stmt);
+
+            let mut updated = 0u32;
+            for (uid, dur) in targets {
+                if watched {
+                    tx.execute(
+                        "INSERT INTO profile_watch_progress
+                         (profile_id, media_uid, position_ms, duration_ms, is_watched, play_count, last_played_at)
+                         VALUES (?1, ?2, ?3, ?3, 1, 1, ?4)
+                         ON CONFLICT(profile_id, media_uid) DO UPDATE SET
+                           duration_ms = CASE
+                             WHEN profile_watch_progress.duration_ms > 0 THEN profile_watch_progress.duration_ms
+                             ELSE excluded.duration_ms
+                           END,
+                           position_ms = CASE
+                             WHEN profile_watch_progress.duration_ms > 0 THEN profile_watch_progress.duration_ms
+                             ELSE excluded.position_ms
+                           END,
+                           is_watched = 1,
+                           play_count = MAX(profile_watch_progress.play_count, 1),
+                           last_played_at = excluded.last_played_at",
+                        params![profile_id, uid, dur, now],
+                    )
+                    .db()?;
+                } else {
+                    tx.execute(
+                        "INSERT INTO profile_watch_progress
+                         (profile_id, media_uid, position_ms, duration_ms, is_watched, play_count, last_played_at)
+                         VALUES (?1, ?2, 0, ?3, 0, 0, ?4)
+                         ON CONFLICT(profile_id, media_uid) DO UPDATE SET
+                           position_ms = 0,
+                           is_watched = 0,
+                           last_played_at = excluded.last_played_at",
+                        params![profile_id, uid, dur, now],
+                    )
+                    .db()?;
+                }
+                updated += 1;
+            }
+            tx.commit().db()?;
+            Ok(updated)
+        })
+        .await
+    }
+
+    /// 按档案清除单个条目的「继续观看」未看完续播断点（不将其标记为已看，不改动已看状态）。
+    pub async fn clear_watch_progress_for_profile(
+        &self,
+        item_id: MediaItemId,
+        profile_id: i64,
+    ) -> Result<()> {
+        let profile = self.get_profile(profile_id).await?;
+        if profile.uid == DEFAULT_OWNER_PROFILE_UID {
+            self.clear_watch_progress(item_id).await?;
+            let now = now_ms();
+            self.write(move |conn| {
+                conn.execute(
+                    "UPDATE profile_watch_progress
+                     SET position_ms = 0, is_watched = 0, last_played_at = ?3
+                     WHERE profile_id = ?1
+                       AND is_watched = 0
+                       AND position_ms > 0
+                       AND media_uid IN (
+                         SELECT uid FROM media_item WHERE id = ?2 OR parent_id = ?2
+                       )",
+                    params![profile_id, item_id.0, now],
+                )
+                .db()?;
+                Ok(())
+            })
+            .await?;
+            return Ok(());
+        }
+
+        let now = now_ms();
+        self.write(move |conn| {
+            let tx = conn.transaction().db()?;
+            let info: Option<(String, MediaKind)> = tx
+                .query_row(
+                    "SELECT uid, kind FROM media_item WHERE id = ?1",
+                    params![item_id.0],
+                    |r| {
+                        let kind_str: String = r.get(1)?;
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            MediaKind::parse(&kind_str).unwrap_or(MediaKind::Other),
+                        ))
+                    },
+                )
+                .optional()
+                .db()?;
+
+            let Some((uid, kind)) = info else {
+                return Err(FiraError::not_found(format!(
+                    "media item {item_id} not found"
+                )));
+            };
+
+            let mut target_uids = vec![uid];
+            if kind == MediaKind::Series {
+                let mut stmt = tx
+                    .prepare("SELECT uid FROM media_item WHERE parent_id = ?1 AND kind = 'episode'")
+                    .db()?;
+                let rows = stmt
+                    .query_map(params![item_id.0], |r| r.get::<_, String>(0))
+                    .db()?;
+                for row in rows {
+                    target_uids.push(row.db()?);
+                }
+            }
+
+            for target_uid in target_uids {
+                tx.execute(
+                    "UPDATE profile_watch_progress
+                     SET position_ms = 0, is_watched = 0, last_played_at = ?3
+                     WHERE profile_id = ?1 AND media_uid = ?2 AND is_watched = 0 AND position_ms > 0",
+                    params![profile_id, target_uid, now],
+                )
+                .db()?;
+            }
+            tx.commit().db()?;
+            Ok(())
+        })
+        .await
+    }
+
     /// 按档案列出影视条目：绑定该档案的独立观影进度并强制执行儿童模式 / `max_rating` 家长过滤。
     pub async fn list_media_for_profile(
         &self,
@@ -797,86 +1147,103 @@ impl Library {
 
         self.read(move |conn| {
             let profile = load_profile_by_id(conn, profile_id)?;
+            let is_owner = profile.uid == DEFAULT_OWNER_PROFILE_UID;
+            let progress_cols = if is_owner {
+                "CASE
+                   WHEN p.media_uid IS NOT NULL AND (w.item_uid IS NULL OR p.last_played_at > w.last_played_at)
+                   THEN p.position_ms
+                   ELSE COALESCE(w.position_ms, 0)
+                 END,
+                 CASE
+                   WHEN p.media_uid IS NOT NULL AND (w.item_uid IS NULL OR p.last_played_at > w.last_played_at)
+                   THEN p.is_watched
+                   ELSE COALESCE(w.is_watched, 0)
+                 END"
+            } else {
+                "COALESCE(p.position_ms, 0), COALESCE(p.is_watched, 0)"
+            };
+            let progress_join = if is_owner {
+                "LEFT JOIN profile_watch_progress p
+                   ON p.media_uid = m.uid AND p.profile_id = ?1
+                 LEFT JOIN watch_progress w
+                   ON w.item_uid = m.uid"
+            } else {
+                "LEFT JOIN profile_watch_progress p
+                   ON p.media_uid = m.uid AND p.profile_id = ?1"
+            };
+
             let candidates = if let Some(fts) = search_fts {
                 if let Some(k) = kind {
-                    let mut stmt = conn
-                        .prepare(
-                            "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
-                                    m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
-                                    m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
-                                    COALESCE(p.position_ms, 0), COALESCE(p.is_watched, 0), m.is_favorite,
-                                    (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
-                                    m.overlay_json
-                             FROM search_index s
-                             INNER JOIN media_item m ON m.id = s.item_id
-                             LEFT JOIN profile_watch_progress p
-                               ON p.media_uid = m.uid AND p.profile_id = ?1
-                             WHERE search_index MATCH ?2 AND m.kind = ?3
-                               AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
-                               AND COALESCE(m.is_nsfw, 0) = 0
-                             ORDER BY bm25(search_index) ASC",
-                        )
-                        .db()?;
+                    let sql = format!(
+                        "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
+                                m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
+                                m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
+                                {progress_cols}, m.is_favorite,
+                                (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
+                                COALESCE(m.overlay_json, '')
+                         FROM search_index s
+                         INNER JOIN media_item m ON m.id = s.item_id
+                         {progress_join}
+                         WHERE search_index MATCH ?2 AND m.kind = ?3
+                           AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
+                           AND COALESCE(m.is_nsfw, 0) = 0
+                         ORDER BY bm25(search_index) ASC"
+                    );
+                    let mut stmt = conn.prepare(&sql).db()?;
                     collect_profile_candidates(&mut stmt, params![profile_id, fts, k.as_str()])?
                 } else {
-                    let mut stmt = conn
-                        .prepare(
-                            "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
-                                    m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
-                                    m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
-                                    COALESCE(p.position_ms, 0), COALESCE(p.is_watched, 0), m.is_favorite,
-                                    (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
-                                    m.overlay_json
-                             FROM search_index s
-                             INNER JOIN media_item m ON m.id = s.item_id
-                             LEFT JOIN profile_watch_progress p
-                               ON p.media_uid = m.uid AND p.profile_id = ?1
-                             WHERE search_index MATCH ?2
-                               AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
-                               AND COALESCE(m.is_nsfw, 0) = 0
-                             ORDER BY bm25(search_index) ASC",
-                        )
-                        .db()?;
+                    let sql = format!(
+                        "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
+                                m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
+                                m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
+                                {progress_cols}, m.is_favorite,
+                                (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
+                                COALESCE(m.overlay_json, '')
+                         FROM search_index s
+                         INNER JOIN media_item m ON m.id = s.item_id
+                         {progress_join}
+                         WHERE search_index MATCH ?2
+                           AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
+                           AND COALESCE(m.is_nsfw, 0) = 0
+                         ORDER BY bm25(search_index) ASC"
+                    );
+                    let mut stmt = conn.prepare(&sql).db()?;
                     collect_profile_candidates(&mut stmt, params![profile_id, fts])?
                 }
             } else if let Some(k) = kind {
-                let mut stmt = conn
-                    .prepare(
-                        "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
-                                m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
-                                m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
-                                COALESCE(p.position_ms, 0), COALESCE(p.is_watched, 0), m.is_favorite,
-                                (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
-                                m.overlay_json
-                         FROM media_item m
-                         LEFT JOIN profile_watch_progress p
-                           ON p.media_uid = m.uid AND p.profile_id = ?1
-                         WHERE m.kind = ?2
-                           AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
-                           AND COALESCE(m.is_nsfw, 0) = 0
-                         ORDER BY m.added_at DESC, m.sort_title ASC",
-                    )
-                    .db()?;
+                let sql = format!(
+                    "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
+                            m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
+                            m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
+                            {progress_cols}, m.is_favorite,
+                            (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
+                            COALESCE(m.overlay_json, '')
+                     FROM media_item m
+                     {progress_join}
+                     WHERE m.kind = ?2
+                       AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
+                       AND COALESCE(m.is_nsfw, 0) = 0
+                     ORDER BY m.added_at DESC, m.sort_title ASC"
+                );
+                let mut stmt = conn.prepare(&sql).db()?;
                 collect_profile_candidates(&mut stmt, params![profile_id, k.as_str()])?
             } else {
-                let mut stmt = conn
-                    .prepare(
-                        "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
-                                m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
-                                m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
-                                COALESCE(p.position_ms, 0), COALESCE(p.is_watched, 0), m.is_favorite,
-                                (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
-                                m.overlay_json
-                         FROM media_item m
-                         LEFT JOIN profile_watch_progress p
-                           ON p.media_uid = m.uid AND p.profile_id = ?1
-                         WHERE m.kind IN ('movie', 'series', 'other')
-                           AND m.parent_id IS NULL
-                           AND COALESCE(m.extra_type, '') = ''
-                           AND COALESCE(m.is_nsfw, 0) = 0
-                         ORDER BY m.added_at DESC, m.sort_title ASC",
-                    )
-                    .db()?;
+                let sql = format!(
+                    "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
+                            m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
+                            m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
+                            {progress_cols}, m.is_favorite,
+                            (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
+                            COALESCE(m.overlay_json, '')
+                     FROM media_item m
+                     {progress_join}
+                     WHERE m.kind IN ('movie', 'series', 'other')
+                       AND m.parent_id IS NULL
+                       AND COALESCE(m.extra_type, '') = ''
+                       AND COALESCE(m.is_nsfw, 0) = 0
+                     ORDER BY m.added_at DESC, m.sort_title ASC"
+                );
+                let mut stmt = conn.prepare(&sql).db()?;
                 collect_profile_candidates(&mut stmt, params![profile_id])?
             };
 
@@ -884,16 +1251,16 @@ impl Library {
             let mut filtered = Vec::new();
             let mut skipped = 0u32;
             for cand in candidates {
-                if needs_filter {
-                    let genres = load_item_genres(conn, cand.summary.id.0)?;
-                    if !item_allowed_for_profile(
-                        profile.is_kids,
-                        profile.max_rating.as_deref(),
+                if needs_filter
+                    && !item_allowed_for_profile_in_db(
+                        conn,
+                        &profile,
+                        cand.summary.id.0,
+                        cand.summary.parent_id.map(|p| p.0),
                         &cand.overlay_json,
-                        &genres,
-                    ) {
-                        continue;
-                    }
+                    )?
+                {
+                    continue;
                 }
                 if skipped < offset {
                     skipped += 1;
@@ -917,37 +1284,61 @@ impl Library {
     ) -> Result<Vec<MediaItemSummary>> {
         self.read(move |conn| {
             let profile = load_profile_by_id(conn, profile_id)?;
-            let mut stmt = conn
-                .prepare(
-                    "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
-                            m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
-                            m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
-                            COALESCE(p.position_ms, 0), COALESCE(p.is_watched, 0), m.is_favorite,
-                            (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
-                            m.overlay_json
-                     FROM media_item m
-                     INNER JOIN profile_watch_progress p
-                       ON p.media_uid = m.uid AND p.profile_id = ?1
-                     WHERE p.position_ms > 0 AND p.is_watched = 0
-                       AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
-                       AND COALESCE(m.is_nsfw, 0) = 0
-                     ORDER BY p.last_played_at DESC",
-                )
-                .db()?;
+            let is_owner = profile.uid == DEFAULT_OWNER_PROFILE_UID;
+            let sql = if is_owner {
+                "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
+                        m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
+                        m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
+                        eff.position_ms, eff.is_watched, m.is_favorite,
+                        (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
+                        COALESCE(m.overlay_json, '')
+                 FROM media_item m
+                 INNER JOIN (
+                   SELECT media_uid AS item_uid, position_ms, is_watched, last_played_at
+                   FROM profile_watch_progress
+                   WHERE profile_id = ?1
+                   UNION ALL
+                   SELECT w.item_uid, w.position_ms, w.is_watched, w.last_played_at
+                   FROM watch_progress w
+                   WHERE NOT EXISTS (
+                     SELECT 1 FROM profile_watch_progress p
+                     WHERE p.profile_id = ?1 AND p.media_uid = w.item_uid
+                   )
+                 ) eff ON eff.item_uid = m.uid
+                 WHERE eff.position_ms > 0 AND eff.is_watched = 0
+                   AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
+                   AND COALESCE(m.is_nsfw, 0) = 0
+                 ORDER BY eff.last_played_at DESC"
+            } else {
+                "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
+                        m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
+                        m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
+                        COALESCE(p.position_ms, 0), COALESCE(p.is_watched, 0), m.is_favorite,
+                        (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
+                        COALESCE(m.overlay_json, '')
+                 FROM media_item m
+                 INNER JOIN profile_watch_progress p
+                   ON p.media_uid = m.uid AND p.profile_id = ?1
+                 WHERE p.position_ms > 0 AND p.is_watched = 0
+                   AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
+                   AND COALESCE(m.is_nsfw, 0) = 0
+                 ORDER BY p.last_played_at DESC"
+            };
+            let mut stmt = conn.prepare(sql).db()?;
             let candidates = collect_profile_candidates(&mut stmt, params![profile_id])?;
             let needs_filter = profile.is_kids || profile.max_rating.is_some();
             let mut out = Vec::new();
             for cand in candidates {
-                if needs_filter {
-                    let genres = load_item_genres(conn, cand.summary.id.0)?;
-                    if !item_allowed_for_profile(
-                        profile.is_kids,
-                        profile.max_rating.as_deref(),
+                if needs_filter
+                    && !item_allowed_for_profile_in_db(
+                        conn,
+                        &profile,
+                        cand.summary.id.0,
+                        cand.summary.parent_id.map(|p| p.0),
                         &cand.overlay_json,
-                        &genres,
-                    ) {
-                        continue;
-                    }
+                    )?
+                {
+                    continue;
                 }
                 out.push(cand.summary);
                 if out.len() >= limit as usize {
@@ -1226,6 +1617,123 @@ mod tests {
         // Deleting Kids profile cascades its progress cleanly.
         assert!(lib.delete_profile(kids.id).await.expect("delete kids"));
         assert!(lib.get_profile(kids.id).await.is_err());
+
+        let _ = std::fs::remove_file(&db);
+        let _ = std::fs::remove_file(db.with_extension("sqlite-wal"));
+        let _ = std::fs::remove_file(db.with_extension("sqlite-shm"));
+    }
+
+    #[tokio::test]
+    async fn kids_search_filters_before_limit_and_detail_blocks_r_rated() {
+        let db = temp_db("kids_search_limit");
+        let lib = Library::open(&db).expect("open db");
+        let owner = lib
+            .resolve_profile(DEFAULT_OWNER_PROFILE_UID)
+            .await
+            .expect("owner");
+        let kids = lib
+            .create_profile(CreateProfileInput {
+                name: "Kids".into(),
+                avatar_color: Some("#2EC4B6".into()),
+                is_kids: true,
+                max_rating: Some("PG".into()),
+                pin: None,
+            })
+            .await
+            .expect("create kids");
+
+        let sid = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Local".into(),
+                addresses: vec!["/media".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .expect("source");
+
+        let mk = |path: &str| ScannedVideo {
+            path: VfsPath::parse(path).expect("path"),
+            size: 1024,
+            mtime_ms: 1000,
+            parsed: parse_video_filename(path, None),
+            nfo: None,
+            series_nfo: None,
+            probe: None,
+            external_subtitles: Vec::new(),
+            sidecar_poster: None,
+            sidecar_backdrop: None,
+            sidecar_episode_thumb: None,
+            season_nfo: None,
+            sidecar_clearlogo: None,
+            sidecar_season_poster: None,
+        };
+        lib.ingest_scanned_videos(
+            sid,
+            vec![
+                mk("Shadow Quest (2020).mkv"),
+                mk("Shadow Quest Junior (2021).mkv"),
+            ],
+        )
+        .await
+        .expect("ingest");
+
+        let all = lib.list_media(None, 10, 0).await.expect("all");
+        let r_movie = all
+            .iter()
+            .find(|m| m.title == "Shadow Quest")
+            .expect("r movie");
+        let pg_movie = all
+            .iter()
+            .find(|m| m.title == "Shadow Quest Junior")
+            .expect("pg movie");
+
+        lib.set_manual_metadata_override(
+            r_movie.id,
+            ManualMetadataOverride {
+                overlay_json: Some(json!({"content_rating": "R"})),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("r rating");
+        lib.set_manual_metadata_override(
+            pg_movie.id,
+            ManualMetadataOverride {
+                overlay_json: Some(json!({"content_rating": "PG"})),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("pg rating");
+
+        // Even with limit = 1, filtering happens BEFORE limit so PG movie is returned!
+        let kids_hits = lib
+            .search_media_for_profile(kids.id, "Shadow Quest", 1)
+            .await
+            .expect("kids search");
+        assert_eq!(kids_hits.len(), 1);
+        assert_eq!(kids_hits[0].id, pg_movie.id);
+
+        // Detail entry for R-rated movie is denied for Kids profile.
+        let denied = lib.get_media_detail_for_profile(r_movie.id, kids.id).await;
+        assert!(denied.is_err());
+
+        // Switching back to adult Owner profile finds both movies and allows detail access.
+        let owner_hits = lib
+            .search_media_for_profile(owner.id, "Shadow Quest", 10)
+            .await
+            .expect("owner search");
+        assert_eq!(owner_hits.len(), 2);
+        assert!(lib
+            .get_media_detail_for_profile(r_movie.id, owner.id)
+            .await
+            .is_ok());
 
         let _ = std::fs::remove_file(&db);
         let _ = std::fs::remove_file(db.with_extension("sqlite-wal"));

@@ -522,15 +522,35 @@ Future<List<MediaItemDto>> listMedia({
 Future<MediaDetailDto> getMediaDetail({required PlatformInt64 itemId}) =>
     RustLib.instance.api.crateApiGetMediaDetail(itemId: itemId);
 
-/// 多语言全文搜索（拼音 / 简繁 / 假名 / 原名）。
+/// 多语言全文搜索（拼音 / 简繁 / 假名 / 原名），自动按当前激活家庭档案执行内容分级过滤。
 Future<List<MediaItemDto>> searchMedia({
   required String query,
   required int limit,
 }) => RustLib.instance.api.crateApiSearchMedia(query: query, limit: limit);
 
+/// 按指定家庭档案执行多语言全文搜索（在分页/LIMIT 前强制执行儿童模式与内容分级规则）。
+Future<List<MediaItemDto>> searchMediaForProfile({
+  required PlatformInt64 profileId,
+  required String query,
+  required int limit,
+}) => RustLib.instance.api.crateApiSearchMediaForProfile(
+  profileId: profileId,
+  query: query,
+  limit: limit,
+);
+
 /// 解析播放目标（本机直传路径，网络源自动签发 `127.0.0.1` 回环 Range 代理 URL）。
 Future<PlaybackTargetDto> resolvePlayback({required PlatformInt64 itemId}) =>
     RustLib.instance.api.crateApiResolvePlayback(itemId: itemId);
+
+/// 为指定影视条目的特定文件版本（`file_id`）解析完整播放目标（含完整路径/代理 URL 与外挂字幕）。
+Future<PlaybackTargetDto> resolvePlaybackForFile({
+  required PlatformInt64 itemId,
+  required PlatformInt64 fileId,
+}) => RustLib.instance.api.crateApiResolvePlaybackForFile(
+  itemId: itemId,
+  fileId: fileId,
+);
 
 /// 直接解析已保存媒体源中任意视频文件的播放目标（远端文件浏览器即时串流）。
 Future<PlaybackTargetDto> resolveRemoteFilePlayback({
@@ -541,12 +561,25 @@ Future<PlaybackTargetDto> resolveRemoteFilePlayback({
   relPath: relPath,
 );
 
-/// 保存观影进度。
+/// 保存观影进度（自动路由至当前激活家庭档案）。
 Future<void> saveWatchProgress({
   required String itemUid,
   required BigInt positionMs,
   required BigInt durationMs,
 }) => RustLib.instance.api.crateApiSaveWatchProgress(
+  itemUid: itemUid,
+  positionMs: positionMs,
+  durationMs: durationMs,
+);
+
+/// 按显式捕获的家庭档案 ID 保存观影进度（避免播放途中切换档案时写错归属）。
+Future<void> saveWatchProgressForProfile({
+  required PlatformInt64 profileId,
+  required String itemUid,
+  required BigInt positionMs,
+  required BigInt durationMs,
+}) => RustLib.instance.api.crateApiSaveWatchProgressForProfile(
+  profileId: profileId,
   itemUid: itemUid,
   positionMs: positionMs,
   durationMs: durationMs,

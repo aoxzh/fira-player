@@ -2031,7 +2031,7 @@ pub fn get_media_detail(item_id: i64) -> std::result::Result<MediaDetailDto, Str
     let st = state().map_err(|e| e.to_string())?;
     let detail = st
         .runtime
-        .block_on(st.core.library().get_media_detail(MediaItemId(item_id)))
+        .block_on(st.core.get_media_detail(MediaItemId(item_id)))
         .map_err(|e| e.to_string())?;
     Ok(MediaDetailDto {
         summary: to_media_dto(detail.summary),
@@ -2058,13 +2058,28 @@ pub fn get_media_detail(item_id: i64) -> std::result::Result<MediaDetailDto, Str
     })
 }
 
-/// 多语言全文搜索（拼音 / 简繁 / 假名 / 原名）。
+/// 多语言全文搜索（拼音 / 简繁 / 假名 / 原名），自动按当前激活家庭档案执行内容分级过滤。
 #[frb]
 pub fn search_media(query: String, limit: u32) -> std::result::Result<Vec<MediaItemDto>, String> {
     let st = state().map_err(|e| e.to_string())?;
     let items = st
         .runtime
-        .block_on(st.core.library().search_media(&query, limit))
+        .block_on(st.core.search_media(&query, limit))
+        .map_err(|e| e.to_string())?;
+    Ok(items.into_iter().map(to_media_dto).collect())
+}
+
+/// 按指定家庭档案执行多语言全文搜索（在分页/LIMIT 前强制执行儿童模式与内容分级规则）。
+#[frb]
+pub fn search_media_for_profile(
+    profile_id: i64,
+    query: String,
+    limit: u32,
+) -> std::result::Result<Vec<MediaItemDto>, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let items = st
+        .runtime
+        .block_on(st.core.search_media_for_profile(profile_id, &query, limit))
         .map_err(|e| e.to_string())?;
     Ok(items.into_iter().map(to_media_dto).collect())
 }
@@ -2076,6 +2091,23 @@ pub fn resolve_playback(item_id: i64) -> std::result::Result<PlaybackTargetDto, 
     let t = st
         .runtime
         .block_on(st.core.resolve_playback(MediaItemId(item_id)))
+        .map_err(|e| e.to_string())?;
+    Ok(to_playback_target_dto(t))
+}
+
+/// 为指定影视条目的特定文件版本（`file_id`）解析完整播放目标（含完整路径/代理 URL 与外挂字幕）。
+#[frb]
+pub fn resolve_playback_for_file(
+    item_id: i64,
+    file_id: i64,
+) -> std::result::Result<PlaybackTargetDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let t = st
+        .runtime
+        .block_on(
+            st.core
+                .resolve_playback_for_file(MediaItemId(item_id), file_id),
+        )
         .map_err(|e| e.to_string())?;
     Ok(to_playback_target_dto(t))
 }
@@ -2097,7 +2129,7 @@ pub fn resolve_remote_file_playback(
     Ok(to_playback_target_dto(t))
 }
 
-/// 保存观影进度。
+/// 保存观影进度（自动路由至当前激活家庭档案）。
 #[frb]
 pub fn save_watch_progress(
     item_uid: String,
@@ -2112,6 +2144,28 @@ pub fn save_watch_progress(
             duration_ms,
             ..Default::default()
         }))
+        .map_err(|e| e.to_string())
+}
+
+/// 按显式捕获的家庭档案 ID 保存观影进度（避免播放途中切换档案时写错归属）。
+#[frb]
+pub fn save_watch_progress_for_profile(
+    profile_id: i64,
+    item_uid: String,
+    position_ms: u64,
+    duration_ms: u64,
+) -> std::result::Result<(), String> {
+    let st = state().map_err(|e| e.to_string())?;
+    st.runtime
+        .block_on(st.core.save_watch_progress_for_profile(
+            Some(profile_id),
+            WatchProgress {
+                item_uid,
+                position_ms,
+                duration_ms,
+                ..Default::default()
+            },
+        ))
         .map_err(|e| e.to_string())
 }
 

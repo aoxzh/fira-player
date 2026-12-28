@@ -237,9 +237,13 @@ impl FiraCore {
             let req: CustomLibItemsRequest = serde_json::from_str(json_arg).map_err(|e| {
                 FiraError::invalid(format!("invalid custom_libraries:items json: {e}"))
             })?;
+            let profile_id = match req.profile_id {
+                Some(id) => Some(id),
+                None => self.get_active_profile().await.ok().map(|p| p.id),
+            };
             let items = self
                 .library
-                .list_custom_library_items(req.library_id, req.profile_id, req.filter)
+                .list_custom_library_items(req.library_id, profile_id, req.filter)
                 .await?;
             let json = serde_json::to_string(&items)
                 .map_err(|e| FiraError::internal(format!("encode custom library items: {e}")))?;
