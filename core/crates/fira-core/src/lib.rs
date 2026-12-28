@@ -16,6 +16,7 @@ pub mod discovery;
 pub mod enrich;
 pub mod iptv;
 pub mod kazumi;
+pub mod lan_push;
 pub mod local_discovery;
 pub mod media_server;
 pub mod network;
@@ -424,6 +425,7 @@ pub struct FiraCore {
     network_away: Arc<AtomicBool>,
     pub(crate) connect: Arc<connect::ConnectHub>,
     pub(crate) cast: Arc<cast::CastHub>,
+    pub(crate) lan_push: Arc<lan_push::LanPushManager>,
     pub(crate) offline: Arc<offline::OfflineHub>,
     pub(crate) plugins: Arc<plugins::PluginHub>,
     pub(crate) kazumi: Arc<OnceLock<kazumi::KazumiHub>>,
@@ -567,6 +569,7 @@ impl FiraCore {
             network_away: Arc::new(AtomicBool::new(manual_away)),
             connect: connect_hub,
             cast: Arc::new(cast::CastHub::new()),
+            lan_push: Arc::new(lan_push::LanPushManager::new()),
             offline: Arc::new(offline::OfflineHub::default()),
             plugins: plugins_hub,
             kazumi: Arc::new(OnceLock::new()),
@@ -697,6 +700,9 @@ impl FiraCore {
     pub async fn get_setting(&self, key: String) -> Result<Option<String>> {
         if key == sync_engine::QUERY_SYNC_PENDING_STATS {
             return self.handle_sync_query(&key).await;
+        }
+        if key == lan_push::CMD_RESULT_LAN_PUSH_START || key == lan_push::QUERY_LAN_PUSH_POLL {
+            return self.handle_lan_push_query(&key);
         }
         if key.starts_with(bookmarks::QUERY_BOOKMARKS_PREFIX) {
             return self.try_handle_bookmarks_query(&key).await;
@@ -968,6 +974,9 @@ impl FiraCore {
         }
         if key.starts_with("__fira_cmd__:sync:") {
             return self.handle_sync_cmd(&key, &value).await;
+        }
+        if key == lan_push::CMD_LAN_PUSH_START || key == lan_push::CMD_LAN_PUSH_STOP {
+            return self.handle_lan_push_cmd(&key, &value).await;
         }
         if key.starts_with("__fira_cmd__:custom_libraries:") {
             return self.handle_custom_library_cmd(&key, &value).await;
