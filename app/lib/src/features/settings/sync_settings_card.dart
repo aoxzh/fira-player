@@ -41,8 +41,11 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
   bool _clearToken = false;
   bool _saving = false;
   bool _syncing = false;
+  bool _replayingPending = false;
   FiraSyncConfig? _config;
   FiraSyncReport? _report;
+  int? _appliedOverride;
+  int? _pendingMatchOverride;
   String? _error;
 
   @override
@@ -120,7 +123,12 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
     try {
       final report = await ref.read(firaCoreProvider).syncNow();
       if (!mounted) return;
-      setState(() => _report = report);
+      setState(() {
+        _report = report;
+        _appliedOverride = null;
+        _pendingMatchOverride = report.pendingMatch;
+      });
+      ref.invalidate(syncConfigProvider);
       ref.read(libraryRefreshTickProvider.notifier).bump();
       if (mounted) {
         ScaffoldMessenger.of(
@@ -131,6 +139,39 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
       if (mounted) setState(() => _error = _cleanError(e));
     } finally {
       if (mounted) setState(() => _syncing = false);
+    }
+  }
+
+  Future<void> _retryPending(AppLocalizations l10n, int currentApplied) async {
+    if (_replayingPending) return;
+    setState(() {
+      _replayingPending = true;
+      _error = null;
+    });
+    try {
+      final replay = await ref.read(firaCoreProvider).replayPendingSyncOps();
+      if (!mounted) return;
+      setState(() {
+        _appliedOverride = currentApplied + replay.applied;
+        _pendingMatchOverride = replay.pendingMatch;
+      });
+      ref.invalidate(syncConfigProvider);
+      if (replay.applied > 0) {
+        ref.read(libraryRefreshTickProvider.notifier).bump();
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              l10n.syncRetryPendingDone(replay.applied, replay.pendingMatch),
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = _cleanError(e));
+    } finally {
+      if (mounted) setState(() => _replayingPending = false);
     }
   }
 
@@ -209,7 +250,11 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
     final report = _report;
     final pushed = report?.pushed ?? cfg.lastPushed;
     final pulled = report?.pulled ?? cfg.lastPulled;
-    final applied = report?.applied ?? cfg.lastApplied;
+    final applied = _appliedOverride ?? report?.applied ?? cfg.lastApplied;
+    final pendingMatch =
+        _pendingMatchOverride ??
+        report?.pendingMatch ??
+        cfg.pendingMatchCount;
     final lastError = _error ?? cfg.lastError;
     final dashboardUrl = _channel == 'http' ? _dashboardBaseUrl(cfg) : null;
 
@@ -458,15 +503,56 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
               children: [
                 _stat(context, l10n.syncStatsPushed, pushed),
                 _stat(context, l10n.syncStatsPulled, pulled),
-                _stat(context, l10n.syncStatsApplied, applied),
+                _stat(
+                  context,
+                  l10n.syncStatsApplied,
+                  applied,
+                  valueKey: const Key('sync_stat_applied_value'),
+                ),
+                _stat(
+                  context,
+                  l10n.syncStatsPendingMatch,
+                  pendingMatch,
+                  valueKey: const Key('sync_stat_pending_match_value'),
+                ),
               ],
             ),
+            if (pendingMatch > 0) ...[
+              const SizedBox(height: FiraSpacing.sm),
+              Text(
+                l10n.syncPendingHint(pendingMatch),
+                key: const Key('sync_pending_hint'),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: FiraSpacing.xs),
+              OutlinedButton.icon(
+                key: const Key('sync_retry_pending_btn'),
+                onPressed: (_saving || _syncing || _replayingPending)
+                    ? null
+                    : () => _retryPending(l10n, applied),
+                icon: _replayingPending
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.replay_rounded, size: 18),
+                label: Text(l10n.syncRetryPending),
+              ),
+            ],
           ],
         ),
       );
   }
 
-  Widget _stat(BuildContext context, String label, int value) {
+  Widget _stat(
+    BuildContext context,
+    String label,
+    int value, {
+    Key? valueKey,
+  }) {
     final colors = context.firaColors;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -479,6 +565,7 @@ class _SyncSettingsCardState extends ConsumerState<SyncSettingsCard> {
         ),
         Text(
           '$value',
+          key: valueKey,
           style: Theme.of(
             context,
           ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),

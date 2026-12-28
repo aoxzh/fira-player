@@ -1615,3 +1615,242 @@ async fn web_ui_root_and_alias_serve_flame_cinema_html_with_security_headers() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+async fn seed_sync_movie(
+    lib: &fira_library::Library,
+    filename: &str,
+    tmdb_id: Option<i64>,
+) -> MediaItemId {
+    let sources = lib.list_sources().await.unwrap();
+    let src_id = if let Some(existing) = sources.first().and_then(|s| s.config.id) {
+        existing
+    } else {
+        lib.add_source(fira_types::SourceConfig {
+            id: None,
+            kind: fira_types::SourceKind::Local,
+            name: "Local".into(),
+            addresses: vec!["/tmp".into()],
+            root_path: String::new(),
+            credential_ref: None,
+            options: Default::default(),
+            enabled: true,
+            allow_insecure_tls: false,
+        })
+        .await
+        .unwrap()
+    };
+    let nfo = tmdb_id.map(|tid| fira_scanner::ParsedNfo {
+        tmdb_id: Some(tid),
+        ..Default::default()
+    });
+    let video = fira_scanner::ScannedVideo {
+        path: fira_vfs::VfsPath::parse(filename).unwrap(),
+        size: 1024,
+        mtime_ms: 1000,
+        parsed: fira_scanner::filename::parse_video_filename(filename, None),
+        nfo,
+        series_nfo: None,
+        probe: None,
+        external_subtitles: vec![],
+        sidecar_poster: None,
+        sidecar_backdrop: None,
+        sidecar_episode_thumb: None,
+        season_nfo: None,
+        sidecar_clearlogo: None,
+        sidecar_season_poster: None,
+    };
+    lib.ingest_scanned_videos(src_id, vec![video])
+        .await
+        .unwrap();
+    lib.list_media(None, 20, 0).await.unwrap()[0].id
+}
+
+#[tokio::test]
+async fn sync_hub_issue4_all_three_orders_scan_then_sync_sync_then_scan_and_restart() {
+    #[derive(Clone, Copy)]
+    enum Order {
+        ScanThenSync,
+        SyncThenScan,
+        RestartMidway,
+    }
+
+    for (label, order) in [
+        ("scan_then_sync", Order::ScanThenSync),
+        ("sync_then_scan", Order::SyncThenScan),
+        ("restart_midway", Order::RestartMidway),
+    ] {
+        let root = temp_workspace(&format!("sync_hub_issue4_{label}"));
+        let token = "sync-hub-issue4-token";
+        let cfg = test_config(root.join("hub_data"), vec![], Some(token));
+        let (_state, router) = init_app_with_mode(cfg, true).await.unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+        let base_url = format!("http://{addr}");
+
+        let db_a = root.join("db_a.sqlite");
+        let db_b = root.join("db_b.sqlite");
+        let lib_a = fira_library::Library::open(&db_a).unwrap();
+        let mut lib_b = fira_library::Library::open(&db_b).unwrap();
+        let dev_a = lib_a.local_device_id().await.unwrap();
+        let dev_b = lib_b.local_device_id().await.unwrap();
+        let ch_a = HttpSyncChannel::new(&base_url, token, &dev_a).unwrap();
+        let ch_b = HttpSyncChannel::new(&base_url, token, &dev_b).unwrap();
+
+        let movie_a = seed_sync_movie(&lib_a, "Arrival (2016).mkv", Some(329865)).await;
+        if matches!(order, Order::ScanThenSync) {
+            let _ = seed_sync_movie(&lib_b, "Arrival (2016).mkv", Some(329865)).await;
+        }
+
+        lib_a.set_favorite(movie_a, true).await.unwrap();
+        let col_a = lib_a
+            .create_collection("Sci-Fi Hub".into(), "Via fira-node".into(), false, None)
+            .await
+            .unwrap();
+        lib_a.add_to_collection(col_a, movie_a).await.unwrap();
+        lib_a
+            .set_manual_metadata_override(
+                movie_a,
+                ManualMetadataOverride {
+                    title: Some("降临 导演剪辑版".into()),
+                    overview: Some("经 fira-node SyncHub 同步".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+
+        let pushed = fira_core::sync_engine::sync_once(&ch_a, &lib_a)
+            .await
+            .unwrap();
+        assert!(pushed.pushed >= 10);
+
+        let pulled = fira_core::sync_engine::sync_once(&ch_b, &lib_b)
+            .await
+            .unwrap();
+        assert_eq!(pulled.pulled, pushed.pushed);
+
+        match order {
+            Order::ScanThenSync => {
+                assert_eq!(pulled.pending_match, 0);
+                assert_eq!(pulled.applied, pulled.pulled);
+                assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 0);
+            }
+            Order::SyncThenScan => {
+                assert_eq!(pulled.pending_match, 6);
+                assert_eq!(pulled.applied + pulled.pending_match, pulled.pulled);
+                assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 6);
+                let _ = seed_sync_movie(&lib_b, "Arrival (2016).mkv", Some(329865)).await;
+                assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 0);
+            }
+            Order::RestartMidway => {
+                assert_eq!(pulled.pending_match, 6);
+                drop(lib_b);
+                lib_b = fira_library::Library::open(&db_b).unwrap();
+                assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 6);
+                let _ = seed_sync_movie(&lib_b, "Arrival (2016).mkv", Some(329865)).await;
+                assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 0);
+            }
+        }
+
+        let items_b = lib_b.list_media(None, 20, 0).await.unwrap();
+        assert_eq!(items_b.len(), 1, "order={label}");
+        let detail_b = lib_b.get_media_detail(items_b[0].id).await.unwrap();
+        assert!(detail_b.summary.is_favorite, "order={label}");
+        assert_eq!(detail_b.summary.title, "降临 导演剪辑版", "order={label}");
+        let cols_b = lib_b.list_collections().await.unwrap();
+        assert_eq!(cols_b.len(), 1, "order={label}");
+        assert_eq!(cols_b[0].item_count, 1, "order={label}");
+
+        server.abort();
+        drop(lib_a);
+        drop(lib_b);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[tokio::test]
+async fn sync_hub_issue5_offline_rename_vs_delete_converges_both_orders_and_duplicates() {
+    for a_first in [true, false] {
+        let label = if a_first { "a_to_b" } else { "b_to_a" };
+        let root = temp_workspace(&format!("sync_hub_issue5_{label}"));
+        let token = "sync-hub-issue5-token";
+        let cfg = test_config(root.join("hub_data"), vec![], Some(token));
+        let (_state, router) = init_app_with_mode(cfg, true).await.unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+        let base_url = format!("http://{addr}");
+
+        let lib_a = fira_library::Library::open(&root.join("db_a.sqlite")).unwrap();
+        let lib_b = fira_library::Library::open(&root.join("db_b.sqlite")).unwrap();
+        let dev_a = lib_a.local_device_id().await.unwrap();
+        let dev_b = lib_b.local_device_id().await.unwrap();
+        let ch_a = HttpSyncChannel::new(&base_url, token, &dev_a).unwrap();
+        let ch_b = HttpSyncChannel::new(&base_url, token, &dev_b).unwrap();
+
+        let col_a = lib_a
+            .create_collection("Watchlist Hub".into(), "Initial".into(), false, None)
+            .await
+            .unwrap();
+        fira_core::sync_engine::sync_once(&ch_a, &lib_a)
+            .await
+            .unwrap();
+        fira_core::sync_engine::sync_once(&ch_b, &lib_b)
+            .await
+            .unwrap();
+        let col_b = lib_b.list_collections().await.unwrap()[0].id;
+
+        // 离线冲突：A 重命名，约 35ms 后 B 删除
+        lib_a
+            .update_collection(col_a, "Renamed Hub A".into(), "Updated".into(), None)
+            .await
+            .unwrap();
+        let a_ops = lib_a.list_pending_sync_ops(100).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(35)).await;
+        lib_b.delete_collection(col_b).await.unwrap();
+        let b_ops = lib_b.list_pending_sync_ops(100).await.unwrap();
+
+        for _round in 0..3 {
+            if a_first {
+                fira_core::sync_engine::sync_once(&ch_a, &lib_a)
+                    .await
+                    .unwrap();
+                fira_core::sync_engine::sync_once(&ch_b, &lib_b)
+                    .await
+                    .unwrap();
+            } else {
+                fira_core::sync_engine::sync_once(&ch_b, &lib_b)
+                    .await
+                    .unwrap();
+                fira_core::sync_engine::sync_once(&ch_a, &lib_a)
+                    .await
+                    .unwrap();
+            }
+        }
+
+        // 重复投递测试
+        lib_b
+            .apply_remote_sync_ops(ch_b.name().to_string(), a_ops)
+            .await
+            .unwrap();
+        lib_a
+            .apply_remote_sync_ops(ch_a.name().to_string(), b_ops)
+            .await
+            .unwrap();
+
+        assert!(lib_a.list_collections().await.unwrap().is_empty());
+        assert!(lib_b.list_collections().await.unwrap().is_empty());
+
+        server.abort();
+        drop(lib_a);
+        drop(lib_b);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

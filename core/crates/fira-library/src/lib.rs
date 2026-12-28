@@ -693,6 +693,8 @@ impl Library {
                  DELETE FROM sync_outbox;
                  DELETE FROM sync_field_state;
                  DELETE FROM sync_cursor;
+                 DELETE FROM sync_pending_field;
+                 DELETE FROM sync_collection_tombstone;
                  DELETE FROM setting;
                  DELETE FROM user_profile WHERE uid != 'owner';
                  UPDATE user_profile
@@ -3039,6 +3041,9 @@ pub(crate) fn upsert_media_item_with_sort(
         params![item_id, fts_title, keys],
     )
     .db()?;
+
+    // 若此前同步在扫库前已暂存该条目的待匹配收藏/片单成员/手动元数据，入库或关联更新后立即幂等回放。
+    let _ = crate::sync_store::replay_pending_for_media_id_tx(tx, item_id, now)?;
 
     Ok(item_id)
 }

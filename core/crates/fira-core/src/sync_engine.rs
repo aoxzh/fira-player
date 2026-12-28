@@ -36,8 +36,17 @@ pub const SETTING_LAST_PUSHED: &str = "sync.last_pushed";
 pub const SETTING_LAST_PULLED: &str = "sync.last_pulled";
 /// 最近一次物化应用数。
 pub const SETTING_LAST_APPLIED: &str = "sync.last_applied";
+/// 最近一次待匹配暂存数。
+pub const SETTING_LAST_PENDING_MATCH: &str = "sync.last_pending_match";
 /// 最近一次同步错误信息（成功后清空）。
 pub const SETTING_LAST_ERROR: &str = "sync.last_error";
+
+/// 经 `set_setting` 路由的零 FRB 命令键：显式重试回放扫库前暂存的待匹配同步字段。
+pub const CMD_SYNC_REPLAY_PENDING: &str = "__fira_cmd__:sync:replay_pending";
+/// `CMD_SYNC_REPLAY_PENDING` 执行结果 JSON 写入键。
+pub const CMD_RESULT_SYNC_REPLAY_PENDING: &str = "__fira_cmd_result__:sync:replay_pending";
+/// 经 `get_setting` 路由的零 FRB 查询键：读取实时待匹配条数与最近一次待匹配数。
+pub const QUERY_SYNC_PENDING_STATS: &str = "__fira_query__:sync:pending_stats";
 
 /// 系统钥匙串中保存 HTTP 同步节点 Bearer Token 的固定引用。
 pub const CRED_SYNC_HTTP_TOKEN: &str = "sync_http_token";
@@ -51,6 +60,8 @@ pub struct SyncReport {
     pub pulled: u64,
     /// 实际改动了本地状态的字段/行数。
     pub applied: u64,
+    /// 目标媒体/片单尚未入库、暂存等待扫库匹配的操作数。
+    pub pending_match: u64,
     /// 物化的观影进度条目数。
     pub watch_progress: u64,
     /// 更新的收藏状态条数。
@@ -88,6 +99,10 @@ pub struct SyncConfig {
     pub last_pulled: u64,
     /// 最近一次物化应用数。
     pub last_applied: u64,
+    /// 最近一次同步待匹配操作数。
+    pub last_pending_match: u64,
+    /// 当前 SQLite 中尚未匹配的暂存同步字段总数。
+    pub pending_match_count: u64,
     /// 最近一次同步错误。
     pub last_error: Option<String>,
 }
@@ -145,7 +160,18 @@ pub async fn pull_and_apply(
     }
     let ops = channel.pull(&since).await?;
     if ops.is_empty() {
-        return Ok(SyncReport::default());
+        let replay = library.replay_pending_sync_ops().await?;
+        return Ok(SyncReport {
+            pushed: 0,
+            pulled: 0,
+            applied: replay.applied,
+            pending_match: replay.pending_match,
+            watch_progress: replay.watch_progress,
+            favorites: replay.favorites,
+            settings: replay.settings,
+            collections: replay.collections,
+            metadata_overrides: replay.metadata_overrides,
+        });
     }
     let summary = library
         .apply_remote_sync_ops(channel.name().to_string(), ops)
@@ -154,6 +180,7 @@ pub async fn pull_and_apply(
         pushed: 0,
         pulled: summary.received,
         applied: summary.applied,
+        pending_match: summary.pending_match,
         watch_progress: summary.watch_progress,
         favorites: summary.favorites,
         settings: summary.settings,
@@ -228,6 +255,11 @@ impl FiraCore {
             .await
             .parse::<u64>()
             .unwrap_or(0);
+        let last_pending_match = get_setting_or(&self.library, SETTING_LAST_PENDING_MATCH, "0")
+            .await
+            .parse::<u64>()
+            .unwrap_or(0);
+        let pending_match_count = self.library.pending_sync_match_count().await?;
         let last_error = get_setting_opt(&self.library, SETTING_LAST_ERROR).await;
         Ok(SyncConfig {
             enabled,
@@ -241,6 +273,8 @@ impl FiraCore {
             last_pushed,
             last_pulled,
             last_applied,
+            last_pending_match,
+            pending_match_count,
             last_error,
         })
     }
@@ -395,6 +429,12 @@ impl FiraCore {
                     .set_setting(SETTING_LAST_APPLIED.to_string(), report.applied.to_string())
                     .await?;
                 self.library
+                    .set_setting(
+                        SETTING_LAST_PENDING_MATCH.to_string(),
+                        report.pending_match.to_string(),
+                    )
+                    .await?;
+                self.library
                     .set_setting(SETTING_LAST_ERROR.to_string(), String::new())
                     .await?;
                 let _ = self.events.send(CoreEvent::SyncStatus {
@@ -427,6 +467,79 @@ impl FiraCore {
             .library
             .set_setting(SETTING_LAST_ERROR.to_string(), err.message.clone())
             .await;
+    }
+
+    /// 显式重试回放所有尚在 SQLite 中暂存、等待扫库或重关联匹配的同步字段。
+    pub async fn replay_pending_sync_ops(&self) -> Result<fira_library::SyncApplySummary> {
+        let summary = self.library.replay_pending_sync_ops().await?;
+        if summary.applied > 0 {
+            let prev_applied = get_setting_or(&self.library, SETTING_LAST_APPLIED, "0")
+                .await
+                .parse::<u64>()
+                .unwrap_or(0);
+            let _ = self
+                .library
+                .set_setting(
+                    SETTING_LAST_APPLIED.to_string(),
+                    prev_applied.saturating_add(summary.applied).to_string(),
+                )
+                .await;
+        }
+        let _ = self
+            .library
+            .set_setting(
+                SETTING_LAST_PENDING_MATCH.to_string(),
+                summary.pending_match.to_string(),
+            )
+            .await;
+        if summary.applied > 0 {
+            let _ = self.events.send(CoreEvent::LibraryChanged {
+                scope: LibraryScope::WatchState,
+            });
+        }
+        if summary.collections > 0 || summary.metadata_overrides > 0 {
+            let _ = self.events.send(CoreEvent::LibraryChanged {
+                scope: LibraryScope::Catalog,
+            });
+        }
+        Ok(summary)
+    }
+
+    pub(crate) async fn handle_sync_query(&self, key: &str) -> Result<Option<String>> {
+        if key == QUERY_SYNC_PENDING_STATS {
+            let pending_match_count = self.library.pending_sync_match_count().await?;
+            let last_pending_match = get_setting_or(&self.library, SETTING_LAST_PENDING_MATCH, "0")
+                .await
+                .parse::<u64>()
+                .unwrap_or(0);
+            let payload = serde_json::json!({
+                "pending_match_count": pending_match_count,
+                "last_pending_match": last_pending_match,
+            })
+            .to_string();
+            return Ok(Some(payload));
+        }
+        Ok(None)
+    }
+
+    pub(crate) async fn handle_sync_cmd(&self, key: &str, _value: &str) -> Result<()> {
+        if key == CMD_SYNC_REPLAY_PENDING {
+            let summary = self.replay_pending_sync_ops().await?;
+            let payload = serde_json::json!({
+                "received": summary.received,
+                "applied": summary.applied,
+                "pending_match": summary.pending_match,
+                "favorites": summary.favorites,
+                "collections": summary.collections,
+                "metadata_overrides": summary.metadata_overrides,
+            })
+            .to_string();
+            self.library
+                .set_setting(CMD_RESULT_SYNC_REPLAY_PENDING.to_string(), payload)
+                .await?;
+            return Ok(());
+        }
+        Err(FiraError::invalid(format!("unknown sync command: {key}")))
     }
 }
 
@@ -831,5 +944,330 @@ mod tests {
             lib_b.list_item_collection_ids(movie_b).await.unwrap().len(),
             0
         );
+    }
+
+    async fn seed_movie_with_tmdb(
+        lib: &Library,
+        filename: &str,
+        tmdb_id: Option<i64>,
+    ) -> fira_types::MediaItemId {
+        let sources = lib.list_sources().await.unwrap();
+        let src_id = if let Some(existing) = sources.first().and_then(|s| s.config.id) {
+            existing
+        } else {
+            lib.add_source(SourceConfig {
+                id: None,
+                kind: fira_types::SourceKind::Local,
+                name: "Local".into(),
+                addresses: vec!["/tmp".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: Default::default(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap()
+        };
+        let nfo = tmdb_id.map(|tid| fira_scanner::ParsedNfo {
+            tmdb_id: Some(tid),
+            ..Default::default()
+        });
+        let video = fira_scanner::ScannedVideo {
+            path: fira_vfs::VfsPath::parse(filename).unwrap(),
+            size: 1024,
+            mtime_ms: 1000,
+            parsed: fira_scanner::filename::parse_video_filename(filename, None),
+            nfo,
+            series_nfo: None,
+            probe: None,
+            external_subtitles: vec![],
+            sidecar_poster: None,
+            sidecar_backdrop: None,
+            sidecar_episode_thumb: None,
+            season_nfo: None,
+            sidecar_clearlogo: None,
+            sidecar_season_poster: None,
+        };
+        lib.ingest_scanned_videos(src_id, vec![video])
+            .await
+            .unwrap();
+        let all = lib.list_media(None, 20, 0).await.unwrap();
+        all[0].id
+    }
+
+    #[tokio::test]
+    async fn issue4_nas_dual_db_all_three_orders_scan_then_sync_sync_then_scan_and_restart() {
+        #[derive(Clone, Copy)]
+        enum Order {
+            ScanThenSync,
+            SyncThenScan,
+            RestartMidway,
+        }
+
+        for (label, order) in [
+            ("scan_then_sync", Order::ScanThenSync),
+            ("sync_then_scan", Order::SyncThenScan),
+            ("restart_midway", Order::RestartMidway),
+        ] {
+            let share = temp_dir(&format!("issue4-share-{label}"));
+            let dir_a = temp_dir(&format!("issue4-a-{label}"));
+            let dir_b = temp_dir(&format!("issue4-b-{label}"));
+            let lib_a = open_lib(&dir_a);
+            let mut lib_b = open_lib(&dir_b);
+            let share_vfs = local_vfs(&share);
+            let dev_a = lib_a.local_device_id().await.unwrap();
+            let dev_b = lib_b.local_device_id().await.unwrap();
+            let ch_a = NasFolderChannel::new(share_vfs.clone(), dev_a);
+            let ch_b = NasFolderChannel::new(share_vfs, dev_b.clone());
+
+            let movie_a =
+                seed_movie_with_tmdb(&lib_a, "Interstellar (2014).mkv", Some(157336)).await;
+            if matches!(order, Order::ScanThenSync) {
+                let _ =
+                    seed_movie_with_tmdb(&lib_b, "Interstellar (2014).mkv", Some(157336)).await;
+            }
+
+            lib_a.set_favorite(movie_a, true).await.unwrap();
+            let col_a = lib_a
+                .create_collection("Nolan".into(), "Favorites".into(), false, None)
+                .await
+                .unwrap();
+            lib_a.add_to_collection(col_a, movie_a).await.unwrap();
+            lib_a
+                .set_manual_metadata_override(
+                    movie_a,
+                    fira_library::ManualMetadataOverride {
+                        title: Some("星际穿越 4K 典藏".into()),
+                        overview: Some("跨设备手动标题与简介".into()),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+
+            let r_push = sync_once(&ch_a, &lib_a).await.unwrap();
+            assert!(r_push.pushed >= 10);
+
+            let r_pull = sync_once(&ch_b, &lib_b).await.unwrap();
+            assert_eq!(r_pull.pulled, r_push.pushed);
+
+            match order {
+                Order::ScanThenSync => {
+                    assert_eq!(r_pull.pending_match, 0);
+                    assert_eq!(r_pull.applied, r_pull.pulled);
+                    assert_eq!(r_pull.favorites, 1);
+                    assert_eq!(r_pull.metadata_overrides, 1);
+                    assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 0);
+                }
+                Order::SyncThenScan => {
+                    // 1 favorite + 3 collection_item fields + 2 overlay fields = 6 pending
+                    assert_eq!(r_pull.pending_match, 6);
+                    assert_eq!(r_pull.applied + r_pull.pending_match, r_pull.pulled);
+                    assert_eq!(r_pull.favorites, 0);
+                    assert_eq!(r_pull.metadata_overrides, 0);
+                    assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 6);
+
+                    // 再次同步（仍未扫库）：游标已推进，待匹配记录依然保留
+                    let r_again = sync_once(&ch_b, &lib_b).await.unwrap();
+                    assert_eq!(r_again.pulled, 0);
+                    assert_eq!(r_again.applied, 0);
+                    assert_eq!(r_again.pending_match, 6);
+
+                    // 扫库入库后自动回放待匹配字段
+                    let _ =
+                        seed_movie_with_tmdb(&lib_b, "Interstellar (2014).mkv", Some(157336)).await;
+                    assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 0);
+                }
+                Order::RestartMidway => {
+                    assert_eq!(r_pull.pending_match, 6);
+                    assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 6);
+
+                    // 中途重启 B（关闭并重新打开 SQLite）
+                    drop(lib_b);
+                    lib_b = open_lib(&dir_b);
+                    assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 6);
+
+                    let _ =
+                        seed_movie_with_tmdb(&lib_b, "Interstellar (2014).mkv", Some(157336)).await;
+                    assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 0);
+                }
+            }
+
+            let media_b = lib_b.list_media(None, 20, 0).await.unwrap();
+            assert_eq!(media_b.len(), 1, "order={label}");
+            let detail_b = lib_b.get_media_detail(media_b[0].id).await.unwrap();
+            assert!(detail_b.summary.is_favorite, "order={label}");
+            assert_eq!(detail_b.summary.title, "星际穿越 4K 典藏", "order={label}");
+            assert_eq!(
+                detail_b.summary.overview.as_deref(),
+                Some("跨设备手动标题与简介"),
+                "order={label}"
+            );
+            let cols_b = lib_b.list_collections().await.unwrap();
+            assert_eq!(cols_b.len(), 1, "order={label}");
+            assert_eq!(cols_b[0].name, "Nolan", "order={label}");
+            assert_eq!(cols_b[0].item_count, 1, "order={label}");
+            let hits = lib_b.search_media("星际穿越", 10).await.unwrap();
+            assert_eq!(hits.len(), 1, "order={label}");
+
+            // 显式回放幂等无副作用
+            let replay = lib_b.replay_pending_sync_ops().await.unwrap();
+            assert_eq!(replay.applied, 0);
+            assert_eq!(replay.pending_match, 0);
+
+            drop(lib_a);
+            drop(lib_b);
+            let _ = std::fs::remove_dir_all(&share);
+            let _ = std::fs::remove_dir_all(&dir_a);
+            let _ = std::fs::remove_dir_all(&dir_b);
+        }
+    }
+
+    #[tokio::test]
+    async fn issue4_reassociation_via_tmdb_id_replays_pending_fields() {
+        let share = temp_dir("issue4-reassoc-share");
+        let dir_a = temp_dir("issue4-reassoc-a");
+        let dir_b = temp_dir("issue4-reassoc-b");
+        let lib_a = open_lib(&dir_a);
+        let lib_b = open_lib(&dir_b);
+        let share_vfs = local_vfs(&share);
+        let ch_a = NasFolderChannel::new(share_vfs.clone(), "dev-a");
+        let ch_b = NasFolderChannel::new(share_vfs, "dev-b");
+
+        // A 带 NFO 扫入，生成 tmdb:movie:438631
+        let movie_a = seed_movie_with_tmdb(&lib_a, "Dune (2021).mkv", Some(438631)).await;
+        lib_a.set_favorite(movie_a, true).await.unwrap();
+        let col_a = lib_a
+            .create_collection("Reassoc".into(), String::new(), false, None)
+            .await
+            .unwrap();
+        lib_a.add_to_collection(col_a, movie_a).await.unwrap();
+
+        // B 不带 NFO 扫入（仅本地文件名哈希 UID，尚未关联 tmdb_id）
+        let movie_b = seed_movie_with_tmdb(&lib_b, "Dune (2021).mkv", None).await;
+
+        sync_once(&ch_a, &lib_a).await.unwrap();
+        let pulled = sync_once(&ch_b, &lib_b).await.unwrap();
+        assert_eq!(pulled.pending_match, 4); // 1 favorite + 3 collection_item fields
+        assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 4);
+
+        // B 经刮削/Fix Match 绑定 tmdb_id = 438631 后自动回放待匹配收藏与片单成员
+        lib_b
+            .apply_enrich_metadata(
+                movie_b,
+                fira_library::EnrichApplyPayload {
+                    tmdb_id: Some(438631),
+                    title: Some("Dune".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(lib_b.pending_sync_match_count().await.unwrap(), 0);
+        let detail_b = lib_b.get_media_detail(movie_b).await.unwrap();
+        assert!(detail_b.summary.is_favorite);
+        let cols_b = lib_b.list_collections().await.unwrap();
+        assert_eq!(cols_b.len(), 1);
+        assert_eq!(cols_b[0].item_count, 1);
+
+        drop(lib_a);
+        drop(lib_b);
+        let _ = std::fs::remove_dir_all(&share);
+        let _ = std::fs::remove_dir_all(&dir_a);
+        let _ = std::fs::remove_dir_all(&dir_b);
+    }
+
+    #[tokio::test]
+    async fn issue5_offline_rename_vs_delete_converges_both_orders_3_rounds_and_duplicates() {
+        for a_first in [true, false] {
+            let label = if a_first { "a_to_b" } else { "b_to_a" };
+            let share = temp_dir(&format!("issue5-share-{label}"));
+            let dir_a = temp_dir(&format!("issue5-a-{label}"));
+            let dir_b = temp_dir(&format!("issue5-b-{label}"));
+            let lib_a = open_lib(&dir_a);
+            let lib_b = open_lib(&dir_b);
+            let share_vfs = local_vfs(&share);
+            let dev_a = lib_a.local_device_id().await.unwrap();
+            let dev_b = lib_b.local_device_id().await.unwrap();
+            let ch_a = NasFolderChannel::new(share_vfs.clone(), dev_a.clone());
+            let ch_b = NasFolderChannel::new(share_vfs, dev_b.clone());
+
+            // 初始同步：两台设备拥有同一个片单
+            let col_a = lib_a
+                .create_collection("Watchlist".into(), "Initial".into(), false, None)
+                .await
+                .unwrap();
+            sync_once(&ch_a, &lib_a).await.unwrap();
+            sync_once(&ch_b, &lib_b).await.unwrap();
+            let cols_b_init = lib_b.list_collections().await.unwrap();
+            assert_eq!(cols_b_init.len(), 1);
+            let col_b = cols_b_init[0].id;
+            let col_uid = cols_b_init[0].uid.clone();
+
+            // 离线冲突：A 先重命名，约 35ms 后 B 删除同一片单
+            lib_a
+                .update_collection(col_a, "Renamed Offline A".into(), "Edited".into(), None)
+                .await
+                .unwrap();
+            let a_rename_ops = lib_a.list_pending_sync_ops(100).await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(35)).await;
+            lib_b.delete_collection(col_b).await.unwrap();
+            let b_delete_ops = lib_b.list_pending_sync_ops(100).await.unwrap();
+
+            // 3 轮双向同步（分别覆盖 A->B 与 B->A 顺序）
+            for _round in 0..3 {
+                if a_first {
+                    sync_once(&ch_a, &lib_a).await.unwrap();
+                    sync_once(&ch_b, &lib_b).await.unwrap();
+                } else {
+                    sync_once(&ch_b, &lib_b).await.unwrap();
+                    sync_once(&ch_a, &lib_a).await.unwrap();
+                }
+            }
+
+            // 额外模拟重复投递（含旧版客户端可能附带的旧 deleted=false）
+            let mut dup_a_ops = a_rename_ops.clone();
+            if let Some(first) = a_rename_ops.first() {
+                dup_a_ops.push(fira_sync::SyncOp {
+                    hlc: Hlc {
+                        wall_ms: first.hlc.wall_ms,
+                        counter: first.hlc.counter + 10,
+                        device: dev_a.clone(),
+                    },
+                    entity: fira_sync::EntityKind::Collection,
+                    entity_id: col_uid.clone(),
+                    field: "deleted".into(),
+                    value: Some(serde_json::json!(false)),
+                });
+            }
+            lib_b
+                .apply_remote_sync_ops(ch_b.name().to_string(), dup_a_ops)
+                .await
+                .unwrap();
+            lib_a
+                .apply_remote_sync_ops(ch_a.name().to_string(), b_delete_ops)
+                .await
+                .unwrap();
+
+            let final_a = lib_a.list_collections().await.unwrap();
+            let final_b = lib_b.list_collections().await.unwrap();
+            assert!(
+                final_a.is_empty(),
+                "order={label}: expected A deleted, got {final_a:?}"
+            );
+            assert!(
+                final_b.is_empty(),
+                "order={label}: expected B deleted, got {final_b:?}"
+            );
+            assert_eq!(final_a, final_b);
+
+            drop(lib_a);
+            drop(lib_b);
+            let _ = std::fs::remove_dir_all(&share);
+            let _ = std::fs::remove_dir_all(&dir_a);
+            let _ = std::fs::remove_dir_all(&dir_b);
+        }
     }
 }

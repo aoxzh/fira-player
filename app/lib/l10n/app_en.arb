@@ -105,6 +105,27 @@
   "syncStatsPushed": "Pushed",
   "syncStatsPulled": "Pulled",
   "syncStatsApplied": "Applied",
+  "syncStatsPendingMatch": "Pending match",
+  "syncRetryPending": "Retry after scan",
+  "syncPendingHint": "{count} synced changes are waiting for media scan. Scan your library, then retry matching.",
+  "@syncPendingHint": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "syncRetryPendingDone": "Applied {applied}, remaining pending {pending}",
+  "@syncRetryPendingDone": {
+    "placeholders": {
+      "applied": {
+        "type": "int"
+      },
+      "pending": {
+        "type": "int"
+      }
+    }
+  },
   "syncLastError": "Last error",
   "syncReportDone": "Sync complete",
   "castTitle": "Cast to device",

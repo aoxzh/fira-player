@@ -336,6 +336,22 @@ class AppLocalizationsEn extends AppLocalizations {
   String get syncStatsApplied => 'Applied';
 
   @override
+  String get syncStatsPendingMatch => 'Pending match';
+
+  @override
+  String get syncRetryPending => 'Retry after scan';
+
+  @override
+  String syncPendingHint(int count) {
+    return '$count synced changes are waiting for media scan. Scan your library, then retry matching.';
+  }
+
+  @override
+  String syncRetryPendingDone(int applied, int pending) {
+    return 'Applied $applied, remaining pending $pending';
+  }
+
+  @override
   String get syncLastError => 'Last error';
 
   @override

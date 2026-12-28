@@ -419,13 +419,7 @@ impl Library {
                             Some(json!(rules)),
                         )?;
                     }
-                    enqueue_local_op(
-                        conn,
-                        EntityKind::Collection,
-                        &uid,
-                        "deleted",
-                        Some(json!(false)),
-                    )?;
+                    // 注意：重命名/修改描述不发射 `deleted = false`，避免离线重命名误将已被另一设备删除的片单复活。
                 }
             }
             Ok(())
