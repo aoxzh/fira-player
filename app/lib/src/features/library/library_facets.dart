@@ -473,6 +473,45 @@ class LibraryFacetFilter {
         '${matchStatus.id}|${watchStatus.id}|${minRating ?? ''}';
   }
 
+  /// Builds a backend [FiraLibraryFilter] pushing all SQL-queryable facets
+  /// (`videoCodecs`, `resolutions`, `dynamicRanges`, `watchStatus`, `minRating`)
+  /// before pagination (`LIMIT`/`OFFSET`).
+  FiraLibraryFilter toLibraryFilter(
+    LibraryPreferencesState prefs, {
+    String? genre,
+    LibraryYearRange yearRange = LibraryYearRange.all,
+    int limit = kLibraryPageSize,
+    int offset = 0,
+  }) => prefs.toFilter(
+    genre: genre,
+    yearRange: yearRange,
+    videoCodecs: videoCodecs.map((c) => c.id).toList(growable: false),
+    resolutions: resolutions.map((r) => r.id).toList(growable: false),
+    dynamicRanges: dynamicRanges.map((d) => d.id).toList(growable: false),
+    watchedStateOverride:
+        watchStatus == LibraryWatchStatusFilter.all ? null : watchStatus.id,
+    minRating: minRating,
+    limit: limit,
+    offset: offset,
+  );
+
+  /// Stable signature of all backend-pushed query parameters for pagination reset.
+  String querySignature(
+    LibraryPreferencesState prefs, {
+    int? activeCustomId,
+    String? genre,
+    LibraryYearRange yearRange = LibraryYearRange.all,
+  }) {
+    final codecs = (videoCodecs.map((c) => c.id).toList()..sort()).join(',');
+    final res = (resolutions.map((r) => r.id).toList()..sort()).join(',');
+    final dr = (dynamicRanges.map((d) => d.id).toList()..sort()).join(',');
+    final rating = minRating?.toStringAsFixed(2) ?? '';
+    return '${activeCustomId ?? 0}|${prefs.kind ?? 'all'}|${genre ?? ''}|'
+        '${yearRange.name}|${prefs.uhdOnly}|${prefs.hdrOnly}|'
+        '${prefs.hideWatched}|${prefs.favoritesOnly}|${prefs.sortBy}|'
+        '$codecs|$res|$dr|${watchStatus.id}|$rating';
+  }
+
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -522,6 +561,46 @@ class LibrarySmartCollectionRule {
   final LibraryYearRange yearRange;
   final bool favoritesOnly;
   final LibraryFacetFilter facets;
+
+  factory LibrarySmartCollectionRule.seedDraft({
+    required LibraryPreferencesState prefs,
+    required LibraryFacetFilter facets,
+    String? genre,
+    LibraryYearRange yearRange = LibraryYearRange.all,
+  }) {
+    final seededResolutions = <LibraryResolutionTier>{
+      ...facets.resolutions,
+      if (prefs.uhdOnly) LibraryResolutionTier.uhd4k,
+    };
+    final seededDynamicRanges =
+        prefs.hdrOnly && facets.dynamicRanges.isEmpty
+        ? const <LibraryDynamicRange>{
+            LibraryDynamicRange.dolbyVision,
+            LibraryDynamicRange.hdr10Plus,
+            LibraryDynamicRange.hdr10,
+            LibraryDynamicRange.hlg,
+          }
+        : facets.dynamicRanges;
+    final seededWatch =
+        facets.watchStatus != LibraryWatchStatusFilter.all
+        ? facets.watchStatus
+        : (prefs.hideWatched
+              ? LibraryWatchStatusFilter.unwatched
+              : LibraryWatchStatusFilter.all);
+    return LibrarySmartCollectionRule(
+      id: 'sc_${DateTime.now().microsecondsSinceEpoch}',
+      name: '',
+      kind: prefs.kind,
+      genre: genre,
+      yearRange: yearRange,
+      favoritesOnly: prefs.favoritesOnly,
+      facets: facets.copyWith(
+        resolutions: seededResolutions,
+        dynamicRanges: seededDynamicRanges,
+        watchStatus: seededWatch,
+      ),
+    );
+  }
 
   LibrarySmartCollectionRule copyWith({
     String? id,

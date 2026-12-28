@@ -2126,13 +2126,24 @@ impl FiraCore {
             .flatten()
             .is_none_or(|v| v != "false");
         let device_id = self.library.local_device_id().await.unwrap_or_default();
-        let known_files = if force_bypass_shared_index {
-            HashMap::new()
+        let nfo_fp_setting_key = format!("scanner.nfo_fingerprints.{}", source_id.0);
+        let stored_nfo_fingerprints: HashMap<String, u64> = self
+            .library
+            .get_setting(nfo_fp_setting_key.clone())
+            .await
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str::<HashMap<String, u64>>(&raw).ok())
+            .unwrap_or_default();
+        let (known_files, known_nfo_fingerprints) = if force_bypass_shared_index {
+            (HashMap::new(), HashMap::new())
         } else {
-            self.library
+            let kf = self
+                .library
                 .list_known_source_files(source_id)
                 .await
-                .unwrap_or_default()
+                .unwrap_or_default();
+            (kf, stored_nfo_fingerprints.clone())
         };
         let options = ScanOptions {
             probe_headers,
@@ -2141,6 +2152,9 @@ impl FiraCore {
             write_shared_index: shared_index_enabled && record.config.kind != SourceKind::Local,
             device_id,
             known_files,
+            known_nfo_fingerprints,
+            track_nfo_changes: true,
+            known_probes: HashMap::new(),
         };
         let scan_mode = record.config.scan_mode();
         let started_at = std::time::Instant::now();
@@ -2155,43 +2169,52 @@ impl FiraCore {
         );
 
         let mut seen_paths = std::collections::HashSet::new();
+        let mut observed_nfo_fingerprints: HashMap<String, u64> = HashMap::new();
         let mut stats = IngestStats::default();
         let mut flushed_batches = 0usize;
         let mut total_processed = 0u64;
 
         let had_dir_errors = if scan_mode == SourceScanMode::Selected {
             let selected = record.config.selected_paths();
-            let videos = match scan_selected_paths(vfs.as_ref(), &root, &selected, &options).await {
-                Ok(v) => v,
-                Err(err) => {
-                    tracing::warn!(
-                        target: "fira_core::scanner",
-                        source_id = source_id.0,
-                        error = %err,
-                        "selected-path source scan failed"
-                    );
-                    let _ = self
-                        .library
-                        .mark_source_scanned(source_id, Some(err.to_string()))
+            let selected_report =
+                match scan_selected_paths_with_report(vfs.as_ref(), &root, &selected, &options)
+                    .await
+                {
+                    Ok(v) => v,
+                    Err(err) => {
+                        tracing::warn!(
+                            target: "fira_core::scanner",
+                            source_id = source_id.0,
+                            error = %err,
+                            "selected-path source scan failed"
+                        );
+                        let _ = self
+                            .library
+                            .mark_source_scanned(source_id, Some(err.to_string()))
+                            .await;
+                        let _ = self.events.send(CoreEvent::ScanFailed {
+                            source_id,
+                            code: err.code,
+                            detail: err.message.clone(),
+                        });
+                        self.publish_scan_progress(ScanProgressSnapshot {
+                            active: false,
+                            finished: true,
+                            source_id: source_id.0,
+                            source_name: source_name.clone(),
+                            phase: "failed".to_string(),
+                            error: Some(err.message.clone()),
+                            ..Default::default()
+                        })
                         .await;
-                    let _ = self.events.send(CoreEvent::ScanFailed {
-                        source_id,
-                        code: err.code,
-                        detail: err.message.clone(),
-                    });
-                    self.publish_scan_progress(ScanProgressSnapshot {
-                        active: false,
-                        finished: true,
-                        source_id: source_id.0,
-                        source_name: source_name.clone(),
-                        phase: "failed".to_string(),
-                        error: Some(err.message.clone()),
-                        ..Default::default()
-                    })
-                    .await;
-                    return Err(err);
-                }
-            };
+                        return Err(err);
+                    }
+                };
+            for p in &selected_report.skipped_paths {
+                seen_paths.insert(p.clone());
+            }
+            observed_nfo_fingerprints.extend(selected_report.nfo_fingerprints);
+            let videos = selected_report.videos;
             for v in &videos {
                 seen_paths.insert(v.path.as_str().to_string());
             }
@@ -2484,6 +2507,7 @@ impl FiraCore {
                     for p in report.skipped_paths {
                         seen_paths.insert(p);
                     }
+                    observed_nfo_fingerprints.extend(report.nfo_fingerprints);
                     total_processed = seen_paths.len() as u64;
                     report.had_dir_errors
                 }
@@ -2538,6 +2562,21 @@ impl FiraCore {
 
         if scan_guard.is_cancelled() {
             return Ok(IngestStats::default());
+        }
+
+        // 持久化本次扫描观测到的 `.nfo` 指纹映射，供下次增量扫描感知仅 NFO 变更。
+        if !observed_nfo_fingerprints.is_empty() || !stored_nfo_fingerprints.is_empty() {
+            let mut merged_fps = stored_nfo_fingerprints;
+            merged_fps.extend(observed_nfo_fingerprints);
+            if scan_mode == SourceScanMode::All && !had_dir_errors && !seen_paths.is_empty() {
+                merged_fps.retain(|path, _| seen_paths.contains(path));
+            }
+            if let Ok(encoded) = serde_json::to_string(&merged_fps) {
+                let _ = self
+                    .library
+                    .set_setting(nfo_fp_setting_key, encoded)
+                    .await;
+            }
         }
 
         // BUG-NAS-3: 仅在干净的全量扫描（scan_mode == All 且无任何子目录列目录错误）后清理已删除/重命名的文件。
@@ -4216,6 +4255,7 @@ fn validate_source_config(config: &SourceConfig) -> Result<()> {
 pub(crate) struct SelectedPathsScanReport {
     pub(crate) videos: Vec<ScannedVideo>,
     pub(crate) skipped_paths: Vec<String>,
+    pub(crate) nfo_fingerprints: HashMap<String, u64>,
     pub(crate) had_dir_errors: bool,
 }
 
@@ -4230,12 +4270,14 @@ pub(crate) async fn scan_selected_paths_with_report(
         return Ok(SelectedPathsScanReport {
             videos: Vec::new(),
             skipped_paths: Vec::new(),
+            nfo_fingerprints: HashMap::new(),
             had_dir_errors: false,
         });
     }
     let mut seen = std::collections::HashSet::new();
     let mut collected = Vec::new();
     let mut skipped_paths = Vec::new();
+    let mut nfo_fingerprints = HashMap::new();
     let mut had_dir_errors = false;
     let mut succeeded_paths = 0usize;
     let mut last_error: Option<FiraError> = None;
@@ -4307,6 +4349,7 @@ pub(crate) async fn scan_selected_paths_with_report(
                         skipped_paths.push(p);
                     }
                 }
+                nfo_fingerprints.extend(dir_report.nfo_fingerprints);
                 for video in dir_report.videos {
                     if seen.insert(video.path.as_str().to_string()) {
                         collected.push(video);
@@ -4326,18 +4369,40 @@ pub(crate) async fn scan_selected_paths_with_report(
                 if !seen.insert(target.as_str().to_string()) {
                     continue;
                 }
+                let video_nfo_fp = if options.read_nfo {
+                    fira_scanner::compute_single_file_nfo_fingerprint(vfs, &target).await
+                } else {
+                    0
+                };
+                let mut video_unchanged = false;
                 if let Some(&(known_size, known_mtime)) = options.known_files.get(target.as_str()) {
                     if known_size == meta.size && known_mtime == meta.mtime_ms {
-                        skipped_paths.push(target.as_str().to_string());
-                        continue;
+                        video_unchanged = true;
+                        let nfo_changed = if !options.read_nfo {
+                            false
+                        } else if let Some(&known_fp) =
+                            options.known_nfo_fingerprints.get(target.as_str())
+                        {
+                            known_fp != video_nfo_fp
+                        } else {
+                            options.track_nfo_changes && video_nfo_fp != 0
+                        };
+                        if !nfo_changed {
+                            skipped_paths.push(target.as_str().to_string());
+                            nfo_fingerprints.insert(target.as_str().to_string(), video_nfo_fp);
+                            continue;
+                        }
                     }
                 }
+                nfo_fingerprints.insert(target.as_str().to_string(), video_nfo_fp);
                 let parent_name = target
                     .parent()
                     .and_then(|p| p.file_name().map(str::to_string));
                 let parsed_name =
                     fira_scanner::filename::parse_video_filename(file_name, parent_name.as_deref());
-                let probe = if options.probe_headers {
+                let probe = if video_unchanged {
+                    options.known_probes.get(target.as_str()).cloned()
+                } else if options.probe_headers {
                     fira_media_probe::probe_vfs(vfs, &target, Some(meta.size))
                         .await
                         .ok()
@@ -4383,11 +4448,13 @@ pub(crate) async fn scan_selected_paths_with_report(
     Ok(SelectedPathsScanReport {
         videos: collected,
         skipped_paths,
+        nfo_fingerprints,
         had_dir_errors,
     })
 }
 
 /// 在 `SourceScanMode::Selected` 下仅扫描选定的子目录与视频文件，并按路径去重。
+#[cfg(test)]
 async fn scan_selected_paths(
     vfs: &dyn Vfs,
     root: &VfsPath,
@@ -6428,5 +6495,202 @@ mod tests {
         assert!(reopened.iptv_list_playlists().is_empty());
 
         let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[tokio::test]
+    async fn nfo_only_edit_refreshes_plot_on_incremental_scan_and_force_rescan() {
+        let base = std::env::temp_dir().join(format!(
+            "fira_core_nfo_incremental_plot_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let data_dir = base.join("data");
+        let media_dir = base.join("media");
+        let movie_dir = media_dir.join("Dune (2021)");
+        let season_dir = media_dir.join("Andor").join("Season 01");
+        std::fs::create_dir_all(&movie_dir).unwrap();
+        std::fs::create_dir_all(&season_dir).unwrap();
+
+        std::fs::write(movie_dir.join("Dune.2021.mkv"), b"fake-mkv-video-bytes").unwrap();
+        std::fs::write(
+            movie_dir.join("Dune.2021.nfo"),
+            "<movie><title>Dune</title><year>2021</year><plot>Old plot before edit.</plot></movie>",
+        )
+        .unwrap();
+        std::fs::write(
+            media_dir.join("Andor").join("tvshow.nfo"),
+            "<tvshow><title>Andor</title><plot>Show plot v1.</plot></tvshow>",
+        )
+        .unwrap();
+        std::fs::write(
+            season_dir.join("season.nfo"),
+            "<season><seasonnumber>1</seasonnumber><title>Season 1</title><plot>Season plot v1.</plot></season>",
+        )
+        .unwrap();
+        std::fs::write(season_dir.join("Andor.S01E01.mkv"), b"fake-ep1-bytes").unwrap();
+        std::fs::write(
+            season_dir.join("Andor.S01E01.nfo"),
+            "<episodedetails><title>Kassa</title><plot>Episode plot v1.</plot></episodedetails>",
+        )
+        .unwrap();
+
+        let core = FiraCore::open(&data_dir, None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "NfoLocal".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+
+        // 1. Initial scan
+        let s1 = core.scan_source(sid, true).await.unwrap();
+        assert_eq!(s1.added, 2);
+
+        let items = core.library().list_media(None, 20, 0).await.unwrap();
+        let movie = items.iter().find(|m| m.title == "Dune").unwrap();
+        let series = items.iter().find(|m| m.title == "Andor").unwrap();
+        assert_eq!(movie.overview.as_deref(), Some("Old plot before edit."));
+
+        // Seed realistic probe data on movie's media_file & embedded stream (matching exact size/mtime on disk)
+        // so we can verify NFO-only incremental scan reuses existing video probe & embedded streams!
+        let known_map = core.library().list_known_source_files(sid).await.unwrap();
+        let (movie_size, movie_mtime) = known_map["Dune (2021)/Dune.2021.mkv"];
+        core.library()
+            .ingest_scanned_videos(
+                sid,
+                vec![ScannedVideo {
+                    path: VfsPath::parse("Dune (2021)/Dune.2021.mkv").unwrap(),
+                    size: movie_size,
+                    mtime_ms: movie_mtime,
+                    parsed: fira_scanner::filename::parse_video_filename(
+                        "Dune.2021.mkv",
+                        Some("Dune (2021)"),
+                    ),
+                    nfo: Some(fira_scanner::ParsedNfo {
+                        kind: Some(fira_scanner::NfoKind::Movie),
+                        title: Some("Dune".into()),
+                        year: Some(2021),
+                        overview: Some("Old plot before edit.".into()),
+                        ..Default::default()
+                    }),
+                    series_nfo: None,
+                    season_nfo: None,
+                    probe: Some(VideoProbeInfo {
+                        container: "mkv".into(),
+                        duration_ms: 9_300_000,
+                        video_codec: Some("hevc".into()),
+                        width: Some(3840),
+                        height: Some(2160),
+                        hdr: HdrFormat::Hdr10,
+                        bitrate_bps: Some(25_000_000),
+                        streams: vec![MediaStreamInfo {
+                            index: 0,
+                            kind: StreamKind::Video,
+                            codec: "hevc".into(),
+                            language: None,
+                            title: Some("4K Main".into()),
+                            width: Some(3840),
+                            height: Some(2160),
+                            channels: None,
+                            is_default: true,
+                            is_forced: false,
+                            is_external: false,
+                            external_path: None,
+                        }],
+                        chapters: vec![],
+                    }),
+                    external_subtitles: vec![],
+                    sidecar_poster: None,
+                    sidecar_backdrop: None,
+                    sidecar_clearlogo: None,
+                    sidecar_season_poster: None,
+                    sidecar_episode_thumb: None,
+                }],
+            )
+            .await
+            .unwrap();
+
+        // 2. Modify ONLY `<plot>` in movie NFO, episode NFO, and `season.nfo` (do NOT touch .mkv files)
+        std::fs::write(
+            movie_dir.join("Dune.2021.nfo"),
+            "<movie><title>Dune</title><year>2021</year><plot>New plot picked up by normal incremental scan!</plot></movie>",
+        )
+        .unwrap();
+        std::fs::write(
+            season_dir.join("season.nfo"),
+            "<season><seasonnumber>1</seasonnumber><title>Season 1</title><plot>Season plot v2 from incremental scan!</plot></season>",
+        )
+        .unwrap();
+        std::fs::write(
+            season_dir.join("Andor.S01E01.nfo"),
+            "<episodedetails><title>Kassa</title><plot>Episode plot v2 from incremental scan!</plot></episodedetails>",
+        )
+        .unwrap();
+
+        // Normal incremental scan MUST pick up the new plot AND reuse existing video probe/streams!
+        let s2 = core.scan_source(sid, true).await.unwrap();
+        assert_eq!(s2.updated, 2);
+
+        let movie_detail = core.library().get_media_detail(movie.id).await.unwrap();
+        assert_eq!(
+            movie_detail.summary.overview.as_deref(),
+            Some("New plot picked up by normal incremental scan!")
+        );
+        assert_eq!(movie_detail.summary.video_codec.as_deref(), Some("hevc"));
+        assert_eq!(movie_detail.summary.resolution_badge.as_deref(), Some("4K"));
+        assert_eq!(movie_detail.summary.duration_ms, 9_300_000);
+        assert!(
+            movie_detail
+                .streams
+                .iter()
+                .any(|st| !st.is_external && st.codec == "hevc"),
+            "embedded probe streams MUST be preserved on NFO-only incremental scan"
+        );
+
+        let series_detail = core.library().get_media_detail(series.id).await.unwrap();
+        assert_eq!(
+            series_detail.episodes[0].overview.as_deref(),
+            Some("Episode plot v2 from incremental scan!")
+        );
+
+        // 3. Edit `<plot>` again and run force rescan -> MUST also pick up new plot
+        std::fs::write(
+            movie_dir.join("Dune.2021.nfo"),
+            "<movie><title>Dune</title><year>2021</year><plot>Force rescan updated plot v3.</plot></movie>",
+        )
+        .unwrap();
+        let s3 = core.rescan_source(sid, true).await.unwrap();
+        assert_eq!(s3.updated, 2);
+        let movie_after_force = core.library().get_media_detail(movie.id).await.unwrap();
+        assert_eq!(
+            movie_after_force.summary.overview.as_deref(),
+            Some("Force rescan updated plot v3.")
+        );
+
+        // 4. Verify zero-FRB JSON RPC route `__fira_query__:library:items_filtered:` works end-to-end
+        let rpc_key = format!(
+            "{}{}",
+            custom_libraries::QUERY_LIBRARY_ITEMS_FILTERED_PREFIX,
+            serde_json::json!({
+                "kind": "movie",
+                "video_codecs": ["hevc"],
+                "sort_by": "added_asc",
+                "limit": 200,
+                "offset": 0
+            })
+        );
+        let rpc_raw = core.get_setting(rpc_key).await.unwrap().unwrap();
+        let rpc_items: Vec<MediaItemSummary> = serde_json::from_str(&rpc_raw).unwrap();
+        assert_eq!(rpc_items.len(), 1);
+        assert_eq!(rpc_items[0].title, "Dune");
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

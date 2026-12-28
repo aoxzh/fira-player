@@ -54,19 +54,22 @@ enum LibrarySortField {
     LibrarySortField.title => ascending ? 'title_asc' : 'title_desc',
   };
 
-  /// Backend `FiraLibraryFilter.sortBy` key (maps `added_asc`/`rating_asc` to
-  /// their supported backend descending keys so UI can reverse cleanly).
+  /// Backend `FiraLibraryFilter.sortBy` key passed directly to SQL sorting
+  /// (including `added_asc` and `rating_asc` sorted in SQL before `LIMIT`).
   static String toBackendSortBy(String sortBy) => switch (sortBy) {
+    'added_asc' => 'added_asc',
     'title_asc' => 'title_asc',
     'title_desc' => 'title_desc',
     'year_desc' => 'year_desc',
     'year_asc' => 'year_asc',
-    'rating_desc' || 'rating_asc' => 'rating_desc',
-    'added_desc' || 'added_asc' || _ => 'added_desc',
+    'rating_desc' => 'rating_desc',
+    'rating_asc' => 'rating_asc',
+    'added_desc' || _ => 'added_desc',
   };
 
-  static bool requiresClientReverse(String sortBy) =>
-      sortBy == 'added_asc' || sortBy == 'rating_asc';
+  /// All sort directions (including `added_asc` and `rating_asc`) are sorted
+  /// directly in SQL before pagination; client-side reversal is never needed.
+  static bool requiresClientReverse(String sortBy) => false;
 
   static (LibrarySortField field, bool ascending) parseSortBy(String? raw) =>
       switch (raw?.trim()) {
@@ -250,21 +253,45 @@ class LibraryPreferencesState {
   FiraLibraryFilter toFilter({
     String? genre,
     LibraryYearRange yearRange = LibraryYearRange.all,
+    List<String> videoCodecs = const <String>[],
+    List<String> resolutions = const <String>[],
+    List<String> dynamicRanges = const <String>[],
+    String? watchedStateOverride,
+    double? minRating,
     int limit = kLibraryPageSize,
     int offset = 0,
-  }) => FiraLibraryFilter(
-    kind: kind ?? 'all',
-    genre: genre,
-    yearMin: yearRange.minYear,
-    yearMax: yearRange.maxYear,
-    hdrOnly: hdrOnly,
-    minResolutionHeight: uhdOnly ? 2160 : null,
-    watchedState: hideWatched ? 'unwatched' : 'all',
-    favoritesOnly: favoritesOnly,
-    sortBy: LibrarySortField.toBackendSortBy(sortBy),
-    limit: limit,
-    offset: offset,
-  );
+  }) {
+    final effectiveWatched =
+        (watchedStateOverride != null && watchedStateOverride != 'all')
+        ? watchedStateOverride
+        : (hideWatched ? 'unwatched' : 'all');
+    final sortedCodecs = videoCodecs.isEmpty
+        ? const <String>[]
+        : (List<String>.of(videoCodecs)..sort());
+    final sortedResolutions = resolutions.isEmpty
+        ? const <String>[]
+        : (List<String>.of(resolutions)..sort());
+    final sortedDynamicRanges = dynamicRanges.isEmpty
+        ? const <String>[]
+        : (List<String>.of(dynamicRanges)..sort());
+    return FiraLibraryFilter(
+      kind: kind ?? 'all',
+      genre: genre,
+      yearMin: yearRange.minYear,
+      yearMax: yearRange.maxYear,
+      hdrOnly: hdrOnly,
+      minResolutionHeight: uhdOnly ? 2160 : null,
+      videoCodecs: sortedCodecs,
+      resolutions: sortedResolutions,
+      dynamicRanges: sortedDynamicRanges,
+      minRating: minRating,
+      watchedState: effectiveWatched,
+      favoritesOnly: favoritesOnly,
+      sortBy: LibrarySortField.toBackendSortBy(sortBy),
+      limit: limit,
+      offset: offset,
+    );
+  }
 
   LibraryPreferencesState copyWith({
     Object? kind = _sentinel,

@@ -87,6 +87,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   int _nextOffset = kLibraryPageSize;
   bool _loadingMore = false;
   bool _exhausted = false;
+  bool _loadMoreFailed = false;
   int _pageRequestGen = 0;
 
   // Cached layout metrics for A–Z jump scrolling.
@@ -107,10 +108,25 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     super.dispose();
   }
 
+  FiraLibraryFilter _buildFilter(
+    LibraryPreferencesState prefs, {
+    required int limit,
+    required int offset,
+  }) => _facets.toLibraryFilter(
+    prefs,
+    genre: _selectedGenre,
+    yearRange: _yearRange,
+    limit: limit,
+    offset: offset,
+  );
+
   String _querySignature(LibraryPreferencesState prefs, int? activeCustomId) =>
-      '${activeCustomId ?? 0}|${prefs.kind ?? 'all'}|${_selectedGenre ?? ''}|${_yearRange.name}|'
-      '${prefs.uhdOnly}|${prefs.hdrOnly}|${prefs.hideWatched}|'
-      '${prefs.favoritesOnly}|${prefs.sortBy}';
+      _facets.querySignature(
+        prefs,
+        activeCustomId: activeCustomId,
+        genre: _selectedGenre,
+        yearRange: _yearRange,
+      );
 
   void _resetPaginationIfNeeded(String signature, int refreshTick) {
     if (_activeQuerySignature == signature &&
@@ -124,6 +140,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     _nextOffset = kLibraryPageSize;
     _loadingMore = false;
     _exhausted = false;
+    _loadMoreFailed = false;
     _pageRequestGen++;
     if (_scrollController.hasClients) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -147,9 +164,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     if (_loadingMore || _exhausted) return;
     final prefs = ref.read(libraryPreferencesProvider);
     final activeCustomId = ref.read(activeCustomLibraryIdProvider);
-    final page0Filter = prefs.toFilter(
-      genre: _selectedGenre,
-      yearRange: _yearRange,
+    final page0Filter = _buildFilter(
+      prefs,
       limit: kLibraryPageSize,
       offset: 0,
     );
@@ -172,11 +188,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
 
     final gen = _pageRequestGen;
     final offset = _nextOffset;
-    setState(() => _loadingMore = true);
+    setState(() {
+      _loadingMore = true;
+      _loadMoreFailed = false;
+    });
     try {
-      final nextFilter = prefs.toFilter(
-        genre: _selectedGenre,
-        yearRange: _yearRange,
+      final nextFilter = _buildFilter(
+        prefs,
         limit: kLibraryPageSize,
         offset: offset,
       );
@@ -214,7 +232,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       });
     } catch (_) {
       if (mounted && gen == _pageRequestGen) {
-        setState(() => _loadingMore = false);
+        setState(() {
+          _loadingMore = false;
+          _loadMoreFailed = true;
+        });
       }
     }
   }
@@ -309,41 +330,14 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     bool seedFromCurrent = false,
   }) async {
     final prefs = ref.read(libraryPreferencesProvider);
-    LibrarySmartCollectionRule? draft;
-    if (existing == null && seedFromCurrent) {
-      final seededResolutions = <LibraryResolutionTier>{
-        ..._facets.resolutions,
-        if (prefs.uhdOnly) LibraryResolutionTier.uhd4k,
-      };
-      final seededDynamicRanges =
-          prefs.hdrOnly && _facets.dynamicRanges.isEmpty
-          ? const <LibraryDynamicRange>{
-              LibraryDynamicRange.dolbyVision,
-              LibraryDynamicRange.hdr10Plus,
-              LibraryDynamicRange.hdr10,
-              LibraryDynamicRange.hlg,
-            }
-          : _facets.dynamicRanges;
-      final seededWatch =
-          _facets.watchStatus != LibraryWatchStatusFilter.all
-          ? _facets.watchStatus
-          : (prefs.hideWatched
-                ? LibraryWatchStatusFilter.unwatched
-                : LibraryWatchStatusFilter.all);
-      draft = LibrarySmartCollectionRule(
-        id: 'sc_${DateTime.now().microsecondsSinceEpoch}',
-        name: '',
-        kind: prefs.kind,
-        genre: _selectedGenre,
-        yearRange: _yearRange,
-        favoritesOnly: prefs.favoritesOnly,
-        facets: _facets.copyWith(
-          resolutions: seededResolutions,
-          dynamicRanges: seededDynamicRanges,
-          watchStatus: seededWatch,
-        ),
-      );
-    }
+    final draft = (existing == null && seedFromCurrent)
+        ? LibrarySmartCollectionRule.seedDraft(
+            prefs: prefs,
+            facets: _facets,
+            genre: _selectedGenre,
+            yearRange: _yearRange,
+          )
+        : null;
     final result = await showSmartCollectionBuilderSheet(
       context: context,
       genres: genres,
@@ -595,9 +589,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final signature = _querySignature(prefs, activeCustomLibrary?.id);
     _resetPaginationIfNeeded(signature, refreshTick);
 
-    final filter = prefs.toFilter(
-      genre: _selectedGenre,
-      yearRange: _yearRange,
+    final filter = _buildFilter(
+      prefs,
       limit: kLibraryPageSize,
       offset: 0,
     );
@@ -639,11 +632,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final combinedForHeader = _extraItems.isEmpty
         ? loadedPage0
         : <FiraMediaItem>[...loadedPage0, ..._extraItems];
-    final reversedForHeader = LibrarySortField.requiresClientReverse(prefs.sortBy)
-        ? combinedForHeader.reversed.toList(growable: false)
-        : combinedForHeader;
     final orderedForHeader = _facets.applyToItems(
-      reversedForHeader,
+      combinedForHeader,
       knownUnmatchedIds: unmatchedIds,
       audioSpecsByItemId: _audioSpecsCache,
     );
@@ -845,17 +835,32 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               final combined = _extraItems.isEmpty
                   ? page0
                   : <FiraMediaItem>[...page0, ..._extraItems];
-              final ordered = LibrarySortField.requiresClientReverse(prefs.sortBy)
-                  ? combined.reversed.toList(growable: false)
-                  : combined;
-              _scheduleAudioSpecProbing(ordered);
+              _scheduleAudioSpecProbing(combined);
               final items = _facets.applyToItems(
-                ordered,
+                combined,
                 knownUnmatchedIds: unmatchedIds,
                 audioSpecsByItemId: _audioSpecsCache,
               );
               final canLoadMore =
                   !_exhausted && page0.length >= kLibraryPageSize;
+              final waitingForAudioProbes =
+                  _facets.audioSpecs.isNotEmpty &&
+                  combined.any(
+                    (m) => m.id > 0 && !_audioSpecsCache.containsKey(m.id),
+                  );
+              final shouldAutoFetchNextPage =
+                  items.isEmpty &&
+                  canLoadMore &&
+                  !waitingForAudioProbes &&
+                  !_loadMoreFailed;
+              if (shouldAutoFetchNextPage && !_loadingMore) {
+                final gen = _pageRequestGen;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted && gen == _pageRequestGen && !_loadingMore && !_exhausted && !_loadMoreFailed) {
+                    unawaited(_loadNextPage());
+                  }
+                });
+              }
 
               Widget content;
               if (prefs.viewMode == LibraryViewMode.folder) {
@@ -881,7 +886,15 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   ),
                 );
               } else if (items.isEmpty) {
-                if (hasFilters) {
+                if (shouldAutoFetchNextPage || _loadingMore || waitingForAudioProbes) {
+                  content = Center(
+                    key: const Key('library_filter_loading_more'),
+                    child: Padding(
+                      padding: EdgeInsets.only(bottom: bottomClearance),
+                      child: const CircularProgressIndicator(),
+                    ),
+                  );
+                } else if (hasFilters) {
                   content = FiraEmptyState(
                     key: ValueKey('lib_empty_filtered_$filterTransitionKey'),
                     pose: FiraMascotPose.thinking,

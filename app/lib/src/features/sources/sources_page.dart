@@ -202,7 +202,9 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
         progress.startScan(sourceId: src.id, sourceName: src.name, sourceIndex: i + 1, sourceTotal: eligible.length);
         setState(() => _scanningIds.add(src.id));
         try {
-          final (added, updated) = await core.scanSource(src.id);
+          final (added, updated) = force
+              ? await core.rescanSource(src.id, force: true)
+              : await core.scanSource(src.id);
           if (_deletedIds.contains(src.id)) continue;
           totalAdded += added;
           totalUpdated += updated;

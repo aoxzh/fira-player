@@ -139,6 +139,14 @@ pub struct ScanOptions {
     /// 预加载的已入库文件快照（`vfs_path -> (size, mtime_ms)`）：命中且未变更时跳过探针、NFO 读与入库，
     /// 并通过 [`ScanStreamReport::skipped_paths`] 回传以保护增量清理安全。
     pub known_files: HashMap<String, (u64, i64)>,
+    /// 预加载的已入库文件关联 `.nfo` 指纹快照（`vfs_path -> nfo_fingerprint`）：
+    /// 当视频 `(size, mtime_ms)` 未变更但 `.nfo`（含侧车/`movie.nfo`/`tvshow.nfo`/`season.nfo`）变更时，
+    /// 增量扫描会刷新元数据并跳过重复视频容器探测。
+    pub known_nfo_fingerprints: HashMap<String, u64>,
+    /// 是否严格跟踪 NFO 变更（为 `true` 时，已入库文件若尚无历史 NFO 指纹且当前存在关联 NFO，则刷新一次 NFO 并复用既有探针）。
+    pub track_nfo_changes: bool,
+    /// 可选的已缓存视频探测结果（`vfs_path -> VideoProbeInfo`），供仅 NFO 变更的增量刷新直接复用而无需重复探测视频文件。
+    pub known_probes: HashMap<String, VideoProbeInfo>,
 }
 
 impl Default for ScanOptions {
@@ -150,6 +158,9 @@ impl Default for ScanOptions {
             write_shared_index: false,
             device_id: String::new(),
             known_files: HashMap::new(),
+            known_nfo_fingerprints: HashMap::new(),
+            track_nfo_changes: false,
+            known_probes: HashMap::new(),
         }
     }
 }
@@ -163,6 +174,8 @@ pub struct ScanDirectoryReport {
     pub had_dir_errors: bool,
     /// 命中 `known_files` 且未发生尺寸/修改时间变化、因而跳过探测与重复入库的存活路径列表。
     pub skipped_paths: Vec<String>,
+    /// 本次扫描观测到的每个视频文件关联 `.nfo` 指纹（含跳过项与新扫描项），供调用方持久化。
+    pub nfo_fingerprints: HashMap<String, u64>,
 }
 
 /// 流式目录扫描汇总报告（批次回调完成后返回）。
@@ -174,6 +187,8 @@ pub struct ScanStreamReport {
     pub had_dir_errors: bool,
     /// 命中 `known_files` 且未变更而跳过的存活路径列表（调用方应并入 `seen_paths`）。
     pub skipped_paths: Vec<String>,
+    /// 本次扫描观测到的每个视频文件关联 `.nfo` 指纹（含跳过项与新扫描项），供调用方持久化。
+    pub nfo_fingerprints: HashMap<String, u64>,
 }
 
 /// 采样/预告片类垃圾视频体积阈值（150 MiB）。
@@ -328,6 +343,7 @@ pub async fn scan_directory_with_report(
         videos: collected,
         had_dir_errors: report.had_dir_errors,
         skipped_paths: report.skipped_paths,
+        nfo_fingerprints: report.nfo_fingerprints,
     })
 }
 
@@ -349,10 +365,13 @@ where
     let mut total_videos = 0u64;
     let mut had_dir_errors = false;
     let mut skipped_paths = Vec::new();
-    // 缓存剧集根目录的 `tvshow.nfo`、`season.nfo` 与侧车海报/剧照/clearlogo/分季海报，
-    // 以便 `Show/Season 01/ep.mkv` 与 `Show/Season 01/Extras/ep.mkv` 子目录准确继承
-    let mut dir_tvshow_cache: HashMap<String, (ParsedNfo, u64)> = HashMap::new();
-    let mut dir_season_nfo_cache: HashMap<String, (ParsedNfo, u64)> = HashMap::new();
+    let mut nfo_fingerprints: HashMap<String, u64> = HashMap::new();
+    // 缓存剧集根目录的 `tvshow.nfo`、`season.nfo` 元数据指纹（0 网络读）与按需解析缓存，
+    // 以便 `Show/Season 01/ep.mkv` 与 `Show/Season 01/Extras/ep.mkv` 子目录准确继承并支持仅 NFO 变更增量刷新。
+    let mut dir_tvshow_meta_cache: HashMap<String, (VfsPath, u64)> = HashMap::new();
+    let mut dir_season_meta_cache: HashMap<String, (VfsPath, u64)> = HashMap::new();
+    let mut dir_tvshow_parsed_cache: HashMap<String, Option<ParsedNfo>> = HashMap::new();
+    let mut dir_season_parsed_cache: HashMap<String, Option<ParsedNfo>> = HashMap::new();
     let mut dir_artwork_cache: HashMap<String, DirArtwork> = HashMap::new();
     let mut shared_index_writable = options.write_shared_index && vfs.capabilities().writable;
     let concurrency = vfs.capabilities().suggested_concurrency.clamp(1, 8);
@@ -702,33 +721,29 @@ where
             }
 
             // 即使当前目录不含直属视频（典型结构：`Show/tvshow.nfo` + `Show/poster.jpg` + `Show/Season 01/ep.mkv`），
-            // 也先记录该目录的 `tvshow.nfo`、`season.nfo` 与侧车艺术图供子目录继承。
-            let mut dir_tvshow_nfo: Option<ParsedNfo> = None;
-            let mut inherited_nfo_fp: u64 = 0;
-            let mut dir_season_nfo: Option<ParsedNfo> = None;
+            // 也先记录该目录的 `tvshow.nfo`、`season.nfo` 元数据指纹与侧车艺术图供子目录继承（仅在存在非跳过视频时按需读取内容）。
+            let mut local_tvshow_entry: Option<(VfsPath, u64)> = None;
+            let mut local_season_entry: Option<(VfsPath, u64)> = None;
             if options.read_nfo {
                 if let Some((tv_path, tv_size, tv_mtime)) = nfo_files.iter().find(|(p, _, _)| {
                     p.file_name()
                         .unwrap_or_default()
                         .eq_ignore_ascii_case("tvshow.nfo")
                 }) {
-                    dir_tvshow_nfo = read_nfo_file(vfs, tv_path).await;
-                    if let Some(ref parsed_tv) = dir_tvshow_nfo {
-                        let fp = hash_nfo_entry("tvshow.nfo", *tv_size, *tv_mtime);
-                        dir_tvshow_cache.insert(dir.as_str().to_string(), (parsed_tv.clone(), fp));
-                    }
+                    let fp = hash_nfo_entry("tvshow.nfo", *tv_size, *tv_mtime);
+                    let entry = (tv_path.clone(), fp);
+                    dir_tvshow_meta_cache.insert(dir.as_str().to_string(), entry.clone());
+                    local_tvshow_entry = Some(entry);
                 }
                 if let Some((season_path, s_size, s_mtime)) = nfo_files.iter().find(|(p, _, _)| {
                     p.file_name()
                         .unwrap_or_default()
                         .eq_ignore_ascii_case("season.nfo")
                 }) {
-                    dir_season_nfo = read_nfo_file(vfs, season_path).await;
-                    if let Some(ref parsed_season) = dir_season_nfo {
-                        let fp = hash_nfo_entry("season.nfo", *s_size, *s_mtime);
-                        dir_season_nfo_cache
-                            .insert(dir.as_str().to_string(), (parsed_season.clone(), fp));
-                    }
+                    let fp = hash_nfo_entry("season.nfo", *s_size, *s_mtime);
+                    let entry = (season_path.clone(), fp);
+                    dir_season_meta_cache.insert(dir.as_str().to_string(), entry.clone());
+                    local_season_entry = Some(entry);
                 }
             }
             if !dir_art.is_empty() {
@@ -748,21 +763,25 @@ where
 
             // 若本目录无 `tvshow.nfo` / `season.nfo` 或海报（如位于 `Show/Season 01/` 或 `Show/Season 01/Extras/` 下），
             // 自动向最多 3 级祖先目录回退继承；位于分季目录内时，剧集主海报优先继承剧集根目录 `poster.*`。
+            let mut effective_tvshow_entry = local_tvshow_entry.clone();
+            let mut effective_season_entry = local_season_entry.clone();
+            let mut inherited_tvshow_fp: u64 = 0;
+            let mut inherited_season_fp: u64 = 0;
             let mut ancestor_cursor = dir.parent();
             for _ in 0..3 {
                 let Some(anc) = ancestor_cursor else {
                     break;
                 };
-                if dir_tvshow_nfo.is_none() {
-                    if let Some((inherited, fp)) = dir_tvshow_cache.get(anc.as_str()) {
-                        dir_tvshow_nfo = Some(inherited.clone());
-                        inherited_nfo_fp ^= *fp;
+                if effective_tvshow_entry.is_none() {
+                    if let Some((anc_path, fp)) = dir_tvshow_meta_cache.get(anc.as_str()) {
+                        effective_tvshow_entry = Some((anc_path.clone(), *fp));
+                        inherited_tvshow_fp = *fp;
                     }
                 }
-                if dir_season_nfo.is_none() {
-                    if let Some((inherited, fp)) = dir_season_nfo_cache.get(anc.as_str()) {
-                        dir_season_nfo = Some(inherited.clone());
-                        inherited_nfo_fp ^= fp.rotate_left(7);
+                if effective_season_entry.is_none() {
+                    if let Some((anc_path, fp)) = dir_season_meta_cache.get(anc.as_str()) {
+                        effective_season_entry = Some((anc_path.clone(), *fp));
+                        inherited_season_fp = *fp;
                     }
                 }
                 if let Some(parent_art) = dir_artwork_cache.get(anc.as_str()) {
@@ -788,6 +807,14 @@ where
                 }
                 ancestor_cursor = anc.parent();
             }
+            let inherited_nfo_fp = inherited_tvshow_fp ^ inherited_season_fp.rotate_left(7);
+            // 先计算目录及继承祖先 `.nfo` 文件指纹，再做 `known_files` 增量跳过判定：
+            // 这样仅编辑 sidecar/`movie.nfo`/`tvshow.nfo`/`season.nfo` 也能被增量扫描及时感知。
+            let dir_nfo_fingerprint = if options.read_nfo {
+                compute_dir_nfo_fingerprint(&nfo_files, inherited_nfo_fp)
+            } else {
+                0
+            };
 
             // 仅在存在 `Subs` / `Subtitles` 子目录时顺带收集外挂字幕（避免重复与无效网络列目录）
             for sd in &sub_dirs {
@@ -818,17 +845,42 @@ where
 
             // 对每个视频运行智能解析（自动识别 Jellyfin / 动漫二级特典文件夹与后缀），
             // 仅跳过无任何所属父影片/剧集目录的根目录孤立特典文件夹（如 `<root>/Trailers/Ghost.mkv`）。
-            // 命中 `known_files` 且 size + mtime_ms 均未变化时直接跳过探针、NFO 与重复入库。
+            // 命中 `known_files` 且视频 `(size, mtime_ms)` 与关联 `.nfo` 指纹均未变化时直接跳过探针、NFO 与重复入库；
+            // 若仅 `.nfo` 变更，则刷新 NFO 元数据并标记 `video_unchanged = true` 以复用既有视频探针结果。
             let mut eligible_videos = Vec::with_capacity(videos.len());
             let mut skipped_in_dir = 0usize;
             for (video, file_name) in videos.into_iter().zip(video_names) {
+                let video_nfo_fp = if options.read_nfo {
+                    compute_video_nfo_fingerprint(
+                        &file_name,
+                        &nfo_files,
+                        inherited_tvshow_fp,
+                        inherited_season_fp,
+                    )
+                } else {
+                    0
+                };
+                let mut video_unchanged = false;
                 if let Some(&(known_size, known_mtime)) =
                     options.known_files.get(video.path.as_str())
                 {
                     if known_size == video.meta.size && known_mtime == video.meta.mtime_ms {
-                        skipped_paths.push(video.path.as_str().to_string());
-                        skipped_in_dir += 1;
-                        continue;
+                        video_unchanged = true;
+                        let nfo_changed = if !options.read_nfo {
+                            false
+                        } else if let Some(&known_fp) =
+                            options.known_nfo_fingerprints.get(video.path.as_str())
+                        {
+                            known_fp != video_nfo_fp
+                        } else {
+                            options.track_nfo_changes && video_nfo_fp != 0
+                        };
+                        if !nfo_changed {
+                            skipped_paths.push(video.path.as_str().to_string());
+                            nfo_fingerprints.insert(video.path.as_str().to_string(), video_nfo_fp);
+                            skipped_in_dir += 1;
+                            continue;
+                        }
                     }
                 }
                 let fresh_parsed =
@@ -839,36 +891,83 @@ where
                 {
                     continue;
                 }
-                eligible_videos.push((video, file_name, fresh_parsed));
+                nfo_fingerprints.insert(video.path.as_str().to_string(), video_nfo_fp);
+                eligible_videos.push((video, file_name, fresh_parsed, video_unchanged));
             }
             if eligible_videos.is_empty() {
                 continue;
             }
 
-            // 计算目录及继承祖先 `.nfo` 文件的 mtime+size 指纹：新增或修改任意 `.nfo` 立即失效 `.fira/index` 旧缓存。
-            let dir_nfo_fingerprint = compute_dir_nfo_fingerprint(&nfo_files, inherited_nfo_fp);
+            // 按需解析当前目录或祖先目录的 `tvshow.nfo` 与 `season.nfo`（已跳过目录零读取）。
+            let dir_tvshow_nfo: Option<ParsedNfo> = if options.read_nfo {
+                if let Some((ref tv_path, _)) = effective_tvshow_entry {
+                    let key = tv_path.as_str().to_string();
+                    if let Some(cached) = dir_tvshow_parsed_cache.get(&key) {
+                        cached.clone()
+                    } else {
+                        let parsed = read_nfo_file(vfs, tv_path).await;
+                        dir_tvshow_parsed_cache.insert(key, parsed.clone());
+                        parsed
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let dir_season_nfo: Option<ParsedNfo> = if options.read_nfo {
+                if let Some((ref season_path, _)) = effective_season_entry {
+                    let key = season_path.as_str().to_string();
+                    if let Some(cached) = dir_season_parsed_cache.get(&key) {
+                        cached.clone()
+                    } else {
+                        let parsed = read_nfo_file(vfs, season_path).await;
+                        dir_season_parsed_cache.insert(key, parsed.clone());
+                        parsed
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
 
             // 尝试加载该目录的 .fira/index 共享分片（命中 size + mtime 且 nfo_fingerprint 未变更时跳过 NFO 与探针网络读；
-            // 但始终用当前版本文件名解析器重算 `parsed`，自动修复旧版分片遗留的脏标题）。
-            let cached_map: HashMap<String, ShardEntry> = if options.use_shared_index {
-                shared_index::read_shard(vfs, &dir)
-                    .await
-                    .ok()
-                    .flatten()
-                    .filter(|(hdr, _)| {
-                        !options.read_nfo
-                            || hdr
-                                .nfo_fingerprint
-                                .is_none_or(|fp| fp == dir_nfo_fingerprint)
+            // 即使 nfo_fingerprint 变更导致 NFO 缓存失效，仍可保留匹配 `(size, mtime_ms)` 的旧探针结果复用）。
+            let raw_shard = if options.use_shared_index {
+                shared_index::read_shard(vfs, &dir).await.ok().flatten()
+            } else {
+                None
+            };
+            let shard_nfo_valid = raw_shard.as_ref().is_some_and(|(hdr, _)| {
+                !options.read_nfo
+                    || hdr
+                        .nfo_fingerprint
+                        .is_none_or(|fp| fp == dir_nfo_fingerprint)
+            });
+            let cached_map: HashMap<String, ShardEntry> = if shard_nfo_valid {
+                raw_shard
+                    .as_ref()
+                    .map(|(_, list)| {
+                        list.iter()
+                            .cloned()
+                            .map(|e| (e.name.clone(), e))
+                            .collect()
                     })
-                    .map(|(_, list)| list.into_iter().map(|e| (e.name.clone(), e)).collect())
                     .unwrap_or_default()
             } else {
                 HashMap::new()
             };
+            let shard_probe_map: HashMap<String, (u64, i64, VideoProbeInfo)> = raw_shard
+                .map(|(_, list)| {
+                    list.into_iter()
+                        .filter_map(|e| e.probe.map(|p| (e.name, (e.size, e.mtime_ms, p))))
+                        .collect()
+                })
+                .unwrap_or_default();
 
             let mut shard_dirty = cached_map.len() != eligible_videos.len();
-            let has_cache_miss = eligible_videos.iter().any(|(video, file_name, _)| {
+            let has_cache_miss = eligible_videos.iter().any(|(video, file_name, _, _)| {
                 cached_map
                     .get(file_name)
                     .filter(|e| {
@@ -906,10 +1005,11 @@ where
             let season_posters_ref = &season_posters;
             let season_all_poster_ref = &season_all_poster;
             let cached_map_ref = &cached_map;
+            let shard_probe_map_ref = &shard_probe_map;
 
             let processed_dir: Vec<(ShardEntry, ScannedVideo, bool)> =
             stream::iter(eligible_videos.into_iter().map(
-                |(video, file_name, fresh_parsed)| async move {
+                |(video, file_name, fresh_parsed, video_unchanged)| async move {
                     let v_stem = stem_of(&file_name);
                     let v_stem_lower = v_stem.to_ascii_lowercase();
 
@@ -970,7 +1070,35 @@ where
                                 }
                             }
 
-                            let probe = if options.probe_headers {
+                            let reused_probe = if video_unchanged {
+                                options
+                                    .known_probes
+                                    .get(video.path.as_str())
+                                    .cloned()
+                                    .or_else(|| {
+                                        shard_probe_map_ref
+                                            .get(&file_name)
+                                            .filter(|(sz, mt, _)| {
+                                                *sz == video.meta.size && *mt == video.meta.mtime_ms
+                                            })
+                                            .map(|(_, _, p)| p.clone())
+                                    })
+                            } else {
+                                shard_probe_map_ref
+                                    .get(&file_name)
+                                    .filter(|(sz, mt, _)| {
+                                        *sz == video.meta.size && *mt == video.meta.mtime_ms
+                                    })
+                                    .map(|(_, _, p)| p.clone())
+                            };
+
+                            let probe = if reused_probe.is_some() {
+                                reused_probe
+                            } else if video_unchanged {
+                                // 视频文件 `(size, mtime_ms)` 未变更且仅因 `.nfo` 变更触发增量刷新：
+                                // 跳过昂贵的容器头尾重探，由入库层保留数据库已有探测与内封轨信息。
+                                None
+                            } else if options.probe_headers {
                                 if ext_lower(&file_name).as_deref() == Some("iso") {
                                     let mut info = VideoProbeInfo {
                                         container: "iso".to_string(),
@@ -1147,6 +1275,7 @@ where
         total_videos,
         had_dir_errors,
         skipped_paths,
+        nfo_fingerprints,
     })
 }
 
@@ -1669,6 +1798,127 @@ fn compute_dir_nfo_fingerprint(nfo_files: &[(VfsPath, u64, i64)], inherited_fp: 
     } else {
         h
     }
+}
+
+/// 计算单个视频文件关联的所有 `.nfo`（同名侧车 `<stem>.nfo`、`movie.nfo`、`tvshow.nfo`、`season.nfo`
+/// 及祖先目录继承的 `tvshow.nfo`/`season.nfo`）的确定性指纹；无任何关联 `.nfo` 时返回 `0`。
+pub fn compute_video_nfo_fingerprint(
+    file_name: &str,
+    nfo_files: &[(VfsPath, u64, i64)],
+    inherited_tvshow_fp: u64,
+    inherited_season_fp: u64,
+) -> u64 {
+    let v_stem = stem_of(file_name);
+    let mut items: Vec<(String, u64, i64)> = Vec::new();
+    let mut has_local_tvshow = false;
+    let mut has_local_season = false;
+    for (p, sz, mt) in nfo_files {
+        let nfo_name = p.file_name().unwrap_or_default();
+        let lower = nfo_name.to_ascii_lowercase();
+        let is_tvshow = lower == "tvshow.nfo";
+        let is_season = lower == "season.nfo";
+        let is_movie = lower == "movie.nfo";
+        let is_sidecar = stem_of(nfo_name).eq_ignore_ascii_case(v_stem);
+        if is_tvshow {
+            has_local_tvshow = true;
+        }
+        if is_season {
+            has_local_season = true;
+        }
+        if is_sidecar || is_movie || is_tvshow || is_season {
+            items.push((lower, *sz, *mt));
+        }
+    }
+    let eff_tv_fp = if has_local_tvshow { 0 } else { inherited_tvshow_fp };
+    let eff_season_fp = if has_local_season { 0 } else { inherited_season_fp };
+    let inherited_fp = eff_tv_fp ^ eff_season_fp.rotate_left(7);
+    if items.is_empty() && inherited_fp == 0 {
+        return 0;
+    }
+    items.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ inherited_fp;
+    for (name, sz, mt) in items {
+        let entry_h = hash_nfo_entry(&name, sz, mt);
+        for b in entry_h.to_le_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    if h == 0 {
+        1
+    } else {
+        h
+    }
+}
+
+/// 为单个选定视频文件计算同目录及最多 3 级祖先目录关联 `.nfo` 的指纹（仅执行 `list_dir`，不读取 NFO 正文）。
+pub async fn compute_single_file_nfo_fingerprint(vfs: &dyn Vfs, file_path: &VfsPath) -> u64 {
+    let Some(file_name) = file_path.file_name() else {
+        return 0;
+    };
+    let parent_dir = file_path.parent().unwrap_or_else(VfsPath::root);
+    let entries = match vfs.list_dir(&parent_dir).await {
+        Ok(e) => e,
+        Err(_) => return 0,
+    };
+    let mut nfo_files: Vec<(VfsPath, u64, i64)> = Vec::new();
+    let mut has_local_tvshow = false;
+    let mut has_local_season = false;
+    for entry in entries {
+        if entry.meta.kind != EntryKind::File {
+            continue;
+        }
+        let name = entry.path.file_name().unwrap_or_default();
+        if name.starts_with('.') {
+            continue;
+        }
+        let lower = name.to_ascii_lowercase();
+        if lower.ends_with(".nfo") {
+            if lower == "tvshow.nfo" {
+                has_local_tvshow = true;
+            } else if lower == "season.nfo" {
+                has_local_season = true;
+            }
+            nfo_files.push((entry.path, entry.meta.size, entry.meta.mtime_ms));
+        }
+    }
+    let mut inherited_tvshow_fp: u64 = 0;
+    let mut inherited_season_fp: u64 = 0;
+    if !has_local_tvshow || !has_local_season {
+        let mut cursor = parent_dir.parent();
+        for _ in 0..3 {
+            let Some(anc) = cursor else {
+                break;
+            };
+            if let Ok(anc_entries) = vfs.list_dir(&anc).await {
+                for entry in anc_entries {
+                    if entry.meta.kind != EntryKind::File {
+                        continue;
+                    }
+                    let lower = entry
+                        .path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_ascii_lowercase();
+                    if !has_local_tvshow && inherited_tvshow_fp == 0 && lower == "tvshow.nfo" {
+                        inherited_tvshow_fp =
+                            hash_nfo_entry("tvshow.nfo", entry.meta.size, entry.meta.mtime_ms);
+                    }
+                    if !has_local_season && inherited_season_fp == 0 && lower == "season.nfo" {
+                        inherited_season_fp =
+                            hash_nfo_entry("season.nfo", entry.meta.size, entry.meta.mtime_ms);
+                    }
+                }
+            }
+            if (has_local_tvshow || inherited_tvshow_fp != 0)
+                && (has_local_season || inherited_season_fp != 0)
+            {
+                break;
+            }
+            cursor = anc.parent();
+        }
+    }
+    compute_video_nfo_fingerprint(file_name, &nfo_files, inherited_tvshow_fp, inherited_season_fp)
 }
 
 /// 单文件扫描时探测出的同目录及祖先目录侧车 NFO、外挂字幕与 Emby/Kodi 本地艺术图。
@@ -3224,6 +3474,269 @@ mod tests {
             dune2.nfo.as_ref().and_then(|n| n.title.as_deref()),
             Some("沙丘·已更新NFO")
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn nfo_only_edit_triggers_incremental_refresh_and_reuses_probe() {
+        use async_trait::async_trait;
+        use bytes::Bytes;
+        use fira_types::SourceKind;
+        use fira_vfs::{DirEntry, FileMeta, VfsCapabilities};
+        use std::ops::Range;
+        use std::sync::Mutex;
+
+        struct TrackingVfs {
+            inner: LocalVfs,
+            read_paths: Mutex<Vec<String>>,
+        }
+
+        #[async_trait]
+        impl Vfs for TrackingVfs {
+            fn kind(&self) -> SourceKind {
+                SourceKind::Local
+            }
+            fn capabilities(&self) -> VfsCapabilities {
+                self.inner.capabilities()
+            }
+            async fn list_dir(&self, dir: &VfsPath) -> Result<Vec<DirEntry>> {
+                self.inner.list_dir(dir).await
+            }
+            async fn stat(&self, path: &VfsPath) -> Result<FileMeta> {
+                self.inner.stat(path).await
+            }
+            async fn read_range(&self, path: &VfsPath, range: Range<u64>) -> Result<Bytes> {
+                if let Ok(mut g) = self.read_paths.lock() {
+                    g.push(path.as_str().to_string());
+                }
+                self.inner.read_range(path, range).await
+            }
+            async fn write_atomic(&self, path: &VfsPath, data: Bytes) -> Result<()> {
+                self.inner.write_atomic(path, data).await
+            }
+            async fn create_dir_all(&self, path: &VfsPath) -> Result<()> {
+                self.inner.create_dir_all(path).await
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!(
+            "fira_nfo_incremental_reuse_{}_{}",
+            std::process::id(),
+            fira_types::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let movie_dir = dir.join("Arrival (2016)");
+        let show_dir = dir.join("Andor");
+        let s01_dir = show_dir.join("Season 01");
+        std::fs::create_dir_all(&movie_dir).unwrap();
+        std::fs::create_dir_all(&s01_dir).unwrap();
+
+        std::fs::write(movie_dir.join("Arrival.2016.mkv"), b"movie-video-bytes").unwrap();
+        std::fs::write(
+            movie_dir.join("Arrival.2016.nfo"),
+            "<movie><title>Arrival</title><plot>Original movie plot.</plot></movie>",
+        )
+        .unwrap();
+
+        std::fs::write(
+            show_dir.join("tvshow.nfo"),
+            "<tvshow><title>Andor</title><plot>Original show plot.</plot></tvshow>",
+        )
+        .unwrap();
+        std::fs::write(
+            s01_dir.join("season.nfo"),
+            "<season><seasonnumber>1</seasonnumber><title>Season 1</title><plot>Original season plot.</plot></season>",
+        )
+        .unwrap();
+        std::fs::write(s01_dir.join("Andor.S01E01.mkv"), b"ep1-video-bytes").unwrap();
+        std::fs::write(
+            s01_dir.join("Andor.S01E01.nfo"),
+            "<episodedetails><title>Kassa</title><plot>Original ep1 plot.</plot></episodedetails>",
+        )
+        .unwrap();
+        std::fs::write(s01_dir.join("Andor.S01E02.mkv"), b"ep2-video-bytes").unwrap();
+
+        let vfs = TrackingVfs {
+            inner: LocalVfs::new(&dir).unwrap(),
+            read_paths: Mutex::new(Vec::new()),
+        };
+
+        // 1. Initial scan collects known files & NFO fingerprints
+        let initial = scan_directory_with_report(
+            &vfs,
+            &VfsPath::root(),
+            &ScanOptions {
+                probe_headers: false,
+                read_nfo: true,
+                use_shared_index: false,
+                track_nfo_changes: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(initial.videos.len(), 3);
+        assert_eq!(initial.nfo_fingerprints.len(), 3);
+
+        let mut known_files = HashMap::new();
+        let mut known_probes = HashMap::new();
+        for v in &initial.videos {
+            known_files.insert(v.path.as_str().to_string(), (v.size, v.mtime_ms));
+            known_probes.insert(
+                v.path.as_str().to_string(),
+                VideoProbeInfo {
+                    container: "mkv".to_string(),
+                    duration_ms: 7_200_000,
+                    video_codec: Some("hevc".to_string()),
+                    width: Some(3840),
+                    height: Some(2160),
+                    hdr: HdrFormat::Hdr10,
+                    ..Default::default()
+                },
+            );
+        }
+        let mut known_fps = initial.nfo_fingerprints.clone();
+
+        // 2. Unchanged incremental scan -> 0 reads, all 3 videos skipped
+        vfs.read_paths.lock().unwrap().clear();
+        let unchanged = scan_directory_with_report(
+            &vfs,
+            &VfsPath::root(),
+            &ScanOptions {
+                probe_headers: true,
+                read_nfo: true,
+                use_shared_index: false,
+                known_files: known_files.clone(),
+                known_nfo_fingerprints: known_fps.clone(),
+                track_nfo_changes: true,
+                known_probes: known_probes.clone(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(unchanged.videos.is_empty());
+        assert_eq!(unchanged.skipped_paths.len(), 3);
+        assert!(vfs.read_paths.lock().unwrap().is_empty());
+
+        // 3. Edit ONLY `<plot>` in movie sidecar NFO -> ONLY Arrival is refreshed, video file is NOT read, probe is reused!
+        std::fs::write(
+            movie_dir.join("Arrival.2016.nfo"),
+            "<movie><title>Arrival</title><plot>Updated movie plot with extra details for incremental scan.</plot></movie>",
+        )
+        .unwrap();
+        vfs.read_paths.lock().unwrap().clear();
+        let movie_nfo_only = scan_directory_with_report(
+            &vfs,
+            &VfsPath::root(),
+            &ScanOptions {
+                probe_headers: true,
+                read_nfo: true,
+                use_shared_index: false,
+                known_files: known_files.clone(),
+                known_nfo_fingerprints: known_fps.clone(),
+                track_nfo_changes: true,
+                known_probes: known_probes.clone(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(movie_nfo_only.videos.len(), 1);
+        assert_eq!(movie_nfo_only.skipped_paths.len(), 2);
+        let refreshed_movie = &movie_nfo_only.videos[0];
+        assert_eq!(
+            refreshed_movie.nfo.as_ref().and_then(|n| n.overview.as_deref()),
+            Some("Updated movie plot with extra details for incremental scan.")
+        );
+        assert_eq!(
+            refreshed_movie.probe.as_ref().and_then(|p| p.video_codec.as_deref()),
+            Some("hevc"),
+            "existing video probe MUST be reused on NFO-only refresh"
+        );
+        let reads = vfs.read_paths.lock().unwrap().clone();
+        assert!(
+            reads.iter().all(|p| !p.ends_with(".mkv")),
+            "video file must NOT be re-probed on NFO-only edit, reads={reads:?}"
+        );
+        known_fps.extend(movie_nfo_only.nfo_fingerprints);
+
+        // 4. Edit ONLY `<plot>` in `season.nfo` -> BOTH Season 01 episodes refresh while Arrival stays skipped!
+        std::fs::write(
+            s01_dir.join("season.nfo"),
+            "<season><seasonnumber>1</seasonnumber><title>Season 1</title><plot>Updated season plot after editing season.nfo.</plot></season>",
+        )
+        .unwrap();
+        vfs.read_paths.lock().unwrap().clear();
+        let season_nfo_only = scan_directory_with_report(
+            &vfs,
+            &VfsPath::root(),
+            &ScanOptions {
+                probe_headers: true,
+                read_nfo: true,
+                use_shared_index: false,
+                known_files: known_files.clone(),
+                known_nfo_fingerprints: known_fps.clone(),
+                track_nfo_changes: true,
+                known_probes: known_probes.clone(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(season_nfo_only.videos.len(), 2);
+        assert_eq!(season_nfo_only.skipped_paths.len(), 1);
+        assert!(season_nfo_only.videos.iter().all(|v| {
+            v.season_nfo.as_ref().and_then(|n| n.overview.as_deref())
+                == Some("Updated season plot after editing season.nfo.")
+                && v.probe.as_ref().and_then(|p| p.width) == Some(3840)
+        }));
+        let reads = vfs.read_paths.lock().unwrap().clone();
+        assert!(
+            reads.iter().all(|p| !p.ends_with(".mkv")),
+            "episode video files must NOT be re-probed on season.nfo edit, reads={reads:?}"
+        );
+        known_fps.extend(season_nfo_only.nfo_fingerprints);
+
+        // 5. Edit ONLY episode sidecar `Andor.S01E01.nfo` -> ONLY S01E01 refreshes while S01E02 & Arrival stay skipped!
+        std::fs::write(
+            s01_dir.join("Andor.S01E01.nfo"),
+            "<episodedetails><title>Kassa</title><plot>Updated ep1 plot after episode NFO edit.</plot></episodedetails>",
+        )
+        .unwrap();
+        vfs.read_paths.lock().unwrap().clear();
+        let ep_nfo_only = scan_directory_with_report(
+            &vfs,
+            &VfsPath::root(),
+            &ScanOptions {
+                probe_headers: true,
+                read_nfo: true,
+                use_shared_index: false,
+                known_files,
+                known_nfo_fingerprints: known_fps,
+                track_nfo_changes: true,
+                known_probes,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(ep_nfo_only.videos.len(), 1);
+        assert_eq!(ep_nfo_only.skipped_paths.len(), 2);
+        assert_eq!(
+            ep_nfo_only.videos[0]
+                .nfo
+                .as_ref()
+                .and_then(|n| n.overview.as_deref()),
+            Some("Updated ep1 plot after episode NFO edit.")
+        );
+        assert!(vfs
+            .read_paths
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|p| !p.ends_with(".mkv")));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

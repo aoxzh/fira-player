@@ -4581,11 +4581,13 @@ fn from_library_filter_dto(dto: LibraryFilterDto) -> fira_core::LibraryFilter {
         _ => fira_core::WatchedStateFilter::All,
     };
     let sort_by = match dto.sort_by.trim().to_ascii_lowercase().as_str() {
+        "added_asc" => fira_core::LibrarySortBy::AddedAsc,
         "title_asc" => fira_core::LibrarySortBy::TitleAsc,
         "title_desc" => fira_core::LibrarySortBy::TitleDesc,
         "year_desc" => fira_core::LibrarySortBy::YearDesc,
         "year_asc" => fira_core::LibrarySortBy::YearAsc,
         "rating_desc" => fira_core::LibrarySortBy::RatingDesc,
+        "rating_asc" => fira_core::LibrarySortBy::RatingAsc,
         _ => fira_core::LibrarySortBy::AddedDesc,
     };
     fira_core::LibraryFilter {
@@ -4600,6 +4602,7 @@ fn from_library_filter_dto(dto: LibraryFilterDto) -> fira_core::LibraryFilter {
         sort_by,
         limit: dto.limit,
         offset: dto.offset,
+        ..Default::default()
     }
 }
 

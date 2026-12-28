@@ -25,6 +25,8 @@ pub const QUERY_CUSTOM_LIBS_LIST_PREFIX: &str = "__fira_query__:custom_libraries
 pub const QUERY_CUSTOM_LIBS_ITEMS_PREFIX: &str = "__fira_query__:custom_libraries:items:";
 /// 内部 RPC 查询前缀：自定义媒体库内类型计数（后缀为 `<library_id>`）。
 pub const QUERY_CUSTOM_LIBS_GENRES_PREFIX: &str = "__fira_query__:custom_libraries:genres:";
+/// 内部 RPC 查询前缀：标准资料库多维筛选列表（支持编码/分辨率/动态范围/最低评分等 SQL 下推，零 FRB 变更）。
+pub const QUERY_LIBRARY_ITEMS_FILTERED_PREFIX: &str = "__fira_query__:library:items_filtered:";
 /// 内部 RPC 命令结果读取前缀（读取即弹出，避免落盘 SQLite 写放大）。
 pub const CMD_RESULT_CUSTOM_LIBS_PREFIX: &str = "__fira_cmd_result__:custom_libraries:";
 /// 内部 RPC 查询前缀：本地外挂字幕安全转码为 UTF-8 缓存文件（后缀为本地绝对路径）。
@@ -230,6 +232,16 @@ impl FiraCore {
             let list = self.library.list_custom_libraries(profile_id).await?;
             let json = serde_json::to_string(&list)
                 .map_err(|e| FiraError::internal(format!("encode custom libraries: {e}")))?;
+            return Ok(Some(json));
+        }
+
+        if let Some(json_arg) = key.strip_prefix(QUERY_LIBRARY_ITEMS_FILTERED_PREFIX) {
+            let filter: LibraryFilter = serde_json::from_str(json_arg).map_err(|e| {
+                FiraError::invalid(format!("invalid library:items_filtered json: {e}"))
+            })?;
+            let items = self.library.list_items_filtered(filter).await?;
+            let json = serde_json::to_string(&items)
+                .map_err(|e| FiraError::internal(format!("encode library items: {e}")))?;
             return Ok(Some(json));
         }
 
@@ -493,6 +505,15 @@ impl FiraCore {
                 .list_known_source_files(source_id)
                 .await
                 .unwrap_or_default();
+            let nfo_fp_setting_key = format!("scanner.nfo_fingerprints.{}", source_id.0);
+            let stored_nfo_fingerprints: std::collections::HashMap<String, u64> = self
+                .library
+                .get_setting(nfo_fp_setting_key.clone())
+                .await
+                .ok()
+                .flatten()
+                .and_then(|raw| serde_json::from_str(&raw).ok())
+                .unwrap_or_default();
             let options = ScanOptions {
                 probe_headers,
                 read_nfo: true,
@@ -501,6 +522,9 @@ impl FiraCore {
                     && record.config.kind != fira_types::SourceKind::Local,
                 device_id: device_id.clone(),
                 known_files,
+                known_nfo_fingerprints: stored_nfo_fingerprints.clone(),
+                track_nfo_changes: true,
+                known_probes: std::collections::HashMap::new(),
             };
 
             let scan_res = crate::scan_selected_paths_with_report(
@@ -510,6 +534,13 @@ impl FiraCore {
                 &options,
             )
             .await?;
+            if !scan_res.nfo_fingerprints.is_empty() {
+                let mut merged_fps = stored_nfo_fingerprints;
+                merged_fps.extend(scan_res.nfo_fingerprints);
+                if let Ok(encoded) = serde_json::to_string(&merged_fps) {
+                    let _ = self.library.set_setting(nfo_fp_setting_key, encoded).await;
+                }
+            }
             report.sources_scanned += 1;
 
             let mut seen_paths: HashSet<String> = HashSet::new();

@@ -774,7 +774,7 @@ impl Library {
             let mut newly_ingested_parents: Vec<(i64, Option<String>, String)> = Vec::new();
 
             for video in ordered_videos {
-                let container = video
+                let mut container = video
                     .probe
                     .as_ref()
                     .map(|p| p.container.clone())
@@ -787,38 +787,118 @@ impl Library {
                             .map(|(_, e)| e.to_ascii_lowercase())
                             .unwrap_or_default()
                     });
-                let duration_ms = video.probe.as_ref().map(|p| p.duration_ms).unwrap_or(0);
-                let video_codec = video
+                let mut duration_ms = video.probe.as_ref().map(|p| p.duration_ms).unwrap_or(0);
+                let mut video_codec = video
                     .probe
                     .as_ref()
                     .and_then(|p| p.video_codec.clone())
                     .or_else(|| video.parsed.video_codec.clone());
-                let width = video.probe.as_ref().and_then(|p| p.width);
-                let height = video.probe.as_ref().and_then(|p| p.height);
-                let hdr = video
+                let mut width = video.probe.as_ref().and_then(|p| p.width);
+                let mut height = video.probe.as_ref().and_then(|p| p.height);
+                let mut hdr = video
                     .probe
                     .as_ref()
                     .map(|p| p.hdr)
                     .filter(|h| *h != HdrFormat::Sdr)
                     .unwrap_or(video.parsed.hdr);
-                let bitrate_bps = video.probe.as_ref().and_then(|p| p.bitrate_bps);
-                let res_badge = video
+                let mut bitrate_bps = video.probe.as_ref().and_then(|p| p.bitrate_bps);
+                let mut res_badge = video
                     .probe
                     .as_ref()
                     .and_then(|p| p.resolution_badge().map(str::to_string))
                     .or_else(|| video.parsed.resolution.clone());
-                let hdr_badge = hdr.badge().map(str::to_string);
+                let mut hdr_badge = hdr.badge().map(str::to_string);
 
-                let existing_file: Option<i64> = tx
+                #[allow(clippy::type_complexity)]
+                let existing_file: Option<(
+                    i64,
+                    i64,
+                    i64,
+                    String,
+                    i64,
+                    Option<String>,
+                    Option<i64>,
+                    Option<i64>,
+                    String,
+                    Option<i64>,
+                )> = tx
                     .query_row(
-                        "SELECT id FROM media_file WHERE source_id = ?1 AND path = ?2",
+                        "SELECT id, size, mtime_ms, container, duration_ms, video_codec, width, height, hdr_type, bitrate_bps
+                         FROM media_file WHERE source_id = ?1 AND path = ?2",
                         params![source_id.0, video.path.as_str()],
-                        |r| r.get(0),
+                        |r| {
+                            Ok((
+                                r.get(0)?,
+                                r.get(1)?,
+                                r.get(2)?,
+                                r.get(3)?,
+                                r.get(4)?,
+                                r.get(5)?,
+                                r.get(6)?,
+                                r.get(7)?,
+                                r.get(8)?,
+                                r.get(9)?,
+                            ))
+                        },
                     )
                     .optional()
                     .db()?;
 
-                let file_id = if let Some(fid) = existing_file {
+                let mut preserve_existing_embedded_streams = false;
+                let file_id = if let Some((
+                    fid,
+                    ex_size,
+                    ex_mtime,
+                    ex_container,
+                    ex_duration_ms,
+                    ex_video_codec,
+                    ex_width,
+                    ex_height,
+                    ex_hdr_type,
+                    ex_bitrate_bps,
+                )) = existing_file
+                {
+                    // 当视频文件 `(size, mtime_ms)` 未变更且本次未重探（如仅 NFO 变更触发增量刷新）时，
+                    // 完整复用数据库已有的视频容器探针字段与内封轨道，避免覆盖为 None/0。
+                    if video.probe.is_none()
+                        && ex_size == video.size as i64
+                        && ex_mtime == video.mtime_ms
+                    {
+                        preserve_existing_embedded_streams = true;
+                        if !ex_container.is_empty() {
+                            container = ex_container;
+                        }
+                        if ex_duration_ms > 0 {
+                            duration_ms = ex_duration_ms as u64;
+                        }
+                        if ex_video_codec.is_some() {
+                            video_codec = ex_video_codec;
+                        }
+                        if let Some(w) = ex_width.filter(|&v| v > 0) {
+                            width = Some(w as u32);
+                        }
+                        if let Some(h) = ex_height.filter(|&v| v > 0) {
+                            height = Some(h as u32);
+                        }
+                        let ex_hdr = HdrFormat::parse(&ex_hdr_type);
+                        if ex_hdr != HdrFormat::Sdr {
+                            hdr = ex_hdr;
+                        }
+                        if let Some(bps) = ex_bitrate_bps.filter(|&v| v > 0) {
+                            bitrate_bps = Some(bps as u64);
+                        }
+                        let synth_probe = VideoProbeInfo {
+                            width,
+                            height,
+                            hdr,
+                            ..Default::default()
+                        };
+                        res_badge = synth_probe
+                            .resolution_badge()
+                            .map(str::to_string)
+                            .or(res_badge);
+                        hdr_badge = hdr.badge().map(str::to_string);
+                    }
                     tx.execute(
                         "UPDATE media_file
                          SET size = ?1, mtime_ms = ?2, container = ?3, duration_ms = ?4,
@@ -867,12 +947,20 @@ impl Library {
                     tx.last_insert_rowid()
                 };
 
-                // 刷新该文件的内封与外挂流
-                tx.execute("DELETE FROM media_stream WHERE file_id = ?1", params![file_id])
+                // 刷新该文件的内封与外挂流（仅 NFO 刷新复用旧探针时保留内封轨，仅刷新外挂字幕）
+                if preserve_existing_embedded_streams {
+                    tx.execute(
+                        "DELETE FROM media_stream WHERE file_id = ?1 AND is_external != 0",
+                        params![file_id],
+                    )
                     .db()?;
-                if let Some(probe) = &video.probe {
-                    for s in &probe.streams {
-                        insert_stream(&tx, file_id, s)?;
+                } else {
+                    tx.execute("DELETE FROM media_stream WHERE file_id = ?1", params![file_id])
+                        .db()?;
+                    if let Some(probe) = &video.probe {
+                        for s in &probe.streams {
+                            insert_stream(&tx, file_id, s)?;
+                        }
                     }
                 }
                 for s in &video.external_subtitles {
