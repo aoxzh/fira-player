@@ -42,6 +42,10 @@ Uri validatePodcastUri(String rawUrl, {bool allowLan = false}) {
   if (host.startsWith('[') && host.endsWith(']')) {
     host = host.substring(1, host.length - 1);
   }
+  final zoneIdx = host.indexOf('%');
+  if (zoneIdx >= 0) {
+    host = host.substring(0, zoneIdx);
+  }
   if (_isAlwaysBlockedPodcastHost(host)) {
     throw FormatException('Blocked unsafe metadata/unspecified host: $host');
   }
@@ -52,6 +56,25 @@ Uri validatePodcastUri(String rawUrl, {bool allowLan = false}) {
   }
   return uri;
 }
+
+List<int>? _unwrapIpv4MappedBytes(List<int> b) {
+  if (b.length != 16) return null;
+  for (var i = 0; i < 10; i++) {
+    if (b[i] != 0) return null;
+  }
+  if (b[10] != 0xff || b[11] != 0xff) return null;
+  return b.sublist(12, 16);
+}
+
+bool _isAlwaysBlockedPodcastIpv4(List<int> b) =>
+    b[0] == 0 || (b[0] == 169 && b[1] == 254) || b[0] >= 224;
+
+bool _isPrivateOrLoopbackPodcastIpv4(List<int> b) =>
+    b[0] == 127 ||
+    b[0] == 10 ||
+    (b[0] == 172 && b[1] >= 16 && b[1] <= 31) ||
+    (b[0] == 192 && b[1] == 168) ||
+    (b[0] == 100 && b[1] >= 64 && b[1] <= 127);
 
 bool _isAlwaysBlockedPodcastHost(String host) {
   if (host.isEmpty ||
@@ -69,10 +92,10 @@ bool _isAlwaysBlockedPodcastHost(String host) {
   if (ip == null) return false;
   final b = ip.rawAddress;
   if (ip.type == InternetAddressType.IPv4 && b.length == 4) {
-    if (b[0] == 0) return true;
-    if (b[0] == 169 && b[1] == 254) return true;
-    if (b[0] >= 224) return true;
+    return _isAlwaysBlockedPodcastIpv4(b);
   } else if (ip.type == InternetAddressType.IPv6 && b.length == 16) {
+    final mappedV4 = _unwrapIpv4MappedBytes(b);
+    if (mappedV4 != null) return _isAlwaysBlockedPodcastIpv4(mappedV4);
     final unspec = b.every((x) => x == 0);
     final linkLocal = b[0] == 0xfe && (b[1] & 0xc0) == 0x80;
     final multicast = b[0] == 0xff;
@@ -93,12 +116,10 @@ bool _isPrivateOrLoopbackPodcastHost(String host) {
   if (ip == null) return false;
   final b = ip.rawAddress;
   if (ip.type == InternetAddressType.IPv4 && b.length == 4) {
-    if (b[0] == 127) return true;
-    if (b[0] == 10) return true;
-    if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true;
-    if (b[0] == 192 && b[1] == 168) return true;
-    if (b[0] == 100 && b[1] >= 64 && b[1] <= 127) return true;
+    return _isPrivateOrLoopbackPodcastIpv4(b);
   } else if (ip.type == InternetAddressType.IPv6 && b.length == 16) {
+    final mappedV4 = _unwrapIpv4MappedBytes(b);
+    if (mappedV4 != null) return _isPrivateOrLoopbackPodcastIpv4(mappedV4);
     final isLoopback =
         b.sublist(0, 15).every((x) => x == 0) && b[15] == 1;
     final isUla = (b[0] & 0xfe) == 0xfc;

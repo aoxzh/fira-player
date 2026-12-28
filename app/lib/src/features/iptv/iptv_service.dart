@@ -31,6 +31,10 @@ bool isBlockedIptvMetadataHost(String rawHost) {
   if (host.startsWith('[') && host.endsWith(']')) {
     host = host.substring(1, host.length - 1);
   }
+  final zoneIdx = host.indexOf('%');
+  if (zoneIdx >= 0) {
+    host = host.substring(0, zoneIdx);
+  }
   if (host.isEmpty ||
       host == '0.0.0.0' ||
       host == '::' ||
@@ -46,24 +50,35 @@ bool isBlockedIptvMetadataHost(String rawHost) {
   if (ip != null) {
     final b = ip.rawAddress;
     if (ip.type == InternetAddressType.IPv4 && b.length == 4) {
-      if (b[0] == 0) return true; // 0.0.0.0/8
-      if (b[0] == 169 && b[1] == 254) return true; // 169.254.0.0/16 metadata
-      if (b[0] == 255 && b[1] == 255 && b[2] == 255 && b[3] == 255) return true;
-      if (b[0] >= 224 && b[0] <= 239) return true; // multicast
+      return _isBlockedIptvMetadataIpv4(b);
     } else if (ip.type == InternetAddressType.IPv6 && b.length == 16) {
+      final mappedV4 = _unwrapIpv4MappedBytes(b);
+      if (mappedV4 != null) return _isBlockedIptvMetadataIpv4(mappedV4);
       final isUnspec = b.every((x) => x == 0);
       final isLinkLocal = b[0] == 0xfe && (b[1] & 0xc0) == 0x80;
       final isMulticast = b[0] == 0xff;
       final isAwsImds =
-          b[0] == 0xfd &&
-          b[1] == 0x00 &&
-          b[2] == 0x0e &&
-          b[3] == 0xc2 &&
-          b[14] == 0x02 &&
-          b[15] == 0x54;
+          b[0] == 0xfd && b[1] == 0x00 && b[2] == 0x0e && b[3] == 0xc2;
       if (isUnspec || isLinkLocal || isMulticast || isAwsImds) return true;
     }
   }
+  return false;
+}
+
+List<int>? _unwrapIpv4MappedBytes(List<int> b) {
+  if (b.length != 16) return null;
+  for (var i = 0; i < 10; i++) {
+    if (b[i] != 0) return null;
+  }
+  if (b[10] != 0xff || b[11] != 0xff) return null;
+  return b.sublist(12, 16);
+}
+
+bool _isBlockedIptvMetadataIpv4(List<int> b) {
+  if (b[0] == 0) return true; // 0.0.0.0/8
+  if (b[0] == 169 && b[1] == 254) return true; // 169.254.0.0/16 metadata
+  if (b[0] == 255 && b[1] == 255 && b[2] == 255 && b[3] == 255) return true;
+  if (b[0] >= 224 && b[0] <= 239) return true; // multicast
   return false;
 }
 

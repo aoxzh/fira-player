@@ -432,6 +432,22 @@ void main() {
         throwsFormatException,
       );
       expect(
+        () => validateIptvFetchUri('http://[::ffff:169.254.169.254]/latest/meta-data/'),
+        throwsFormatException,
+      );
+      expect(
+        () => validateIptvFetchUri('http://[::ffff:a9fe:a9fe]/latest/meta-data/'),
+        throwsFormatException,
+      );
+      expect(
+        () => validateIptvFetchUri('http://[::ffff:0.0.0.0]/list.m3u'),
+        throwsFormatException,
+      );
+      expect(
+        () => validateIptvFetchUri('http://[fd00:ec2::1]/latest/meta-data/'),
+        throwsFormatException,
+      );
+      expect(
         () => validateIptvFetchUri('http://user:pass@example.com/list.m3u'),
         throwsFormatException,
       );
@@ -453,6 +469,9 @@ void main() {
 
     test('Kazumi redirect filter strips sensitive headers cross-origin and blocks SSRF metadata', () {
       expect(KazumiDioClient.isBlockedAnimeSsrfHost('169.254.169.254'), isTrue);
+      expect(KazumiDioClient.isBlockedAnimeSsrfHost('[::ffff:169.254.169.254]'), isTrue);
+      expect(KazumiDioClient.isBlockedAnimeSsrfHost('[::ffff:a9fe:a9fe]'), isTrue);
+      expect(KazumiDioClient.isBlockedAnimeSsrfHost('[::ffff:0.0.0.0]'), isTrue);
       expect(KazumiDioClient.isBlockedAnimeSsrfHost('metadata.google.internal'), isTrue);
       expect(KazumiDioClient.isBlockedAnimeSsrfHost('example.com'), isFalse);
 
@@ -628,6 +647,26 @@ void main() {
       );
       expect(
         () => validatePodcastUri('http://192.168.1.20/rss.xml', allowLan: false),
+        throwsFormatException,
+      );
+      expect(
+        () => validatePodcastUri('http://[::ffff:169.254.169.254]/rss.xml', allowLan: true),
+        throwsFormatException,
+      );
+      expect(
+        () => validatePodcastUri('http://[::ffff:a9fe:a9fe]/rss.xml', allowLan: true),
+        throwsFormatException,
+      );
+      expect(
+        () => validatePodcastUri('http://[::ffff:0.0.0.0]/rss.xml', allowLan: true),
+        throwsFormatException,
+      );
+      expect(
+        () => validatePodcastUri('http://[::ffff:127.0.0.1]/rss.xml', allowLan: false),
+        throwsFormatException,
+      );
+      expect(
+        () => validatePodcastUri('http://[::ffff:10.0.0.1]/rss.xml', allowLan: false),
         throwsFormatException,
       );
       expect(

@@ -300,22 +300,32 @@ class KazumiDioClient {
     if (host.startsWith('[') && host.endsWith(']')) {
       host = host.substring(1, host.length - 1);
     }
+    final zoneIdx = host.indexOf('%');
+    if (zoneIdx >= 0) {
+      host = host.substring(0, zoneIdx);
+    }
     if (host.isEmpty ||
         host == '0.0.0.0' ||
         host == '::' ||
+        host == '0:0:0:0:0:0:0:0' ||
         host == 'metadata' ||
         host == 'metadata.google.internal' ||
-        host == 'metadata.goog') {
+        host == 'metadata.goog' ||
+        host.endsWith('.metadata.google.internal') ||
+        host == 'instance-data') {
       return true;
     }
     final ip = InternetAddress.tryParse(host);
     if (ip != null) {
       final b = ip.rawAddress;
       if (ip.type == InternetAddressType.IPv4 && b.length == 4) {
-        if (b[0] == 0 || (b[0] == 169 && b[1] == 254)) return true;
+        return _isBlockedAnimeSsrfIpv4(b);
       } else if (ip.type == InternetAddressType.IPv6 && b.length == 16) {
+        final mappedV4 = _unwrapIpv4MappedBytes(b);
+        if (mappedV4 != null) return _isBlockedAnimeSsrfIpv4(mappedV4);
         if (b.every((x) => x == 0)) return true;
         if (b[0] == 0xfe && (b[1] & 0xc0) == 0x80) return true;
+        if (b[0] == 0xff) return true;
         if (b[0] == 0xfd && b[1] == 0x00 && b[2] == 0x0e && b[3] == 0xc2) {
           return true;
         }
@@ -323,6 +333,18 @@ class KazumiDioClient {
     }
     return false;
   }
+
+  static List<int>? _unwrapIpv4MappedBytes(List<int> b) {
+    if (b.length != 16) return null;
+    for (var i = 0; i < 10; i++) {
+      if (b[i] != 0) return null;
+    }
+    if (b[10] != 0xff || b[11] != 0xff) return null;
+    return b.sublist(12, 16);
+  }
+
+  static bool _isBlockedAnimeSsrfIpv4(List<int> b) =>
+      b[0] == 0 || (b[0] == 169 && b[1] == 254) || b[0] >= 224;
 
   /// Strips sensitive auth/cookie/referer headers when redirecting across origins.
   static Map<String, dynamic> filterHeadersForRedirectHop({
