@@ -2,6 +2,35 @@
 
 All notable changes to **Fira Player (焰狮影院)** are documented in this file.
 
+## [0.4.2] - 2026-12-28
+
+### Added & Improved
+- **Video DSP, Geometry, Lossless Clip Capture & Media3 Screenshot Parity**:
+  - Added native cross-kernel video rotation (`0°`/`90°`/`180°`/`270°`) and horizontal/vertical mirror flip across `libmpv`, PC Native HDR (`gpu-next`), and Android Media3.
+  - Added 2D pan (`video-pan-x`/`y`) with direct drag-to-pan when zoomed in, plus LGPL-safe video crop presets (`Original`, `16:9`, `16:10`, `4:3`, `2.35:1`, `2.39:1`, `1:1`).
+  - Added Color EQ presets (`Standard`, `Cinema`, `Vivid`, `Night`, `Warm`, `Cool`, `Reset`) with cross-session persistence alongside GPU sharpen (`sharpen`) and deinterlace (`auto`/`yes`/`no`) quick controls in the Video Drawer.
+  - Added Android Media3 API 24+ `PixelCopy` screenshot capture parity and lossless `stream-record` clip recording with live indicator and toast output path.
+- **Video Bookmarks, Seekbar A-B Markers, MKV Editions & Standalone Always-on-Top**:
+  - Added SQLite Migration 16 (`video_bookmark`) with per-profile bookmark CRUD (`list`/`add`/`delete`/`rename`) and an in-player Bookmarks sheet for instant jump-to-timestamp navigation.
+  - Added gold A-B loop markers and cyan bookmark pins directly on the player seekbar, backed by native `libmpv` `ab-loop-a`/`ab-loop-b` properties.
+  - Added MKV multi-edition switcher (`edition-list` / `edition`) for theatrical vs. director's cut Matroska files.
+  - Added standalone desktop Always-on-Top window pin mode (`off` / `always` / `whilePlaying`).
+- **Subtitle Line Navigation, Encoding Override & Dual-Subtitle Polish**:
+  - Added previous / repeat / next subtitle line seeking via `libmpv` `sub-seek` and Android Media3 cue index navigation.
+  - Added manual subtitle character-encoding override (`sub-codepage` + instant reload) for legacy non-UTF-8 subtitle files.
+  - Added `secondary-sub-ass-override` styling control and a 1-tap Android Media3 → `libmpv` dual-subtitle switch banner when enabling a secondary subtitle.
+- **Video-Essential Audio Routing & Stereo Channel Fix**:
+  - Added live desktop audio output device switcher via `libmpv` `audio-device-list` / `audio-device`.
+  - Added stereo channel routing modes (`stereo` / `mono` / `leftOnly` / `rightOnly` / `reverseStereo`) via LGPL-safe `libmpv` `pan` filter and Android Media3 `ChannelMixingAudioProcessor`.
+  - Added playback-speed pitch-correction toggle (`audio-pitch-correction` / Media3 pitch preservation).
+- **Local Video Playlists, Cross-Platform Drag-Drop, Open-With, Mouse Bindings & Direct Casting**:
+  - Added pure-Rust `M3U`/`M3U8`/`XSPF`/`PLS` local video playlist parser with queue playback integration.
+  - Added macOS/Linux desktop drag-and-drop, in-player external subtitle drop loading, Windows/Linux CLI argument open-with, and Android `ACTION_VIEW` video/subtitle intent handling.
+  - Added configurable desktop mouse wheel (`volume` / `seek` / `speed`) and middle-click (`playPause` / `fullscreen` / `mute` / `none`) bindings, Open URL Cookie & custom HTTP headers, and 14 new rebindable keyboard hotkeys.
+  - Added direct URL and unindexed local file DLNA / Chromecast casting through the authenticated loopback header proxy.
+- **Website & About Page**:
+  - Launched the bilingual Liquid Glass GitHub Pages site at [`fira.aoxzh.org`](https://fira.aoxzh.org/) and added Follow Author (`@aoxzh`) & official website links (with clipboard fallback) in Settings → About.
+
 ## [0.4.1] - 2026-12-28
 
 ### Added & Improved
