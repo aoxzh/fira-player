@@ -103,6 +103,7 @@ class MainActivity : FlutterActivity() {
         // before Dart or MediaKit loads libmpv.so.
         System.loadLibrary("fira_bridge")
         initRustAndroidContext(applicationContext)
+        FiraCrashBlackboxPlugin.installUncaughtExceptionHandler(applicationContext)
         BlurayAndroidRuntime.bootstrapEnvironment(applicationContext)
         super.onCreate(savedInstanceState)
         configureEdgeToEdgeAndCutout()
@@ -303,6 +304,14 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        FiraDeviceProfilePlugin.register(
+            flutterEngine.dartExecutor.binaryMessenger,
+            applicationContext,
+        )
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            FiraCrashBlackboxPlugin.METHOD_CHANNEL,
+        ).setMethodCallHandler(FiraCrashBlackboxPlugin(applicationContext))
         val media3 = FiraMedia3Controller(
             activity = this,
             onVideoSurfaceRecreated = { frameRateController?.reapplyVideoSurfaceFrameRate() },

@@ -23,6 +23,7 @@ import '../library/person_detail_page.dart';
 import '../library/poster_card.dart';
 import '../sources/direct_item_detail_page.dart';
 import '../sources/direct_server_browser_page.dart';
+import 'pinyin_suggestion_bar.dart';
 import 'search_profile_helper.dart';
 import 'search_tv_and_remote_widgets.dart';
 
@@ -892,6 +893,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           },
           onSwitchToDpadKeyboard: () => _toggleTvSystemIme(false),
         ),
+        if (query.isNotEmpty)
+          PinyinSuggestionBar(
+            suggestions: buildLocalPinyinSuggestions(query: query, libraryResults: filtered, recentHistory: _recentQueries),
+            onSelectSuggestion: (item) => _applyRecentQuery(item.query),
+          ),
         FiraAnimatedSwitch(
           alignment: constrainSearchBar
               ? Alignment.center

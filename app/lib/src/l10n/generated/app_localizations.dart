@@ -8421,6 +8421,216 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Shader Studio'**
   String get shaderStudioTitle;
+
+  /// No description provided for @castManualIpHint.
+  ///
+  /// In en, this message translates to:
+  /// **'TV IP or UPnP URL (e.g. 192.168.1.88)'**
+  String get castManualIpHint;
+
+  /// No description provided for @castManualConnect.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect'**
+  String get castManualConnect;
+
+  /// No description provided for @castManualNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'No DLNA renderer found at {target}'**
+  String castManualNotFound(String target);
+
+  /// No description provided for @castModeDirectBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct playback · TV streams directly'**
+  String get castModeDirectBanner;
+
+  /// No description provided for @castModeRelayBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'LAN relay active · keep device awake'**
+  String get castModeRelayBanner;
+
+  /// No description provided for @castResumeLocally.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue on This Device'**
+  String get castResumeLocally;
+
+  /// No description provided for @searchPinyinSuggestionsLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Local Suggestions'**
+  String get searchPinyinSuggestionsLabel;
+
+  /// No description provided for @lanPushTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Send from Phone (LAN QR)'**
+  String get lanPushTitle;
+
+  /// No description provided for @lanPushSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan with your phone camera on the same Wi-Fi to send URLs, subtitles, server addresses, or a TMDB key.'**
+  String get lanPushSubtitle;
+
+  /// No description provided for @lanPushScanHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Open this link on a phone on the same Wi-Fi to view and copy the sanitized Markdown report.'**
+  String get lanPushScanHint;
+
+  /// No description provided for @lanPushReceivedToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Received from phone: {kind}'**
+  String lanPushReceivedToast(String kind);
+
+  /// No description provided for @lanPushSecurityNote.
+  ///
+  /// In en, this message translates to:
+  /// **'One-time 192-bit token on local Wi-Fi only. Port closes immediately when this dialog closes.'**
+  String get lanPushSecurityNote;
+
+  /// No description provided for @lanPushRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry'**
+  String get lanPushRetry;
+
+  /// No description provided for @crashBlackboxTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Crash & Playback Diagnostics'**
+  String get crashBlackboxTitle;
+
+  /// No description provided for @crashBlackboxAbnormalExit.
+  ///
+  /// In en, this message translates to:
+  /// **'ABNORMAL EXIT'**
+  String get crashBlackboxAbnormalExit;
+
+  /// No description provided for @crashBlackboxNormalExit.
+  ///
+  /// In en, this message translates to:
+  /// **'NORMAL EXIT'**
+  String get crashBlackboxNormalExit;
+
+  /// No description provided for @crashBlackboxQrExport.
+  ///
+  /// In en, this message translates to:
+  /// **'QR Export'**
+  String get crashBlackboxQrExport;
+
+  /// No description provided for @crashBlackboxQrTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan QR to Export to Phone'**
+  String get crashBlackboxQrTitle;
+
+  /// No description provided for @crashBlackboxQrUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'LAN QR export requires an active local core.'**
+  String get crashBlackboxQrUnavailable;
+
+  /// No description provided for @crashBlackboxClearLogs.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear Logs'**
+  String get crashBlackboxClearLogs;
+
+  /// No description provided for @crashBlackboxClearedToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Local diagnostic logs cleared.'**
+  String get crashBlackboxClearedToast;
+
+  /// No description provided for @lanSyncTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'LAN Watch-Progress Sync'**
+  String get lanSyncTitle;
+
+  /// No description provided for @lanSyncSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatically discover FirePlayer devices on the same Wi-Fi to merge watch history and resume positions without a NAS or server.'**
+  String get lanSyncSubtitle;
+
+  /// No description provided for @lanSyncEnable.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable LAN progress sync'**
+  String get lanSyncEnable;
+
+  /// No description provided for @lanSyncPrivacyNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Progress Only · Zero Credentials'**
+  String get lanSyncPrivacyNote;
+
+  /// No description provided for @lanSyncPeersOnline.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 device online} other{{count} devices online}}'**
+  String lanSyncPeersOnline(int count);
+
+  /// No description provided for @lanSyncNoPeers.
+  ///
+  /// In en, this message translates to:
+  /// **'Listening on local Wi-Fi… Open FirePlayer on another device on the same network.'**
+  String get lanSyncNoPeers;
+
+  /// No description provided for @lanSyncSyncNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync Now'**
+  String get lanSyncSyncNow;
+
+  /// No description provided for @lanSyncMergedToast.
+  ///
+  /// In en, this message translates to:
+  /// **'LAN sync complete · merged {merged} updates from {peers} devices'**
+  String lanSyncMergedToast(int merged, int peers);
+
+  /// No description provided for @playerDoviShaderFallback.
+  ///
+  /// In en, this message translates to:
+  /// **'Dolby Vision P5 Fallback Shader'**
+  String get playerDoviShaderFallback;
+
+  /// No description provided for @playerDoviShaderFallbackDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Apply portable IPT-PQ-c2 color mapping on vo=gpu when gpu-next is unavailable (excludes HDR10, HLG, P7/P8, and 8-bit).'**
+  String get playerDoviShaderFallbackDesc;
+
+  /// No description provided for @playerLowRamProfileBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Low-RAM Adaptive Profile'**
+  String get playerLowRamProfileBadge;
+
+  /// No description provided for @playerPgsUnsupportedHint.
+  ///
+  /// In en, this message translates to:
+  /// **'This build lacks a PGS bitmap subtitle decoder; select a text subtitle track instead.'**
+  String get playerPgsUnsupportedHint;
+
+  /// No description provided for @playerLinkRefreshedToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Stream link expired — refreshed automatically.'**
+  String get playerLinkRefreshedToast;
+
+  /// No description provided for @playerStallDowngradePrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Frequent buffering detected. Lower stream quality for smoother playback?'**
+  String get playerStallDowngradePrompt;
 }
 
 class _AppLocalizationsDelegate

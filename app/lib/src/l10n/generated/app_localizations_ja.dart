@@ -4547,4 +4547,125 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get shaderStudioTitle => 'シェーダースタジオ';
+
+  @override
+  String get castManualIpHint => 'テレビの IP または UPnP URL（例: 192.168.1.88）';
+
+  @override
+  String get castManualConnect => '接続';
+
+  @override
+  String castManualNotFound(String target) {
+    return '$target に DLNA レンダラーが見つかりません';
+  }
+
+  @override
+  String get castModeDirectBanner => 'ダイレクト再生 · テレビが直接ストリーミング';
+
+  @override
+  String get castModeRelayBanner => 'LAN リレー中 · 端末のスリープを防止してください';
+
+  @override
+  String get castResumeLocally => 'この端末で続きを再生';
+
+  @override
+  String get searchPinyinSuggestionsLabel => 'ローカル検索候補';
+
+  @override
+  String get lanPushTitle => 'スマホから送信（LAN QR）';
+
+  @override
+  String get lanPushSubtitle =>
+      '同じ Wi-Fi 上のスマホでスキャンし、URL・字幕・サーバー住所・TMDB キーを送信できます。';
+
+  @override
+  String get lanPushScanHint =>
+      '同じ Wi-Fi 上のスマホでこのリンクを開くと、匿名化済み Markdown レポートを表示・コピーできます。';
+
+  @override
+  String lanPushReceivedToast(String kind) {
+    return 'スマホから受信しました：$kind';
+  }
+
+  @override
+  String get lanPushSecurityNote =>
+      'ローカル Wi-Fi 専用・使い捨て 192 ビットトークン。ダイアログを閉じると即座にポートを閉じます。';
+
+  @override
+  String get lanPushRetry => '再試行';
+
+  @override
+  String get crashBlackboxTitle => 'クラッシュと再生診断';
+
+  @override
+  String get crashBlackboxAbnormalExit => '異常終了';
+
+  @override
+  String get crashBlackboxNormalExit => '正常終了';
+
+  @override
+  String get crashBlackboxQrExport => 'QR エクスポート';
+
+  @override
+  String get crashBlackboxQrTitle => 'QR をスキャンしてスマホへ出力';
+
+  @override
+  String get crashBlackboxQrUnavailable => 'LAN QR 出力にはアクティブなローカルコアが必要です。';
+
+  @override
+  String get crashBlackboxClearLogs => 'ログを消去';
+
+  @override
+  String get crashBlackboxClearedToast => 'ローカル診断ログを消去しました。';
+
+  @override
+  String get lanSyncTitle => 'LAN 再生履歴同期';
+
+  @override
+  String get lanSyncSubtitle =>
+      '同じ Wi-Fi 上の FirePlayer 端末を自動検出し、NAS やサーバー不要で視聴履歴と再生位置を統合します。';
+
+  @override
+  String get lanSyncEnable => 'LAN 再生履歴同期を有効にする';
+
+  @override
+  String get lanSyncPrivacyNote => '再生位置のみ · 認証情報ゼロ';
+
+  @override
+  String lanSyncPeersOnline(int count) {
+    return '$count 台の端末がオンライン';
+  }
+
+  @override
+  String get lanSyncNoPeers =>
+      'ローカル Wi-Fi で待機中… 同じネットワーク上の別端末で FirePlayer を開いてください。';
+
+  @override
+  String get lanSyncSyncNow => '今すぐ同期';
+
+  @override
+  String lanSyncMergedToast(int merged, int peers) {
+    return 'LAN 同期完了 · $peers 台の端末から $merged 件の進捗を統合しました';
+  }
+
+  @override
+  String get playerDoviShaderFallback => 'Dolby Vision P5 代替シェーダー';
+
+  @override
+  String get playerDoviShaderFallbackDesc =>
+      'gpu-next が利用できない場合、vo=gpu で IPT-PQ-c2 色空間変換を適用します（HDR10・HLG・P7/P8・8-bit は自動除外）。';
+
+  @override
+  String get playerLowRamProfileBadge => '低メモリ自動最適化プロファイル';
+
+  @override
+  String get playerPgsUnsupportedHint =>
+      'このビルドには PGS 画像字幕デコーダーが含まれていません。テキスト字幕トラックを選択してください。';
+
+  @override
+  String get playerLinkRefreshedToast => 'ストリーム URL の有効期限が切れたため、自動で再取得しました。';
+
+  @override
+  String get playerStallDowngradePrompt =>
+      '頻繁なバッファリングを検出しました。滑らかに再生するため画質を下げますか？';
 }

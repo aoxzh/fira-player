@@ -198,7 +198,11 @@ class WideTitleEpisodeCard extends StatelessWidget {
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final epNo = episode.episodeNo ?? fallbackIndex;
-    final epLabel = 'E${epNo.toString().padLeft(2, '0')}';
+    final seasonNo = episode.seasonNo;
+    final epCode = 'E${epNo.toString().padLeft(2, '0')}';
+    final epLabel = seasonNo != null
+        ? 'S${seasonNo.toString().padLeft(2, '0')} · $epCode'
+        : epCode;
     final progress = episode.progressFraction.clamp(0.0, 1.0);
     final inProgress = progress > 0.01 && !episode.isWatched;
 

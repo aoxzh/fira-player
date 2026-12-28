@@ -291,8 +291,12 @@ class _PlaybackEngineSettingsCardState
                   FiraMetaTag(
                     key: const Key('playback_engine_low_ram_profile_pill'),
                     label: () {
-                      // TODO(l10n): playerLowRamProfileBadge
-                      const base = 'Low-RAM Adaptive Profile';
+                      final base =
+                          Localizations.of<AppLocalizations>(
+                            context,
+                            AppLocalizations,
+                          )?.playerLowRamProfileBadge ??
+                          'Low-RAM Adaptive Profile';
                       final summary = deviceProfile.formatCompactHardwareSummary();
                       return summary.isEmpty ? base : '$base · $summary';
                     }(),
@@ -457,11 +461,19 @@ class _PlaybackEngineSettingsCardState
             SwitchListTile(
               key: const Key('settings_dovi_p5_shader_switch'),
               contentPadding: EdgeInsets.zero,
-              // TODO(l10n): playerDoviShaderFallback
-              title: const Text('Dolby Vision P5 Fallback Shader'),
-              // TODO(l10n): playerDoviShaderFallbackDesc
-              subtitle: const Text(
-                'Apply portable IPT-PQ-c2 color mapping on vo=gpu when gpu-next is unavailable (excludes HDR10, HLG, P7/P8, and 8-bit).',
+              title: Text(
+                Localizations.of<AppLocalizations>(
+                      context,
+                      AppLocalizations,
+                    )?.playerDoviShaderFallback ??
+                    'Dolby Vision P5 Fallback Shader',
+              ),
+              subtitle: Text(
+                Localizations.of<AppLocalizations>(
+                      context,
+                      AppLocalizations,
+                    )?.playerDoviShaderFallbackDesc ??
+                    'Apply portable IPT-PQ-c2 color mapping on vo=gpu when gpu-next is unavailable (excludes HDR10, HLG, P7/P8, and 8-bit).',
               ),
               value: settings.enableDoviP5ShaderFallback,
               onChanged: (v) => notifier.update(

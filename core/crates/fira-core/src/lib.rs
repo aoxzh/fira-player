@@ -16,6 +16,7 @@ pub mod discovery;
 pub mod enrich;
 pub mod iptv;
 pub mod kazumi;
+pub mod lan_push;
 pub mod lan_sync;
 pub mod local_discovery;
 pub mod media_server;
@@ -426,6 +427,7 @@ pub struct FiraCore {
     pub(crate) connect: Arc<connect::ConnectHub>,
     pub(crate) lan_sync: Arc<lan_sync::LanSyncManager>,
     pub(crate) cast: Arc<cast::CastHub>,
+    pub(crate) lan_push: Arc<lan_push::LanPushManager>,
     pub(crate) offline: Arc<offline::OfflineHub>,
     pub(crate) plugins: Arc<plugins::PluginHub>,
     pub(crate) kazumi: Arc<OnceLock<kazumi::KazumiHub>>,
@@ -575,6 +577,7 @@ impl FiraCore {
             connect: connect_hub,
             lan_sync: lan_sync_mgr,
             cast: Arc::new(cast::CastHub::new()),
+            lan_push: Arc::new(lan_push::LanPushManager::new()),
             offline: Arc::new(offline::OfflineHub::default()),
             plugins: plugins_hub,
             kazumi: Arc::new(OnceLock::new()),
@@ -712,6 +715,9 @@ impl FiraCore {
         {
             return self.try_handle_lan_sync_query(&key).await;
         }
+        if key == lan_push::CMD_RESULT_LAN_PUSH_START || key == lan_push::QUERY_LAN_PUSH_POLL {
+            return self.handle_lan_push_query(&key);
+        }
         if key.starts_with(bookmarks::QUERY_BOOKMARKS_PREFIX) {
             return self.try_handle_bookmarks_query(&key).await;
         }
@@ -725,7 +731,9 @@ impl FiraCore {
         {
             return video_playlist::handle_playlist_query(&key);
         }
-        if key.starts_with(cast::QUERY_CAST_DIRECT_PREFIX) {
+        if key.starts_with(cast::QUERY_CAST_DIRECT_PREFIX)
+            || key.starts_with(cast::QUERY_CAST_PROBE_DLNA_PREFIX)
+        {
             return self.try_handle_cast_direct_query(&key).await;
         }
         if key.starts_with("__fira_query__:playback:") {
@@ -985,6 +993,9 @@ impl FiraCore {
         }
         if key.starts_with("__fira_cmd__:lan_sync:") {
             return self.handle_lan_sync_cmd(&key, &value).await;
+        }
+        if key == lan_push::CMD_LAN_PUSH_START || key == lan_push::CMD_LAN_PUSH_STOP {
+            return self.handle_lan_push_cmd(&key, &value).await;
         }
         if key.starts_with("__fira_cmd__:custom_libraries:") {
             return self.handle_custom_library_cmd(&key, &value).await;

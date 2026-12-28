@@ -5,6 +5,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../l10n/generated/app_localizations.dart';
 import '../../layout/tv_focus.dart';
 import '../../theme/theme.dart';
 
@@ -111,8 +112,9 @@ class PinyinSuggestionBar extends StatelessWidget {
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final isTv = context.uiProfile.isTv;
-    // TODO(l10n): searchPinyinSuggestionsLabel
-    final resolvedLabel = label ?? 'Local Suggestions';
+    final l10n = Localizations.of<AppLocalizations>(context, AppLocalizations);
+    final resolvedLabel =
+        label ?? l10n?.searchPinyinSuggestionsLabel ?? 'Local Suggestions';
 
     return Semantics(
       container: true,

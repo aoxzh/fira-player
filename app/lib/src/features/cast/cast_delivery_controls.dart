@@ -5,6 +5,7 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 
 /// Stream delivery topology used by an active cast session.
@@ -81,11 +82,12 @@ class CastDeliveryModeBadge extends StatelessWidget {
     final isDirect = mode == CastDeliveryMode.direct;
     final accent = isDirect ? colors.success : colors.warning;
     final icon = isDirect ? Icons.bolt_rounded : Icons.wifi_tethering_rounded;
-    // TODO(l10n): castModeDirectBanner
-    const directLabel = 'Direct playback · TV streams directly';
-    // TODO(l10n): castModeRelayBanner
-    const relayLabel = 'LAN relay active · keep device awake';
-    final label = isDirect ? directLabel : relayLabel;
+    final l10n = Localizations.of<AppLocalizations>(context, AppLocalizations);
+    final label = isDirect
+        ? (l10n?.castModeDirectBanner ??
+              'Direct playback · TV streams directly')
+        : (l10n?.castModeRelayBanner ??
+              'LAN relay active · keep device awake');
 
     return Container(
       key: Key(isDirect ? 'cast_mode_badge_direct' : 'cast_mode_badge_relay'),
@@ -161,10 +163,10 @@ class _CastManualProbeRowState extends State<CastManualProbeRow> {
   Widget build(BuildContext context) {
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
-    // TODO(l10n): castManualIpHint
-    const hintText = 'TV IP or UPnP URL (e.g. 192.168.1.88)';
-    // TODO(l10n): castManualConnect
-    const connectLabel = 'Connect';
+    final l10n = Localizations.of<AppLocalizations>(context, AppLocalizations);
+    final hintText =
+        l10n?.castManualIpHint ?? 'TV IP or UPnP URL (e.g. 192.168.1.88)';
+    final connectLabel = l10n?.castManualConnect ?? 'Connect';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -203,7 +205,7 @@ class _CastManualProbeRowState extends State<CastManualProbeRow> {
                       dimension: 16,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : const Text(connectLabel),
+                  : Text(connectLabel),
             ),
           ],
         ),
@@ -235,10 +237,15 @@ class CastResumeLocallyButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // TODO(l10n): castResumeLocally
+    final base =
+        Localizations.of<AppLocalizations>(
+          context,
+          AppLocalizations,
+        )?.castResumeLocally ??
+        'Continue on This Device';
     final label = positionMs > 0
-        ? 'Continue on This Device (${formatCastPosition(positionMs)})'
-        : 'Continue on This Device';
+        ? '$base (${formatCastPosition(positionMs)})'
+        : base;
 
     return OutlinedButton.icon(
       key: const Key('cast_resume_locally_btn'),

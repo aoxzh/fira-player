@@ -6,13 +6,12 @@
 // - 随当前获焦的 `TvFocusableCard` 平滑切换剧照背景、标题、年份、评分、技术规格与两行简介；
 // - 具备焦点记忆（当遥控焦点切到侧栏或空白区时保留最后聚焦影片，不闪屏/不塌陷）。
 
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../layout/tv_focus.dart';
 import '../../theme/theme.dart';
+import 'cinema_stage_backdrop.dart';
 
 String _tvSpotlightLocalized(
   Locale locale, {
@@ -359,54 +358,8 @@ class _TvSpotlightBackdrop extends StatelessWidget {
   final FiraMediaItem item;
 
   @override
-  Widget build(BuildContext context) {
-    final path = (item.backdropPath ?? item.posterPath)?.trim() ?? '';
-    if (path.startsWith('http://') || path.startsWith('https://')) {
-      return Image.network(
-        path,
-        fit: BoxFit.cover,
-        alignment: Alignment.centerRight,
-        cacheWidth: 1280,
-        gaplessPlayback: true,
-        errorBuilder: (_, _, _) => _fallback(),
-      );
-    }
-    if (path.isNotEmpty) {
-      return Image.file(
-        File(path),
-        fit: BoxFit.cover,
-        alignment: Alignment.centerRight,
-        cacheWidth: 1280,
-        gaplessPlayback: true,
-        errorBuilder: (_, _, _) => _fallback(),
-      );
-    }
-    return _fallback();
-  }
-
-  Widget _fallback() {
-    final hash = item.title.hashCode.abs();
-    final hueShift = (hash % 40) - 20;
-    final left = HSLColor.fromAHSL(
-      1,
-      (236 + hueShift) % 360,
-      0.26,
-      0.10,
-    ).toColor();
-    final right = HSLColor.fromAHSL(
-      1,
-      (24 + (hueShift ~/ 2)) % 360,
-      0.44,
-      0.18,
-    ).toColor();
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [left, right],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => CinemaStageBackdrop(
+    backdropPath: item.backdropPath,
+    posterPath: item.posterPath,
+  );
 }

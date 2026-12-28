@@ -4497,6 +4497,121 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get shaderStudioTitle => '着色器工坊';
+
+  @override
+  String get castManualIpHint => '电视 IP 或 UPnP 地址（如 192.168.1.88）';
+
+  @override
+  String get castManualConnect => '连接';
+
+  @override
+  String castManualNotFound(String target) {
+    return '在 $target 未发现 DLNA 投屏设备';
+  }
+
+  @override
+  String get castModeDirectBanner => '直连播放 · 电视直接拉流';
+
+  @override
+  String get castModeRelayBanner => '局域网中转中 · 请保持设备唤醒';
+
+  @override
+  String get castResumeLocally => '在本机继续播放';
+
+  @override
+  String get searchPinyinSuggestionsLabel => '本地联想建议';
+
+  @override
+  String get lanPushTitle => '手机扫码推送（局域网）';
+
+  @override
+  String get lanPushSubtitle => '在同一 Wi-Fi 下使用手机扫码，即可推送链接、字幕、服务器地址或 TMDB 密钥。';
+
+  @override
+  String get lanPushScanHint => '在同一 Wi-Fi 下用手机打开此链接，即可查看并复制已脱敏的 Markdown 报告。';
+
+  @override
+  String lanPushReceivedToast(String kind) {
+    return '已收到手机推送：$kind';
+  }
+
+  @override
+  String get lanPushSecurityNote => '仅限局域网并采用一次性 192 位令牌，关闭此弹窗后立即关闭端口。';
+
+  @override
+  String get lanPushRetry => '重试';
+
+  @override
+  String get crashBlackboxTitle => '崩溃与播放诊断';
+
+  @override
+  String get crashBlackboxAbnormalExit => '异常退出';
+
+  @override
+  String get crashBlackboxNormalExit => '正常退出';
+
+  @override
+  String get crashBlackboxQrExport => '扫码导出';
+
+  @override
+  String get crashBlackboxQrTitle => '扫码导出报告到手机';
+
+  @override
+  String get crashBlackboxQrUnavailable => '局域网扫码导出需要本地核心处于运行状态。';
+
+  @override
+  String get crashBlackboxClearLogs => '清空日志';
+
+  @override
+  String get crashBlackboxClearedToast => '本地诊断日志已清空。';
+
+  @override
+  String get lanSyncTitle => '局域网进度同步';
+
+  @override
+  String get lanSyncSubtitle =>
+      '自动发现同一 Wi-Fi 下的 FirePlayer 设备，无需 NAS 或服务器即可合并观影记录与续播进度。';
+
+  @override
+  String get lanSyncEnable => '启用局域网进度同步';
+
+  @override
+  String get lanSyncPrivacyNote => '仅同步进度 · 零凭据传输';
+
+  @override
+  String lanSyncPeersOnline(int count) {
+    return '已发现 $count 台在线设备';
+  }
+
+  @override
+  String get lanSyncNoPeers => '正在监听本地 Wi-Fi… 请在同一网络下的另一台设备上打开 FirePlayer。';
+
+  @override
+  String get lanSyncSyncNow => '立即同步';
+
+  @override
+  String lanSyncMergedToast(int merged, int peers) {
+    return '局域网同步完成 · 已合并来自 $peers 台设备的 $merged 条进度';
+  }
+
+  @override
+  String get playerDoviShaderFallback => '杜比视界 P5 便携着色器回退';
+
+  @override
+  String get playerDoviShaderFallbackDesc =>
+      '当 gpu-next 不可用时，在 vo=gpu 上启用便携 IPT-PQ-c2 色彩映射（自动排除 HDR10、HLG、P7/P8 与 8-bit 片源）。';
+
+  @override
+  String get playerLowRamProfileBadge => '低内存自适应档位';
+
+  @override
+  String get playerPgsUnsupportedHint => '当前播放引擎缺少 PGS 图形字幕解码器，请改选文本字幕轨。';
+
+  @override
+  String get playerLinkRefreshedToast => '播放链接已过期，已自动静默刷新。';
+
+  @override
+  String get playerStallDowngradePrompt => '检测到频繁卡顿缓冲，是否降低画质以获得更流畅播放？';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -8995,6 +9110,122 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get shaderStudioTitle => '著色器工坊';
+
+  @override
+  String get castManualIpHint => '電視 IP 或 UPnP 位址（如 192.168.1.88）';
+
+  @override
+  String get castManualConnect => '連線';
+
+  @override
+  String castManualNotFound(String target) {
+    return '在 $target 未發現 DLNA 投放裝置';
+  }
+
+  @override
+  String get castModeDirectBanner => '直連播放 · 電視直接串流';
+
+  @override
+  String get castModeRelayBanner => '區域網路中繼中 · 請保持裝置喚醒';
+
+  @override
+  String get castResumeLocally => '在本機繼續播放';
+
+  @override
+  String get searchPinyinSuggestionsLabel => '本機聯想建議';
+
+  @override
+  String get lanPushTitle => '手機掃碼推送（區域網路）';
+
+  @override
+  String get lanPushSubtitle => '在同一 Wi-Fi 下使用手機掃碼，即可推送網址、字幕、伺服器位址或 TMDB 金鑰。';
+
+  @override
+  String get lanPushScanHint =>
+      '在同一 Wi-Fi 下用手機開啟此連結，即可檢視並複製已去識別化的 Markdown 報告。';
+
+  @override
+  String lanPushReceivedToast(String kind) {
+    return '已收到手機推送：$kind';
+  }
+
+  @override
+  String get lanPushSecurityNote => '僅限區域網路並採用一次性 192 位元權杖，關閉此視窗後立即關閉連接埠。';
+
+  @override
+  String get lanPushRetry => '重試';
+
+  @override
+  String get crashBlackboxTitle => '當機與播放診斷';
+
+  @override
+  String get crashBlackboxAbnormalExit => '異常結束';
+
+  @override
+  String get crashBlackboxNormalExit => '正常結束';
+
+  @override
+  String get crashBlackboxQrExport => '掃碼匯出';
+
+  @override
+  String get crashBlackboxQrTitle => '掃碼匯出報告到手機';
+
+  @override
+  String get crashBlackboxQrUnavailable => '區域網路掃碼匯出需要本機核心處於執行狀態。';
+
+  @override
+  String get crashBlackboxClearLogs => '清除日誌';
+
+  @override
+  String get crashBlackboxClearedToast => '本機診斷日誌已清除。';
+
+  @override
+  String get lanSyncTitle => '區域網路進度同步';
+
+  @override
+  String get lanSyncSubtitle =>
+      '自動探索同一 Wi-Fi 下的 FirePlayer 裝置，無需 NAS 或伺服器即可合併觀影紀錄與續播進度。';
+
+  @override
+  String get lanSyncEnable => '啟用區域網路進度同步';
+
+  @override
+  String get lanSyncPrivacyNote => '僅同步進度 · 零憑證傳輸';
+
+  @override
+  String lanSyncPeersOnline(int count) {
+    return '已探索 $count 台線上裝置';
+  }
+
+  @override
+  String get lanSyncNoPeers => '正在監聽本機 Wi-Fi… 請在同一網路下的另一台裝置上開啟 FirePlayer。';
+
+  @override
+  String get lanSyncSyncNow => '立即同步';
+
+  @override
+  String lanSyncMergedToast(int merged, int peers) {
+    return '區域網路同步完成 · 已合併來自 $peers 台裝置的 $merged 筆進度';
+  }
+
+  @override
+  String get playerDoviShaderFallback => '杜比視界 P5 攜帶式著色器回退';
+
+  @override
+  String get playerDoviShaderFallbackDesc =>
+      '當 gpu-next 無法使用時，於 vo=gpu 啟用攜帶式 IPT-PQ-c2 色彩對應（自動排除 HDR10、HLG、P7/P8 與 8-bit 來源）。';
+
+  @override
+  String get playerLowRamProfileBadge => '低記憶體自適應設定檔';
+
+  @override
+  String get playerPgsUnsupportedHint => '目前播放引擎缺少 PGS 圖形字幕解碼器，請改選文字字幕軌。';
+
+  @override
+  String get playerLinkRefreshedToast => '串流連結已過期，已自動靜默重新整理。';
+
+  @override
+  String get playerStallDowngradePrompt => '偵測到頻繁緩衝卡頓，是否降低畫質以獲得更流暢播放？';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -13492,4 +13723,120 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get shaderStudioTitle => '著色器工坊';
+
+  @override
+  String get castManualIpHint => '電視 IP 或 UPnP 位址（如 192.168.1.88）';
+
+  @override
+  String get castManualConnect => '連線';
+
+  @override
+  String castManualNotFound(String target) {
+    return '在 $target 未發現 DLNA 投放裝置';
+  }
+
+  @override
+  String get castModeDirectBanner => '直連播放 · 電視直接串流';
+
+  @override
+  String get castModeRelayBanner => '區域網路中繼中 · 請保持裝置喚醒';
+
+  @override
+  String get castResumeLocally => '在本機繼續播放';
+
+  @override
+  String get searchPinyinSuggestionsLabel => '本機聯想建議';
+
+  @override
+  String get lanPushTitle => '手機掃碼推送（區域網路）';
+
+  @override
+  String get lanPushSubtitle => '在同一 Wi-Fi 下使用手機掃碼，即可推送網址、字幕、伺服器位址或 TMDB 金鑰。';
+
+  @override
+  String get lanPushScanHint =>
+      '在同一 Wi-Fi 下用手機開啟此連結，即可檢視並複製已去識別化的 Markdown 報告。';
+
+  @override
+  String lanPushReceivedToast(String kind) {
+    return '已收到手機推送：$kind';
+  }
+
+  @override
+  String get lanPushSecurityNote => '僅限區域網路並採用一次性 192 位元權杖，關閉此視窗後立即關閉連接埠。';
+
+  @override
+  String get lanPushRetry => '重試';
+
+  @override
+  String get crashBlackboxTitle => '當機與播放診斷';
+
+  @override
+  String get crashBlackboxAbnormalExit => '異常結束';
+
+  @override
+  String get crashBlackboxNormalExit => '正常結束';
+
+  @override
+  String get crashBlackboxQrExport => '掃碼匯出';
+
+  @override
+  String get crashBlackboxQrTitle => '掃碼匯出報告到手機';
+
+  @override
+  String get crashBlackboxQrUnavailable => '區域網路掃碼匯出需要本機核心處於執行狀態。';
+
+  @override
+  String get crashBlackboxClearLogs => '清除日誌';
+
+  @override
+  String get crashBlackboxClearedToast => '本機診斷日誌已清除。';
+
+  @override
+  String get lanSyncTitle => '區域網路進度同步';
+
+  @override
+  String get lanSyncSubtitle =>
+      '自動探索同一 Wi-Fi 下的 FirePlayer 裝置，無需 NAS 或伺服器即可合併觀影紀錄與續播進度。';
+
+  @override
+  String get lanSyncEnable => '啟用區域網路進度同步';
+
+  @override
+  String get lanSyncPrivacyNote => '僅同步進度 · 零憑證傳輸';
+
+  @override
+  String lanSyncPeersOnline(int count) {
+    return '已探索 $count 台線上裝置';
+  }
+
+  @override
+  String get lanSyncNoPeers => '正在監聽本機 Wi-Fi… 請在同一網路下的另一台裝置上開啟 FirePlayer。';
+
+  @override
+  String get lanSyncSyncNow => '立即同步';
+
+  @override
+  String lanSyncMergedToast(int merged, int peers) {
+    return '區域網路同步完成 · 已合併來自 $peers 台裝置的 $merged 筆進度';
+  }
+
+  @override
+  String get playerDoviShaderFallback => '杜比視界 P5 攜帶式著色器回退';
+
+  @override
+  String get playerDoviShaderFallbackDesc =>
+      '當 gpu-next 無法使用時，於 vo=gpu 啟用攜帶式 IPT-PQ-c2 色彩對應（自動排除 HDR10、HLG、P7/P8 與 8-bit 來源）。';
+
+  @override
+  String get playerLowRamProfileBadge => '低記憶體自適應設定檔';
+
+  @override
+  String get playerPgsUnsupportedHint => '目前播放引擎缺少 PGS 圖形字幕解碼器，請改選文字字幕軌。';
+
+  @override
+  String get playerLinkRefreshedToast => '串流連結已過期，已自動靜默重新整理。';
+
+  @override
+  String get playerStallDowngradePrompt => '偵測到頻繁緩衝卡頓，是否降低畫質以獲得更流暢播放？';
 }

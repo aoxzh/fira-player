@@ -4628,4 +4628,133 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get shaderStudioTitle => 'Shader Studio';
+
+  @override
+  String get castManualIpHint => 'TV IP or UPnP URL (e.g. 192.168.1.88)';
+
+  @override
+  String get castManualConnect => 'Connect';
+
+  @override
+  String castManualNotFound(String target) {
+    return 'No DLNA renderer found at $target';
+  }
+
+  @override
+  String get castModeDirectBanner => 'Direct playback · TV streams directly';
+
+  @override
+  String get castModeRelayBanner => 'LAN relay active · keep device awake';
+
+  @override
+  String get castResumeLocally => 'Continue on This Device';
+
+  @override
+  String get searchPinyinSuggestionsLabel => 'Local Suggestions';
+
+  @override
+  String get lanPushTitle => 'Send from Phone (LAN QR)';
+
+  @override
+  String get lanPushSubtitle =>
+      'Scan with your phone camera on the same Wi-Fi to send URLs, subtitles, server addresses, or a TMDB key.';
+
+  @override
+  String get lanPushScanHint =>
+      'Open this link on a phone on the same Wi-Fi to view and copy the sanitized Markdown report.';
+
+  @override
+  String lanPushReceivedToast(String kind) {
+    return 'Received from phone: $kind';
+  }
+
+  @override
+  String get lanPushSecurityNote =>
+      'One-time 192-bit token on local Wi-Fi only. Port closes immediately when this dialog closes.';
+
+  @override
+  String get lanPushRetry => 'Retry';
+
+  @override
+  String get crashBlackboxTitle => 'Crash & Playback Diagnostics';
+
+  @override
+  String get crashBlackboxAbnormalExit => 'ABNORMAL EXIT';
+
+  @override
+  String get crashBlackboxNormalExit => 'NORMAL EXIT';
+
+  @override
+  String get crashBlackboxQrExport => 'QR Export';
+
+  @override
+  String get crashBlackboxQrTitle => 'Scan QR to Export to Phone';
+
+  @override
+  String get crashBlackboxQrUnavailable =>
+      'LAN QR export requires an active local core.';
+
+  @override
+  String get crashBlackboxClearLogs => 'Clear Logs';
+
+  @override
+  String get crashBlackboxClearedToast => 'Local diagnostic logs cleared.';
+
+  @override
+  String get lanSyncTitle => 'LAN Watch-Progress Sync';
+
+  @override
+  String get lanSyncSubtitle =>
+      'Automatically discover FirePlayer devices on the same Wi-Fi to merge watch history and resume positions without a NAS or server.';
+
+  @override
+  String get lanSyncEnable => 'Enable LAN progress sync';
+
+  @override
+  String get lanSyncPrivacyNote => 'Progress Only · Zero Credentials';
+
+  @override
+  String lanSyncPeersOnline(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count devices online',
+      one: '1 device online',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get lanSyncNoPeers =>
+      'Listening on local Wi-Fi… Open FirePlayer on another device on the same network.';
+
+  @override
+  String get lanSyncSyncNow => 'Sync Now';
+
+  @override
+  String lanSyncMergedToast(int merged, int peers) {
+    return 'LAN sync complete · merged $merged updates from $peers devices';
+  }
+
+  @override
+  String get playerDoviShaderFallback => 'Dolby Vision P5 Fallback Shader';
+
+  @override
+  String get playerDoviShaderFallbackDesc =>
+      'Apply portable IPT-PQ-c2 color mapping on vo=gpu when gpu-next is unavailable (excludes HDR10, HLG, P7/P8, and 8-bit).';
+
+  @override
+  String get playerLowRamProfileBadge => 'Low-RAM Adaptive Profile';
+
+  @override
+  String get playerPgsUnsupportedHint =>
+      'This build lacks a PGS bitmap subtitle decoder; select a text subtitle track instead.';
+
+  @override
+  String get playerLinkRefreshedToast =>
+      'Stream link expired — refreshed automatically.';
+
+  @override
+  String get playerStallDowngradePrompt =>
+      'Frequent buffering detected. Lower stream quality for smoother playback?';
 }

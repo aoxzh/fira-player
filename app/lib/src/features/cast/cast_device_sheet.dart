@@ -330,8 +330,13 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
         '__fira_query__:cast:probe_dlna:${jsonEncode({'target': target})}',
       );
       if (raw == null || raw.trim().isEmpty) {
-        // TODO(l10n): castManualNotFound
-        throw Exception('No DLNA renderer found at $target');
+        final l10n = mounted
+            ? Localizations.of<AppLocalizations>(context, AppLocalizations)
+            : null;
+        throw Exception(
+          l10n?.castManualNotFound(target) ??
+              'No DLNA renderer found at $target',
+        );
       }
       final m = jsonDecode(raw) as Map<String, dynamic>;
       final device = FiraCastDevice(

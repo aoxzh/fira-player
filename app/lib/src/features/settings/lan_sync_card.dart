@@ -23,29 +23,6 @@ class LanSyncCard extends ConsumerStatefulWidget {
 }
 
 class _LanSyncCardState extends ConsumerState<LanSyncCard> {
-  // TODO(l10n): lanSyncTitle
-  static const String _titleFallback = 'LAN Watch-Progress Sync';
-  // TODO(l10n): lanSyncSubtitle
-  static const String _subtitleFallback =
-      'Automatically discover FirePlayer devices on the same Wi-Fi to merge watch history and resume positions without a NAS or server.';
-  // TODO(l10n): lanSyncEnable
-  static const String _enableFallback = 'Enable LAN progress sync';
-  // TODO(l10n): lanSyncPrivacyNote
-  static const String _privacyFallback = 'Progress Only · Zero Credentials';
-  // TODO(l10n): lanSyncNoPeers
-  static const String _noPeersFallback =
-      'Listening on local Wi-Fi… Open FirePlayer on another device on the same network.';
-  // TODO(l10n): lanSyncSyncNow
-  static const String _syncNowFallback = 'Sync Now';
-
-  // TODO(l10n): lanSyncPeersOnline
-  static String _peersOnlineFallback(int count) =>
-      count == 1 ? '1 device online' : '$count devices online';
-
-  // TODO(l10n): lanSyncMergedToast
-  static String _mergedToastFallback(int merged, int peers) =>
-      'LAN sync complete · merged $merged updates from $peers devices';
-
   LanSyncController? _controller;
 
   @override
@@ -68,10 +45,12 @@ class _LanSyncCardState extends ConsumerState<LanSyncCard> {
   Future<void> _onSyncNow() async {
     final report = await ref.read(lanSyncControllerProvider.notifier).syncNow();
     if (!mounted || report == null) return;
+    final l10n = Localizations.of<AppLocalizations>(context, AppLocalizations);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          _mergedToastFallback(report.merged, report.peersContacted),
+          l10n?.lanSyncMergedToast(report.merged, report.peersContacted) ??
+              'LAN sync complete · merged ${report.merged} updates from ${report.peersContacted} devices',
         ),
       ),
     );
@@ -103,10 +82,10 @@ class _LanSyncCardState extends ConsumerState<LanSyncCard> {
     final status = state.status;
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
-    final l10n = AppLocalizations.of(context);
+    final l10n = Localizations.of<AppLocalizations>(context, AppLocalizations);
     final lastSyncFormatted = _formatTimestamp(status.lastSyncMs);
-    final lastSyncLabel = l10n.syncLastSync;
-    final neverSyncedLabel = l10n.syncNeverSynced;
+    final lastSyncLabel = l10n?.syncLastSync ?? 'Last Sync';
+    final neverSyncedLabel = l10n?.syncNeverSynced ?? 'Never';
 
     return SettingsCardSurface(
       child: Column(
@@ -114,11 +93,15 @@ class _LanSyncCardState extends ConsumerState<LanSyncCard> {
         children: [
           SettingsCardHeader(
             icon: Icons.wifi_tethering_rounded,
-            title: _titleFallback,
-            subtitle: _subtitleFallback,
+            title: l10n?.lanSyncTitle ?? 'LAN Watch-Progress Sync',
+            subtitle:
+                l10n?.lanSyncSubtitle ??
+                'Automatically discover FirePlayer devices on the same Wi-Fi to merge watch history and resume positions without a NAS or server.',
             trailing: _PrivacyPill(
               key: const Key('lan_sync_privacy_pill'),
-              label: _privacyFallback,
+              label:
+                  l10n?.lanSyncPrivacyNote ??
+                  'Progress Only · Zero Credentials',
             ),
           ),
           const SizedBox(height: FiraSpacing.md),
@@ -137,7 +120,7 @@ class _LanSyncCardState extends ConsumerState<LanSyncCard> {
                           .read(lanSyncControllerProvider.notifier)
                           .setEnabled(val),
                 title: Text(
-                  _enableFallback,
+                  l10n?.lanSyncEnable ?? 'Enable LAN progress sync',
                   style: textTheme.bodyMedium?.copyWith(
                     fontWeight: FontWeight.w500,
                     color: colors.onSurface,
@@ -170,8 +153,12 @@ class _LanSyncCardState extends ConsumerState<LanSyncCard> {
                 Expanded(
                   child: Text(
                     status.peers.isNotEmpty
-                        ? _peersOnlineFallback(status.peerCount)
-                        : _noPeersFallback,
+                        ? (l10n?.lanSyncPeersOnline(status.peerCount) ??
+                              (status.peerCount == 1
+                                  ? '1 device online'
+                                  : '${status.peerCount} devices online'))
+                        : (l10n?.lanSyncNoPeers ??
+                              'Listening on local Wi-Fi… Open FirePlayer on another device on the same network.'),
                     key: status.peers.isNotEmpty
                         ? const Key('lan_sync_peers_online_label')
                         : const Key('lan_sync_no_peers'),
@@ -222,7 +209,7 @@ class _LanSyncCardState extends ConsumerState<LanSyncCard> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.sync_rounded, size: 18),
-                label: Text(_syncNowFallback),
+                label: Text(l10n?.lanSyncSyncNow ?? 'Sync Now'),
               ),
             ],
           ),
@@ -280,12 +267,16 @@ class _PrivacyPill extends StatelessWidget {
             color: colors.success,
           ),
           const SizedBox(width: FiraSpacing.xs + 1),
-          Text(
-            label,
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: colors.success,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0.1,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: colors.success,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.1,
+              ),
             ),
           ),
         ],

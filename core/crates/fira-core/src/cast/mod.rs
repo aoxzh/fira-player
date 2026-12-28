@@ -1022,9 +1022,8 @@ impl FiraCore {
         if let Some(raw_json) = key.strip_prefix(QUERY_CAST_PROBE_DLNA_PREFIX) {
             let req: ProbeDlnaQuery = serde_json::from_str(raw_json.trim())
                 .map_err(|e| FiraError::invalid(format!("invalid cast:probe_dlna json: {e}")))?;
-            let timeout = Duration::from_millis(u64::from(
-                req.timeout_ms.unwrap_or(1_200).clamp(250, 5_000),
-            ));
+            let timeout =
+                Duration::from_millis(u64::from(req.timeout_ms.unwrap_or(1_200).clamp(250, 5_000)));
             let device = dlna_probe::probe_dlna(&req.target, timeout).await?;
             self.cast_register_device(device.clone()).await;
             let dto = CastDeviceJson::from(device);
