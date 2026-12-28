@@ -8,6 +8,7 @@ import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import 'android_player_device_bridge.dart';
+import 'player_bookmarks_sheet.dart';
 import 'player_cinema_drawers.dart';
 import 'player_engine.dart';
 import 'player_queue_drawer.dart';
@@ -36,6 +37,10 @@ class VideoPlayerTopBar extends StatelessWidget {
     this.proControlsActive = false,
     this.showMiniWindowToggle = false,
     this.isMiniWindow = false,
+    this.showAlwaysOnTopButton = false,
+    this.isAlwaysOnTop = false,
+    this.onToggleAlwaysOnTop,
+    this.onOpenBookmarks,
     this.showAndroidPipButton = false,
     this.hasBlurayMenu = false,
     this.sleepTimerLabel,
@@ -82,6 +87,10 @@ class VideoPlayerTopBar extends StatelessWidget {
   final bool proControlsActive;
   final bool showMiniWindowToggle;
   final bool isMiniWindow;
+  final bool showAlwaysOnTopButton;
+  final bool isAlwaysOnTop;
+  final VoidCallback? onToggleAlwaysOnTop;
+  final VoidCallback? onOpenBookmarks;
   final bool showAndroidPipButton;
   final bool hasBlurayMenu;
   final String? sleepTimerLabel;
@@ -396,6 +405,10 @@ class VideoPlayerTopBar extends StatelessWidget {
                           onOpenProControls?.call();
                         case 'mini':
                           onToggleMiniWindow?.call();
+                        case 'pin':
+                          onToggleAlwaysOnTop?.call();
+                        case 'bookmarks':
+                          onOpenBookmarks?.call();
                         case 'sleep':
                           onOpenSleepTimer?.call();
                         case 'sync':
@@ -445,6 +458,10 @@ class VideoPlayerTopBar extends StatelessWidget {
                         PopupMenuItem(value: 'pro', child: OsdOverflowMenuItem(icon: Icons.auto_fix_high_rounded, label: l10n.playerOsdProControls, active: proControlsActive)),
                       if (showMiniWindowToggle && onToggleMiniWindow != null)
                         PopupMenuItem(value: 'mini', child: OsdOverflowMenuItem(icon: Icons.picture_in_picture_alt_rounded, label: l10n.playerOsdMiniWindow, active: isMiniWindow)),
+                      if (showAlwaysOnTopButton && onToggleAlwaysOnTop != null)
+                        PopupMenuItem(key: const Key('osd_more_pin_item'), value: 'pin', child: OsdOverflowMenuItem(icon: isAlwaysOnTop ? Icons.push_pin_rounded : Icons.push_pin_outlined, label: isAlwaysOnTop ? 'Unpin Window' : 'Always on Top', active: isAlwaysOnTop)),
+                      if (onOpenBookmarks != null)
+                        PopupMenuItem(key: const Key('osd_more_bookmarks_item'), value: 'bookmarks', child: OsdOverflowMenuItem(icon: Icons.bookmark_border_rounded, label: 'Bookmarks')),
                       if (onOpenSleepTimer != null)
                         PopupMenuItem(
                           value: 'sleep',
@@ -538,6 +555,10 @@ class VideoPlayerBottomBar extends StatelessWidget {
     required this.speed,
     required this.speedSteps,
     this.chapters = const [],
+    this.abLoopStart,
+    this.abLoopEnd,
+    this.bookmarks = const [],
+    this.onTapBookmark,
     this.hasPreviousEpisode = false,
     this.hasNextEpisode = false,
     this.hasRouteSwitcher = false,
@@ -584,6 +605,10 @@ class VideoPlayerBottomBar extends StatelessWidget {
   final double speed;
   final List<double> speedSteps;
   final List<FiraPlayerChapter> chapters;
+  final Duration? abLoopStart;
+  final Duration? abLoopEnd;
+  final List<FiraVideoBookmark> bookmarks;
+  final ValueChanged<FiraVideoBookmark>? onTapBookmark;
   final bool hasPreviousEpisode;
   final bool hasNextEpisode;
   final bool hasRouteSwitcher;
@@ -653,6 +678,10 @@ class VideoPlayerBottomBar extends StatelessWidget {
                 bufferMs: bufMs.toDouble(),
                 maxMs: totalMs.toDouble(),
                 chapters: chapters,
+                abLoopStart: abLoopStart,
+                abLoopEnd: abLoopEnd,
+                bookmarks: bookmarks,
+                onTapBookmark: onTapBookmark,
                 activeColor: colors.accent,
                 isScrubbing: activeDrag != null || activeScrub != null,
                 previewGap:

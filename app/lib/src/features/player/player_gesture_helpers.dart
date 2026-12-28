@@ -4,11 +4,17 @@
 import 'dart:async';
 
 import 'package:flutter/gestures.dart'
-    show PointerDeviceKind, PointerPanZoomUpdateEvent, PointerScrollEvent;
-import 'package:flutter/services.dart' show HapticFeedback;
+    show
+        PointerDeviceKind,
+        PointerPanZoomUpdateEvent,
+        PointerScrollEvent,
+        kMiddleMouseButton;
+import 'package:flutter/services.dart' show HapticFeedback, HardwareKeyboard;
 import 'package:material_ui/material_ui.dart';
 
 import '../../theme/theme.dart';
+import 'player_gesture_prefs.dart'
+    show FiraMouseMiddleClickAction, FiraMouseWheelAction;
 import 'video_player_hud.dart' show FiraDragGestureMode;
 
 /// Tracks rapid multi-tap double-tap seeking (`+10s -> +20s -> +30s` or
@@ -105,6 +111,30 @@ Duration computeTrackpadHorizontalScrubPosition({
   if (raw.isNegative) return Duration.zero;
   if (raw > maxPos) return maxPos;
   return raw;
+}
+
+/// Resolves the effective mouse wheel action, overriding to [FiraMouseWheelAction.zoom]
+/// when [ctrlWheelZoom] is enabled and Ctrl is held.
+FiraMouseWheelAction resolveEffectiveMouseWheelAction({
+  required FiraMouseWheelAction configured,
+  required bool ctrlWheelZoom,
+  required bool isControlPressed,
+}) {
+  if (ctrlWheelZoom && isControlPressed) {
+    return FiraMouseWheelAction.zoom;
+  }
+  return configured;
+}
+
+/// Computes the signed step direction (`+1` up/increase, `-1` down/decrease, `0` none)
+/// for a vertical mouse wheel delta [scrollDeltaDy] respecting [invertMouseWheel].
+int computeMouseWheelStepDirection({
+  required double scrollDeltaDy,
+  required bool invertMouseWheel,
+}) {
+  if (scrollDeltaDy == 0) return 0;
+  final rawDir = scrollDeltaDy < 0 ? 1 : -1;
+  return invertMouseWheel ? -rawDir : rawDir;
 }
 
 /// Side-specific animated indicator pill rendered on the left or right third of
@@ -211,6 +241,13 @@ class VideoPlayerGestureLayer extends StatefulWidget {
     this.doubleTapSeekSec = 10,
     this.holdBoostSpeed = 2.0,
     this.swipeVolumeMax = 150.0,
+    this.mouseWheelAction = FiraMouseWheelAction.volume,
+    this.invertMouseWheel = false,
+    this.ctrlWheelZoom = true,
+    this.mouseMiddleClickAction = FiraMouseMiddleClickAction.playPause,
+    this.mouseWheelSeekStepSec = 5,
+    this.mouseWheelZoomStep = 0.1,
+    this.mouseWheelSpeedStep = 0.1,
     this.cumulativeSeekWindow = const Duration(milliseconds: 700),
     required this.positionVN,
     required this.durationVN,
@@ -222,10 +259,18 @@ class VideoPlayerGestureLayer extends StatefulWidget {
     required this.onDoubleTapPlayPause,
     this.onCumulativeDoubleTapSeek,
     this.onMouseWheelVolumeDelta,
+    this.onMouseWheelZoomDelta,
+    this.onMouseWheelSpeedDelta,
+    this.onMouseMiddleClickAction,
+    this.onToggleMute,
+    this.onTakeScreenshot,
+    this.onSpeedChanged,
+    this.isControlPressedOverride,
     this.onDoubleClickToggleFullscreen,
     this.onVolumeDragStart,
     this.onZoomChanged,
     this.onZoomEnd,
+    this.onPanDelta,
     required this.onBrightnessChanged,
     required this.onVolumeChanged,
     required this.onDragStateChanged,
@@ -244,6 +289,13 @@ class VideoPlayerGestureLayer extends StatefulWidget {
   final int doubleTapSeekSec;
   final double holdBoostSpeed;
   final double swipeVolumeMax;
+  final FiraMouseWheelAction mouseWheelAction;
+  final bool invertMouseWheel;
+  final bool ctrlWheelZoom;
+  final FiraMouseMiddleClickAction mouseMiddleClickAction;
+  final int mouseWheelSeekStepSec;
+  final double mouseWheelZoomStep;
+  final double mouseWheelSpeedStep;
   final Duration cumulativeSeekWindow;
   final ValueNotifier<Duration> positionVN;
   final ValueNotifier<Duration> durationVN;
@@ -256,10 +308,18 @@ class VideoPlayerGestureLayer extends StatefulWidget {
   final void Function(Duration step, int totalSignedSeconds)?
       onCumulativeDoubleTapSeek;
   final ValueChanged<double>? onMouseWheelVolumeDelta;
+  final ValueChanged<double>? onMouseWheelZoomDelta;
+  final ValueChanged<double>? onMouseWheelSpeedDelta;
+  final ValueChanged<FiraMouseMiddleClickAction>? onMouseMiddleClickAction;
+  final VoidCallback? onToggleMute;
+  final VoidCallback? onTakeScreenshot;
+  final ValueChanged<double>? onSpeedChanged;
+  final bool Function()? isControlPressedOverride;
   final VoidCallback? onDoubleClickToggleFullscreen;
   final VoidCallback? onVolumeDragStart;
   final ValueChanged<double>? onZoomChanged;
   final ValueChanged<double>? onZoomEnd;
+  final void Function(Offset delta, Size viewportSize)? onPanDelta;
   final ValueChanged<double> onBrightnessChanged;
   final ValueChanged<double> onVolumeChanged;
   final void Function(
@@ -398,6 +458,80 @@ class _VideoPlayerGestureLayerState extends State<VideoPlayerGestureLayer> {
     }
   }
 
+  bool _isControlPressed() {
+    final override = widget.isControlPressedOverride;
+    if (override != null) return override();
+    return HardwareKeyboard.instance.isControlPressed;
+  }
+
+  void _handleVerticalMouseWheel(double dy) {
+    final dir = computeMouseWheelStepDirection(
+      scrollDeltaDy: dy,
+      invertMouseWheel: widget.invertMouseWheel,
+    );
+    if (dir == 0) return;
+
+    final effectiveAction = resolveEffectiveMouseWheelAction(
+      configured: widget.mouseWheelAction,
+      ctrlWheelZoom: widget.ctrlWheelZoom,
+      isControlPressed: _isControlPressed(),
+    );
+
+    switch (effectiveAction) {
+      case FiraMouseWheelAction.volume:
+        final delta = dir * 5.0;
+        if (widget.onMouseWheelVolumeDelta != null) {
+          widget.onMouseWheelVolumeDelta!(delta);
+        } else {
+          final maxVol = widget.swipeVolumeMax.clamp(100.0, 200.0);
+          final current = widget.volumeVN?.value ?? widget.volume;
+          widget.onVolumeChanged((current + delta).clamp(0.0, maxVol));
+        }
+      case FiraMouseWheelAction.seek:
+        final stepSec = widget.mouseWheelSeekStepSec.clamp(1, 120);
+        widget.onSeekRelative(Duration(seconds: dir * stepSec));
+      case FiraMouseWheelAction.zoom:
+        final delta = dir * widget.mouseWheelZoomStep;
+        if (widget.onMouseWheelZoomDelta != null) {
+          widget.onMouseWheelZoomDelta!(delta);
+        } else if (widget.onZoomChanged != null) {
+          final nextZoom = (widget.zoomScale + delta).clamp(0.5, 3.0);
+          widget.onZoomChanged!(nextZoom);
+          widget.onZoomEnd?.call(nextZoom);
+        }
+      case FiraMouseWheelAction.speed:
+        final delta = dir * widget.mouseWheelSpeedStep;
+        if (widget.onMouseWheelSpeedDelta != null) {
+          widget.onMouseWheelSpeedDelta!(delta);
+        } else if (widget.onSpeedChanged != null) {
+          final nextSpeed = (((widget.speed + delta) * 100).round() / 100.0)
+              .clamp(0.25, 4.0);
+          widget.onSpeedChanged!(nextSpeed);
+        }
+    }
+  }
+
+  void _handleMouseMiddleClick() {
+    final action = widget.mouseMiddleClickAction;
+    if (action == FiraMouseMiddleClickAction.none) return;
+    if (widget.onMouseMiddleClickAction != null) {
+      widget.onMouseMiddleClickAction!(action);
+      return;
+    }
+    switch (action) {
+      case FiraMouseMiddleClickAction.playPause:
+        widget.onDoubleTapPlayPause();
+      case FiraMouseMiddleClickAction.fullscreen:
+        widget.onDoubleClickToggleFullscreen?.call();
+      case FiraMouseMiddleClickAction.mute:
+        widget.onToggleMute?.call();
+      case FiraMouseMiddleClickAction.screenshot:
+        widget.onTakeScreenshot?.call();
+      case FiraMouseMiddleClickAction.none:
+        break;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (widget.gesturesDisabled) {
@@ -405,6 +539,16 @@ class _VideoPlayerGestureLayerState extends State<VideoPlayerGestureLayer> {
     }
     return Listener(
       behavior: HitTestBehavior.translucent,
+      onPointerDown: (event) {
+        if (event.kind == PointerDeviceKind.mouse &&
+            (event.buttons & kMiddleMouseButton) != 0) {
+          if (widget.locked) {
+            widget.onRevealLockHint();
+          } else {
+            _handleMouseMiddleClick();
+          }
+        }
+      },
       onPointerSignal: (signal) {
         if (signal is PointerScrollEvent && !widget.locked) {
           final dx = signal.scrollDelta.dx;
@@ -412,8 +556,8 @@ class _VideoPlayerGestureLayerState extends State<VideoPlayerGestureLayer> {
           if (dx.abs() > dy.abs() && dx != 0) {
             // macOS 2-finger horizontal trackpad scrub.
             _applyHorizontalTrackpadDelta(dx, debounceCommit: true);
-          } else if (widget.onMouseWheelVolumeDelta != null && dy != 0) {
-            widget.onMouseWheelVolumeDelta!(dy < 0 ? 5.0 : -5.0);
+          } else if (dy != 0) {
+            _handleVerticalMouseWheel(dy);
           }
         }
       },
@@ -554,6 +698,16 @@ class _VideoPlayerGestureLayerState extends State<VideoPlayerGestureLayer> {
                   return;
                 }
                 if (_dragMode == FiraDragGestureMode.zoom) return;
+
+                if (widget.onPanDelta != null &&
+                    widget.zoomScale > 1.01 &&
+                    d.pointerCount == 1) {
+                  widget.onPanDelta!(
+                    d.focalPointDelta,
+                    MediaQuery.sizeOf(context),
+                  );
+                  return;
+                }
 
                 if (_dragMode == FiraDragGestureMode.none) {
                   final total = d.localFocalPoint - _scaleStartFocal;

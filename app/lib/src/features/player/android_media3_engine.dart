@@ -12,66 +12,43 @@ import '../../rust/api.dart' as rust_api;
 import 'player_engine_types.dart';
 import 'player_pro_controls.dart';
 import 'player_subtitle_lifecycle.dart';
+import 'player_video_dsp.dart';
 import 'subtitle_style_sheet.dart';
 
+export 'player_video_dsp.dart'
+    show FiraMedia3DspAction, FiraMedia3DspCapabilities, FiraMedia3DspPolicyResult,
+        FiraMedia3ScreenshotResult, evaluateMedia3VideoDspPolicy,
+        resolveMedia3EffectiveMirror;
+
 /// Resolves whether a live backend switch (`libmpv <-> Media3` or fallback)
-/// or stream quality re-negotiation should resume playback (`true`) or stay
-/// paused (`false`).
-///
-/// Unlike initial player open (which uses `widget.autoPlay`), live switches
-/// preserve the user's current playback intent:
-/// - Actively playing -> `true`
-/// - Buffering -> honors explicit [desiredPlaying] when known, else `true`
-/// - Manually paused / idle -> `false`
+/// preserves active playback (`true`) or stays paused (`false`).
 bool resolveBackendSwitchAutoPlay({
   required bool isPlaying,
   required bool isBuffering,
   bool? desiredPlaying,
-}) {
-  if (isPlaying) return true;
-  if (isBuffering) return desiredPlaying ?? true;
-  return false;
-}
+}) => isPlaying || (isBuffering && (desiredPlaying ?? true));
 
 /// One-shot coordinator that applies detail-page pre-selected audio/subtitle
-/// tracks on Android Media3 when the first valid tracks event arrives, while
-/// ensuring subsequent track refresh events preserve manual user selections.
+/// tracks on Android Media3 when the first valid tracks event arrives.
 class Media3InitialTrackApplier {
-  Media3InitialTrackApplier({
-    this.initialAudioIndex,
-    this.initialSubtitleIndex,
-  }) : _audioApplied = initialAudioIndex == null,
-       _subtitleApplied = initialSubtitleIndex == null;
+  Media3InitialTrackApplier({this.initialAudioIndex, this.initialSubtitleIndex})
+    : _audioApplied = initialAudioIndex == null,
+      _subtitleApplied = initialSubtitleIndex == null;
 
   final int? initialAudioIndex;
   final int? initialSubtitleIndex;
-
   bool _audioApplied;
   bool _subtitleApplied;
 
   bool get isAudioPending => !_audioApplied;
   bool get isSubtitlePending => !_subtitleApplied;
+  void markUserAudioChanged() => _audioApplied = true;
+  void markUserSubtitleChanged() => _subtitleApplied = true;
 
-  void markUserAudioChanged() {
-    _audioApplied = true;
-  }
-
-  void markUserSubtitleChanged() {
-    _subtitleApplied = true;
-  }
-
-  /// Evaluates an incoming Media3 [tracks] snapshot and returns any pending
-  /// pre-selected audio/subtitle track to apply ONCE.
-  ({AudioTrack? audio, SubtitleTrack? subtitle}) resolvePendingForTracks(
-    Tracks tracks,
-  ) {
-    if (_audioApplied && _subtitleApplied) {
+  ({AudioTrack? audio, SubtitleTrack? subtitle}) resolvePendingForTracks(Tracks tracks) {
+    if ((_audioApplied && _subtitleApplied) || !hasRealMediaTracks(tracks)) {
       return (audio: null, subtitle: null);
     }
-    if (!hasRealMediaTracks(tracks)) {
-      return (audio: null, subtitle: null);
-    }
-
     final selectableAudio = tracks.audio
         .where((t) => t.id.isNotEmpty && t.id != 'auto' && t.id != 'no')
         .toList(growable: false);
@@ -83,11 +60,8 @@ class Media3InitialTrackApplier {
     if (!_audioApplied && selectableAudio.isNotEmpty) {
       _audioApplied = true;
       final idx = initialAudioIndex!;
-      if (idx >= 0 && idx < selectableAudio.length) {
-        audioToApply = selectableAudio[idx];
-      }
+      if (idx >= 0 && idx < selectableAudio.length) audioToApply = selectableAudio[idx];
     }
-
     SubtitleTrack? subtitleToApply;
     if (!_subtitleApplied) {
       final idx = initialSubtitleIndex!;
@@ -96,12 +70,9 @@ class Media3InitialTrackApplier {
         subtitleToApply = SubtitleTrack.no();
       } else if (selectableSubs.isNotEmpty) {
         _subtitleApplied = true;
-        if (idx >= 0 && idx < selectableSubs.length) {
-          subtitleToApply = selectableSubs[idx];
-        }
+        if (idx >= 0 && idx < selectableSubs.length) subtitleToApply = selectableSubs[idx];
       }
     }
-
     return (audio: audioToApply, subtitle: subtitleToApply);
   }
 }
@@ -175,6 +146,8 @@ class AndroidMedia3Engine {
   Track _lastActiveTrack = const Track();
   List<FiraPlayerChapter> _lastChapters = const [];
   PlayerAudioEnhanceState _lastAudioEnhance = const PlayerAudioEnhanceState();
+  FiraMedia3DspCapabilities _dspCapabilities =
+      const FiraMedia3DspCapabilities();
   FiraLivePlaybackTelemetry _lastTelemetry = const FiraLivePlaybackTelemetry(
     playbackKernel: 'Media3',
     isNativeHdrOutput: true,
@@ -188,6 +161,7 @@ class AndroidMedia3Engine {
   Track get activeTrack => _lastActiveTrack;
   List<FiraPlayerChapter> get chapters => _lastChapters;
   PlayerAudioEnhanceState get lastAudioEnhance => _lastAudioEnhance;
+  FiraMedia3DspCapabilities get dspCapabilities => _dspCapabilities;
   FiraLivePlaybackTelemetry get telemetry => _lastTelemetry;
   bool get isInitialized => _initialized && !_disposed;
 
@@ -463,21 +437,16 @@ class AndroidMedia3Engine {
   Future<void> play() async {
     if (!isInitialized) return;
     _lastPlayWhenReady = true;
-    try {
-      await _method.invokeMethod<void>('play');
-    } catch (_) {}
+    try { await _method.invokeMethod<void>('play'); } catch (_) {}
   }
 
   Future<void> pause() async {
     if (!isInitialized) return;
     _lastPlayWhenReady = false;
-    try {
-      await _method.invokeMethod<void>('pause');
-    } catch (_) {}
+    try { await _method.invokeMethod<void>('pause'); } catch (_) {}
   }
 
-  Future<void> playOrPause() =>
-      (_lastPlaying || _lastPlayWhenReady) ? pause() : play();
+  Future<void> playOrPause() => (_lastPlaying || _lastPlayWhenReady) ? pause() : play();
 
   Future<void> seek(Duration position) async {
     if (!isInitialized) return;
@@ -490,21 +459,13 @@ class AndroidMedia3Engine {
 
   Future<void> setRate(double speed) async {
     if (!isInitialized) return;
-    try {
-      await _method.invokeMethod<void>('setRate', {
-        'speed': speed.clamp(0.25, 4.0),
-      });
-    } catch (_) {}
+    try { await _method.invokeMethod<void>('setRate', {'speed': speed.clamp(0.25, 4.0)}); } catch (_) {}
   }
 
   /// Sets output volume (`0`–`200`, where `> 100` engages Android `LoudnessEnhancer`).
   Future<void> setVolume(double volume0to200) async {
     if (!isInitialized) return;
-    try {
-      await _method.invokeMethod<void>('setVolume', {
-        'volume': (volume0to200 / 100.0).clamp(0.0, 2.0),
-      });
-    } catch (_) {}
+    try { await _method.invokeMethod<void>('setVolume', {'volume': (volume0to200 / 100.0).clamp(0.0, 2.0)}); } catch (_) {}
   }
 
   /// Applies Night Mode multiband DRC and 2.5 kHz Dialogue Boost (`DynamicsProcessing`
@@ -531,39 +492,37 @@ class AndroidMedia3Engine {
   /// Updates HDMI/eARC bitstream passthrough policy (`off`, `all`, `dolbyOnly`, `dtsOnly`).
   Future<void> setAudioPassthroughMode(FiraAudioPassthroughMode mode) async {
     if (!isInitialized) return;
-    try {
-      await _method.invokeMethod<void>('setAudioPassthroughMode', {
-        'mode': passthroughModeWireValue(mode),
-      });
-    } catch (_) {}
+    try { await _method.invokeMethod<void>('setAudioPassthroughMode', {'mode': passthroughModeWireValue(mode)}); } catch (_) {}
+  }
+
+  /// Updates Media3 PCM channel-mixing mode (`auto`, `stereoDownmix`, `surround51`, `mono`, `leftOnly`, `rightOnly`, `reverseStereo`).
+  Future<void> setAudioChannelMode(FiraAudioChannelMode mode) async {
+    if (!isInitialized) return;
+    try { await _method.invokeMethod<void>('setAudioChannelMode', {'mode': mode.name}); } catch (_) {}
+  }
+
+  /// Toggles speed-change pitch preservation on Media3 (`pitch = 1.0` vs `pitch = speed`).
+  Future<void> setAudioPitchCorrection(bool enabled) async {
+    if (!isInitialized) return;
+    try { await _method.invokeMethod<void>('setAudioPitchCorrection', {'enabled': enabled}); } catch (_) {}
   }
 
   /// Sets real-time audio sync delay in milliseconds (`-5000` to `+5000` ms).
   Future<void> setAudioDelayMs(int delayMs) async {
     if (!isInitialized) return;
-    try {
-      await _method.invokeMethod<void>('setAudioDelayMs', {
-        'delayMs': delayMs.clamp(-5000, 5000),
-      });
-    } catch (_) {}
+    try { await _method.invokeMethod<void>('setAudioDelayMs', {'delayMs': delayMs.clamp(-5000, 5000)}); } catch (_) {}
   }
 
   /// Sets subtitle sync delay in milliseconds (`-10000` to `+10000` ms).
   Future<void> setSubtitleDelayMs(int delayMs) async {
     if (!isInitialized) return;
-    try {
-      await _method.invokeMethod<void>('setSubtitleDelayMs', {
-        'delayMs': delayMs.clamp(-10000, 10000),
-      });
-    } catch (_) {}
+    try { await _method.invokeMethod<void>('setSubtitleDelayMs', {'delayMs': delayMs.clamp(-10000, 10000)}); } catch (_) {}
   }
 
   /// Pauses and steps playback by one exact video frame (`forward` or backward).
   Future<void> stepFrame({bool forward = true}) async {
     if (!isInitialized) return;
-    try {
-      await _method.invokeMethod<void>('stepFrame', {'forward': forward});
-    } catch (_) {}
+    try { await _method.invokeMethod<void>('stepFrame', {'forward': forward}); } catch (_) {}
   }
 
   Future<void> setBoxFit(FiraVideoFit fit) async {
@@ -615,11 +574,95 @@ class AndroidMedia3Engine {
   Future<void> setVideoZoom(double scale) async {
     if (!isInitialized) return;
     try {
-      await _method.invokeMethod<void>('setVideoZoom', {
-        'scale': scale.clamp(0.5, 3.0),
+      await _method.invokeMethod<void>('setVideoZoom', {'scale': scale.clamp(0.5, 3.0)});
+    } catch (_) {}
+  }
+
+  /// Applies horizontal/vertical mirror flip via `scaleX`/`scaleY` on `aspectContainer`.
+  Future<void> setVideoMirror({required bool horizontal, required bool vertical}) async {
+    if (!isInitialized) return;
+    try {
+      await _method.invokeMethod<void>('setVideoMirror', {
+        'horizontal': horizontal,
+        'vertical': vertical,
       });
     } catch (_) {}
   }
+
+  /// Applies normalized 2D video pan (`-1.0..1.0`), clamped natively to `(scale - 1) / 2`.
+  Future<void> setVideoPan({required double panX, required double panY}) async {
+    if (!isInitialized) return;
+    final sx = panX.isFinite ? panX.clamp(-1.0, 1.0).toDouble() : 0.0;
+    final sy = panY.isFinite ? panY.clamp(-1.0, 1.0).toDouble() : 0.0;
+    try {
+      await _method.invokeMethod<void>('setVideoPan', {'panX': sx, 'panY': sy});
+    } catch (_) {}
+  }
+
+  /// Queries native Media3 Video DSP & screenshot capability metadata.
+  Future<FiraMedia3DspCapabilities> queryCapabilities() async {
+    if (!isInitialized) return _dspCapabilities;
+    try {
+      final raw = await _method.invokeMethod<dynamic>('getCapabilities');
+      if (raw is Map) {
+        _dspCapabilities = FiraMedia3DspCapabilities.fromMap(raw);
+      }
+    } catch (_) {}
+    return _dspCapabilities;
+  }
+
+  /// Evaluates whether [transform]/[videoEq]/[sharpen]/[cropPreset] can run natively
+  /// on Media3, should fall back to `libmpvTexture` (`auto`), or show an HDR notice (`nativeHdr`).
+  FiraMedia3DspPolicyResult evaluateDspPolicy({
+    required FiraPlaybackBackendMode backendMode,
+    PlayerVideoTransform transform = const PlayerVideoTransform(),
+    FiraVideoEqState videoEq = const FiraVideoEqState(),
+    double sharpen = 0.0,
+    FiraVideoCropPreset cropPreset = FiraVideoCropPreset.none,
+  }) => evaluateMedia3VideoDspPolicy(
+    backendMode: backendMode,
+    transform: transform,
+    videoEq: videoEq,
+    sharpen: sharpen,
+    cropPreset: cropPreset,
+    capabilities: _dspCapabilities,
+  );
+
+  /// Captures the active Media3 `SurfaceView` via Android `PixelCopy` (API 24+).
+  Future<FiraMedia3ScreenshotResult> captureScreenshotResult() async {
+    if (!isInitialized) {
+      return const FiraMedia3ScreenshotResult(
+        errorCode: 'NOT_INITIALIZED',
+        errorMessage: 'Media3 engine is not initialized',
+      );
+    }
+    try {
+      final raw = await _method.invokeMethod<dynamic>('captureScreenshot');
+      if (raw is Uint8List && raw.isNotEmpty) {
+        return FiraMedia3ScreenshotResult(bytes: raw);
+      }
+      if (raw is List<int> && raw.isNotEmpty) {
+        return FiraMedia3ScreenshotResult(bytes: Uint8List.fromList(raw));
+      }
+      return const FiraMedia3ScreenshotResult(
+        errorCode: 'EMPTY_FRAME',
+        errorMessage: 'Media3 returned empty screenshot data',
+      );
+    } on PlatformException catch (e) {
+      return FiraMedia3ScreenshotResult(
+        errorCode: e.code,
+        errorMessage: e.message ?? 'Screenshot capture failed',
+      );
+    } catch (e) {
+      return FiraMedia3ScreenshotResult(
+        errorCode: 'CAPTURE_ERROR',
+        errorMessage: e.toString(),
+      );
+    }
+  }
+
+  /// Captures PNG screenshot bytes from Media3 `SurfaceView` (`null` on error/DRM).
+  Future<Uint8List?> captureScreenshot() async => (await captureScreenshotResult()).bytes;
 
   Future<void> selectAudioTrack(AudioTrack track) async {
     if (!isInitialized) return;
@@ -749,24 +792,13 @@ class AndroidMedia3Engine {
     _initialized = false;
     await _eventSub?.cancel();
     _eventSub = null;
-    try {
-      await _method.invokeMethod<void>('dispose');
-    } catch (_) {}
+    try { await _method.invokeMethod<void>('dispose'); } catch (_) {}
     await Future.wait([
-      _positionCtrl.close(),
-      _durationCtrl.close(),
-      _bufferCtrl.close(),
-      _playingCtrl.close(),
-      _playWhenReadyCtrl.close(),
-      _bufferingCtrl.close(),
-      _completedCtrl.close(),
-      _widthCtrl.close(),
-      _heightCtrl.close(),
-      _tracksCtrl.close(),
-      _activeTrackCtrl.close(),
-      _telemetryCtrl.close(),
-      _chaptersCtrl.close(),
-      _errorCtrl.close(),
+      _positionCtrl.close(), _durationCtrl.close(), _bufferCtrl.close(),
+      _playingCtrl.close(), _playWhenReadyCtrl.close(), _bufferingCtrl.close(),
+      _completedCtrl.close(), _widthCtrl.close(), _heightCtrl.close(),
+      _tracksCtrl.close(), _activeTrackCtrl.close(), _telemetryCtrl.close(),
+      _chaptersCtrl.close(), _errorCtrl.close(),
     ]);
   }
 
@@ -811,23 +843,14 @@ class AndroidMedia3Engine {
           _lastTelemetry = FiraLivePlaybackTelemetry(
             hwdecCurrent: _lastTelemetry.hwdecCurrent ?? 'mediacodec-dv',
             voCurrent: 'SurfaceView (Media3)',
-            videoCodec: _lastTelemetry.videoCodec,
-            videoCodecDesc: _lastTelemetry.videoCodecDesc,
-            audioCodec: _lastTelemetry.audioCodec,
-            audioCodecDesc: _lastTelemetry.audioCodecDesc,
-            audioChannels: _lastTelemetry.audioChannels,
-            videoWidth: w,
-            videoHeight: h,
-            actualFps: fps ?? _lastTelemetry.actualFps,
-            droppedFrames: _lastTelemetry.droppedFrames,
-            videoBitrateBps: _lastTelemetry.videoBitrateBps,
-            cacheSpeedBps: _lastTelemetry.cacheSpeedBps,
-            cacheDurationSec: _lastTelemetry.cacheDurationSec,
-            colorMatrix: _lastTelemetry.colorMatrix,
-            videoPrimaries: _lastTelemetry.videoPrimaries,
-            videoGamma: _lastTelemetry.videoGamma,
-            dolbyVisionProfile: _lastTelemetry.dolbyVisionProfile,
-            playbackKernel: 'Media3',
+            videoCodec: _lastTelemetry.videoCodec, videoCodecDesc: _lastTelemetry.videoCodecDesc,
+            audioCodec: _lastTelemetry.audioCodec, audioCodecDesc: _lastTelemetry.audioCodecDesc,
+            audioChannels: _lastTelemetry.audioChannels, videoWidth: w, videoHeight: h,
+            actualFps: fps ?? _lastTelemetry.actualFps, droppedFrames: _lastTelemetry.droppedFrames,
+            videoBitrateBps: _lastTelemetry.videoBitrateBps, cacheSpeedBps: _lastTelemetry.cacheSpeedBps,
+            cacheDurationSec: _lastTelemetry.cacheDurationSec, colorMatrix: _lastTelemetry.colorMatrix,
+            videoPrimaries: _lastTelemetry.videoPrimaries, videoGamma: _lastTelemetry.videoGamma,
+            dolbyVisionProfile: _lastTelemetry.dolbyVisionProfile, playbackKernel: 'Media3',
             isNativeHdrOutput: _lastTelemetry.isNativeHdrOutput,
           );
           _telemetryCtrl.add(_lastTelemetry);
@@ -848,54 +871,38 @@ class AndroidMedia3Engine {
     final videos = <VideoTrack>[VideoTrack.auto(), VideoTrack.no()];
     final audios = <AudioTrack>[AudioTrack.auto(), AudioTrack.no()];
     final subs = <SubtitleTrack>[SubtitleTrack.auto(), SubtitleTrack.no()];
-
     VideoTrack selectedVideo = VideoTrack.auto();
     AudioTrack selectedAudio = AudioTrack.auto();
     SubtitleTrack selectedSub = SubtitleTrack.no();
 
-    final rawVideos = raw['video'];
-    if (rawVideos is List) {
-      for (final item in rawVideos) {
-        if (item is! Map) continue;
+    if (raw['video'] case final List rawVideos) {
+      for (final item in rawVideos.whereType<Map<dynamic, dynamic>>()) {
         final vt = VideoTrack(
-          item['id']?.toString() ?? '0',
-          item['title']?.toString(),
-          item['language']?.toString(),
-          codec: item['codec']?.toString(),
-          w: (item['width'] as num?)?.toInt(),
-          h: (item['height'] as num?)?.toInt(),
+          item['id']?.toString() ?? '0', item['title']?.toString(),
+          item['language']?.toString(), codec: item['codec']?.toString(),
+          w: (item['width'] as num?)?.toInt(), h: (item['height'] as num?)?.toInt(),
           fps: (item['fps'] as num?)?.toDouble(),
         );
         videos.add(vt);
         if (item['selected'] == true) selectedVideo = vt;
       }
     }
-
-    final rawAudios = raw['audio'];
-    if (rawAudios is List) {
-      for (final item in rawAudios) {
-        if (item is! Map) continue;
+    if (raw['audio'] case final List rawAudios) {
+      for (final item in rawAudios.whereType<Map<dynamic, dynamic>>()) {
         final at = AudioTrack(
-          item['id']?.toString() ?? '0',
-          item['title']?.toString(),
-          item['language']?.toString(),
-          codec: item['codec']?.toString(),
+          item['id']?.toString() ?? '0', item['title']?.toString(),
+          item['language']?.toString(), codec: item['codec']?.toString(),
           channelscount: (item['channels'] as num?)?.toInt(),
         );
         audios.add(at);
         if (item['selected'] == true) selectedAudio = at;
       }
     }
-
-    final rawSubs = raw['subtitle'];
-    if (rawSubs is List) {
-      for (final item in rawSubs) {
-        if (item is! Map) continue;
+    if (raw['subtitle'] case final List rawSubs) {
+      for (final item in rawSubs.whereType<Map<dynamic, dynamic>>()) {
         final st = SubtitleTrack(
-          item['id']?.toString() ?? '0',
-          item['title']?.toString(),
-          item['language']?.toString(),
-          codec: item['codec']?.toString(),
+          item['id']?.toString() ?? '0', item['title']?.toString(),
+          item['language']?.toString(), codec: item['codec']?.toString(),
         );
         subs.add(st);
         if (item['selected'] == true) selectedSub = st;
@@ -903,11 +910,7 @@ class AndroidMedia3Engine {
     }
 
     _lastTracks = Tracks(video: videos, audio: audios, subtitle: subs);
-    _lastActiveTrack = Track(
-      video: selectedVideo,
-      audio: selectedAudio,
-      subtitle: selectedSub,
-    );
+    _lastActiveTrack = Track(video: selectedVideo, audio: selectedAudio, subtitle: selectedSub);
     _tracksCtrl.add(_lastTracks);
     _activeTrackCtrl.add(_lastActiveTrack);
   }

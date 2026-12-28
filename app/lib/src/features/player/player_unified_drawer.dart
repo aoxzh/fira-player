@@ -14,12 +14,15 @@ import '../../bridge/fira_core_service.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 import 'anime4k_shaders.dart';
+import 'player_audio_devices.dart';
 import 'player_cinema_drawers.dart';
 import 'player_dual_subtitle_helper.dart';
 import 'player_engine.dart';
 import 'player_gesture_prefs.dart';
 import 'player_pro_controls.dart';
+import 'player_subtitle_nav.dart';
 import 'player_unified_drawer_tabs.dart';
+import 'player_video_dsp.dart';
 import 'series_skip_preferences.dart';
 import 'subtitle_style_sheet.dart';
 
@@ -57,6 +60,37 @@ class PlayerUnifiedDrawer extends StatefulWidget {
     this.secondarySubDelaySec = 0.0,
     this.onSecondarySubPosChanged,
     this.onSecondarySubDelayChanged,
+    this.secondarySubAssOverride = FiraSecondarySubAssOverride.no,
+    this.onSecondarySubAssOverrideChanged,
+    this.onSwitchToLibmpv,
+    this.onPreviousSubtitleLine,
+    this.onRepeatSubtitleLine,
+    this.onNextSubtitleLine,
+    this.subtitleEncoding = FiraSubtitleEncoding.auto,
+    this.onSubtitleEncodingChanged,
+    this.audioOutputDevices = const [],
+    this.activeAudioOutputDevice = FiraAudioDevice.autoDeviceName,
+    this.onSelectAudioOutputDevice,
+    this.onRefreshAudioOutputDevices,
+    this.audioOutputDevicesLoading = false,
+    this.onVideoEqChanged,
+    this.sharpen = 0.0,
+    this.onSharpenChanged,
+    this.cropPreset = FiraVideoCropPreset.none,
+    this.onCropPresetChanged,
+    this.videoTransform = const PlayerVideoTransform(),
+    this.onVideoTransformChanged,
+    this.videoPan = const FiraVideoPanState(),
+    this.onResetPan,
+    this.deinterlaceMode = FiraDeinterlaceMode.auto,
+    this.onDeinterlaceModeChanged,
+    this.media3DspNotice,
+    this.bookmarkCount = 0,
+    this.onOpenBookmarks,
+    this.editions = const [],
+    this.onSelectEdition,
+    this.isRecording = false,
+    this.onToggleRecording,
     this.isMedia3Active = false,
     this.deletableSubtitleUris = const {},
     this.onDeleteDownloadedSubtitle,
@@ -119,6 +153,37 @@ class PlayerUnifiedDrawer extends StatefulWidget {
   final double secondarySubDelaySec;
   final ValueChanged<int>? onSecondarySubPosChanged;
   final ValueChanged<double>? onSecondarySubDelayChanged;
+  final FiraSecondarySubAssOverride secondarySubAssOverride;
+  final ValueChanged<FiraSecondarySubAssOverride>? onSecondarySubAssOverrideChanged;
+  final VoidCallback? onSwitchToLibmpv;
+  final VoidCallback? onPreviousSubtitleLine;
+  final VoidCallback? onRepeatSubtitleLine;
+  final VoidCallback? onNextSubtitleLine;
+  final FiraSubtitleEncoding subtitleEncoding;
+  final ValueChanged<FiraSubtitleEncoding>? onSubtitleEncodingChanged;
+  final List<FiraAudioDevice> audioOutputDevices;
+  final String activeAudioOutputDevice;
+  final ValueChanged<String>? onSelectAudioOutputDevice;
+  final VoidCallback? onRefreshAudioOutputDevices;
+  final bool audioOutputDevicesLoading;
+  final ValueChanged<FiraVideoEqState>? onVideoEqChanged;
+  final double sharpen;
+  final ValueChanged<double>? onSharpenChanged;
+  final FiraVideoCropPreset cropPreset;
+  final ValueChanged<FiraVideoCropPreset>? onCropPresetChanged;
+  final PlayerVideoTransform videoTransform;
+  final ValueChanged<PlayerVideoTransform>? onVideoTransformChanged;
+  final FiraVideoPanState videoPan;
+  final VoidCallback? onResetPan;
+  final FiraDeinterlaceMode deinterlaceMode;
+  final ValueChanged<FiraDeinterlaceMode>? onDeinterlaceModeChanged;
+  final FiraMedia3DspPolicyResult? media3DspNotice;
+  final int bookmarkCount;
+  final VoidCallback? onOpenBookmarks;
+  final List<FiraMediaEdition> editions;
+  final ValueChanged<int>? onSelectEdition;
+  final bool isRecording;
+  final VoidCallback? onToggleRecording;
   final bool isMedia3Active;
   final Set<String> deletableSubtitleUris;
   final Future<void> Function(FiraExternalSubtitle sub)?
@@ -272,6 +337,12 @@ class _PlayerUnifiedDrawerState extends State<PlayerUnifiedDrawer> {
                     onOpenChapters: widget.onOpenChapters,
                     hasQueue: widget.hasQueue,
                     onOpenQueue: widget.onOpenQueue,
+                    bookmarkCount: widget.bookmarkCount,
+                    onOpenBookmarks: widget.onOpenBookmarks,
+                    editions: widget.editions,
+                    onSelectEdition: widget.onSelectEdition,
+                    isRecording: widget.isRecording,
+                    onToggleRecording: widget.onToggleRecording,
                     gesturePrefs: widget.gesturePrefs,
                     onGesturePrefsChanged: widget.onGesturePrefsChanged,
                   ),
@@ -288,6 +359,19 @@ class _PlayerUnifiedDrawerState extends State<PlayerUnifiedDrawer> {
                     onSettingsChanged: widget.onSettingsChanged,
                     onShaderPresetChanged: widget.onShaderPresetChanged,
                     onShaderOnlySub4kChanged: widget.onShaderOnlySub4kChanged,
+                    onVideoEqChanged: widget.onVideoEqChanged,
+                    sharpen: widget.sharpen,
+                    onSharpenChanged: widget.onSharpenChanged,
+                    cropPreset: widget.cropPreset,
+                    onCropPresetChanged: widget.onCropPresetChanged,
+                    videoTransform: widget.videoTransform,
+                    onVideoTransformChanged: widget.onVideoTransformChanged,
+                    videoPan: widget.videoPan,
+                    onResetPan: widget.onResetPan,
+                    deinterlaceMode: widget.deinterlaceMode,
+                    onDeinterlaceModeChanged: widget.onDeinterlaceModeChanged,
+                    media3DspNotice: widget.media3DspNotice,
+                    onSwitchToLibmpv: widget.onSwitchToLibmpv,
                     onOpenAdvancedEngine: widget.onOpenAdvancedEngine,
                   ),
                   PlayerDrawerTab.audio => AudioDrawerTab(
@@ -301,6 +385,11 @@ class _PlayerUnifiedDrawerState extends State<PlayerUnifiedDrawer> {
                     onAudioDelayChanged: widget.onAudioDelayChanged,
                     onSettingsChanged: widget.onSettingsChanged,
                     onAudioEnhanceChanged: widget.onAudioEnhanceChanged,
+                    audioOutputDevices: widget.audioOutputDevices,
+                    activeAudioOutputDevice: widget.activeAudioOutputDevice,
+                    onSelectAudioOutputDevice: widget.onSelectAudioOutputDevice,
+                    onRefreshAudioOutputDevices: widget.onRefreshAudioOutputDevices,
+                    audioOutputDevicesLoading: widget.audioOutputDevicesLoading,
                   ),
                   PlayerDrawerTab.subtitles => SubtitlesDrawerTab(
                     copy: copy,
@@ -319,6 +408,15 @@ class _PlayerUnifiedDrawerState extends State<PlayerUnifiedDrawer> {
                     onSecondarySubPosChanged: widget.onSecondarySubPosChanged,
                     onSecondarySubDelayChanged:
                         widget.onSecondarySubDelayChanged,
+                    secondarySubAssOverride: widget.secondarySubAssOverride,
+                    onSecondarySubAssOverrideChanged:
+                        widget.onSecondarySubAssOverrideChanged,
+                    onSwitchToLibmpv: widget.onSwitchToLibmpv,
+                    onPreviousSubtitleLine: widget.onPreviousSubtitleLine,
+                    onRepeatSubtitleLine: widget.onRepeatSubtitleLine,
+                    onNextSubtitleLine: widget.onNextSubtitleLine,
+                    subtitleEncoding: widget.subtitleEncoding,
+                    onSubtitleEncodingChanged: widget.onSubtitleEncodingChanged,
                     isMedia3Active: widget.isMedia3Active,
                     deletableSubtitleUris: widget.deletableSubtitleUris,
                     onDeleteDownloadedSubtitle:
@@ -431,6 +529,36 @@ Future<void> showPlayerUnifiedDrawer(
   double Function()? getSecondarySubDelaySec,
   ValueChanged<int>? onSecondarySubPosChanged,
   ValueChanged<double>? onSecondarySubDelayChanged,
+  FiraSecondarySubAssOverride Function()? getSecondarySubAssOverride,
+  ValueChanged<FiraSecondarySubAssOverride>? onSecondarySubAssOverrideChanged,
+  VoidCallback? onSwitchToLibmpv,
+  VoidCallback? onPreviousSubtitleLine,
+  VoidCallback? onRepeatSubtitleLine,
+  VoidCallback? onNextSubtitleLine,
+  FiraSubtitleEncoding Function()? getSubtitleEncoding,
+  ValueChanged<FiraSubtitleEncoding>? onSubtitleEncodingChanged,
+  List<FiraAudioDevice> Function()? getAudioOutputDevices,
+  String Function()? getActiveAudioOutputDevice,
+  Future<void> Function(String deviceName)? onSelectAudioOutputDevice,
+  Future<void> Function()? onRefreshAudioOutputDevices,
+  ValueChanged<FiraVideoEqState>? onVideoEqChanged,
+  double Function()? getSharpen,
+  ValueChanged<double>? onSharpenChanged,
+  FiraVideoCropPreset Function()? getCropPreset,
+  ValueChanged<FiraVideoCropPreset>? onCropPresetChanged,
+  PlayerVideoTransform Function()? getVideoTransform,
+  ValueChanged<PlayerVideoTransform>? onVideoTransformChanged,
+  FiraVideoPanState Function()? getVideoPan,
+  VoidCallback? onResetPan,
+  FiraDeinterlaceMode Function()? getDeinterlaceMode,
+  ValueChanged<FiraDeinterlaceMode>? onDeinterlaceModeChanged,
+  FiraMedia3DspPolicyResult? Function()? getMedia3DspNotice,
+  int Function()? getBookmarkCount,
+  VoidCallback? onOpenBookmarks,
+  List<FiraMediaEdition> Function()? getEditions,
+  ValueChanged<int>? onSelectEdition,
+  bool Function()? getIsRecording,
+  Future<void> Function()? onToggleRecording,
   bool Function()? getIsMedia3Active,
   Set<String> Function()? getDeletableSubtitleUris,
   Future<void> Function(FiraExternalSubtitle sub)? onDeleteDownloadedSubtitle,
@@ -524,6 +652,117 @@ Future<void> showPlayerUnifiedDrawer(
                       onSecondarySubDelayChanged(sec);
                       setSheetState(() {});
                     },
+              secondarySubAssOverride:
+                  getSecondarySubAssOverride?.call() ??
+                  FiraSecondarySubAssOverride.no,
+              onSecondarySubAssOverrideChanged:
+                  onSecondarySubAssOverrideChanged == null
+                      ? null
+                      : (m) {
+                          onSecondarySubAssOverrideChanged(m);
+                          setSheetState(() {});
+                        },
+              onSwitchToLibmpv: onSwitchToLibmpv == null
+                  ? null
+                  : () => popAndRun(onSwitchToLibmpv),
+              onPreviousSubtitleLine: onPreviousSubtitleLine,
+              onRepeatSubtitleLine: onRepeatSubtitleLine,
+              onNextSubtitleLine: onNextSubtitleLine,
+              subtitleEncoding:
+                  getSubtitleEncoding?.call() ?? FiraSubtitleEncoding.auto,
+              onSubtitleEncodingChanged: onSubtitleEncodingChanged == null
+                  ? null
+                  : (enc) {
+                      onSubtitleEncodingChanged(enc);
+                      setSheetState(() {});
+                    },
+              audioOutputDevices: getAudioOutputDevices?.call() ?? const [],
+              activeAudioOutputDevice:
+                  getActiveAudioOutputDevice?.call() ??
+                  FiraAudioDevice.autoDeviceName,
+              onSelectAudioOutputDevice: onSelectAudioOutputDevice == null
+                  ? null
+                  : (name) {
+                      unawaited(
+                        onSelectAudioOutputDevice(name).then((_) {
+                          if (ctx.mounted) setSheetState(() {});
+                        }),
+                      );
+                    },
+              onRefreshAudioOutputDevices: onRefreshAudioOutputDevices == null
+                  ? null
+                  : () {
+                      unawaited(
+                        onRefreshAudioOutputDevices().then((_) {
+                          if (ctx.mounted) setSheetState(() {});
+                        }),
+                      );
+                    },
+              onVideoEqChanged: onVideoEqChanged == null
+                  ? null
+                  : (eq) {
+                      onVideoEqChanged(eq);
+                      setSheetState(() {});
+                    },
+              sharpen: getSharpen?.call() ?? 0.0,
+              onSharpenChanged: onSharpenChanged == null
+                  ? null
+                  : (v) {
+                      onSharpenChanged(v);
+                      setSheetState(() {});
+                    },
+              cropPreset: getCropPreset?.call() ?? FiraVideoCropPreset.none,
+              onCropPresetChanged: onCropPresetChanged == null
+                  ? null
+                  : (c) {
+                      onCropPresetChanged(c);
+                      setSheetState(() {});
+                    },
+              videoTransform:
+                  getVideoTransform?.call() ?? const PlayerVideoTransform(),
+              onVideoTransformChanged: onVideoTransformChanged == null
+                  ? null
+                  : (t) {
+                      onVideoTransformChanged(t);
+                      setSheetState(() {});
+                    },
+              videoPan: getVideoPan?.call() ?? const FiraVideoPanState(),
+              onResetPan: onResetPan == null
+                  ? null
+                  : () {
+                      onResetPan();
+                      setSheetState(() {});
+                    },
+              deinterlaceMode:
+                  getDeinterlaceMode?.call() ?? FiraDeinterlaceMode.auto,
+              onDeinterlaceModeChanged: onDeinterlaceModeChanged == null
+                  ? null
+                  : (m) {
+                      onDeinterlaceModeChanged(m);
+                      setSheetState(() {});
+                    },
+              media3DspNotice: getMedia3DspNotice?.call(),
+              bookmarkCount: getBookmarkCount?.call() ?? 0,
+              onOpenBookmarks: onOpenBookmarks == null
+                  ? null
+                  : () => popAndRun(onOpenBookmarks),
+              editions: getEditions?.call() ?? const [],
+              onSelectEdition: onSelectEdition == null
+                  ? null
+                  : (id) {
+                      onSelectEdition(id);
+                      setSheetState(() {});
+                    },
+              isRecording: getIsRecording?.call() ?? false,
+              onToggleRecording: onToggleRecording == null
+                  ? null
+                  : () {
+                      unawaited(
+                        onToggleRecording().then((_) {
+                          if (ctx.mounted) setSheetState(() {});
+                        }),
+                      );
+                    },
               isMedia3Active: getIsMedia3Active?.call() ?? false,
               deletableSubtitleUris:
                   getDeletableSubtitleUris?.call() ?? const {},
@@ -578,6 +817,7 @@ Future<void> showPlayerUnifiedDrawer(
                     channelMode: next.audioChannelMode,
                     enhance: getAudioEnhance(),
                     loudnorm: next.audioLoudnorm,
+                    audioPitchCorrection: next.audioPitchCorrection,
                   ),
                 );
                 onEngineApplied();

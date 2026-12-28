@@ -12,6 +12,7 @@ import 'player_gesture_prefs.dart';
 import 'player_pro_controls.dart';
 import 'player_settings_sheet.dart';
 import 'player_unified_drawer_copy.dart';
+import 'player_video_dsp.dart';
 import 'series_skip_preferences.dart';
 
 export 'player_unified_drawer_audio_sub.dart';
@@ -59,6 +60,12 @@ class PlaybackDrawerTab extends StatelessWidget {
     this.onOpenChapters,
     this.hasQueue = false,
     this.onOpenQueue,
+    this.bookmarkCount = 0,
+    this.onOpenBookmarks,
+    this.editions = const [],
+    this.onSelectEdition,
+    this.isRecording = false,
+    this.onToggleRecording,
     this.gesturePrefs = const PlayerGesturePrefs(),
     this.onGesturePrefsChanged,
   });
@@ -86,6 +93,12 @@ class PlaybackDrawerTab extends StatelessWidget {
   final VoidCallback? onOpenChapters;
   final bool hasQueue;
   final VoidCallback? onOpenQueue;
+  final int bookmarkCount;
+  final VoidCallback? onOpenBookmarks;
+  final List<FiraMediaEdition> editions;
+  final ValueChanged<int>? onSelectEdition;
+  final bool isRecording;
+  final VoidCallback? onToggleRecording;
   final PlayerGesturePrefs gesturePrefs;
   final ValueChanged<PlayerGesturePrefs>? onGesturePrefsChanged;
 
@@ -543,7 +556,31 @@ class PlaybackDrawerTab extends StatelessWidget {
           ),
         ],
 
+        if (editions.length > 1 && onSelectEdition != null) ...[
+          const SizedBox(height: FiraSpacing.sm),
+          DrawerSectionTitle(
+            Localizations.localeOf(context).languageCode == 'zh'
+                ? 'MKV 版本 (Editions)'
+                : 'MKV Editions',
+          ),
+          Wrap(
+            spacing: FiraSpacing.xs,
+            runSpacing: FiraSpacing.xs,
+            children: [
+              for (final ed in editions)
+                ChoiceChip(
+                  key: Key('drawer_edition_${ed.id}'),
+                  label: Text(ed.displayTitle),
+                  selected: ed.isSelected,
+                  onSelected: (_) => onSelectEdition!(ed.id),
+                ),
+            ],
+          ),
+        ],
+
         if (onOpenQuality != null ||
+            onOpenBookmarks != null ||
+            onToggleRecording != null ||
             (hasQueue && onOpenQueue != null) ||
             (hasRouteSwitcher && onOpenRoutes != null) ||
             (hasChapters && onOpenChapters != null)) ...[
@@ -552,6 +589,32 @@ class PlaybackDrawerTab extends StatelessWidget {
             spacing: FiraSpacing.xs,
             runSpacing: FiraSpacing.xs,
             children: [
+              if (onOpenBookmarks != null)
+                ActionChip(
+                  key: const Key('drawer_open_bookmarks_chip'),
+                  avatar: const Icon(Icons.bookmark_border_rounded, size: 16),
+                  label: Text(
+                    bookmarkCount > 0
+                        ? '${Localizations.localeOf(context).languageCode == 'zh' ? '书签' : 'Bookmarks'} ($bookmarkCount)'
+                        : (Localizations.localeOf(context).languageCode == 'zh' ? '书签' : 'Bookmarks'),
+                  ),
+                  onPressed: onOpenBookmarks,
+                ),
+              if (onToggleRecording != null)
+                ActionChip(
+                  key: const Key('drawer_stream_record_chip'),
+                  avatar: Icon(
+                    isRecording ? Icons.stop_circle_rounded : Icons.fiber_manual_record_rounded,
+                    size: 16,
+                    color: isRecording ? colors.danger : null,
+                  ),
+                  label: Text(
+                    isRecording
+                        ? (Localizations.localeOf(context).languageCode == 'zh' ? '停止录制' : 'Stop Rec')
+                        : (Localizations.localeOf(context).languageCode == 'zh' ? '无损录屏' : 'Record'),
+                  ),
+                  onPressed: onToggleRecording,
+                ),
               if (hasQueue && onOpenQueue != null)
                 ActionChip(
                   key: const Key('drawer_open_queue_chip'),
@@ -601,6 +664,19 @@ class VideoDrawerTab extends StatelessWidget {
     required this.onSettingsChanged,
     required this.onShaderPresetChanged,
     required this.onShaderOnlySub4kChanged,
+    this.onVideoEqChanged,
+    this.sharpen = 0.0,
+    this.onSharpenChanged,
+    this.cropPreset = FiraVideoCropPreset.none,
+    this.onCropPresetChanged,
+    this.videoTransform = const PlayerVideoTransform(),
+    this.onVideoTransformChanged,
+    this.videoPan = const FiraVideoPanState(),
+    this.onResetPan,
+    this.deinterlaceMode = FiraDeinterlaceMode.auto,
+    this.onDeinterlaceModeChanged,
+    this.media3DspNotice,
+    this.onSwitchToLibmpv,
     this.onOpenAdvancedEngine,
   });
 
@@ -616,6 +692,19 @@ class VideoDrawerTab extends StatelessWidget {
   final ValueChanged<PlayerEngineSettings> onSettingsChanged;
   final ValueChanged<FiraShaderPreset> onShaderPresetChanged;
   final ValueChanged<bool> onShaderOnlySub4kChanged;
+  final ValueChanged<FiraVideoEqState>? onVideoEqChanged;
+  final double sharpen;
+  final ValueChanged<double>? onSharpenChanged;
+  final FiraVideoCropPreset cropPreset;
+  final ValueChanged<FiraVideoCropPreset>? onCropPresetChanged;
+  final PlayerVideoTransform videoTransform;
+  final ValueChanged<PlayerVideoTransform>? onVideoTransformChanged;
+  final FiraVideoPanState videoPan;
+  final VoidCallback? onResetPan;
+  final FiraDeinterlaceMode deinterlaceMode;
+  final ValueChanged<FiraDeinterlaceMode>? onDeinterlaceModeChanged;
+  final FiraMedia3DspPolicyResult? media3DspNotice;
+  final VoidCallback? onSwitchToLibmpv;
   final VoidCallback? onOpenAdvancedEngine;
 
   @override
@@ -746,6 +835,26 @@ class VideoDrawerTab extends StatelessWidget {
               ),
           ],
         ),
+        if (onVideoEqChanged != null) ...[
+          const SizedBox(height: FiraSpacing.md),
+          VideoDspQuickControlsSection(
+            videoEq: videoEq,
+            onVideoEqChanged: onVideoEqChanged!,
+            sharpen: sharpen,
+            onSharpenChanged: onSharpenChanged,
+            cropPreset: cropPreset,
+            onCropPresetChanged: onCropPresetChanged,
+            transform: videoTransform,
+            onTransformChanged: onVideoTransformChanged,
+            pan: videoPan,
+            videoZoom: videoZoom,
+            onResetPan: onResetPan,
+            deinterlaceMode: deinterlaceMode,
+            onDeinterlaceModeChanged: onDeinterlaceModeChanged,
+            media3Notice: media3DspNotice,
+            onSwitchToLibmpv: onSwitchToLibmpv,
+          ),
+        ],
         if (onOpenAdvancedEngine != null) ...[
           const SizedBox(height: FiraSpacing.md),
           SizedBox(

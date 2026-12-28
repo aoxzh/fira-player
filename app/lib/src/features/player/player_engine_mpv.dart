@@ -13,6 +13,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'player_engine.dart';
 import 'player_pro_controls.dart';
+import 'player_video_dsp.dart';
 import 'subtitle_style_sheet.dart';
 
 /// 底层 libmpv 引擎桥接工具（安全封装 `NativePlayer.setProperty` / `getProperty` / `command`）。
@@ -140,14 +141,19 @@ class MpvEngineConfigurator {
     required FiraAudioChannelMode channelMode,
     required PlayerAudioEnhanceState enhance,
     required bool loudnorm,
+    bool audioPitchCorrection = true,
   }) => {
     'audio-spdif': passthroughMode.mpvSpdifValue,
     'audio-channels': channelMode.mpvAudioChannelsValue,
     'audio-normalize-downmix': channelMode.mpvNormalizeDownmixValue,
+    'audio-pitch-correction': audioPitchCorrection ? 'yes' : 'no',
     'volume-max': '200',
-    'af': MpvProControls.composeMpvAudioFilter(
-      enhance,
-      includeLoudnorm: loudnorm,
+    'af': mergeMpvAudioFilterWithChannelMode(
+      MpvProControls.composeMpvAudioFilter(
+        enhance,
+        includeLoudnorm: loudnorm,
+      ),
+      channelMode,
     ),
   };
 
@@ -158,6 +164,7 @@ class MpvEngineConfigurator {
     required FiraAudioChannelMode channelMode,
     required PlayerAudioEnhanceState enhance,
     required bool loudnorm,
+    bool audioPitchCorrection = true,
   }) async {
     final platform = player.platform;
     if (platform is NativePlayer) {
@@ -166,6 +173,7 @@ class MpvEngineConfigurator {
         channelMode: channelMode,
         enhance: enhance,
         loudnorm: loudnorm,
+        audioPitchCorrection: audioPitchCorrection,
       );
       for (final entry in props.entries) {
         try {
@@ -179,24 +187,284 @@ class MpvEngineConfigurator {
   }
 
   /// Sets real-time libmpv `video-zoom` from a linear zoom scale (`0.5`–`3.0`, where `1.0` = `0`).
-  static Future<void> setVideoZoom(Player player, double scale) async {
-    final platform = player.platform;
-    if (platform is! NativePlayer) return;
-    final clamped = scale.clamp(0.5, 3.0);
+  static Future<void> setVideoZoom(
+    Player player,
+    double scale, {
+    MpvPropertySetter? setPropertyOverride,
+  }) async {
+    final clamped = scale.clamp(kVideoZoomMin, kVideoZoomMax).toDouble();
     final log2Zoom = math.log(clamped) / math.ln2;
-    try {
-      await platform.setProperty('video-zoom', log2Zoom.toStringAsFixed(4));
-    } catch (_) {}
+    await _setMpvProperty(
+      player,
+      'video-zoom',
+      formatMpvFloat(log2Zoom),
+      setPropertyOverride: setPropertyOverride,
+    );
   }
 
+  /// Applies native libmpv rotation (`video-rotate=0|90|180|270`) and LGPL-safe
+  /// horizontal/vertical mirror flip (`vf=hflip`/`vflip`) across BOTH
+  /// `libmpvTexture` and `pcNativeHdrMpv` (`wid` native GPU surface).
+  static Future<void> applyVideoTransform(
+    Player player,
+    PlayerVideoTransform transform, {
+    MpvPropertySetter? setPropertyOverride,
+  }) async {
+    final props = buildMpvTransformProperties(transform);
+    for (final entry in props.entries) {
+      await _setMpvProperty(
+        player,
+        entry.key,
+        entry.value,
+        setPropertyOverride: setPropertyOverride,
+      );
+    }
+  }
+
+  /// Sets real-time libmpv 2D pan (`video-pan-x` / `video-pan-y`, `-1.0..1.0`).
+  static Future<void> setVideoPan(
+    Player player,
+    FiraVideoPanState pan, {
+    MpvPropertySetter? setPropertyOverride,
+  }) async {
+    for (final entry in pan.toMpvProperties().entries) {
+      await _setMpvProperty(
+        player,
+        entry.key,
+        entry.value,
+        setPropertyOverride: setPropertyOverride,
+      );
+    }
+  }
+
+  /// Applies native LGPL-safe libmpv VO `video-crop` for [preset].
+  ///
+  /// When [videoWidth]/[videoHeight] are omitted, queries `player.state` and
+  /// libmpv `video-params/w` + `video-params/h` automatically.
+  static Future<String?> setVideoCrop(
+    Player player,
+    FiraVideoCropPreset preset, {
+    int? videoWidth,
+    int? videoHeight,
+    MpvPropertySetter? setPropertyOverride,
+    MpvPropertyGetter? getPropertyOverride,
+  }) async {
+    if (preset == FiraVideoCropPreset.none) {
+      await _setMpvProperty(
+        player,
+        'video-crop',
+        '',
+        setPropertyOverride: setPropertyOverride,
+      );
+      return '';
+    }
+
+    int? w = videoWidth ?? player.state.width;
+    int? h = videoHeight ?? player.state.height;
+    if (w == null || w <= 0 || h == null || h <= 0) {
+      w ??= int.tryParse(
+        (await _getMpvProperty(
+              player,
+              'video-params/w',
+              getPropertyOverride: getPropertyOverride,
+            )) ??
+            '',
+      );
+      h ??= int.tryParse(
+        (await _getMpvProperty(
+              player,
+              'video-params/h',
+              getPropertyOverride: getPropertyOverride,
+            )) ??
+            '',
+      );
+    }
+
+    final geom = preset.buildMpvVideoCropGeometry(
+      videoWidth: w,
+      videoHeight: h,
+    );
+    if (geom == null) return null;
+    await _setMpvProperty(
+      player,
+      'video-crop',
+      geom,
+      setPropertyOverride: setPropertyOverride,
+    );
+    return geom;
+  }
+
+  /// Applies native GPU sharpen (`sharpen`, `-1.0..1.5`, default `0.0`).
+  static Future<void> setVideoSharpen(
+    Player player,
+    double sharpen, {
+    MpvPropertySetter? setPropertyOverride,
+  }) async {
+    final clamped = clampVideoSharpen(sharpen);
+    await _setMpvProperty(
+      player,
+      'sharpen',
+      formatMpvFloat(clamped, fractionDigits: 3),
+      setPropertyOverride: setPropertyOverride,
+    );
+  }
+
+  /// Applies live native libmpv deinterlace mode (`no` / `auto` / `yes`).
+  static Future<void> setDeinterlaceMode(
+    Player player,
+    FiraDeinterlaceMode mode, {
+    MpvPropertySetter? setPropertyOverride,
+  }) async {
+    await _setMpvProperty(
+      player,
+      'deinterlace',
+      mode.name,
+      setPropertyOverride: setPropertyOverride,
+    );
+  }
+
+  /// Sets libmpv built-in LGPL `stream-record` path (`''` stops recording).
+  static Future<bool> setStreamRecordPath(
+    Player player,
+    String outputPath, {
+    MpvPropertySetter? setPropertyOverride,
+  }) => _setMpvProperty(
+    player,
+    'stream-record',
+    outputPath,
+    setPropertyOverride: setPropertyOverride,
+  );
+
   /// Applies real-time libmpv Video Picture EQ (`brightness`/`contrast`/`saturation`/`gamma`/`hue`).
-  static Future<void> applyVideoEq(Player player, FiraVideoEqState eq) async {
-    final platform = player.platform;
-    if (platform is! NativePlayer) return;
+  static Future<void> applyVideoEq(
+    Player player,
+    FiraVideoEqState eq, {
+    MpvPropertySetter? setPropertyOverride,
+  }) async {
     for (final entry in eq.toMpvProperties().entries) {
+      await _setMpvProperty(
+        player,
+        entry.key,
+        entry.value,
+        setPropertyOverride: setPropertyOverride,
+      );
+    }
+  }
+
+  /// Convenience one-shot sync for replaying all Video DSP controls onto libmpv
+  /// (useful after media open or kernel switch from Media3 to `libmpvTexture`).
+  static Future<void> applyVideoDspSnapshot(
+    Player player, {
+    PlayerVideoTransform? transform,
+    double? zoom,
+    FiraVideoPanState? pan,
+    FiraVideoCropPreset? cropPreset,
+    FiraVideoEqState? videoEq,
+    double? sharpen,
+    FiraDeinterlaceMode? deinterlaceMode,
+    int? videoWidth,
+    int? videoHeight,
+    MpvPropertySetter? setPropertyOverride,
+    MpvPropertyGetter? getPropertyOverride,
+  }) async {
+    if (transform != null) {
+      await applyVideoTransform(
+        player,
+        transform,
+        setPropertyOverride: setPropertyOverride,
+      );
+    }
+    if (zoom != null) {
+      await setVideoZoom(
+        player,
+        zoom,
+        setPropertyOverride: setPropertyOverride,
+      );
+    }
+    if (pan != null) {
+      await setVideoPan(
+        player,
+        pan,
+        setPropertyOverride: setPropertyOverride,
+      );
+    }
+    if (cropPreset != null) {
+      await setVideoCrop(
+        player,
+        cropPreset,
+        videoWidth: videoWidth,
+        videoHeight: videoHeight,
+        setPropertyOverride: setPropertyOverride,
+        getPropertyOverride: getPropertyOverride,
+      );
+    }
+    if (videoEq != null) {
+      await applyVideoEq(
+        player,
+        videoEq,
+        setPropertyOverride: setPropertyOverride,
+      );
+    }
+    if (sharpen != null) {
+      await setVideoSharpen(
+        player,
+        sharpen,
+        setPropertyOverride: setPropertyOverride,
+      );
+    }
+    if (deinterlaceMode != null) {
+      await setDeinterlaceMode(
+        player,
+        deinterlaceMode,
+        setPropertyOverride: setPropertyOverride,
+      );
+    }
+  }
+
+  static Future<bool> _setMpvProperty(
+    Player player,
+    String key,
+    String value, {
+    MpvPropertySetter? setPropertyOverride,
+  }) async {
+    if (setPropertyOverride != null) {
       try {
-        await platform.setProperty(entry.key, entry.value);
-      } catch (_) {}
+        await setPropertyOverride(key, value);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+    final platform = player.platform;
+    if (platform is! NativePlayer) return false;
+    try {
+      await platform.setProperty(key, value);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<String?> _getMpvProperty(
+    Player player,
+    String key, {
+    MpvPropertyGetter? getPropertyOverride,
+  }) async {
+    if (getPropertyOverride != null) {
+      try {
+        final v = await getPropertyOverride(key);
+        return (v == null || v.trim().isEmpty) ? null : v.trim();
+      } catch (_) {
+        return null;
+      }
+    }
+    final platform = player.platform;
+    if (platform is! NativePlayer) return null;
+    try {
+      final v = await platform.getProperty(key);
+      return v.trim().isEmpty ? null : v.trim();
+    } catch (_) {
+      return null;
     }
   }
 

@@ -5,6 +5,7 @@
 // - Compact（< 600dp 手机）：FiraFloatingNavBar 悬浮玻璃胶囊底栏 + 独立圆形 Search 球 + 滚动紧凑化。
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
@@ -27,6 +28,7 @@ import '../features/iptv/iptv_page.dart';
 import '../features/library/downloads_page.dart';
 import '../features/library/library_page.dart';
 import '../features/library/nsfw_vault_page.dart';
+import '../features/player/player_features.dart';
 import '../features/player/video_player_page.dart';
 import '../features/plugins/plugins_page.dart';
 import '../features/search/search_page.dart';
@@ -172,8 +174,119 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
     super.dispose();
   }
 
+  Future<void> _openDroppedPlaylistFile(String playlistPath) async {
+    final core = ref.read(firaCoreProvider);
+    final raw = await core.getSetting(
+      '__fira_query__:playlist:parse:$playlistPath',
+    );
+    if (!mounted || raw == null || raw.trim().isEmpty) return;
+    final decoded = jsonDecode(raw);
+    if (decoded is! List || decoded.isEmpty) return;
+    final targets = <FiraPlaybackTarget>[];
+    final items = <FiraMediaItem>[];
+    for (var i = 0; i < decoded.length; i++) {
+      final entry = decoded[i];
+      if (entry is! Map) continue;
+      final uri = (entry['uri'] as String? ?? '').trim();
+      if (uri.isEmpty) continue;
+      final title = (entry['title'] as String? ?? '').trim();
+      final durationMs = (entry['duration_ms'] as num?)?.toInt() ?? 0;
+      final isRemote = entry['is_remote'] == true;
+      final baseTarget = isRemote
+          ? FiraPlaybackTarget(
+              itemId: 0,
+              itemUid: 'url:${uri.hashCode.abs().toRadixString(16)}',
+              title: title.isEmpty ? uri : title,
+              uri: uri,
+              viaProxy: false,
+              container: 'stream',
+              sizeBytes: 0,
+              resumePositionMs: 0,
+              durationMs: durationMs,
+            )
+          : FiraPlaybackTarget.directFile(uri);
+      final target = FiraPlaybackTarget(
+        itemId: 0,
+        itemUid: baseTarget.itemUid,
+        title: title.isNotEmpty ? title : baseTarget.title,
+        uri: baseTarget.uri,
+        viaProxy: false,
+        container: baseTarget.container,
+        sizeBytes: 0,
+        resumePositionMs: 0,
+        durationMs: durationMs > 0 ? durationMs : baseTarget.durationMs,
+      );
+      targets.add(target);
+      items.add(
+        FiraMediaItem(
+          id: -(i + 1),
+          uid: target.itemUid,
+          kind: 'episode',
+          episodeNo: i + 1,
+          title: target.title,
+          durationMs: target.durationMs,
+          positionMs: 0,
+          isWatched: false,
+          isFavorite: false,
+          childCount: 0,
+        ),
+      );
+    }
+    if (targets.isEmpty || !mounted) return;
+    final queue = FiraPlaybackQueue(items: items, currentIndex: 0);
+    await Navigator.of(context).push(
+      FiraCinemaPageRoute<void>(
+        builder: (_) => VideoPlayerPage(
+          target: targets.first,
+          queue: queue,
+          onResolveQueueEpisode: (idx) async =>
+              (idx >= 0 && idx < targets.length) ? (targets[idx], null) : null,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openDroppedNetworkUrl(String rawUrl) async {
+    FiraPlaybackTarget target;
+    Map<String, String>? headers;
+    try {
+      final resolved = await resolvePastedUrlForPlayback(rawUrl: rawUrl);
+      target = resolved.target;
+      headers = resolved.httpHeaders;
+    } catch (_) {
+      final uri = Uri.tryParse(rawUrl.trim());
+      final title = uri?.pathSegments.where((s) => s.isNotEmpty).lastOrNull ??
+          rawUrl.trim();
+      target = FiraPlaybackTarget(
+        itemId: 0,
+        itemUid: 'url:${rawUrl.hashCode.abs().toRadixString(16)}',
+        title: title,
+        uri: rawUrl.trim(),
+        viaProxy: false,
+        container: 'stream',
+        sizeBytes: 0,
+        resumePositionMs: 0,
+        durationMs: 0,
+      );
+    }
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      FiraCinemaPageRoute<void>(
+        builder: (_) => VideoPlayerPage(target: target, httpHeaders: headers),
+      ),
+    );
+  }
+
   Future<void> _handleDroppedPayload(FiraDroppedPayload payload) async {
     if (!mounted || payload.isEmpty) return;
+    if (payload.playlistFiles.isNotEmpty) {
+      await _openDroppedPlaylistFile(payload.playlistFiles.first);
+      return;
+    }
+    if (payload.networkUrls.isNotEmpty) {
+      await _openDroppedNetworkUrl(payload.networkUrls.first);
+      return;
+    }
     if (payload.videoFiles.isNotEmpty) {
       final firstFile = payload.videoFiles.first;
       if (detectLocalOpticalDisc(firstFile) != null) {

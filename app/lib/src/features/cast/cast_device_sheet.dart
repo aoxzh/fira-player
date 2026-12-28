@@ -1,6 +1,7 @@
 // 投屏设备自适应面板：发现局域网 Chromecast / DLNA 设备并控制投放播放。
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,6 +21,9 @@ Future<void> showCastDeviceSheet(
   BuildContext context, {
   required int itemId,
   int positionMs = 0,
+  String? directUri,
+  String? directTitle,
+  Map<String, String>? directHeaders,
 }) {
   final l10n = AppLocalizations.of(context);
   return showFiraAdaptiveSheet<void>(
@@ -29,6 +33,9 @@ Future<void> showCastDeviceSheet(
     builder: (_) => CastDeviceSheet(
       itemId: itemId,
       positionMs: positionMs,
+      directUri: directUri,
+      directTitle: directTitle,
+      directHeaders: directHeaders,
       embeddedInAdaptiveSheet: true,
     ),
   );
@@ -39,11 +46,17 @@ class CastDeviceSheet extends ConsumerStatefulWidget {
     super.key,
     required this.itemId,
     this.positionMs = 0,
+    this.directUri,
+    this.directTitle,
+    this.directHeaders,
     this.embeddedInAdaptiveSheet = false,
   });
 
   final int itemId;
   final int positionMs;
+  final String? directUri;
+  final String? directTitle;
+  final Map<String, String>? directHeaders;
   final bool embeddedInAdaptiveSheet;
 
   @override
@@ -174,13 +187,56 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
       _error = null;
     });
     try {
-      final state = await ref
-          .read(firaCoreProvider)
-          .castPlay(
-            device: device,
-            itemId: widget.itemId,
-            positionMs: widget.positionMs,
-          );
+      final core = ref.read(firaCoreProvider);
+      final FiraCastPlaybackState state;
+      if (widget.itemId <= 0 &&
+          widget.directUri != null &&
+          widget.directUri!.trim().isNotEmpty) {
+        final payload = <String, Object?>{
+          'device': {
+            'id': device.id,
+            'name': device.name,
+            if (device.model != null) 'model': device.model,
+            'kind': device.kind,
+            'host': device.host,
+            'port': device.port,
+            if (device.locationUrl != null) 'location_url': device.locationUrl,
+          },
+          'uri': widget.directUri!.trim(),
+          if (widget.directTitle != null &&
+              widget.directTitle!.trim().isNotEmpty)
+            'title': widget.directTitle!.trim(),
+          if (widget.directHeaders != null && widget.directHeaders!.isNotEmpty)
+            'headers': widget.directHeaders,
+          'position_ms': widget.positionMs,
+        };
+        final raw = await core.getSetting(
+          '__fira_query__:cast:direct:${jsonEncode(payload)}',
+        );
+        if (raw == null || raw.trim().isEmpty) {
+          throw Exception('Direct cast failed');
+        }
+        final m = jsonDecode(raw) as Map<String, dynamic>;
+        state = FiraCastPlaybackState(
+          deviceId: (m['device_id'] as String?) ?? device.id,
+          deviceName: (m['device_name'] as String?) ?? device.name,
+          kind: (m['kind'] as String?) ?? device.kind,
+          isPlaying: m['is_playing'] == true,
+          positionMs: (m['position_ms'] as num?)?.toInt() ?? widget.positionMs,
+          durationMs: (m['duration_ms'] as num?)?.toInt() ?? 0,
+          volume: (m['volume'] as num?)?.toDouble() ?? 1.0,
+          itemId: (m['item_id'] as num?)?.toInt(),
+          itemUid: (m['item_uid'] as String?) ?? '',
+          title: (m['title'] as String?) ?? (widget.directTitle ?? ''),
+          subtitle: (m['subtitle'] as String?) ?? '',
+        );
+      } else {
+        state = await core.castPlay(
+          device: device,
+          itemId: widget.itemId,
+          positionMs: widget.positionMs,
+        );
+      }
       if (!mounted) return;
       setState(() => _status = state);
       final l10n = AppLocalizations.of(context);

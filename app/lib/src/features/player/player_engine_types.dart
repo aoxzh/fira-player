@@ -87,22 +87,131 @@ extension FiraAudioPassthroughModeX on FiraAudioPassthroughMode {
       };
 }
 
-/// 音频输出声道策略（GAP-08：自动 / 5.1→2.0 立体声下混 / 5.1 环绕直出）。
+/// 音频输出声道策略与视频音轨声道修复（GAP-08 + v0.4.2 WS-4）：
+/// 自动 / 5.1→2.0 立体声下混 / 5.1 环绕直出 / 单声道 / 仅左声道 / 仅右声道 / 反转左右声道。
 enum FiraAudioChannelMode {
   auto,
   stereoDownmix,
   surround51,
+  mono,
+  leftOnly,
+  rightOnly,
+  reverseStereo,
+}
+
+/// LGPL-safe libmpv audio channel property & `lavfi` filter specification for a
+/// [FiraAudioChannelMode].
+@immutable
+class FiraMpvChannelModeSpec {
+  const FiraMpvChannelModeSpec({
+    required this.audioChannels,
+    required this.normalizeDownmix,
+    this.lavfiFilter,
+  });
+
+  /// Value for libmpv `audio-channels` property (`auto-safe`, `stereo`, `5.1`, `mono`).
+  final String audioChannels;
+
+  /// Value for libmpv `audio-normalize-downmix` property (`yes` / `no`).
+  final String normalizeDownmix;
+
+  /// Optional LGPL-safe FFmpeg `libavfilter` expression (e.g. `pan=stereo|c0=c0|c1=c0`)
+  /// without the `lavfi=[...]` wrapper so callers can combine it with other lavfi filters.
+  final String? lavfiFilter;
+
+  /// Ready-to-use libmpv `af` entry (`lavfi=[...]`), or `null` when no filter is required.
+  String? get mpvAfEntry => lavfiFilter == null ? null : 'lavfi=[$lavfiFilter]';
+
+  @override
+  bool operator ==(Object other) =>
+      other is FiraMpvChannelModeSpec &&
+      other.audioChannels == audioChannels &&
+      other.normalizeDownmix == normalizeDownmix &&
+      other.lavfiFilter == lavfiFilter;
+
+  @override
+  int get hashCode =>
+      Object.hash(audioChannels, normalizeDownmix, lavfiFilter);
+}
+
+/// Builds the LGPL-safe libmpv `audio-channels`, `audio-normalize-downmix`, and
+/// optional `lavfi` `pan` filter specification for [mode].
+FiraMpvChannelModeSpec buildMpvChannelModeSpec(FiraAudioChannelMode mode) =>
+    switch (mode) {
+      FiraAudioChannelMode.auto => const FiraMpvChannelModeSpec(
+        audioChannels: 'auto-safe',
+        normalizeDownmix: 'no',
+      ),
+      FiraAudioChannelMode.stereoDownmix => const FiraMpvChannelModeSpec(
+        audioChannels: 'stereo',
+        normalizeDownmix: 'yes',
+      ),
+      FiraAudioChannelMode.surround51 => const FiraMpvChannelModeSpec(
+        audioChannels: '5.1',
+        normalizeDownmix: 'no',
+      ),
+      FiraAudioChannelMode.mono => const FiraMpvChannelModeSpec(
+        audioChannels: 'mono',
+        normalizeDownmix: 'yes',
+      ),
+      FiraAudioChannelMode.leftOnly => const FiraMpvChannelModeSpec(
+        audioChannels: 'stereo',
+        normalizeDownmix: 'no',
+        lavfiFilter: 'pan=stereo|c0=c0|c1=c0',
+      ),
+      FiraAudioChannelMode.rightOnly => const FiraMpvChannelModeSpec(
+        audioChannels: 'stereo',
+        normalizeDownmix: 'no',
+        lavfiFilter: 'pan=stereo|c0=c1|c1=c1',
+      ),
+      FiraAudioChannelMode.reverseStereo => const FiraMpvChannelModeSpec(
+        audioChannels: 'stereo',
+        normalizeDownmix: 'no',
+        lavfiFilter: 'pan=stereo|c0=c1|c1=c0',
+      ),
+    };
+
+/// Merges a channel-fix `lavfi` filter (if any) into an existing libmpv `af`
+/// filter chain, placing channel selection before loudness/DRC filters.
+String mergeMpvAudioFilterWithChannelMode(
+  String existingAf,
+  FiraAudioChannelMode channelMode,
+) {
+  final spec = buildMpvChannelModeSpec(channelMode);
+  final channelLavfi = spec.lavfiFilter;
+  if (channelLavfi == null || channelLavfi.isEmpty) {
+    return existingAf;
+  }
+  final trimmed = existingAf.trim();
+  if (trimmed.isEmpty) {
+    return 'lavfi=[$channelLavfi]';
+  }
+  const lavfiPrefix = 'lavfi=[';
+  final lavfiIdx = trimmed.indexOf(lavfiPrefix);
+  if (lavfiIdx >= 0) {
+    final insertPos = lavfiIdx + lavfiPrefix.length;
+    return '${trimmed.substring(0, insertPos)}$channelLavfi,${trimmed.substring(insertPos)}';
+  }
+  return 'lavfi=[$channelLavfi],$trimmed';
 }
 
 extension FiraAudioChannelModeX on FiraAudioChannelMode {
-  String get mpvAudioChannelsValue => switch (this) {
-        FiraAudioChannelMode.auto => 'auto-safe',
-        FiraAudioChannelMode.stereoDownmix => 'stereo',
-        FiraAudioChannelMode.surround51 => '5.1',
-      };
+  FiraMpvChannelModeSpec get mpvChannelModeSpec =>
+      buildMpvChannelModeSpec(this);
 
-  String get mpvNormalizeDownmixValue =>
-      this == FiraAudioChannelMode.stereoDownmix ? 'yes' : 'no';
+  String get mpvAudioChannelsValue => mpvChannelModeSpec.audioChannels;
+
+  String get mpvNormalizeDownmixValue => mpvChannelModeSpec.normalizeDownmix;
+
+  String? get mpvLavfiAudioFilter => mpvChannelModeSpec.lavfiFilter;
+
+  String? get mpvAfEntry => mpvChannelModeSpec.mpvAfEntry;
+
+  /// True when the mode requires PCM channel mixing (disabling compressed
+  /// HDMI offload on Android Media3).
+  bool get requiresPcmChannelMixing =>
+      this != FiraAudioChannelMode.auto &&
+      this != FiraAudioChannelMode.surround51;
 }
 
 /// 视频画面填充模式。

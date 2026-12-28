@@ -2,11 +2,13 @@
 // floating 16:9 Trickplay / BIF thumbnail preview bubble on hover & scrub.
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../theme/theme.dart';
+import 'player_bookmarks_sheet.dart';
 import 'player_engine.dart';
 import 'player_seek_preview.dart';
 
@@ -46,6 +48,103 @@ class SeekbarThumbnailBubble extends StatelessWidget {
   );
 }
 
+/// Paints gold A-B repeat loop pins and highlighted A-B span along the
+/// seekbar track centerline.
+class SeekbarAbLoopPainter extends CustomPainter {
+  const SeekbarAbLoopPainter({
+    this.abLoopStart,
+    this.abLoopEnd,
+    required this.maxMs,
+    this.horizontalInset = 24.0,
+    this.color = FiraPalette.darkFlameGold,
+  });
+
+  final Duration? abLoopStart;
+  final Duration? abLoopEnd;
+  final double maxMs;
+  final double horizontalInset;
+  final Color color;
+
+  double? _xFor(Duration? pos, double trackWidth) {
+    if (pos == null || maxMs <= 0 || trackWidth <= 0) return null;
+    final frac = (pos.inMilliseconds / maxMs).clamp(0.0, 1.0);
+    return horizontalInset + trackWidth * frac;
+  }
+
+  void _paintPin(Canvas canvas, double x, double centerY, String tag) {
+    final stemPaint = Paint()
+      ..color = color
+      ..strokeWidth = 2.0
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(
+      Offset(x, centerY - 11.0),
+      Offset(x, centerY + 8.0),
+      stemPaint,
+    );
+
+    final badgeRect = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: Offset(x, centerY - 14.0), width: 13.0, height: 12.0),
+      const Radius.circular(3.0),
+    );
+    canvas.drawRRect(badgeRect, Paint()..color = color);
+    final tp = TextPainter(
+      text: TextSpan(
+        text: tag,
+        style: const TextStyle(
+          color: FiraPalette.oledBackground,
+          fontSize: 8.5,
+          fontWeight: FontWeight.w800,
+          height: 1.0,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tp.paint(
+      canvas,
+      Offset(x - tp.width / 2, centerY - 14.0 - tp.height / 2),
+    );
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final trackWidth = size.width - horizontalInset * 2;
+    if (maxMs <= 0 || trackWidth <= 0) return;
+
+    final centerY = size.height / 2;
+    final xA = _xFor(abLoopStart, trackWidth);
+    final xB = _xFor(abLoopEnd, trackWidth);
+
+    if (xA != null && xB != null && xB > xA) {
+      final spanRect = RRect.fromRectAndRadius(
+        Rect.fromLTRB(xA, centerY - 3.0, xB, centerY + 3.0),
+        const Radius.circular(FiraRadius.pill),
+      );
+      canvas.drawRRect(
+        spanRect,
+        Paint()..color = color.withValues(alpha: 0.42),
+      );
+      canvas.drawRRect(
+        spanRect,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2,
+      );
+    }
+
+    if (xA != null) _paintPin(canvas, xA, centerY, 'A');
+    if (xB != null) _paintPin(canvas, xB, centerY, 'B');
+  }
+
+  @override
+  bool shouldRepaint(covariant SeekbarAbLoopPainter oldDelegate) =>
+      oldDelegate.abLoopStart != abLoopStart ||
+      oldDelegate.abLoopEnd != abLoopEnd ||
+      oldDelegate.maxMs != maxMs ||
+      oldDelegate.horizontalInset != horizontalInset ||
+      oldDelegate.color != color;
+}
+
 /// 带章节刻度点（PLY-09）与悬浮/拖动 16:9 缩略图气泡的极简影院进度滑块。
 class ChapterSeekbarTrack extends StatefulWidget {
   const ChapterSeekbarTrack({
@@ -58,6 +157,10 @@ class ChapterSeekbarTrack extends StatefulWidget {
     this.isScrubbing = false,
     this.previewGap = 16.0,
     this.focusNode,
+    this.abLoopStart,
+    this.abLoopEnd,
+    this.bookmarks = const [],
+    this.onTapBookmark,
     this.onRequestTrickplayFrame,
     required this.onChangeStart,
     required this.onChanged,
@@ -77,6 +180,15 @@ class ChapterSeekbarTrack extends StatefulWidget {
 
   /// Optional [FocusNode] for TV D-Pad accelerated seekbar scrubbing.
   final FocusNode? focusNode;
+
+  /// Optional A-B repeat start/end markers rendered as gold pins & span.
+  final Duration? abLoopStart;
+  final Duration? abLoopEnd;
+
+  /// Optional timestamped video bookmarks rendered as cyan diamond pins.
+  final List<FiraVideoBookmark> bookmarks;
+  final ValueChanged<FiraVideoBookmark>? onTapBookmark;
+
   final TrickplayFrameLoader? onRequestTrickplayFrame;
   final VoidCallback onChangeStart;
   final ValueChanged<double> onChanged;
@@ -486,6 +598,10 @@ class _ChapterSeekbarTrackState extends State<ChapterSeekbarTrack> {
           ),
         );
 
+        final hasAbMarkers =
+            widget.maxMs > 0 &&
+            (widget.abLoopStart != null || widget.abLoopEnd != null);
+
         final trackStack = Stack(
           clipBehavior: Clip.none,
           alignment: Alignment.center,
@@ -533,6 +649,63 @@ class _ChapterSeekbarTrackState extends State<ChapterSeekbarTrack> {
                   ),
                 ),
               ),
+            if (hasAbMarkers)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    key: const Key('seekbar_ab_loop_markers'),
+                    painter: SeekbarAbLoopPainter(
+                      abLoopStart: widget.abLoopStart,
+                      abLoopEnd: widget.abLoopEnd,
+                      maxMs: widget.maxMs,
+                      horizontalInset: inset,
+                    ),
+                  ),
+                ),
+              ),
+            if (widget.bookmarks.isNotEmpty && widget.maxMs > 0)
+              for (final bm in widget.bookmarks)
+                if (bm.positionMs >= 0 && bm.positionMs <= widget.maxMs)
+                  Positioned(
+                    left:
+                        (inset +
+                                trackW *
+                                    (bm.positionMs / widget.maxMs).clamp(
+                                      0.0,
+                                      1.0,
+                                    ) -
+                                8.0)
+                            .clamp(0.0, math.max(0.0, width - 16.0)),
+                    bottom: 4.0,
+                    width: 16.0,
+                    height: 16.0,
+                    child: Tooltip(
+                      message: bm.tooltipText,
+                      child: GestureDetector(
+                        key: Key('seekbar_bookmark_pin_${bm.id}'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: widget.onTapBookmark == null
+                            ? null
+                            : () => widget.onTapBookmark!(bm),
+                        child: Center(
+                          child: Transform.rotate(
+                            angle: math.pi / 4,
+                            child: Container(
+                              width: 7.5,
+                              height: 7.5,
+                              decoration: BoxDecoration(
+                                color: FiraPalette.darkCinemaCyan,
+                                border: Border.all(
+                                  color: FiraPalette.oledBackground,
+                                  width: 1.0,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
           ],
         );
 

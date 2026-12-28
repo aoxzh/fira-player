@@ -4,6 +4,7 @@
 
 //! Fira Player 影视资料库（SQLite WAL + FTS5 多语言搜索 + 观影进度）。
 
+pub mod bookmarks;
 pub mod collections;
 pub mod credits;
 pub mod custom_libraries;
@@ -23,6 +24,7 @@ pub mod subtitle_cache;
 pub mod sync_store;
 pub mod versions;
 
+pub use bookmarks::VideoBookmark;
 pub use collections::{CollectionSummary, SmartCollectionRules};
 pub use credits::{
     CreditInput, CreditRole, GenreCount, ItemCredit, LibraryFilter, LibraryKindFilter,
@@ -700,6 +702,7 @@ impl Library {
                  DELETE FROM watch_progress;
                  DELETE FROM profile_watch_progress;
                  DELETE FROM intro_segment;
+                 DELETE FROM video_bookmark;
                  DELETE FROM subtitle_translation_cache;
                  DELETE FROM sync_outbox;
                  DELETE FROM sync_field_state;
@@ -4206,6 +4209,11 @@ fn finalize_purged_items_tx(
             .db()?;
             tx.execute(
                 "DELETE FROM intro_segment WHERE item_stable_id = ?1",
+                params![uid],
+            )
+            .db()?;
+            tx.execute(
+                "DELETE FROM video_bookmark WHERE item_uid = ?1",
                 params![uid],
             )
             .db()?;

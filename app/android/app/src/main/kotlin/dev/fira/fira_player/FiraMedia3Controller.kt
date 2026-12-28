@@ -5,6 +5,7 @@ import android.app.ActivityManager
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
@@ -14,6 +15,7 @@ import android.os.Looper
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.PixelCopy
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
@@ -28,7 +30,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Metadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
-import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
@@ -63,8 +64,10 @@ import androidx.media3.ui.SubtitleView
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -288,15 +291,21 @@ class FiraMedia3Controller(
     private var nightModeDrcEnabled: Boolean = false
     private var voiceBoostEnabled: Boolean = false
     private var audioPassthroughMode: String = FiraMedia3PassthroughHelper.MODE_OFF
+    private var audioChannelMode: String = FiraMedia3ChannelModeHelper.MODE_AUTO
+    private var audioPitchCorrection: Boolean = true
+    private var currentPlaybackSpeed: Float = 1.0f
     private val audioEffects = FiraMedia3AudioEffects()
     private val audioDelayProcessor = FiraAudioDelayProcessor()
+    private val channelMixingProcessor = FiraMedia3ChannelModeHelper.createChannelMixingProcessor()
 
     // Subtitle sync delay (cue scheduler for positive delay + parser offset for negative delay).
     private var subtitleDelayMs: Int = 0
-    private val subtitleParserFactory = FiraOffsetSubtitleParserFactory()
     private val subtitleDelayScheduler = FiraSubtitleDelayScheduler(mainHandler) { cues ->
         subtitleView?.setCues(cues)
     }
+    private val subtitleParserFactory = FiraOffsetSubtitleParserFactory(
+        onCueStartMs = { startMs -> subtitleDelayScheduler.recordSubtitleCueStart(startMs) },
+    )
 
     // Chapter extraction state (ID3 CHAP + background MKV EBML SeekHead/Chapters probe).
     private var hasEmittedChaptersForCurrentMedia: Boolean = false
@@ -305,9 +314,18 @@ class FiraMedia3Controller(
         Thread(runnable, "fira-media3-chapters").apply { isDaemon = true }
     }
 
-    // Aspect ratio override state.
+    // Aspect ratio & video geometry state (zoom + horizontal/vertical mirror + 2D pan).
     private var naturalVideoAspectRatio: Float? = null
     private var aspectRatioOverride: Float? = null
+    private var videoZoomScale: Float = 1.0f
+    private var videoMirrorHorizontal: Boolean = false
+    private var videoMirrorVertical: Boolean = false
+    private var videoPanX: Float = 0f
+    private var videoPanY: Float = 0f
+    private var aspectLayoutListener: View.OnLayoutChangeListener? = null
+    private val screenshotExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "fira-media3-screenshot").apply { isDaemon = true }
+    }
 
     // Subtitle style & runtime external subtitle sideloading state.
     private var lastSubtitleStyle: SubtitleStyleSpec = SubtitleStyleSpec()
@@ -429,7 +447,31 @@ class FiraMedia3Controller(
             "setRate" -> {
                 val speed = (call.argument<Number>("speed")?.toFloat())?.coerceIn(0.25f, 4.0f) ?: 1.0f
                 mainHandler.post {
-                    player?.playbackParameters = PlaybackParameters(speed)
+                    currentPlaybackSpeed = speed
+                    player?.playbackParameters = FiraMedia3ChannelModeHelper.buildPlaybackParameters(
+                        currentPlaybackSpeed,
+                        audioPitchCorrection,
+                    )
+                    result.success(true)
+                }
+            }
+            "setAudioChannelMode" -> {
+                val mode = call.argument<String>("mode")
+                mainHandler.post {
+                    audioChannelMode = FiraMedia3ChannelModeHelper.normalizeMode(mode)
+                    FiraMedia3ChannelModeHelper.configureProcessor(channelMixingProcessor, audioChannelMode)
+                    applyAudioOffloadPreferencesInternal()
+                    result.success(true)
+                }
+            }
+            "setAudioPitchCorrection" -> {
+                val enabled = call.argument<Boolean>("enabled") ?: true
+                mainHandler.post {
+                    audioPitchCorrection = enabled
+                    player?.playbackParameters = FiraMedia3ChannelModeHelper.buildPlaybackParameters(
+                        currentPlaybackSpeed,
+                        audioPitchCorrection,
+                    )
                     result.success(true)
                 }
             }
@@ -480,6 +522,29 @@ class FiraMedia3Controller(
                     result.success(true)
                 }
             }
+            "seekToRelativeSubtitleCue" -> {
+                val delta = (call.argument<Number>("delta")?.toInt()) ?: 0
+                mainHandler.post {
+                    val exo = player
+                    if (exo == null) {
+                        result.success(false)
+                        return@post
+                    }
+                    val targetMs = subtitleDelayScheduler.findRelativeCuePositionMs(
+                        exo.currentPosition.coerceAtLeast(0L),
+                        delta,
+                    )
+                    if (targetMs != null) {
+                        hasEmittedCompleted = false
+                        subtitleDelayScheduler.clearPendingAndResetHistory(clearView = true)
+                        exo.setSeekParameters(SeekParameters.EXACT)
+                        exo.seekTo(targetMs)
+                        result.success(true)
+                    } else {
+                        result.success(false)
+                    }
+                }
+            }
             "stepFrame" -> {
                 val forward = call.argument<Boolean>("forward") ?: true
                 mainHandler.post {
@@ -503,11 +568,45 @@ class FiraMedia3Controller(
                 }
             }
             "setVideoZoom" -> {
-                val scale = (call.argument<Number>("scale")?.toFloat())?.coerceIn(0.5f, 3.0f) ?: 1.0f
+                val scale = (call.argument<Number>("scale")?.toFloat())?.takeIf { it.isFinite() }?.coerceIn(0.5f, 3.0f) ?: 1.0f
                 mainHandler.post {
-                    aspectContainer?.scaleX = scale
-                    aspectContainer?.scaleY = scale
+                    videoZoomScale = scale
+                    if (videoZoomScale <= 1.01f) {
+                        videoPanX = 0f
+                        videoPanY = 0f
+                    }
+                    applyVideoGeometryInternal()
                     result.success(true)
+                }
+            }
+            "setVideoMirror" -> {
+                val horizontal = call.argument<Boolean>("horizontal") ?: false
+                val vertical = call.argument<Boolean>("vertical") ?: false
+                mainHandler.post {
+                    videoMirrorHorizontal = horizontal
+                    videoMirrorVertical = vertical
+                    applyVideoGeometryInternal()
+                    result.success(true)
+                }
+            }
+            "setVideoPan" -> {
+                val panX = (call.argument<Number>("panX")?.toFloat())?.takeIf { it.isFinite() }?.coerceIn(-1f, 1f) ?: 0f
+                val panY = (call.argument<Number>("panY")?.toFloat())?.takeIf { it.isFinite() }?.coerceIn(-1f, 1f) ?: 0f
+                mainHandler.post {
+                    videoPanX = panX
+                    videoPanY = panY
+                    applyVideoGeometryInternal()
+                    result.success(true)
+                }
+            }
+            "getCapabilities" -> {
+                mainHandler.post {
+                    result.success(buildCapabilitiesMap())
+                }
+            }
+            "captureScreenshot" -> {
+                mainHandler.post {
+                    captureScreenshotInternal(result)
                 }
             }
             "selectAudioTrack" -> {
@@ -661,6 +760,13 @@ class FiraMedia3Controller(
                 )
                 resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
             }
+            val layoutListener = View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
+                    applyVideoGeometryInternal()
+                }
+            }
+            arfl.addOnLayoutChangeListener(layoutListener)
+            aspectLayoutListener = layoutListener
 
             val sv = SurfaceView(activity).apply {
                 layoutParams = FrameLayout.LayoutParams(
@@ -769,7 +875,7 @@ class FiraMedia3Controller(
                     val sinkBuilder = DefaultAudioSink.Builder(context)
                         .setAudioCapabilities(caps)
                     return sinkBuilder
-                        .setAudioProcessors(arrayOf(audioDelayProcessor))
+                        .setAudioProcessors(arrayOf(audioDelayProcessor, channelMixingProcessor))
                         .setEnableFloatOutput(enableFloatOutput)
                         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                         .build()
@@ -812,6 +918,11 @@ class FiraMedia3Controller(
             hasEmittedCompleted = false
             naturalVideoAspectRatio = null
             aspectRatioOverride = null
+            videoZoomScale = 1.0f
+            videoMirrorHorizontal = false
+            videoMirrorVertical = false
+            videoPanX = 0f
+            videoPanY = 0f
             isInitialized = true
 
             applySubtitleStyleInternal(lastSubtitleStyle)
@@ -935,7 +1046,7 @@ class FiraMedia3Controller(
             pendingInitialSubtitleIndex = initialSubtitleIndex
             currentExternalSubtitles.clear()
             nextExternalSubtitleOrdinal = 1
-            subtitleDelayScheduler.clearPendingAndResetHistory(clearView = true)
+            subtitleDelayScheduler.clearPendingAndResetHistory(clearView = true, clearCueIndex = true)
 
             if (audioPassthroughModeArg != null) {
                 audioPassthroughMode = FiraMedia3PassthroughHelper.normalizeMode(audioPassthroughModeArg)
@@ -1201,7 +1312,8 @@ class FiraMedia3Controller(
             val updatedSource = buildCurrentMediaSource(selectedExternalSubId = spec.id) ?: return false
             pendingSelectExternalSubtitleId = spec.id
             hasEmittedCompleted = false
-            subtitleDelayScheduler.clearPendingAndResetHistory(clearView = true)
+            subtitleDelayScheduler.clearPendingAndResetHistory(clearView = true, clearCueIndex = true)
+            indexLocalExternalSubtitleCuesAsync(subUriRaw)
 
             trackSelector?.let { sel ->
                 sel.setParameters(
@@ -1260,8 +1372,31 @@ class FiraMedia3Controller(
         }
     }
 
+    private fun indexLocalExternalSubtitleCuesAsync(subUriRaw: String) {
+        val trimmed = subUriRaw.trim()
+        if (trimmed.isEmpty()) return
+        val lower = trimmed.substringBefore('?').substringBefore('#').lowercase()
+        if (!lower.endsWith(".srt") && !lower.endsWith(".vtt")) return
+        val localFile = when {
+            trimmed.startsWith("file://", ignoreCase = true) -> {
+                Uri.parse(trimmed).path?.let { File(it) }
+            }
+            !trimmed.contains("://") -> File(trimmed)
+            else -> null
+        } ?: return
+        chapterProbeExecutor.execute {
+            try {
+                if (localFile.isFile && localFile.canRead()) {
+                    subtitleDelayScheduler.loadExternalSubtitleCues(localFile, replaceExisting = true)
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     private fun hasActivePcmAudioProcessing(): Boolean =
         audioDelayProcessor.hasNonZeroDelay() ||
+            FiraMedia3ChannelModeHelper.requiresPcmChannelMixing(audioChannelMode) ||
             nightModeDrcEnabled ||
             voiceBoostEnabled ||
             requestedVolumeGain > 1.001f
@@ -1396,6 +1531,131 @@ class FiraMedia3Controller(
                 (aspectRatioOverride ?: naturalVideoAspectRatio)?.let { arfl.setAspectRatio(it) }
             }
         }
+        applyVideoGeometryInternal()
+    }
+
+    private fun applyVideoGeometryInternal() {
+        val arfl = aspectContainer ?: return
+        val safeZoom = videoZoomScale.coerceIn(0.5f, 3.0f)
+        arfl.scaleX = if (videoMirrorHorizontal) -safeZoom else safeZoom
+        arfl.scaleY = if (videoMirrorVertical) -safeZoom else safeZoom
+        val maxPanFraction = ((safeZoom - 1f) / 2f).coerceAtLeast(0f)
+        val clampedX = if (videoPanX.isFinite()) videoPanX.coerceIn(-maxPanFraction, maxPanFraction) else 0f
+        val clampedY = if (videoPanY.isFinite()) videoPanY.coerceIn(-maxPanFraction, maxPanFraction) else 0f
+        arfl.translationX = arfl.width * clampedX
+        arfl.translationY = arfl.height * clampedY
+    }
+
+    private fun buildCapabilitiesMap(): Map<String, Boolean> = mapOf(
+        "supportsMirror" to true,
+        "supportsPan" to true,
+        "supportsZoom" to true,
+        "supportsRotate180" to true,
+        "supportsRotate90Or270" to false,
+        "supportsVideoEq" to false,
+        "supportsSharpen" to false,
+        "supportsCropPreset" to false,
+        "supportsScreenshot" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N),
+    )
+
+    private fun captureScreenshotInternal(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            result.error("UNSUPPORTED_API", "PixelCopy requires Android 7.0 (API 24)+", null)
+            return
+        }
+        val sv = surfaceView
+        val holderSurface = sv?.holder?.surface
+        if (sv == null || holderSurface == null || !holderSurface.isValid || surfaceDetached) {
+            result.error("SURFACE_NOT_READY", "Video surface is not ready for screenshot capture", null)
+            return
+        }
+        if (latestVideoInputFormat?.drmInitData != null) {
+            result.error("DRM_PROTECTED", "Cannot capture screenshots of DRM-protected video", null)
+            return
+        }
+
+        val videoSize = player?.videoSize
+        var width = sv.width.takeIf { it > 0 } ?: (videoSize?.width ?: 0)
+        var height = sv.height.takeIf { it > 0 } ?: (videoSize?.height ?: 0)
+        if (width <= 0 || height <= 0) {
+            result.error("SURFACE_NOT_READY", "Video surface has zero dimensions", null)
+            return
+        }
+        val maxDim = 3840
+        if (width > maxDim || height > maxDim) {
+            val factor = maxDim.toFloat() / maxOf(width, height).toFloat()
+            width = (width * factor).roundToInt().coerceAtLeast(1)
+            height = (height * factor).roundToInt().coerceAtLeast(1)
+        }
+
+        val bitmap = try {
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        } catch (t: Throwable) {
+            result.error("OUT_OF_MEMORY", t.message ?: "Failed to allocate screenshot bitmap", null)
+            return
+        }
+
+        val replied = AtomicBoolean(false)
+        fun replySuccess(bytes: ByteArray) {
+            if (replied.compareAndSet(false, true)) {
+                mainHandler.post { result.success(bytes) }
+            }
+        }
+        fun replyError(code: String, message: String) {
+            if (replied.compareAndSet(false, true)) {
+                mainHandler.post { result.error(code, message, null) }
+            }
+        }
+
+        try {
+            PixelCopy.request(
+                sv,
+                bitmap,
+                { copyResult ->
+                    if (copyResult == PixelCopy.SUCCESS) {
+                        screenshotExecutor.execute {
+                            try {
+                                val baos = ByteArrayOutputStream()
+                                val compressed = bitmap.compress(Bitmap.CompressFormat.PNG, 100, baos)
+                                if (compressed) {
+                                    replySuccess(baos.toByteArray())
+                                } else {
+                                    replyError("PNG_ENCODE_FAILED", "Failed to encode screenshot PNG")
+                                }
+                            } catch (t: Throwable) {
+                                replyError("PNG_ENCODE_FAILED", t.message ?: "PNG encoding error")
+                            } finally {
+                                if (!bitmap.isRecycled) {
+                                    bitmap.recycle()
+                                }
+                            }
+                        }
+                    } else {
+                        if (!bitmap.isRecycled) {
+                            bitmap.recycle()
+                        }
+                        when (copyResult) {
+                            PixelCopy.ERROR_SOURCE_NO_DATA ->
+                                replyError("SURFACE_NOT_READY", "No video frame available yet")
+                            PixelCopy.ERROR_SOURCE_INVALID ->
+                                replyError("DRM_OR_INVALID_SURFACE", "Video surface cannot be captured (possibly DRM protected)")
+                            else ->
+                                replyError("PIXEL_COPY_FAILED", "PixelCopy failed with code $copyResult")
+                        }
+                    }
+                },
+                mainHandler,
+            )
+        } catch (e: SecurityException) {
+            if (!bitmap.isRecycled) bitmap.recycle()
+            replyError("DRM_PROTECTED", e.message ?: "Surface is protected by DRM")
+        } catch (e: IllegalArgumentException) {
+            if (!bitmap.isRecycled) bitmap.recycle()
+            replyError("SURFACE_NOT_READY", e.message ?: "Video surface is not attached or ready")
+        } catch (t: Throwable) {
+            if (!bitmap.isRecycled) bitmap.recycle()
+            replyError("PIXEL_COPY_ERROR", t.message ?: "Screenshot capture failed")
+        }
     }
 
     private fun applyAspectRatioInternal(preset: String, explicitRatio: Float?) {
@@ -1479,6 +1739,7 @@ class FiraMedia3Controller(
         val selector = trackSelector ?: return
         pendingSelectExternalSubtitleId = null
         pendingInitialSubtitleIndex = null
+        subtitleDelayScheduler.clearPendingAndResetHistory(clearView = true, clearCueIndex = true)
         val builder = selector.buildUponParameters()
         if (id == "no") {
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -1952,6 +2213,18 @@ class FiraMedia3Controller(
         hasEmittedChaptersForCurrentMedia = false
         naturalVideoAspectRatio = null
         aspectRatioOverride = null
+        videoZoomScale = 1.0f
+        videoMirrorHorizontal = false
+        videoMirrorVertical = false
+        videoPanX = 0f
+        videoPanY = 0f
+        aspectLayoutListener?.let { listener ->
+            try {
+                aspectContainer?.removeOnLayoutChangeListener(listener)
+            } catch (_: Throwable) {
+            }
+        }
+        aspectLayoutListener = null
         latestVideoInputFormat = null
         latestAudioInputFormat = null
         latestBandwidthBitrateBps = null

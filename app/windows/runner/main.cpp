@@ -2,8 +2,44 @@
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
 
+#include <filesystem>
+#include <string>
+#include <vector>
+
 #include "flutter_window.h"
 #include "utils.h"
+
+namespace {
+
+// Normalize Windows CLI startup arguments ("Open With" file paths, relative
+// paths, and direct URLs) before passing them to Dart `main(List<String> args)`.
+std::vector<std::string> NormalizeLaunchArguments(
+    std::vector<std::string> raw_args) {
+  std::vector<std::string> normalized;
+  normalized.reserve(raw_args.size());
+  for (auto& arg : raw_args) {
+    if (arg.empty()) continue;
+    // Keep CLI flags (`--flag`) and URIs (`http://`, `https://`, `fira://`,
+    // `file://`, etc.) intact for Dart-side classification.
+    if (arg.front() == '-' || arg.find("://") != std::string::npos) {
+      normalized.push_back(std::move(arg));
+      continue;
+    }
+    std::error_code ec;
+    std::filesystem::path candidate = std::filesystem::u8path(arg);
+    if (candidate.is_relative() && std::filesystem::exists(candidate, ec)) {
+      std::filesystem::path resolved = std::filesystem::absolute(candidate, ec);
+      if (!ec) {
+        normalized.push_back(Utf8FromUtf16(resolved.wstring().c_str()));
+        continue;
+      }
+    }
+    normalized.push_back(std::move(arg));
+  }
+  return normalized;
+}
+
+}  // namespace
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
@@ -20,7 +56,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   flutter::DartProject project(L"data");
 
   std::vector<std::string> command_line_arguments =
-      GetCommandLineArguments();
+      NormalizeLaunchArguments(GetCommandLineArguments());
 
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 

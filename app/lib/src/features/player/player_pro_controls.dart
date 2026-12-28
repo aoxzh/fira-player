@@ -4,6 +4,7 @@
 // - 音频软件增益（100%–200%）与夜间模式 DRC / 人声增强（mpv `af`）
 // - 桌面端置顶小窗（Always-on-Top Mini Window，基于 window_manager）
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -14,6 +15,7 @@ import 'package:window_manager/window_manager.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
+import 'player_engine_types.dart';
 import 'video_player_hud.dart';
 
 /// A-B 区间复读状态（PLY-08）。
@@ -77,24 +79,9 @@ class PlayerVideoTransform {
   bool get isIdentity =>
       normalizedTurns == 0 && !mirrorHorizontal && !mirrorVertical;
 
-  PlayerVideoTransform rotateNext() => PlayerVideoTransform(
-    rotationQuarterTurns: (normalizedTurns + 1) % 4,
-    mirrorHorizontal: mirrorHorizontal,
-    mirrorVertical: mirrorVertical,
-  );
-
-  PlayerVideoTransform toggleMirrorHorizontal() => PlayerVideoTransform(
-    rotationQuarterTurns: normalizedTurns,
-    mirrorHorizontal: !mirrorHorizontal,
-    mirrorVertical: mirrorVertical,
-  );
-
-  PlayerVideoTransform toggleMirrorVertical() => PlayerVideoTransform(
-    rotationQuarterTurns: normalizedTurns,
-    mirrorHorizontal: mirrorHorizontal,
-    mirrorVertical: !mirrorVertical,
-  );
-
+  PlayerVideoTransform rotateNext() => PlayerVideoTransform(rotationQuarterTurns: (normalizedTurns + 1) % 4, mirrorHorizontal: mirrorHorizontal, mirrorVertical: mirrorVertical);
+  PlayerVideoTransform toggleMirrorHorizontal() => PlayerVideoTransform(rotationQuarterTurns: normalizedTurns, mirrorHorizontal: !mirrorHorizontal, mirrorVertical: mirrorVertical);
+  PlayerVideoTransform toggleMirrorVertical() => PlayerVideoTransform(rotationQuarterTurns: normalizedTurns, mirrorHorizontal: mirrorHorizontal, mirrorVertical: !mirrorVertical);
   PlayerVideoTransform reset() => const PlayerVideoTransform();
 }
 
@@ -177,6 +164,7 @@ abstract final class MpvProControls {
   static String composeMpvAudioFilter(
     PlayerAudioEnhanceState state, {
     bool includeLoudnorm = false,
+    FiraAudioChannelMode channelMode = FiraAudioChannelMode.auto,
   }) {
     final lavfiParts = <String>[
       if (includeLoudnorm) 'loudnorm',
@@ -184,14 +172,17 @@ abstract final class MpvProControls {
       if (state.voiceBoost)
         'acompressor=threshold=-20dB:ratio=4:attack=5:release=50,equalizer=f=2500:width_type=o:width=2:g=4',
     ];
-    if (lavfiParts.isEmpty) return 'scaletempo2=max-speed=8';
-    return 'lavfi=[${lavfiParts.join(',')}],scaletempo2=max-speed=8';
+    final base = lavfiParts.isEmpty
+        ? 'scaletempo2=max-speed=8'
+        : 'lavfi=[${lavfiParts.join(',')}],scaletempo2=max-speed=8';
+    return mergeMpvAudioFilterWithChannelMode(base, channelMode);
   }
 
   static Future<void> applyAudioEnhance(
     Player player,
     PlayerAudioEnhanceState state, {
     bool includeLoudnorm = false,
+    FiraAudioChannelMode channelMode = FiraAudioChannelMode.auto,
   }) async {
     final platform = player.platform;
     if (platform is NativePlayer) {
@@ -201,7 +192,11 @@ abstract final class MpvProControls {
       try {
         await platform.setProperty(
           'af',
-          composeMpvAudioFilter(state, includeLoudnorm: includeLoudnorm),
+          composeMpvAudioFilter(
+            state,
+            includeLoudnorm: includeLoudnorm,
+            channelMode: channelMode,
+          ),
         );
       } catch (_) {}
     }
@@ -252,6 +247,186 @@ abstract final class MpvProControls {
             : secondarySubId,
       );
     } catch (_) {}
+  }
+
+  /// Formats a duration for libmpv `ab-loop-a` / `ab-loop-b` (`'no'` to clear).
+  static String formatAbLoopTimestamp(Duration? pos) =>
+      pos == null ? 'no' : ((pos.inMilliseconds < 0 ? 0 : pos.inMilliseconds) / 1000.0).toStringAsFixed(3);
+
+  /// Builds libmpv `ab-loop-a` / `ab-loop-b` properties (clears `b` if `b <= a`).
+  static Map<String, String> buildMpvAbLoopProperties(Duration? a, Duration? b) => {
+    'ab-loop-a': formatAbLoopTimestamp(a),
+    'ab-loop-b': (b != null && (a == null || b > a)) ? formatAbLoopTimestamp(b) : 'no',
+  };
+
+  /// Syncs native libmpv `ab-loop-a` / `ab-loop-b` for frame-accurate gapless looping.
+  static Future<void> applyMpvAbLoop(
+    Player player,
+    Duration? a,
+    Duration? b, {
+    Future<void> Function(String key, String value)? propertyWriter,
+  }) async {
+    final props = buildMpvAbLoopProperties(a, b);
+    if (propertyWriter != null) {
+      for (final e in props.entries) {
+        await propertyWriter(e.key, e.value);
+      }
+      return;
+    }
+    final platform = player.platform;
+    if (platform is! NativePlayer) return;
+    for (final e in props.entries) {
+      try {
+        await platform.setProperty(e.key, e.value);
+      } catch (_) {}
+    }
+  }
+}
+
+/// Matroska (MKV) multi-edition entry (e.g. Theatrical Cut vs Director's Cut).
+@immutable
+class FiraMediaEdition {
+  const FiraMediaEdition({
+    required this.id,
+    required this.title,
+    this.isDefault = false,
+    this.isSelected = false,
+  });
+
+  final int id;
+  final String title;
+  final bool isDefault;
+  final bool isSelected;
+
+  String get displayTitle => title.trim().isNotEmpty ? title.trim() : 'Edition ${id + 1}';
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FiraMediaEdition && id == other.id && title == other.title && isDefault == other.isDefault && isSelected == other.isSelected;
+
+  @override
+  int get hashCode => Object.hash(id, title, isDefault, isSelected);
+}
+
+/// Queries and switches Matroska editions via libmpv `edition-list` / `edition`.
+abstract final class MpvEditionController {
+  static List<FiraMediaEdition> parseEditionListJson(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      final out = <FiraMediaEdition>[];
+      for (int i = 0; i < decoded.length; i++) {
+        final item = decoded[i];
+        if (item is! Map) continue;
+        final rawId = item['id'];
+        final id = rawId is int ? rawId : (rawId is num ? rawId.round() : i);
+        final rawTitle = item['title']?.toString().trim() ?? '';
+        out.add(FiraMediaEdition(
+          id: id,
+          title: rawTitle.isNotEmpty ? rawTitle : 'Edition ${id + 1}',
+          isDefault: item['default'] == true,
+          isSelected: item['selected'] == true,
+        ));
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static Future<List<FiraMediaEdition>> queryEditions(
+    Player player, {
+    Future<String?> Function(String key)? propertyReader,
+  }) async {
+    if (propertyReader != null) return parseEditionListJson(await propertyReader('edition-list'));
+    final platform = player.platform;
+    if (platform is! NativePlayer) return const [];
+    try {
+      return parseEditionListJson(await platform.getProperty('edition-list'));
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static Future<bool> setEdition(
+    Player player,
+    int index, {
+    Future<void> Function(String key, String value)? propertyWriter,
+  }) async {
+    if (index < 0) return false;
+    if (propertyWriter != null) {
+      await propertyWriter('edition', '$index');
+      return true;
+    }
+    final platform = player.platform;
+    if (platform is! NativePlayer) return false;
+    try {
+      await platform.setProperty('edition', '$index');
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+}
+
+/// Standalone desktop Always-on-Top pin mode (decoupled from Mini-Window sizing).
+enum FiraAlwaysOnTopMode { off, always, whilePlaying }
+
+/// Controls main desktop window Always-on-Top state independently of
+/// [DesktopMiniWindowController] (never mutates window bounds or minimum size).
+class DesktopAlwaysOnTopController {
+  DesktopAlwaysOnTopController({DesktopWindowAdapter? adapter})
+    : _adapter = adapter ?? const _RealWindowManagerAdapter();
+
+  final DesktopWindowAdapter _adapter;
+  FiraAlwaysOnTopMode _mode = FiraAlwaysOnTopMode.off;
+  bool _isPlaying = false;
+  bool _isPinned = false;
+
+  bool get isSupported => _adapter.isSupported;
+  FiraAlwaysOnTopMode get mode => _mode;
+  bool get isPlaying => _isPlaying;
+  bool get isPinned => _isPinned;
+  bool get shouldBePinned =>
+      _mode == FiraAlwaysOnTopMode.always || (_mode == FiraAlwaysOnTopMode.whilePlaying && _isPlaying);
+
+  Future<bool> _applyPin(bool target) async {
+    if (!_adapter.isSupported) return false;
+    try {
+      await _adapter.setAlwaysOnTop(target);
+      _isPinned = target;
+    } catch (_) {}
+    return _isPinned;
+  }
+
+  Future<bool> setMode(FiraAlwaysOnTopMode mode) {
+    _mode = mode;
+    return _applyPin(shouldBePinned);
+  }
+
+  Future<bool> togglePin() => setMode(
+    _mode == FiraAlwaysOnTopMode.off ? FiraAlwaysOnTopMode.always : FiraAlwaysOnTopMode.off,
+  );
+
+  Future<bool> cycleMode() => setMode(switch (_mode) {
+    FiraAlwaysOnTopMode.off => FiraAlwaysOnTopMode.always,
+    FiraAlwaysOnTopMode.always => FiraAlwaysOnTopMode.whilePlaying,
+    FiraAlwaysOnTopMode.whilePlaying => FiraAlwaysOnTopMode.off,
+  });
+
+  Future<bool> syncPlaybackState({required bool isPlaying}) async {
+    _isPlaying = isPlaying;
+    if (_mode != FiraAlwaysOnTopMode.whilePlaying) return _isPinned;
+    final desired = shouldBePinned;
+    return desired == _isPinned ? _isPinned : _applyPin(desired);
+  }
+
+  Future<void> restoreIfNeeded() async {
+    final wasPinned = _isPinned;
+    _mode = FiraAlwaysOnTopMode.off;
+    if (wasPinned) await _applyPin(false);
   }
 }
 
@@ -797,34 +972,13 @@ Future<void> showPlayerProControlsModal(
         autoSkipIntro: getAutoSkipIntro?.call() ?? false,
         onAutoSkipIntroChanged: onAutoSkipIntroChanged == null
             ? null
-            : (v) {
-                onAutoSkipIntroChanged(v);
-                setModalState(() {});
-              },
-        onSetPointA: () {
-          onSetPointA();
-          setModalState(() {});
-        },
-        onSetPointB: () {
-          onSetPointB();
-          setModalState(() {});
-        },
-        onClearAb: () {
-          onClearAb();
-          setModalState(() {});
-        },
-        onTransformChanged: (next) {
-          onTransformChanged(next);
-          setModalState(() {});
-        },
-        onAudioEnhanceChanged: (next) {
-          onAudioEnhanceChanged(next);
-          setModalState(() {});
-        },
-        onToggleMiniWindow: () {
-          onToggleMiniWindow();
-          setModalState(() {});
-        },
+            : (v) { onAutoSkipIntroChanged(v); setModalState(() {}); },
+        onSetPointA: () { onSetPointA(); setModalState(() {}); },
+        onSetPointB: () { onSetPointB(); setModalState(() {}); },
+        onClearAb: () { onClearAb(); setModalState(() {}); },
+        onTransformChanged: (next) { onTransformChanged(next); setModalState(() {}); },
+        onAudioEnhanceChanged: (next) { onAudioEnhanceChanged(next); setModalState(() {}); },
+        onToggleMiniWindow: () { onToggleMiniWindow(); setModalState(() {}); },
       ),
       ),
     ),
