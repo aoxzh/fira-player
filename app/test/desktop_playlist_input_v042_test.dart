@@ -176,8 +176,10 @@ void main() {
 
     test('native desktop runners and AndroidManifest wire drag-drop, CLI args & ACTION_VIEW', () {
       final macosSwift = File('macos/Runner/MainFlutterWindow.swift').readAsStringSync();
+      expect(macosSwift, contains('NSDraggingDestination'));
       expect(macosSwift, contains('registerForDraggedTypes([.fileURL])'));
-      expect(macosSwift, contains('performDragOperation'));
+      expect(macosSwift, contains('func performDragOperation'));
+      expect(macosSwift, isNot(contains('override func draggingEntered')));
       expect(macosSwift, contains('dev.fira.player/file_drop'));
 
       final linuxCpp = File('linux/runner/my_application.cc').readAsStringSync();

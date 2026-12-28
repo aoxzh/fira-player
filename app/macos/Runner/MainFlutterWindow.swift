@@ -148,7 +148,7 @@ private final class FiraArtworkUrlSessionDelegate: NSObject, URLSessionDataDeleg
   }
 }
 
-class MainFlutterWindow: NSWindow {
+class MainFlutterWindow: NSWindow, NSDraggingDestination {
   static weak var activeWindow: MainFlutterWindow?
 
   private var hdrSurfaceChannel: FlutterMethodChannel?
@@ -301,7 +301,7 @@ class MainFlutterWindow: NSWindow {
 
   // MARK: - macOS Drag-and-Drop (`NSDraggingDestination`)
 
-  override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+  func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
     let pasteboard = sender.draggingPasteboard
     let canRead = pasteboard.canReadObject(
       forClasses: [NSURL.self],
@@ -310,11 +310,11 @@ class MainFlutterWindow: NSWindow {
     return canRead ? .copy : []
   }
 
-  override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+  func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
     return draggingEntered(sender)
   }
 
-  override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+  func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     let pasteboard = sender.draggingPasteboard
     guard let urls = pasteboard.readObjects(
       forClasses: [NSURL.self],
