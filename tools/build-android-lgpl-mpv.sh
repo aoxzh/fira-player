@@ -731,21 +731,20 @@ fi
 
 unset CC CXX # meson reads compilers from crossfile.txt
 
-# Verify transitive static deps (built by ffmpeg/libass/libudfread) are visible to pkg-config.
-for pc in freetype2 libxml-2.0 libudfread; do
-	if ! pkg-config --exists "$pc"; then
-		echo "ERROR: libbluray build missing required pkg-config package: $pc" >&2
-		exit 1
-	fi
-done
-
 rm -rf "$build"
 meson setup "$build" --cross-file "$prefix_dir"/crossfile.txt \
 	--buildtype=release \
-	--default-library=static
+	--default-library=static \
+	-Dembed_udfread=false \
+	-Denable_examples=false
 
 ninja -C "$build" -j"$cores"
 DESTDIR="$prefix_dir" ninja -C "$build" install
+
+if ! pkg-config --exists libudfread; then
+	echo "ERROR: libudfread install missing pkg-config package: libudfread (PKG_CONFIG_LIBDIR=${PKG_CONFIG_LIBDIR:-})" >&2
+	exit 1
+fi
 EOF
 chmod +x scripts/libudfread.sh
 
