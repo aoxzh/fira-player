@@ -34,6 +34,112 @@ bool resolvePlayStateAfterToggle({
 }) => !(isPlaying || (isBuffering && desiredPlaying));
 
 extension _VideoPlayerBackendSync on _VideoPlayerPageState {
+  LiveThumbnailPreviewController _buildLiveThumbController(String uri) {
+    final platform = _player.platform;
+    return LiveThumbnailPreviewController(
+      uri: uri,
+      httpHeaders: widget.httpHeaders,
+      libmpvPath: platform is NativePlayer ? platform.nativeLibraryPath : null,
+    );
+  }
+
+  TrickplayFrameLoader? _resolvePrimaryTrickplayLoader() {
+    if (widget.onRequestTrickplayFrame != null) {
+      return widget.onRequestTrickplayFrame;
+    }
+    if (widget.target.itemId > 0) {
+      return createLiveTrickplayLoader(
+        core: _core,
+        itemId: widget.target.itemId,
+      );
+    }
+    final directRef = _directMediaRef;
+    if (directRef != null) {
+      return createDirectTrickplayLoader(
+        core: _core,
+        sourceId: directRef.sourceId,
+        remoteId: directRef.remoteId,
+      );
+    }
+    return null;
+  }
+
+  Future<TrickplayPreviewFrame?> _requestTrickplayFrame(Duration position) {
+    if (_teardown.isDisposed) return Future<TrickplayPreviewFrame?>.value(null);
+    return _liveThumbController.composeWithPrimary(_primaryTrickplayLoader)(
+      position,
+    );
+  }
+
+  void _swapLiveThumbControllerForUri(String nextUri) {
+    if (_teardown.isDisposed) return;
+    final clean = nextUri.trim();
+    if (clean.isEmpty || clean == _liveThumbController.uri) return;
+    final previous = _liveThumbController;
+    _liveThumbController = _buildLiveThumbController(clean);
+    unawaited(previous.dispose());
+  }
+
+  void _maybeTriggerAutoCleanWatched(Duration pos) {
+    if (_autoCleanWatchedTriggered ||
+        _teardown.isDisposed ||
+        isIsolatedNsfwItemUid(widget.target.itemUid)) {
+      return;
+    }
+    final durMs = _durationVN.value.inMilliseconds > 0
+        ? _durationVN.value.inMilliseconds
+        : widget.target.durationMs;
+    if (!hasCrossedWatchedThreshold(
+      positionMs: pos.inMilliseconds,
+      durationMs: durMs,
+    )) {
+      return;
+    }
+    _autoCleanWatchedTriggered = true;
+    unawaited(_persistWatchedAndAutoClean(posMs: pos.inMilliseconds, durMs: durMs));
+  }
+
+  Future<void> _persistAndAutoCleanOnCompletion() async {
+    if (_teardown.isDisposed || isIsolatedNsfwItemUid(widget.target.itemUid)) {
+      return;
+    }
+    final durMs = _durationVN.value.inMilliseconds > 0
+        ? _durationVN.value.inMilliseconds
+        : widget.target.durationMs;
+    final posMs = durMs > 0 ? durMs : _positionVN.value.inMilliseconds;
+    _autoCleanWatchedTriggered = true;
+    await _persistWatchedAndAutoClean(posMs: posMs, durMs: durMs);
+  }
+
+  Future<void> _persistWatchedAndAutoClean({
+    required int posMs,
+    required int durMs,
+  }) async {
+    try {
+      await reportPlaybackProgressToCore(
+        core: _core,
+        target: widget.target,
+        positionMs: posMs,
+        durationMs: durMs,
+        isPaused: !_playing,
+        isStopped: false,
+      );
+    } catch (_) {}
+    await triggerAutoCleanWatchedIfEnabled(_core);
+  }
+
+  void _maybeAutoCleanAfterProgressPersisted({
+    required int posMs,
+    required int durMs,
+  }) {
+    if (_autoCleanWatchedTriggered ||
+        !hasCrossedWatchedThreshold(positionMs: posMs, durationMs: durMs)) {
+      return;
+    }
+    _autoCleanWatchedTriggered = true;
+    unawaited(triggerAutoCleanWatchedIfEnabled(_core));
+  }
+
   /// Toggles playback and broadcasts the matching Play/Pause state to SyncPlay
   /// peers, returning `true` when transitioning to playing.
   bool _togglePlayPauseWithSyncPlay() {
@@ -106,13 +212,18 @@ extension _VideoPlayerBackendSync on _VideoPlayerPageState {
         (_customShaderPath?.isNotEmpty ?? false)) {
       unawaited(_applyShaderPreset(customPath: _customShaderPath));
     }
-    if (_audioEnhance.hasFilters || _audioEnhance.clampedGain > 100.5) {
+    if (_audioEnhance.hasFilters ||
+        _audioEnhance.clampedGain > 100.5 ||
+        !engineSettings.audioEq.isFlat) {
       unawaited(
         MpvProControls.applyAudioEnhance(
           _player,
           _audioEnhance,
           includeLoudnorm: engineSettings.audioLoudnorm,
           channelMode: engineSettings.audioChannelMode,
+          audioPitchCorrection: engineSettings.audioPitchCorrection,
+          passthroughMode: engineSettings.effectiveAudioPassthroughMode,
+          audioEq: engineSettings.audioEq,
         ),
       );
     }

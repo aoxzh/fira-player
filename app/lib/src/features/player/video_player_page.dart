@@ -26,6 +26,7 @@ import '../../platform/media_session_bridge.dart';
 import '../../platform/wakelock.dart';
 import '../../theme/theme.dart';
 import '../cast/connect_runtime.dart';
+import '../library/media_context_menu.dart' show triggerAutoCleanWatchedIfEnabled;
 import '../plugins/shader_studio_sheet.dart';
 import '../settings/auto_sync_controller.dart';
 import '../settings/lan_sync_controller.dart';
@@ -169,8 +170,10 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   late final LibraryRefreshTickNotifier _refreshTickNotifier;
   late final Listenable _timelineListenable;
   late final DesktopFullscreenController _fullscreen;
-  late final LiveThumbnailPreviewController _liveThumbController;
+  late LiveThumbnailPreviewController _liveThumbController;
+  late final TrickplayFrameLoader? _primaryTrickplayLoader;
   late final TrickplayFrameLoader _trickplayLoader;
+  bool _autoCleanWatchedTriggered = false;
   final FocusNode _focusNode = FocusNode();
   final DesktopMiniWindowController _miniWindow = DesktopMiniWindowController();
   final _V042PlayerState _v042 = _V042PlayerState();
@@ -333,17 +336,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     _initV042Session();
     _initControllerIfTextureKernel(engineSettings);
     _timelineListenable = Listenable.merge([_positionVN, _durationVN, _bufferVN]);
-    final platform = _player.platform;
-    _liveThumbController = LiveThumbnailPreviewController(
-      uri: widget.target.uri,
-      httpHeaders: widget.httpHeaders,
-      libmpvPath: platform is NativePlayer ? platform.nativeLibraryPath : null,
-    );
-    final primaryTrickplay = widget.onRequestTrickplayFrame ??
-        (widget.target.itemId > 0
-            ? createLiveTrickplayLoader(core: _core, itemId: widget.target.itemId)
-            : null);
-    _trickplayLoader = _liveThumbController.composeWithPrimary(primaryTrickplay);
+    _liveThumbController = _buildLiveThumbController(widget.target.uri);
+    _primaryTrickplayLoader = _resolvePrimaryTrickplayLoader();
+    _trickplayLoader = _requestTrickplayFrame;
     unawaited(AppDiagnosticLog.instance.info(
       'Player',
       'Open "${widget.target.title}" (${widget.target.container}, viaProxy=${widget.target.viaProxy})',
@@ -479,6 +474,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     }
     _positionVN.value = pos;
     _maybeTriggerScrobble(pos);
+    _maybeTriggerAutoCleanWatched(pos);
     _syncPlatformMediaSession();
     _maybeReportDirectLiveProgress();
   }
@@ -833,7 +829,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                             onOpenBlurayMenu: _openBlurayMenuSheet,
                             onOpenSleepTimer: () => _openModalWithOsdHold(showPlayerSleepTimerSheet(context, controller: _sleepTimer)),
                             onOpenSyncPlay: () => _openModalWithOsdHold(showSyncPlaySheet(
-                              context, controller: _syncPlay, mediaId: widget.target.itemUid, title: widget.target.title,
+                              context, controller: _syncPlay, mediaId: widget.target.itemUid, title: widget.target.title, core: _core,
                             )),
                             onOpenDanmaku: _openDanmakuSheet, onCaptureScreenshot: () => unawaited(_captureScreenshot()),
                             onOpenProControls: _openProControlsSheet, onToggleMiniWindow: () => unawaited(_toggleDesktopPip()),
@@ -938,6 +934,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                 autoNextDismissed: _autoNextDismissed,
                 streamInfo: _playbackStreamInfo,
                 qualityPreset: _qualityPreset,
+                onRequestTrickplayFrame: _trickplayLoader,
                 onSkipTo: (pos) => unawaited(_backendSeek(pos)),
                 onPlayNextEpisode: queue?.nextIndex != null
                     ? () => unawaited(_playQueuedEpisode(queue!.nextIndex!)) : null,

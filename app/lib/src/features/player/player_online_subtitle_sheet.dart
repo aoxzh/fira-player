@@ -62,6 +62,57 @@ Future<void> showPlayerOnlineSubtitleSheet(
   );
 }
 
+/// Extracts a clean local filesystem path for Rust `local_video_path` when the
+/// current target is an unproxied local video or Blu-ray/DVD path.
+String? resolveLocalVideoPathForSidecar({
+  required String? mediaUri,
+  required bool viaProxy,
+}) {
+  if (viaProxy || mediaUri == null) return null;
+  var clean = mediaUri.trim();
+  if (clean.isEmpty || isRemoteSubtitleUri(clean)) return null;
+  final lower = clean.toLowerCase();
+  if (lower == 'bd://menu' || lower == 'dvd://menu') return null;
+  if (lower.startsWith('bd://')) {
+    clean = clean.substring(5).trim();
+  } else if (lower.startsWith('dvd://')) {
+    clean = clean.substring(6).trim();
+  }
+  if (clean.isEmpty || isRemoteSubtitleUri(clean)) return null;
+  final normalized = normalizeSubtitleLocalPath(clean);
+  return normalized.isEmpty ? null : normalized;
+}
+
+/// 4-locale destination toast label distinguishing sidecar vs local cache persistence.
+String formatSubtitleSaveDestinationLabel(
+  Locale locale, {
+  required bool savedToSidecar,
+  bool registeredInDb = false,
+}) {
+  final isHant =
+      locale.scriptCode == 'Hant' ||
+      locale.countryCode == 'TW' ||
+      locale.countryCode == 'HK';
+  if (savedToSidecar) {
+    return switch (locale.languageCode) {
+      'zh' when isHant =>
+        registeredInDb ? '已儲存至影片同目錄並寫入媒體庫' : '已儲存至影片同目錄',
+      'zh' => registeredInDb ? '已保存至影片同目录并写入媒体库' : '已保存至影片同目录',
+      'ja' => registeredInDb ? '動画と同じフォルダに保存しライブラリへ登録しました' : '動画と同じフォルダに保存しました',
+      _ =>
+        registeredInDb
+            ? 'Saved next to video & registered in library'
+            : 'Saved next to video',
+    };
+  }
+  return switch (locale.languageCode) {
+    'zh' when isHant => '已儲存至本機字幕快取',
+    'zh' => '已保存至本地字幕缓存',
+    'ja' => 'ローカル字幕キャッシュに保存しました',
+    _ => 'Saved to local subtitle cache',
+  };
+}
+
 /// Resolves the sidecar `<video_stem>.<lang>.<ext>` destination path next to a
 /// local video file (or inside the disc root for BDMV/DVD directories).
 /// Returns `null` for remote/proxy/virtual URIs or missing parent directories.
@@ -400,21 +451,90 @@ class _PlayerOnlineSubtitleSheetState extends State<PlayerOnlineSubtitleSheet> {
                       ? widget.target!.uri
                       : null))
               ?.trim();
+      final isViaProxy =
+          widget.localMediaUri == null && (widget.target?.viaProxy ?? false);
+      final localVideoPath = resolveLocalVideoPathForSidecar(
+        mediaUri: effectiveMediaUri,
+        viaProxy: isViaProxy,
+      );
+      final cleanExt = dl.format.trim().toLowerCase().replaceAll(
+        RegExp(r'[^a-z0-9]'),
+        '',
+      );
+      final sanitizedUtf8 =
+          (cleanExt == 'ass' || cleanExt == 'ssa') &&
+              dl.contentUtf8.trim().isNotEmpty
+          ? sanitizeAssSubtitleContent(dl.contentUtf8)
+          : dl.contentUtf8;
+
+      // Persist sidecar next to local/NAS/Remote/BDMV video + register in SQLite via Rust RPC.
+      FiraSaveSubtitleSidecarOutcome? sidecarOutcome;
+      try {
+        sidecarOutcome = await widget.core.saveSubtitleSidecar(
+          itemId: widget.itemId > 0 ? widget.itemId : null,
+          itemUid: effectiveItemUid.isEmpty ? null : effectiveItemUid,
+          localVideoPath: localVideoPath,
+          language: item.language,
+          format: cleanExt.isEmpty ? 'srt' : cleanExt,
+          contentUtf8: sanitizedUtf8.trim().isNotEmpty ? sanitizedUtf8 : null,
+          sourceFilePath: sanitizedUtf8.trim().isEmpty ? dl.savedPath : null,
+        );
+      } catch (_) {}
+      if (!mounted) return;
+
+      var effectiveDl = sidecarOutcome != null
+          ? dl.copyWith(
+              savedPath: sidecarOutcome.savedPath.isNotEmpty
+                  ? sidecarOutcome.savedPath
+                  : dl.savedPath,
+              sidecarPath: sidecarOutcome.sidecarPath,
+              registeredInDb: sidecarOutcome.registeredInDb,
+            )
+          : dl;
+
       final track = await materializeOnlineSubtitleTrack(
-        dl,
+        effectiveDl,
         language: item.language,
         itemId: widget.itemId > 0 ? widget.itemId : null,
         itemUid: effectiveItemUid.isEmpty ? null : effectiveItemUid,
         mediaUri: (effectiveMediaUri?.isNotEmpty ?? false)
             ? effectiveMediaUri
             : null,
-        viaProxy: widget.localMediaUri == null && (widget.target?.viaProxy ?? false),
+        viaProxy: isViaProxy,
       );
       if (!mounted) return;
-      final resolvedPath = track.uri ? track.id : dl.savedPath;
+      final resolvedPath = track.uri ? track.id : effectiveDl.savedPath;
+      if (sidecarOutcome == null && resolvedPath != null) {
+        final localSidecar = _resolveLocalSidecarDestination(
+          mediaUri: effectiveMediaUri,
+          viaProxy: isViaProxy,
+          langTag: item.language
+              .trim()
+              .toLowerCase()
+              .replaceAll(RegExp(r'[^a-z0-9_-]'), ''),
+          safeExt: cleanExt.isEmpty ? 'srt' : cleanExt,
+        );
+        if (localSidecar != null &&
+            normalizeSubtitleLocalPath(resolvedPath).toLowerCase() ==
+                localSidecar.absolute.path.toLowerCase()) {
+          effectiveDl = effectiveDl.copyWith(
+            sidecarPath: localSidecar.absolute.path,
+          );
+        }
+      }
       if (widget.onSubtitleMount != null) {
-        await widget.onSubtitleMount!(track, resolvedPath, item, dl);
+        await widget.onSubtitleMount!(track, resolvedPath, item, effectiveDl);
       } else {
+        final destLabel = formatSubtitleSaveDestinationLabel(
+          Localizations.localeOf(context),
+          savedToSidecar: effectiveDl.savedToSidecar,
+          registeredInDb: effectiveDl.registeredInDb,
+        );
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text('${l10n.playerOnlineSubtitleLoaded} · $destLabel'),
+          ),
+        );
         widget.onSubtitleReady(track, resolvedPath);
       }
       if (!mounted) return;

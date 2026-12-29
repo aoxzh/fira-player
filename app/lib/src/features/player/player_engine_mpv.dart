@@ -150,25 +150,27 @@ class MpvEngineConfigurator {
   }
 
   /// GAP-08: Builds live libmpv properties for advanced audio output settings
-  /// (passthrough, 5.1->stereo downmix, center dialogue boost, night DRC, loudnorm).
+  /// (passthrough, 5.1->stereo downmix, center dialogue boost, night DRC, loudnorm, 5-band EQ).
   static Map<String, String> buildAudioOutputProperties({
     required FiraAudioPassthroughMode passthroughMode,
     required FiraAudioChannelMode channelMode,
     required PlayerAudioEnhanceState enhance,
     required bool loudnorm,
     bool audioPitchCorrection = true,
+    FiraAudioEqState audioEq = const FiraAudioEqState(),
   }) => {
     'audio-spdif': passthroughMode.mpvSpdifValue,
     'audio-channels': channelMode.mpvAudioChannelsValue,
     'audio-normalize-downmix': channelMode.mpvNormalizeDownmixValue,
     'audio-pitch-correction': audioPitchCorrection ? 'yes' : 'no',
     'volume-max': '200',
-    'af': mergeMpvAudioFilterWithChannelMode(
-      MpvProControls.composeMpvAudioFilter(
-        enhance,
-        includeLoudnorm: loudnorm,
-      ),
-      channelMode,
+    'af': MpvProControls.composeMpvAudioFilter(
+      enhance,
+      includeLoudnorm: loudnorm,
+      channelMode: channelMode,
+      audioPitchCorrection: audioPitchCorrection,
+      passthroughMode: passthroughMode,
+      audioEq: audioEq,
     ),
   };
 
@@ -180,6 +182,7 @@ class MpvEngineConfigurator {
     required PlayerAudioEnhanceState enhance,
     required bool loudnorm,
     bool audioPitchCorrection = true,
+    FiraAudioEqState audioEq = const FiraAudioEqState(),
   }) async {
     final platform = player.platform;
     if (platform is NativePlayer) {
@@ -189,6 +192,7 @@ class MpvEngineConfigurator {
         enhance: enhance,
         loudnorm: loudnorm,
         audioPitchCorrection: audioPitchCorrection,
+        audioEq: audioEq,
       );
       for (final entry in props.entries) {
         try {

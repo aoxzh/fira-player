@@ -3,10 +3,26 @@
 // 通过 extension 挂载到 [FiraCoreService]，零改动 `fira_core_service.dart`，
 // 直接复用已在 `app/lib/src/rust/api.dart` 中生成好的 FRB 接口，并在原生桥接未就绪时优雅降级。
 
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
 import '../rust/api.dart' as rust_api;
 import 'fira_core_service.dart';
+
+/// Rust RPC command key for saving a subtitle sidecar next to video + deterministic cache.
+const String kCmdSubtitleSaveSidecar = '__fira_cmd__:subtitle:save_sidecar';
+
+/// Rust RPC one-shot result prefix for [kCmdSubtitleSaveSidecar].
+const String kCmdResultSubtitlePrefix = '__fira_cmd_result__:subtitle:';
+
+/// Rust RPC command key for Fira Connect direct-URI playback handoff.
+const String kCmdConnectPlayDirect = '__fira_cmd__:connect:play_direct';
+
+/// Rust RPC query prefix for Direct-Mode server Trickplay frames (`itemId == 0`).
+const String kQueryTrickplayDirectPrefix = '__fira_query__:trickplay:direct:';
+
+int _playerBridgeRpcSeq = 0;
 
 /// 在线字幕搜索候选条目（来自 OpenSubtitles / Rust `searchOnlineSubtitles`，ENR-05）。
 @immutable
@@ -87,6 +103,8 @@ class FiraOnlineSubtitleDownload {
     required this.contentUtf8,
     this.remainingDownloads,
     this.savedPath,
+    this.sidecarPath,
+    this.registeredInDb = false,
   });
 
   final String provider;
@@ -96,6 +114,27 @@ class FiraOnlineSubtitleDownload {
   final String contentUtf8;
   final int? remainingDownloads;
   final String? savedPath;
+  final String? sidecarPath;
+  final bool registeredInDb;
+
+  bool get savedToSidecar =>
+      sidecarPath != null && sidecarPath!.trim().isNotEmpty;
+
+  FiraOnlineSubtitleDownload copyWith({
+    String? savedPath,
+    String? sidecarPath,
+    bool? registeredInDb,
+  }) => FiraOnlineSubtitleDownload(
+    provider: provider,
+    fileId: fileId,
+    fileName: fileName,
+    format: format,
+    contentUtf8: contentUtf8,
+    remainingDownloads: remainingDownloads,
+    savedPath: savedPath ?? this.savedPath,
+    sidecarPath: sidecarPath ?? this.sidecarPath,
+    registeredInDb: registeredInDb ?? this.registeredInDb,
+  );
 
   factory FiraOnlineSubtitleDownload.fromDto(
     rust_api.OnlineSubtitleDownloadDto dto,
@@ -108,6 +147,138 @@ class FiraOnlineSubtitleDownload {
     remainingDownloads: dto.remainingDownloads?.toInt(),
     savedPath: dto.savedPath,
   );
+}
+
+/// 字幕侧车保存结果（对应 Rust `SaveSubtitleSidecarOutcome`）。
+@immutable
+class FiraSaveSubtitleSidecarOutcome {
+  const FiraSaveSubtitleSidecarOutcome({
+    required this.savedPath,
+    this.sidecarPath,
+    required this.cachePath,
+    this.registeredInDb = false,
+  });
+
+  final String savedPath;
+  final String? sidecarPath;
+  final String cachePath;
+  final bool registeredInDb;
+
+  bool get savedToSidecar =>
+      sidecarPath != null && sidecarPath!.trim().isNotEmpty;
+
+  factory FiraSaveSubtitleSidecarOutcome.fromJson(Map<String, dynamic> json) {
+    final rawSidecar = json['sidecar_path']?.toString().trim();
+    return FiraSaveSubtitleSidecarOutcome(
+      savedPath: json['saved_path']?.toString().trim() ?? '',
+      sidecarPath: (rawSidecar != null && rawSidecar.isNotEmpty)
+          ? rawSidecar
+          : null,
+      cachePath: json['cache_path']?.toString().trim() ?? '',
+      registeredInDb: json['registered_in_db'] == true,
+    );
+  }
+
+  static FiraSaveSubtitleSidecarOutcome? tryParseJson(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      return FiraSaveSubtitleSidecarOutcome.fromJson(
+        decoded.cast<String, dynamic>(),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// Direct-Mode 服务器 Trickplay 预览帧（对应 `__fira_query__:trickplay:direct:`）。
+@immutable
+class FiraDirectTrickplayFrame {
+  const FiraDirectTrickplayFrame({
+    this.imageUrl,
+    this.imageBytes,
+    this.x = 0,
+    this.y = 0,
+    this.width = 0,
+    this.height = 0,
+    this.index = 0,
+    this.intervalMs = 0,
+    this.httpHeaders,
+  });
+
+  final String? imageUrl;
+  final Uint8List? imageBytes;
+  final int x;
+  final int y;
+  final int width;
+  final int height;
+  final int index;
+  final int intervalMs;
+  final Map<String, String>? httpHeaders;
+
+  static Map<String, String>? _parseHeaders(Object? raw) {
+    if (raw == null) return null;
+    final out = <String, String>{};
+    if (raw is List) {
+      for (final entry in raw) {
+        if (entry is List && entry.length >= 2) {
+          final k = entry[0]?.toString().trim() ?? '';
+          final v = entry[1]?.toString() ?? '';
+          if (k.isNotEmpty) out[k] = v;
+        }
+      }
+    } else if (raw is Map) {
+      raw.forEach((key, value) {
+        final k = key?.toString().trim() ?? '';
+        if (k.isNotEmpty && value != null) {
+          out[k] = value.toString();
+        }
+      });
+    }
+    return out.isEmpty ? null : out;
+  }
+
+  static FiraDirectTrickplayFrame? tryParseJson(String? raw) {
+    final trimmed = raw?.trim();
+    if (trimmed == null || trimmed.isEmpty || trimmed == 'null') return null;
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is! Map) return null;
+      final map = decoded.cast<String, dynamic>();
+      final rawUrl = map['image_url']?.toString().trim();
+      Uint8List? bytes;
+      final rawB64 = map['image_base64']?.toString().trim();
+      if (rawB64 != null && rawB64.isNotEmpty) {
+        try {
+          bytes = base64Decode(rawB64);
+        } catch (_) {}
+      }
+      final hasUrl = rawUrl != null && rawUrl.isNotEmpty;
+      final hasBytes = bytes != null && bytes.isNotEmpty;
+      if (!hasUrl && !hasBytes) return null;
+      return FiraDirectTrickplayFrame(
+        imageUrl: hasUrl ? rawUrl : null,
+        imageBytes: hasBytes ? bytes : null,
+        x: (map['x'] as num?)?.round() ?? 0,
+        y: (map['y'] as num?)?.round() ?? 0,
+        width:
+            (map['width'] as num?)?.round() ??
+            (map['w'] as num?)?.round() ??
+            0,
+        height:
+            (map['height'] as num?)?.round() ??
+            (map['h'] as num?)?.round() ??
+            0,
+        index: (map['index'] as num?)?.round() ?? 0,
+        intervalMs: (map['interval_ms'] as num?)?.round() ?? 0,
+        httpHeaders: _parseHeaders(map['http_headers']),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
 }
 
 /// AI 双语字幕翻译结果（支持 ASS/SRT/VTT 与 SQLite 翻译缓存，ENR-06）。
@@ -228,6 +399,9 @@ class FiraPlayerBridgeTestDelegate {
   const FiraPlayerBridgeTestDelegate({
     this.onSearchOnlineSubtitles,
     this.onDownloadOnlineSubtitle,
+    this.onSaveSubtitleSidecar,
+    this.onConnectPlayDirect,
+    this.onGetDirectTrickplayFrame,
     this.onTranslateSubtitleBilingual,
     this.onFetchDanmakuForItem,
     this.onScrobbleItemPlayback,
@@ -249,6 +423,36 @@ class FiraPlayerBridgeTestDelegate {
     int? saveNextToItemId,
   })?
   onDownloadOnlineSubtitle;
+
+  final Future<FiraSaveSubtitleSidecarOutcome?> Function({
+    int? itemId,
+    String? itemUid,
+    int? saveNextToSourceId,
+    String? saveNextToRelPath,
+    String? localVideoPath,
+    required String language,
+    required String format,
+    String? contentUtf8,
+    String? contentBase64,
+    String? sourceFilePath,
+  })?
+  onSaveSubtitleSidecar;
+
+  final Future<void> Function({
+    required String deviceId,
+    required String uri,
+    required String title,
+    required List<List<String>> headers,
+    required int positionMs,
+  })?
+  onConnectPlayDirect;
+
+  final Future<FiraDirectTrickplayFrame?> Function({
+    required int sourceId,
+    required String remoteId,
+    required int positionMs,
+  })?
+  onGetDirectTrickplayFrame;
 
   final Future<FiraBilingualTranslationResult?> Function({
     required String sourceContent,
@@ -482,6 +686,152 @@ extension FiraPlayerBridgeExt on FiraCoreService {
     } catch (e) {
       debugPrint('FiraPlayerBridgeExt.scrobbleItemPlayback failed: $e');
       return const [];
+    }
+  }
+
+  /// 调用 Rust `__fira_cmd__:subtitle:save_sidecar` 将字幕保存至影片同目录（本地/NAS/VFS/BDMV）
+  /// 并注册至 SQLite `media_stream`，同时保留确定性本地缓存路径。
+  Future<FiraSaveSubtitleSidecarOutcome?> saveSubtitleSidecar({
+    int? itemId,
+    String? itemUid,
+    int? saveNextToSourceId,
+    String? saveNextToRelPath,
+    String? localVideoPath,
+    required String language,
+    required String format,
+    String? contentUtf8,
+    String? contentBase64,
+    String? sourceFilePath,
+  }) async {
+    final cleanUid = itemUid?.trim();
+    final cleanRel = saveNextToRelPath?.trim();
+    final cleanLocal = localVideoPath?.trim();
+    final cleanSourcePath = sourceFilePath?.trim();
+    final delegate = _playerBridgeTestDelegates[this];
+    if (delegate?.onSaveSubtitleSidecar != null) {
+      return delegate!.onSaveSubtitleSidecar!(
+        itemId: itemId,
+        itemUid: (cleanUid != null && cleanUid.isNotEmpty) ? cleanUid : null,
+        saveNextToSourceId: saveNextToSourceId,
+        saveNextToRelPath: (cleanRel != null && cleanRel.isNotEmpty)
+            ? cleanRel
+            : null,
+        localVideoPath: (cleanLocal != null && cleanLocal.isNotEmpty)
+            ? cleanLocal
+            : null,
+        language: language.trim(),
+        format: format.trim(),
+        contentUtf8: contentUtf8,
+        contentBase64: contentBase64,
+        sourceFilePath: (cleanSourcePath != null && cleanSourcePath.isNotEmpty)
+            ? cleanSourcePath
+            : null,
+      );
+    }
+
+    final reqId =
+        'sub_${DateTime.now().microsecondsSinceEpoch}_${++_playerBridgeRpcSeq}';
+    final payload = <String, Object?>{
+      'req_id': reqId,
+      if (itemId != null && itemId > 0) 'item_id': itemId,
+      if (cleanUid != null && cleanUid.isNotEmpty) 'item_uid': cleanUid,
+      if (saveNextToSourceId != null && saveNextToSourceId > 0)
+        'save_next_to_source_id': saveNextToSourceId,
+      if (cleanRel != null && cleanRel.isNotEmpty)
+        'save_next_to_rel_path': cleanRel,
+      if (cleanLocal != null && cleanLocal.isNotEmpty)
+        'local_video_path': cleanLocal,
+      'language': language.trim(),
+      'format': format.trim(),
+      if (contentUtf8 != null && contentUtf8.isNotEmpty)
+        'content_utf8': contentUtf8,
+      if (contentBase64 != null && contentBase64.isNotEmpty)
+        'content_base64': contentBase64,
+      if (cleanSourcePath != null && cleanSourcePath.isNotEmpty)
+        'source_file_path': cleanSourcePath,
+    };
+    try {
+      await setSetting(kCmdSubtitleSaveSidecar, jsonEncode(payload));
+      final raw = await getSetting('$kCmdResultSubtitlePrefix$reqId');
+      return FiraSaveSubtitleSidecarOutcome.tryParseJson(raw);
+    } catch (e) {
+      debugPrint('FiraPlayerBridgeExt.saveSubtitleSidecar failed: $e');
+      return null;
+    }
+  }
+
+  /// 调用 Rust `__fira_cmd__:connect:play_direct` 将直连/在线/IPTV/未入库流接力至已配对 Fira Connect 设备。
+  Future<void> connectPlayDirect({
+    required String deviceId,
+    required String uri,
+    String title = '',
+    Map<String, String>? headers,
+    int positionMs = 0,
+  }) async {
+    final cleanDeviceId = deviceId.trim();
+    final cleanUri = uri.trim();
+    if (cleanDeviceId.isEmpty || cleanUri.isEmpty) {
+      throw ArgumentError('deviceId and uri are required for direct handoff');
+    }
+    final cleanTitle = title.trim();
+    final safePositionMs = positionMs < 0 ? 0 : positionMs;
+    final encodedHeaders = <List<String>>[
+      for (final entry in (headers ?? const <String, String>{}).entries)
+        if (entry.key.trim().isNotEmpty) [entry.key.trim(), entry.value],
+    ];
+    final delegate = _playerBridgeTestDelegates[this];
+    if (delegate?.onConnectPlayDirect != null) {
+      await delegate!.onConnectPlayDirect!(
+        deviceId: cleanDeviceId,
+        uri: cleanUri,
+        title: cleanTitle,
+        headers: encodedHeaders,
+        positionMs: safePositionMs,
+      );
+      return;
+    }
+
+    final payload = <String, Object?>{
+      'device_id': cleanDeviceId,
+      'uri': cleanUri,
+      'title': cleanTitle,
+      'headers': encodedHeaders,
+      'position_ms': safePositionMs,
+    };
+    await setSetting(kCmdConnectPlayDirect, jsonEncode(payload));
+  }
+
+  /// 调用 Rust `__fira_query__:trickplay:direct:<json>` 为直连模式媒体服务器条目拉取 Trickplay 缩略图帧。
+  Future<FiraDirectTrickplayFrame?> getDirectTrickplayFrame({
+    required int sourceId,
+    required String remoteId,
+    required int positionMs,
+  }) async {
+    final cleanRemoteId = remoteId.trim();
+    if (sourceId <= 0 || cleanRemoteId.isEmpty) return null;
+    final safePositionMs = positionMs < 0 ? 0 : positionMs;
+    final delegate = _playerBridgeTestDelegates[this];
+    if (delegate?.onGetDirectTrickplayFrame != null) {
+      return delegate!.onGetDirectTrickplayFrame!(
+        sourceId: sourceId,
+        remoteId: cleanRemoteId,
+        positionMs: safePositionMs,
+      );
+    }
+
+    final payload = <String, Object?>{
+      'source_id': sourceId,
+      'remote_id': cleanRemoteId,
+      'position_ms': safePositionMs,
+    };
+    try {
+      final raw = await getSetting(
+        '$kQueryTrickplayDirectPrefix${jsonEncode(payload)}',
+      );
+      return FiraDirectTrickplayFrame.tryParseJson(raw);
+    } catch (e) {
+      debugPrint('FiraPlayerBridgeExt.getDirectTrickplayFrame failed: $e');
+      return null;
     }
   }
 }

@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
+import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
@@ -20,6 +21,8 @@ Future<void> showSyncPlaySheet(
   required String mediaId,
   required String title,
   String initialServerUrl = '',
+  FiraCoreService? core,
+  ValueChanged<String>? onServerUrlSaved,
 }) {
   return showFiraAdaptiveSheet<void>(
     context: context,
@@ -32,6 +35,8 @@ Future<void> showSyncPlaySheet(
         mediaId: mediaId,
         title: title,
         initialServerUrl: initialServerUrl,
+        core: core,
+        onServerUrlSaved: onServerUrlSaved,
       ),
     ),
   );
@@ -44,12 +49,16 @@ class SyncPlaySheet extends StatefulWidget {
     required this.mediaId,
     required this.title,
     this.initialServerUrl = '',
+    this.core,
+    this.onServerUrlSaved,
   });
 
   final SyncPlayController controller;
   final String mediaId;
   final String title;
   final String initialServerUrl;
+  final FiraCoreService? core;
+  final ValueChanged<String>? onServerUrlSaved;
 
   @override
   State<SyncPlaySheet> createState() => _SyncPlaySheetState();
@@ -59,6 +68,32 @@ class _SyncPlaySheetState extends State<SyncPlaySheet> {
   late final TextEditingController _serverCtrl;
   final TextEditingController _codeCtrl = TextEditingController();
 
+  static String _copiedCodeToast(Locale locale, String code) {
+    final isHant =
+        locale.scriptCode == 'Hant' ||
+        locale.countryCode == 'TW' ||
+        locale.countryCode == 'HK';
+    return switch (locale.languageCode) {
+      'zh' when isHant => '已複製房間代碼：$code',
+      'zh' => '已复制房间号：$code',
+      'ja' => 'ルームコードをコピーしました：$code',
+      _ => 'Room code copied: $code',
+    };
+  }
+
+  static String _reconnectingLabel(Locale locale, int attempt, int maxAttempts) {
+    final isHant =
+        locale.scriptCode == 'Hant' ||
+        locale.countryCode == 'TW' ||
+        locale.countryCode == 'HK';
+    return switch (locale.languageCode) {
+      'zh' when isHant => '連線中斷，正在重新連線 ($attempt/$maxAttempts)…',
+      'zh' => '连接中断，正在自动重连 ($attempt/$maxAttempts)…',
+      'ja' => '接続が切れました。再接続中 ($attempt/$maxAttempts)…',
+      _ => 'Connection lost, reconnecting ($attempt/$maxAttempts)…',
+    };
+  }
+
   @override
   void initState() {
     super.initState();
@@ -66,6 +101,34 @@ class _SyncPlaySheetState extends State<SyncPlaySheet> {
       text: widget.controller.serverUrl.isNotEmpty
           ? widget.controller.serverUrl
           : widget.initialServerUrl,
+    );
+    if (_serverCtrl.text.trim().isEmpty && widget.core != null) {
+      unawaited(_hydrateSavedServerUrl());
+    }
+  }
+
+  Future<void> _hydrateSavedServerUrl() async {
+    final saved = await SyncPlayController.loadSavedServerUrl(widget.core!);
+    if (!mounted || saved.isEmpty || _serverCtrl.text.trim().isNotEmpty) return;
+    _serverCtrl.text = saved;
+  }
+
+  void _persistServerUrlIfNonEmpty() {
+    final url = _serverCtrl.text.trim();
+    if (url.isEmpty) return;
+    widget.onServerUrlSaved?.call(url);
+    if (widget.core != null) {
+      unawaited(SyncPlayController.saveServerUrl(widget.core!, url));
+    }
+  }
+
+  Future<void> _copyRoomCode(String code) async {
+    await Clipboard.setData(ClipboardData(text: code));
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(_copiedCodeToast(Localizations.localeOf(context), code)),
+      ),
     );
   }
 
@@ -116,7 +179,51 @@ class _SyncPlaySheetState extends State<SyncPlaySheet> {
                   ],
                 ),
                 const SizedBox(height: FiraSpacing.md),
-                if (c.isConnected && c.roomCode != null) ...[
+                if ((c.isConnected || c.isReconnecting) && c.roomCode != null) ...[
+                  if (c.isReconnecting) ...[
+                    Container(
+                      key: const Key('syncplay_reconnecting_banner'),
+                      width: double.infinity,
+                      margin: const EdgeInsets.only(bottom: FiraSpacing.sm),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: FiraSpacing.md,
+                        vertical: FiraSpacing.sm,
+                      ),
+                      decoration: BoxDecoration(
+                        color: colors.flameGold.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(FiraRadius.md),
+                        border: Border.all(
+                          color: colors.flameGold.withValues(alpha: 0.4),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: colors.flameGold,
+                            ),
+                          ),
+                          const SizedBox(width: FiraSpacing.sm),
+                          Expanded(
+                            child: Text(
+                              _reconnectingLabel(
+                                Localizations.localeOf(context),
+                                c.reconnectAttempt,
+                                c.maxReconnectAttempts,
+                              ),
+                              style: TextStyle(
+                                color: colors.onSurface,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.all(FiraSpacing.md),
@@ -150,9 +257,8 @@ class _SyncPlaySheetState extends State<SyncPlaySheet> {
                           ),
                         ),
                         OutlinedButton.icon(
-                          onPressed: () => Clipboard.setData(
-                            ClipboardData(text: c.roomCode!),
-                          ),
+                          key: const Key('syncplay_copy_code_btn'),
+                          onPressed: () => unawaited(_copyRoomCode(c.roomCode!)),
                           icon: const Icon(Icons.copy_rounded, size: 16),
                           label: Text(l10n.syncPlayCopyCode),
                         ),
@@ -170,6 +276,7 @@ class _SyncPlaySheetState extends State<SyncPlaySheet> {
                   ),
                 ] else ...[
                   TextField(
+                    key: const Key('syncplay_server_url_field'),
                     controller: _serverCtrl,
                     decoration: InputDecoration(
                       labelText: l10n.syncPlayServerHint,
@@ -178,6 +285,7 @@ class _SyncPlaySheetState extends State<SyncPlaySheet> {
                   ),
                   const SizedBox(height: FiraSpacing.sm),
                   TextField(
+                    key: const Key('syncplay_room_code_field'),
                     controller: _codeCtrl,
                     textCapitalization: TextCapitalization.characters,
                     decoration: InputDecoration(
@@ -200,13 +308,16 @@ class _SyncPlaySheetState extends State<SyncPlaySheet> {
                         child: FilledButton.icon(
                           onPressed: busy
                               ? null
-                              : () => unawaited(
-                                  c.createAndJoinRoom(
-                                    serverBaseUrl: _serverCtrl.text,
-                                    mediaId: widget.mediaId,
-                                    title: widget.title,
-                                  ),
-                                ),
+                              : () {
+                                  _persistServerUrlIfNonEmpty();
+                                  unawaited(
+                                    c.createAndJoinRoom(
+                                      serverBaseUrl: _serverCtrl.text,
+                                      mediaId: widget.mediaId,
+                                      title: widget.title,
+                                    ),
+                                  );
+                                },
                           icon: const Icon(Icons.add_circle_outline_rounded),
                           label: Text(l10n.syncPlayCreateRoom),
                         ),
@@ -216,12 +327,15 @@ class _SyncPlaySheetState extends State<SyncPlaySheet> {
                         child: OutlinedButton.icon(
                           onPressed: busy
                               ? null
-                              : () => unawaited(
-                                  c.joinRoom(
-                                    serverBaseUrl: _serverCtrl.text,
-                                    roomCode: _codeCtrl.text,
-                                  ),
-                                ),
+                              : () {
+                                  _persistServerUrlIfNonEmpty();
+                                  unawaited(
+                                    c.joinRoom(
+                                      serverBaseUrl: _serverCtrl.text,
+                                      roomCode: _codeCtrl.text,
+                                    ),
+                                  );
+                                },
                           icon: const Icon(Icons.login_rounded),
                           label: Text(l10n.syncPlayJoinRoom),
                         ),

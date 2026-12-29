@@ -754,13 +754,6 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
     if (MpvAudioDeviceController.isDesktopSupported() && !_isMedia3Active) {
       unawaited(_refreshDesktopAudioDevicesV042());
     }
-    final binding = _hasOpticalDiscSupport
-        ? null
-        : PlayerDrawerSkipMarkBinding(
-            onMarkIntroHere: _markCurrentAsIntro,
-            onMarkOutroHere: _markRemainingAsOutro,
-          );
-    PlayerDrawerSkipMarkBinding.active = binding;
     _openModalWithOsdHold(
       showPlayerUnifiedDrawer(
         context,
@@ -773,6 +766,8 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
         getAbRepeat: () => _abRepeat,
         sleepTimer: _sleepTimer,
         getSeriesSkip: () => _seriesSkipPref,
+        onMarkIntroHere: _hasOpticalDiscSupport ? null : _markCurrentAsIntro,
+        onMarkOutroHere: _hasOpticalDiscSupport ? null : _markRemainingAsOutro,
         getVideoZoom: () => _videoZoom,
         getVideoFit: () => _videoFit,
         getShaderPreset: () => _shaderPreset,
@@ -911,6 +906,7 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
                 enhance: next,
                 loudnorm: engine.audioLoudnorm,
                 audioPitchCorrection: engine.audioPitchCorrection,
+                audioEq: engine.audioEq,
               ),
             );
           }
@@ -940,11 +936,7 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
         onAiTranslateBilingual: () =>
             unawaited(_openAiBilingualTranslateDialog()),
         onOpenSubtitleStyleSheet: _openSubtitleStyleSheet,
-      ).whenComplete(() {
-        if (identical(PlayerDrawerSkipMarkBinding.active, binding)) {
-          PlayerDrawerSkipMarkBinding.active = null;
-        }
-      }),
+      ),
     );
   }
 }

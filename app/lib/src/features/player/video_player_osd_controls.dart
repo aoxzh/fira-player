@@ -82,6 +82,7 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
     this.autoAdvanceOnOutro = false,
     this.streamInfo,
     this.qualityPreset,
+    this.onRequestTrickplayFrame,
   });
 
   final double topPad;
@@ -141,19 +142,43 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
   final bool autoAdvanceOnOutro;
   final FiraPlaybackStreamInfo? streamInfo;
   final PlayerQualityPreset? qualityPreset;
+  final TrickplayFrameLoader? onRequestTrickplayFrame;
 
   @override
   Widget build(BuildContext context) {
     Widget buildFeedback() {
+      final activeScrub = scrubPreviewPosListenable?.value ?? scrubPreviewPos;
+      if (dragMode == FiraDragGestureMode.seek &&
+          activeScrub != null &&
+          onRequestTrickplayFrame != null) {
+        return IgnorePointer(
+          child: Center(
+            child: OsdAnimatedGestureHud(
+              child: SwipeSeekPreviewHost(
+                key: const ValueKey('gesture_hud_seek'),
+                seekOrigin: seekOrigin,
+                scrubPreviewPos: activeScrub,
+                scrubPreviewPosListenable: scrubPreviewPosListenable,
+                chapters: chapters,
+                onRequestTrickplayFrame: onRequestTrickplayFrame!,
+              ),
+            ),
+          ),
+        );
+      }
+      final chapterTitle = activeScrub == null
+          ? null
+          : findActiveChapterForPosition(chapters, activeScrub)?.title;
       final pill = buildPlayerCenterFeedbackPill(
         dragMode: dragMode,
         brightness: brightnessListenable?.value ?? brightness,
         volume: volumeListenable?.value ?? volume,
         seekOrigin: seekOrigin,
-        scrubPreviewPos: scrubPreviewPosListenable?.value ?? scrubPreviewPos,
+        scrubPreviewPos: activeScrub,
         zoomScale: zoomScaleListenable?.value ?? zoomScale,
         transientFeedback:
             transientFeedbackListenable?.value ?? transientFeedback,
+        seekPreviewChapterTitle: chapterTitle,
       );
       return IgnorePointer(
         child: Center(child: OsdAnimatedGestureHud(child: pill)),

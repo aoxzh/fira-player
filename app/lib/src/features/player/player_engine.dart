@@ -13,9 +13,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../bridge/fira_core_service.dart';
 import 'anime4k_shaders.dart';
 import 'device_memory_profile.dart';
+import 'player_audio_eq.dart';
 import 'player_engine_types.dart';
 import 'player_pro_controls.dart';
 
+export 'player_audio_eq.dart';
 export 'player_engine_mpv.dart';
 export 'player_engine_types.dart';
 
@@ -53,6 +55,7 @@ class PlayerEngineSettings {
     this.audioGainPercent = 100.0,
     this.audioNightModeDrc = false,
     this.audioVoiceBoost = false,
+    this.audioEq = const FiraAudioEqState(),
     this.backgroundAudioPlayback = false,
     this.autoFrameRateMatching = true,
     this.afrAllowNonSeamless = false,
@@ -91,6 +94,7 @@ class PlayerEngineSettings {
   final double audioGainPercent;
   final bool audioNightModeDrc;
   final bool audioVoiceBoost;
+  final FiraAudioEqState audioEq;
   final bool backgroundAudioPlayback;
   final bool autoFrameRateMatching;
   final bool afrAllowNonSeamless;
@@ -163,6 +167,7 @@ class PlayerEngineSettings {
     double? audioGainPercent,
     bool? audioNightModeDrc,
     bool? audioVoiceBoost,
+    FiraAudioEqState? audioEq,
     bool? backgroundAudioPlayback,
     bool? autoFrameRateMatching,
     bool? afrAllowNonSeamless,
@@ -218,6 +223,7 @@ class PlayerEngineSettings {
           (audioGainPercent ?? this.audioGainPercent).clamp(100.0, 200.0),
       audioNightModeDrc: audioNightModeDrc ?? this.audioNightModeDrc,
       audioVoiceBoost: audioVoiceBoost ?? this.audioVoiceBoost,
+      audioEq: audioEq ?? this.audioEq,
       backgroundAudioPlayback:
           backgroundAudioPlayback ?? this.backgroundAudioPlayback,
       autoFrameRateMatching:
@@ -306,6 +312,7 @@ class PlayerEngineSettings {
         'audioGainPercent': audioGainPercent,
         'audioNightModeDrc': audioNightModeDrc,
         'audioVoiceBoost': audioVoiceBoost,
+        'audioEq': audioEq.toJson(),
         'backgroundAudioPlayback': backgroundAudioPlayback,
         'autoFrameRateMatching': autoFrameRateMatching,
         'afrAllowNonSeamless': afrAllowNonSeamless,
@@ -450,6 +457,7 @@ class PlayerEngineSettings {
       audioVoiceBoost: json['audioVoiceBoost'] is bool
           ? json['audioVoiceBoost'] as bool
           : false,
+      audioEq: FiraAudioEqState.fromJson(json['audioEq']),
       backgroundAudioPlayback: json['backgroundAudioPlayback'] is bool
           ? json['backgroundAudioPlayback'] as bool
           : false,
@@ -701,16 +709,17 @@ class PlayerEngineSettings {
 
       // 5. 高保真音频重采样、无损声道保留、高倍速音高保护（默认不加载重型第三方 GLSL）
       'glsl-shaders': '',
-      'af': mergeMpvAudioFilterWithChannelMode(
-        MpvProControls.composeMpvAudioFilter(
-          PlayerAudioEnhanceState(
-            gainPercent: audioGainPercent,
-            nightModeDrc: audioNightModeDrc,
-            voiceBoost: audioVoiceBoost,
-          ),
-          includeLoudnorm: audioLoudnorm,
+      'af': MpvProControls.composeMpvAudioFilter(
+        PlayerAudioEnhanceState(
+          gainPercent: audioGainPercent,
+          nightModeDrc: audioNightModeDrc,
+          voiceBoost: audioVoiceBoost,
         ),
-        audioChannelMode,
+        includeLoudnorm: audioLoudnorm,
+        channelMode: audioChannelMode,
+        audioPitchCorrection: audioPitchCorrection,
+        passthroughMode: effectiveAudioPassthroughMode,
+        audioEq: audioEq,
       ),
       'audio-pitch-correction': audioPitchCorrection ? 'yes' : 'no',
       'audio-channels': audioChannelMode.mpvAudioChannelsValue,
@@ -803,6 +812,7 @@ class PlayerEngineSettings {
       other.audioGainPercent == audioGainPercent &&
       other.audioNightModeDrc == audioNightModeDrc &&
       other.audioVoiceBoost == audioVoiceBoost &&
+      other.audioEq == audioEq &&
       other.backgroundAudioPlayback == backgroundAudioPlayback &&
       other.autoFrameRateMatching == autoFrameRateMatching &&
       other.afrAllowNonSeamless == afrAllowNonSeamless &&
@@ -841,6 +851,7 @@ class PlayerEngineSettings {
         audioGainPercent,
         audioNightModeDrc,
         audioVoiceBoost,
+        audioEq,
         backgroundAudioPlayback,
         autoFrameRateMatching,
         afrAllowNonSeamless,

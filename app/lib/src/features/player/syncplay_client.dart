@@ -5,7 +5,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show ChangeNotifier, ValueChanged, VoidCallback, immutable;
+import 'package:flutter/foundation.dart'
+    show ChangeNotifier, ValueChanged, VoidCallback, immutable;
+
+import '../../bridge/fira_core_service.dart';
+
+/// Persisted setting key for the last used `fira-node` SyncPlay server URL.
+const String kSyncPlayServerUrlSettingKey = 'syncplay.last_server_url';
 
 enum SyncPlayConnectionStatus { disconnected, connecting, connected }
 
@@ -177,12 +183,39 @@ class SyncPlayController extends ChangeNotifier {
     this.onRemotePlay,
     this.onRemotePause,
     this.onRemoteSeek,
+    this.autoReconnect = true,
+    this.initialReconnectDelay = const Duration(seconds: 1),
+    this.maxReconnectDelay = const Duration(seconds: 30),
+    this.maxReconnectAttempts = 6,
   }) : _transport = transport ?? DartIoSyncPlayTransport();
+
+  /// Loads the last persisted `fira-node` SyncPlay server URL from SQLite settings.
+  static Future<String> loadSavedServerUrl(FiraCoreService core) async {
+    try {
+      return (await core.getSetting(kSyncPlayServerUrlSettingKey))?.trim() ??
+          '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// Persists the `fira-node` SyncPlay server URL to SQLite settings.
+  static Future<void> saveServerUrl(FiraCoreService core, String url) async {
+    final trimmed = url.trim();
+    if (trimmed.isEmpty) return;
+    try {
+      await core.setSetting(kSyncPlayServerUrlSettingKey, trimmed);
+    } catch (_) {}
+  }
 
   final SyncPlayTransport _transport;
   final VoidCallback? onRemotePlay;
   final VoidCallback? onRemotePause;
   final ValueChanged<Duration>? onRemoteSeek;
+  final bool autoReconnect;
+  final Duration initialReconnectDelay;
+  final Duration maxReconnectDelay;
+  final int maxReconnectAttempts;
 
   SyncPlayConnectionStatus _status = SyncPlayConnectionStatus.disconnected;
   String _serverUrl = '';
@@ -194,6 +227,10 @@ class SyncPlayController extends ChangeNotifier {
 
   StreamSubscription<String>? _wsSub;
   Timer? _heartbeatTimer;
+  Timer? _reconnectTimer;
+  int _reconnectAttempt = 0;
+  bool _userInitiatedLeave = false;
+  int _connectionGeneration = 0;
   bool _disposed = false;
 
   SyncPlayConnectionStatus get status => _status;
@@ -203,6 +240,22 @@ class SyncPlayController extends ChangeNotifier {
   bool get isHost => _isHost;
   String? get error => _error;
   bool get isConnected => _status == SyncPlayConnectionStatus.connected;
+  int get reconnectAttempt => _reconnectAttempt;
+  bool get isReconnecting =>
+      !_disposed &&
+      !_userInitiatedLeave &&
+      (_reconnectTimer != null ||
+          (_reconnectAttempt > 0 &&
+              _status == SyncPlayConnectionStatus.connecting));
+
+  /// Computes bounded exponential backoff delay for zero-based [attemptIndex].
+  Duration computeReconnectDelay(int attemptIndex) {
+    final safeIdx = attemptIndex.clamp(0, 16);
+    final baseMs = initialReconnectDelay.inMilliseconds.clamp(10, 60000);
+    final maxMs = maxReconnectDelay.inMilliseconds.clamp(baseMs, 300000);
+    final scaledMs = baseMs * (1 << safeIdx);
+    return Duration(milliseconds: scaledMs > maxMs ? maxMs : scaledMs);
+  }
 
   void _safeNotify() {
     if (!_disposed) notifyListeners();
@@ -211,6 +264,108 @@ class SyncPlayController extends ChangeNotifier {
   void _stopHeartbeat() {
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
+  }
+
+  void _cancelReconnectTimer() {
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+  }
+
+  void _startHeartbeat(int generation) {
+    _stopHeartbeat();
+    _heartbeatTimer = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) {
+        if (_disposed || !isConnected || generation != _connectionGeneration) {
+          _stopHeartbeat();
+          return;
+        }
+        _sendEvent(const SyncPlayEvent(type: 'Heartbeat'));
+      },
+    );
+  }
+
+  void _attachStream(Stream<String> stream, int generation) {
+    _wsSub = stream.listen(
+      _handleIncomingMessage,
+      onError: (Object err) {
+        _handleTransportDropped(generation, error: '$err');
+      },
+      onDone: () {
+        _handleTransportDropped(generation);
+      },
+    );
+  }
+
+  void _handleTransportDropped(int generation, {String? error}) {
+    if (generation != _connectionGeneration) return;
+    _stopHeartbeat();
+    _wsSub = null;
+    if (_disposed || _userInitiatedLeave) return;
+
+    if (error != null) _error = error;
+    final canRetry =
+        autoReconnect &&
+        _roomCode != null &&
+        _serverUrl.isNotEmpty &&
+        _reconnectAttempt < maxReconnectAttempts;
+    if (!canRetry) {
+      _cancelReconnectTimer();
+      _status = SyncPlayConnectionStatus.disconnected;
+      _safeNotify();
+      return;
+    }
+
+    final delay = computeReconnectDelay(_reconnectAttempt);
+    _reconnectAttempt++;
+    _status = SyncPlayConnectionStatus.connecting;
+    _safeNotify();
+
+    _cancelReconnectTimer();
+    _reconnectTimer = Timer(delay, () {
+      _reconnectTimer = null;
+      unawaited(_attemptReconnect(generation));
+    });
+  }
+
+  Future<void> _attemptReconnect(int generation) async {
+    if (_disposed ||
+        _userInitiatedLeave ||
+        generation != _connectionGeneration ||
+        _roomCode == null ||
+        _serverUrl.isEmpty) {
+      return;
+    }
+    try {
+      await _transport.close();
+    } catch (_) {}
+    if (_disposed ||
+        _userInitiatedLeave ||
+        generation != _connectionGeneration) {
+      return;
+    }
+    try {
+      final stream = await _transport.connectWebSocket(
+        serverBaseUrl: _serverUrl,
+        roomCode: _roomCode!,
+      );
+      if (_disposed ||
+          _userInitiatedLeave ||
+          generation != _connectionGeneration) {
+        await _transport.close();
+        return;
+      }
+      _reconnectAttempt = 0;
+      _error = null;
+      _status = SyncPlayConnectionStatus.connected;
+      _participants = _participants > 0 ? _participants : 1;
+      _safeNotify();
+      _attachStream(stream, generation);
+      _sendEvent(const SyncPlayEvent(type: 'Join'));
+      _startHeartbeat(generation);
+    } catch (e) {
+      _handleTransportDropped(generation, error: '$e');
+    }
   }
 
   Future<String?> createAndJoinRoom({
@@ -256,6 +411,9 @@ class SyncPlayController extends ChangeNotifier {
 
     await leaveRoom(silent: true);
     if (_disposed) return false;
+    _userInitiatedLeave = false;
+    _reconnectAttempt = 0;
+    final gen = ++_connectionGeneration;
     _serverUrl = serverBaseUrl.trim();
     _roomCode = cleanCode;
     _error = null;
@@ -267,7 +425,7 @@ class SyncPlayController extends ChangeNotifier {
         serverBaseUrl: _serverUrl,
         roomCode: cleanCode,
       );
-      if (_disposed) {
+      if (_disposed || _userInitiatedLeave || gen != _connectionGeneration) {
         await _transport.close();
         return false;
       }
@@ -275,40 +433,12 @@ class SyncPlayController extends ChangeNotifier {
       _participants = _participants > 0 ? _participants : 1;
       _safeNotify();
 
-      _wsSub = stream.listen(
-        _handleIncomingMessage,
-        onError: (Object err) {
-          _stopHeartbeat();
-          if (_disposed) return;
-          _error = '$err';
-          _status = SyncPlayConnectionStatus.disconnected;
-          _safeNotify();
-        },
-        onDone: () {
-          _stopHeartbeat();
-          if (_disposed) return;
-          if (_status == SyncPlayConnectionStatus.connected) {
-            _status = SyncPlayConnectionStatus.disconnected;
-            _safeNotify();
-          }
-        },
-      );
-
+      _attachStream(stream, gen);
       _sendEvent(const SyncPlayEvent(type: 'Join'));
-      _stopHeartbeat();
-      _heartbeatTimer = Timer.periodic(
-        const Duration(seconds: 15),
-        (_) {
-          if (_disposed || !isConnected) {
-            _stopHeartbeat();
-            return;
-          }
-          _sendEvent(const SyncPlayEvent(type: 'Heartbeat'));
-        },
-      );
+      _startHeartbeat(gen);
       return true;
     } catch (e) {
-      if (_disposed) return false;
+      if (_disposed || gen != _connectionGeneration) return false;
       _error = '$e';
       _status = SyncPlayConnectionStatus.disconnected;
       _roomCode = null;
@@ -401,6 +531,10 @@ class SyncPlayController extends ChangeNotifier {
   }
 
   Future<void> leaveRoom({bool silent = false}) async {
+    _userInitiatedLeave = true;
+    _connectionGeneration++;
+    _cancelReconnectTimer();
+    _reconnectAttempt = 0;
     _stopHeartbeat();
     if (isConnected) _sendEvent(const SyncPlayEvent(type: 'Leave'));
     final sub = _wsSub;
@@ -417,6 +551,8 @@ class SyncPlayController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _userInitiatedLeave = true;
+    _cancelReconnectTimer();
     unawaited(leaveRoom(silent: true));
     super.dispose();
   }

@@ -95,6 +95,18 @@ bool isIsolatedNsfwItemUid(String itemUid) {
   return false;
 }
 
+/// Watched-completion threshold percentage matching Rust `fira-library` (`WATCHED_THRESHOLD_PERCENT = 92`).
+const int kPlayerWatchedThresholdPercent = 92;
+
+/// Returns `true` when [positionMs] has reached or exceeded the watched completion threshold.
+bool hasCrossedWatchedThreshold({
+  required int positionMs,
+  required int durationMs,
+}) =>
+    durationMs > 0 &&
+    positionMs > 0 &&
+    positionMs * 100 >= durationMs * kPlayerWatchedThresholdPercent;
+
 /// Reports playback progress either to a Direct Mode server (`directReportProgress`)
 /// or to the local SQLite library (`saveWatchProgress`), routing to the captured
 /// family profile (`profileId ?? target.profileId`) so member progress never

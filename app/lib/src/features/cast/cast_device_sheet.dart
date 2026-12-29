@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_player_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
@@ -160,23 +161,50 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
     }
   }
 
+  bool get _hasDirectUri =>
+      widget.directUri != null && widget.directUri!.trim().isNotEmpty;
+
+  bool get _canPlayOnFira => widget.itemId > 0 || _hasDirectUri;
+
+  static String _handoffUnavailableLabel(Locale locale) {
+    final isHant =
+        locale.scriptCode == 'Hant' ||
+        locale.countryCode == 'TW' ||
+        locale.countryCode == 'HK';
+    return switch (locale.languageCode) {
+      'zh' when isHant => '目前項目無可接力串流位址',
+      'zh' => '当前项目无可接力播放地址',
+      'ja' => '引き継ぎ可能な再生ソースがありません',
+      _ => 'No playable source available for handoff',
+    };
+  }
+
   Future<void> _playOnFira(FiraConnectDevice device) async {
-    if (_busy) return;
+    if (_busy || !_canPlayOnFira) return;
     setState(() {
       _busy = true;
       _busyFiraId = device.deviceId;
       _error = null;
     });
     try {
-      await ref
-          .read(firaCoreProvider)
-          .connectPlayOn(
-            deviceId: device.deviceId,
-            itemIds: [widget.itemId],
-            start: 0,
-            positionMs: widget.positionMs,
-            play: true,
-          );
+      final core = ref.read(firaCoreProvider);
+      if (widget.itemId <= 0 && _hasDirectUri) {
+        await core.connectPlayDirect(
+          deviceId: device.deviceId,
+          uri: widget.directUri!.trim(),
+          title: (widget.directTitle ?? '').trim(),
+          headers: widget.directHeaders,
+          positionMs: widget.positionMs,
+        );
+      } else {
+        await core.connectPlayOn(
+          deviceId: device.deviceId,
+          itemIds: [widget.itemId],
+          start: 0,
+          positionMs: widget.positionMs,
+          play: true,
+        );
+      }
       if (!mounted) return;
       final l10n = AppLocalizations.of(context);
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
@@ -492,67 +520,111 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
                     count: firaDevices.length,
                   ),
                   const SizedBox(height: FiraSpacing.sm),
+                  if (!_canPlayOnFira) ...[
+                    FiraSurfaceCard(
+                      key: const Key('cast_fira_handoff_unavailable_note'),
+                      margin: const EdgeInsets.only(bottom: FiraSpacing.sm),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: FiraSpacing.md,
+                        vertical: FiraSpacing.sm,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.info_outline_rounded,
+                            size: 16,
+                            color: colors.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: FiraSpacing.sm),
+                          Expanded(
+                            child: Text(
+                              _handoffUnavailableLabel(
+                                Localizations.localeOf(context),
+                              ),
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: colors.onSurfaceVariant),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   FiraGroupedList(
                     children: [
                       for (final d in firaDevices)
-                        FiraListRow(
-                          icon: connectDeviceRoleIcon(
-                            inferConnectDeviceRole(d),
-                            platform: d.platform,
-                          ),
-                          title: d.name,
-                          subtitle: [
-                            connectDeviceRoleLabel(
+                        Opacity(
+                          opacity: _canPlayOnFira ? 1.0 : 0.56,
+                          child: FiraListRow(
+                            key: Key('cast_fira_peer_${d.deviceId}'),
+                            icon: connectDeviceRoleIcon(
                               inferConnectDeviceRole(d),
-                              l10n,
+                              platform: d.platform,
                             ),
-                            if (d.platform.isNotEmpty)
-                              connectPlatformDisplayName(d.platform),
-                            '${d.host}:${d.port}',
-                          ].join(' · '),
-                          badge: FiraMetaTag(
-                            label: d.connected
-                                ? l10n.connectConnected
-                                : l10n.connectPaired,
-                            tone: d.connected
-                                ? FiraMetaTagTone.success
-                                : FiraMetaTagTone.neutral,
-                          ),
-                          trailing: _busyFiraId == d.deviceId
-                              ? const SizedBox.square(
-                                  dimension: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
+                            title: d.name,
+                            subtitle: [
+                              connectDeviceRoleLabel(
+                                inferConnectDeviceRole(d),
+                                l10n,
+                              ),
+                              if (d.platform.isNotEmpty)
+                                connectPlatformDisplayName(d.platform),
+                              '${d.host}:${d.port}',
+                            ].join(' · '),
+                            badge: FiraMetaTag(
+                              label: d.connected
+                                  ? l10n.connectConnected
+                                  : l10n.connectPaired,
+                              tone: d.connected
+                                  ? FiraMetaTagTone.success
+                                  : FiraMetaTagTone.neutral,
+                            ),
+                            trailing: _busyFiraId == d.deviceId
+                                ? const SizedBox.square(
+                                    dimension: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : d.connected
+                                ? Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      IconButton(
+                                        tooltip: l10n.connectRemotePhoneRemote,
+                                        visualDensity: VisualDensity.compact,
+                                        onPressed: () => openConnectRemotePage(
+                                          context,
+                                          device: d,
+                                        ),
+                                        icon: Icon(
+                                          Icons.settings_remote_rounded,
+                                          size: 19,
+                                          color: colors.accent,
+                                        ),
+                                      ),
+                                      TextButton(
+                                        onPressed: () =>
+                                            showRemoteControlDialog(
+                                              context,
+                                              device: d,
+                                            ),
+                                        child: Text(l10n.connectOpenRemote),
+                                      ),
+                                    ],
+                                  )
+                                : Icon(
+                                    _canPlayOnFira
+                                        ? Icons.play_arrow_rounded
+                                        : Icons.block_rounded,
+                                    size: 20,
+                                    color: _canPlayOnFira
+                                        ? null
+                                        : colors.onSurfaceVariant,
                                   ),
-                                )
-                              : d.connected
-                              ? Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    IconButton(
-                                      tooltip: l10n.connectRemotePhoneRemote,
-                                      visualDensity: VisualDensity.compact,
-                                      onPressed: () => openConnectRemotePage(
-                                        context,
-                                        device: d,
-                                      ),
-                                      icon: Icon(
-                                        Icons.settings_remote_rounded,
-                                        size: 19,
-                                        color: colors.accent,
-                                      ),
-                                    ),
-                                    TextButton(
-                                      onPressed: () => showRemoteControlDialog(
-                                        context,
-                                        device: d,
-                                      ),
-                                      child: Text(l10n.connectOpenRemote),
-                                    ),
-                                  ],
-                                )
-                              : const Icon(Icons.play_arrow_rounded, size: 20),
-                          onTap: _busy ? null : () => _playOnFira(d),
+                            onTap: (_busy || !_canPlayOnFira)
+                                ? null
+                                : () => _playOnFira(d),
+                          ),
                         ),
                     ],
                   ),

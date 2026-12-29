@@ -284,6 +284,9 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
           next,
           includeLoudnorm: engine.audioLoudnorm,
           channelMode: engine.audioChannelMode,
+          audioPitchCorrection: engine.audioPitchCorrection,
+          passthroughMode: engine.effectiveAudioPassthroughMode,
+          audioEq: engine.audioEq,
         ));
       }
     },
@@ -692,13 +695,18 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       if (_shaderPreset != FiraShaderPreset.off || _hasActiveCustomShaderChainV042 || (_customShaderPath?.isNotEmpty ?? false)) {
         unawaited(_applyShaderPreset(customPath: _customShaderPath));
       }
-      if (_audioEnhance.hasFilters || _audioEnhance.clampedGain > 100.5) {
-        final engine = ref.read(playerEngineSettingsProvider);
+      final engine = ref.read(playerEngineSettingsProvider);
+      if (_audioEnhance.hasFilters ||
+          _audioEnhance.clampedGain > 100.5 ||
+          !engine.audioEq.isFlat) {
         unawaited(MpvProControls.applyAudioEnhance(
           _player,
           _audioEnhance,
           includeLoudnorm: engine.audioLoudnorm,
           channelMode: engine.audioChannelMode,
+          audioPitchCorrection: engine.audioPitchCorrection,
+          passthroughMode: engine.effectiveAudioPassthroughMode,
+          audioEq: engine.audioEq,
         ));
       }
       unawaited(_refreshLiveTelemetryOnce());
@@ -808,6 +816,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       if (res.succeeded) {
         _v042.stallDowngradeGuard.markDowngradeHandled();
         _v042.stallDowngradeGuard.notifySeek();
+        _swapLiveThumbControllerForUri(res.activeUri);
         _update(() { _qualityPreset = res.activePreset; _activeStreamUri = res.activeUri; _playbackStreamInfo = res.streamInfo; _desiredPlaying = shouldResume; });
         _showTransient(FiraTransientFeedback(icon: Icons.high_quality_rounded, label: res.activePreset.shortLabel, accentColor: FiraPalette.darkCinemaCyan));
       } else {

@@ -32,6 +32,7 @@ class AudioDrawerTab extends StatelessWidget {
     required this.onAudioDelayChanged,
     required this.onSettingsChanged,
     required this.onAudioEnhanceChanged,
+    this.onAudioEqChanged,
     this.audioOutputDevices = const [],
     this.activeAudioOutputDevice = FiraAudioDevice.autoDeviceName,
     this.onSelectAudioOutputDevice,
@@ -49,6 +50,7 @@ class AudioDrawerTab extends StatelessWidget {
   final ValueChanged<double> onAudioDelayChanged;
   final ValueChanged<PlayerEngineSettings> onSettingsChanged;
   final ValueChanged<PlayerAudioEnhanceState> onAudioEnhanceChanged;
+  final ValueChanged<FiraAudioEqState>? onAudioEqChanged;
   final List<FiraAudioDevice> audioOutputDevices;
   final String activeAudioOutputDevice;
   final ValueChanged<String>? onSelectAudioOutputDevice;
@@ -235,6 +237,10 @@ class AudioDrawerTab extends StatelessWidget {
         ),
         const SizedBox(height: FiraSpacing.md),
 
+        if (settings.effectiveAudioPassthroughMode !=
+            FiraAudioPassthroughMode.off)
+          const AudioPassthroughDspNoticePill(),
+
         DrawerSectionTitle(copy.channelOutputSection),
         Wrap(
           spacing: FiraSpacing.xs,
@@ -328,6 +334,20 @@ class AudioDrawerTab extends StatelessWidget {
           divisions: 20,
           onChanged: (v) =>
               onAudioEnhanceChanged(audioEnhance.copyWith(gainPercent: v)),
+        ),
+        const SizedBox(height: FiraSpacing.md),
+        AudioEqualizerSection(
+          audioEq: settings.audioEq,
+          passthroughActive:
+              settings.effectiveAudioPassthroughMode !=
+              FiraAudioPassthroughMode.off,
+          onChanged: (eq) {
+            if (onAudioEqChanged != null) {
+              onAudioEqChanged!(eq);
+            } else {
+              onSettingsChanged(settings.copyWith(audioEq: eq));
+            }
+          },
         ),
       ],
     );

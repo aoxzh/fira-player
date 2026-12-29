@@ -293,7 +293,17 @@ void main() {
       expect(props['audio-pitch-correction'], 'no');
       expect(props['audio-channels'], 'stereo');
       expect(props['af'], contains('pan=stereo|c0=c0|c1=c0'));
-      expect(props['af'], contains('scaletempo2=max-speed=8'));
+      expect(props['af'], isNot(contains('scaletempo2')));
+
+      final withPitchProps = defaults.buildMpvProperties(
+        isWindows: true,
+        isAndroid: false,
+        isMacOS: false,
+        isIOS: false,
+        isLinux: false,
+      );
+      expect(withPitchProps['audio-pitch-correction'], 'yes');
+      expect(withPitchProps['af'], contains('scaletempo2=max-speed=8'));
     });
 
     testWidgets('AudioDrawerTab exposes Mono/Left/Right/Swap L/R, pitch toggle, and optional desktop output device switcher', (

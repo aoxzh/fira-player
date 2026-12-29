@@ -767,6 +767,8 @@ Widget? buildPlayerCenterFeedbackPill({
   Duration? scrubPreviewPos,
   double zoomScale = 1.0,
   FiraTransientFeedback? transientFeedback,
+  TrickplayPreviewFrame? seekPreviewFrame,
+  String? seekPreviewChapterTitle,
 }) {
   if (dragMode == FiraDragGestureMode.zoom) {
     return GestureOverlayPill(
@@ -810,14 +812,27 @@ Widget? buildPlayerCenterFeedbackPill({
   }
   if (dragMode == FiraDragGestureMode.seek && scrubPreviewPos != null) {
     final delta = scrubPreviewPos - seekOrigin;
-    return GestureOverlayPill(
+    return Column(
       key: const ValueKey('gesture_hud_seek'),
-      icon: delta.isNegative
-          ? Icons.fast_rewind_rounded
-          : Icons.fast_forward_rounded,
-      label: formatPlayerDuration(scrubPreviewPos),
-      subtitle: formatSignedDuration(delta),
-      accentColor: FiraPalette.darkAccent,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        PlayerSeekPreviewBubble(
+          position: scrubPreviewPos,
+          chapterTitle: seekPreviewChapterTitle,
+          frame: seekPreviewFrame,
+          width: 152.0,
+          bubbleKey: const Key('swipe_seek_preview_bubble'),
+        ),
+        const SizedBox(height: FiraSpacing.xs + 2),
+        GestureOverlayPill(
+          icon: delta.isNegative
+              ? Icons.fast_rewind_rounded
+              : Icons.fast_forward_rounded,
+          label: formatSignedDuration(delta),
+          accentColor: FiraPalette.darkAccent,
+          compact: true,
+        ),
+      ],
     );
   }
   if (transientFeedback case final fb?) {

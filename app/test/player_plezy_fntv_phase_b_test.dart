@@ -229,7 +229,7 @@ void main() {
   group('2. GAP-02 Unified 4-Tab Cinema Drawer & GAP-08 Advanced Audio Output', () {
     test('PlayerEngineSettings & MpvEngineConfigurator emit GAP-08 audio output properties', () {
       const settings = PlayerEngineSettings(
-        audioPassthroughMode: FiraAudioPassthroughMode.dolbyOnly,
+        audioPassthroughMode: FiraAudioPassthroughMode.off,
         audioChannelMode: FiraAudioChannelMode.stereoDownmix,
         audioLoudnorm: true,
         audioNightModeDrc: true,
@@ -238,7 +238,7 @@ void main() {
 
       final roundTrip = PlayerEngineSettings.fromJson(settings.toJson());
       expect(roundTrip.audioChannelMode, FiraAudioChannelMode.stereoDownmix);
-      expect(roundTrip.effectiveAudioPassthroughMode, FiraAudioPassthroughMode.dolbyOnly);
+      expect(roundTrip.effectiveAudioPassthroughMode, FiraAudioPassthroughMode.off);
 
       final props = settings.buildMpvProperties(
         isWindows: true,
@@ -247,12 +247,25 @@ void main() {
         isIOS: false,
         isLinux: false,
       );
-      expect(props['audio-spdif'], 'ac3,eac3,truehd');
+      expect(props['audio-spdif'], '');
       expect(props['audio-channels'], 'stereo');
       expect(props['audio-normalize-downmix'], 'yes');
       expect(props['af'], contains('loudnorm'));
       expect(props['af'], contains('dynaudnorm'));
       expect(props['af'], contains('acompressor'));
+
+      final passthroughSettings = settings.copyWith(
+        audioPassthroughMode: FiraAudioPassthroughMode.dolbyOnly,
+      );
+      final passthroughProps = passthroughSettings.buildMpvProperties(
+        isWindows: true,
+        isAndroid: false,
+        isMacOS: false,
+        isIOS: false,
+        isLinux: false,
+      );
+      expect(passthroughProps['audio-spdif'], 'ac3,eac3,truehd');
+      expect(passthroughProps['af'], isEmpty);
 
       final liveProps = MpvEngineConfigurator.buildAudioOutputProperties(
         passthroughMode: FiraAudioPassthroughMode.dtsOnly,
@@ -267,7 +280,7 @@ void main() {
       expect(liveProps['audio-spdif'], 'dts,dts-hd');
       expect(liveProps['audio-channels'], '5.1');
       expect(liveProps['audio-normalize-downmix'], 'no');
-      expect(liveProps['af'], contains('dynaudnorm'));
+      expect(liveProps['af'], isEmpty);
     });
 
     test('SubtitleStyleConfig persists and exports sub-scale & sub-pos', () {

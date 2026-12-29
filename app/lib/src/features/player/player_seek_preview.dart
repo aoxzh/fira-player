@@ -4,12 +4,17 @@
 // All colors strictly originate from `tokens.dart` (zero hardcoded hex colors).
 // Zero infinite animations; respects `MediaQuery.disableAnimationsOf(context)`.
 
+import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
+import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_player_bridge_ext.dart';
 import '../../theme/theme.dart';
 import 'player_engine.dart';
+import 'video_player_hud.dart';
 
 /// Default preview bubble width in logical pixels.
 const double kSeekPreviewBubbleWidth = 176.0;
@@ -22,6 +27,7 @@ class TrickplayPreviewFrame {
     required this.position,
     this.imageBytes,
     this.imageUrl,
+    this.httpHeaders,
     this.chapterTitle,
     this.spriteX = 0,
     this.spriteY = 0,
@@ -32,6 +38,7 @@ class TrickplayPreviewFrame {
   final Duration position;
   final Uint8List? imageBytes;
   final String? imageUrl;
+  final Map<String, String>? httpHeaders;
   final String? chapterTitle;
   final int spriteX;
   final int spriteY;
@@ -300,6 +307,7 @@ class PlayerSeekPreviewBubble extends StatelessWidget {
                     frame!.hasSpriteCrop)
                   _PreviewSpriteTileCrop(
                     imageUrl: frame!.imageUrl!,
+                    httpHeaders: frame!.httpHeaders,
                     x: frame!.spriteX,
                     y: frame!.spriteY,
                     w: frame!.spriteW,
@@ -311,6 +319,7 @@ class PlayerSeekPreviewBubble extends StatelessWidget {
                   Image.network(
                     frame!.imageUrl!,
                     key: const Key('seek_preview_network_image'),
+                    headers: frame!.httpHeaders,
                     fit: BoxFit.cover,
                     gaplessPlayback: true,
                     cacheWidth: 352,
@@ -395,6 +404,7 @@ class PlayerSeekPreviewBubble extends StatelessWidget {
 class _PreviewSpriteTileCrop extends StatelessWidget {
   const _PreviewSpriteTileCrop({
     required this.imageUrl,
+    this.httpHeaders,
     required this.x,
     required this.y,
     required this.w,
@@ -403,6 +413,7 @@ class _PreviewSpriteTileCrop extends StatelessWidget {
   });
 
   final String imageUrl;
+  final Map<String, String>? httpHeaders;
   final int x;
   final int y;
   final int w;
@@ -430,6 +441,7 @@ class _PreviewSpriteTileCrop extends StatelessWidget {
                 maxHeight: double.infinity,
                 child: Image.network(
                   imageUrl,
+                  headers: httpHeaders,
                   cacheWidth: 1280,
                   filterQuality: FilterQuality.low,
                   gaplessPlayback: true,
@@ -442,6 +454,135 @@ class _PreviewSpriteTileCrop extends StatelessWidget {
         );
       },
     );
+  }
+}
+
+/// Creates a [TrickplayFrameLoader] for Direct-Mode server items (`itemId == 0`)
+/// backed by Rust `__fira_query__:trickplay:direct:<json>`.
+TrickplayFrameLoader createDirectTrickplayLoader({
+  required FiraCoreService core,
+  required int sourceId,
+  required String remoteId,
+}) => (Duration position) async {
+  if (sourceId <= 0 || remoteId.trim().isEmpty) return null;
+  final frame = await core.getDirectTrickplayFrame(
+    sourceId: sourceId,
+    remoteId: remoteId,
+    positionMs: position.inMilliseconds,
+  );
+  if (frame == null) return null;
+  return TrickplayPreviewFrame(
+    position: position,
+    imageBytes: frame.imageBytes,
+    imageUrl: frame.imageUrl,
+    httpHeaders: frame.httpHeaders,
+    spriteX: frame.x,
+    spriteY: frame.y,
+    spriteW: frame.width,
+    spriteH: frame.height,
+  );
+};
+
+/// Live mobile horizontal swipe-to-seek preview host that loads Trickplay / BIF
+/// or live thumbnail frames while dragging and retains the last valid frame to
+/// avoid flickering between scrub updates.
+class SwipeSeekPreviewHost extends StatefulWidget {
+  const SwipeSeekPreviewHost({
+    super.key,
+    required this.seekOrigin,
+    this.scrubPreviewPos,
+    this.scrubPreviewPosListenable,
+    this.chapters = const [],
+    required this.onRequestTrickplayFrame,
+  });
+
+  final Duration seekOrigin;
+  final Duration? scrubPreviewPos;
+  final ValueListenable<Duration?>? scrubPreviewPosListenable;
+  final List<FiraPlayerChapter> chapters;
+  final TrickplayFrameLoader onRequestTrickplayFrame;
+
+  @override
+  State<SwipeSeekPreviewHost> createState() => _SwipeSeekPreviewHostState();
+}
+
+class _SwipeSeekPreviewHostState extends State<SwipeSeekPreviewHost> {
+  TrickplayPreviewFrame? _frame;
+  int _requestGen = 0;
+  int? _lastRequestedBucketSec;
+
+  Duration? get _currentPos =>
+      widget.scrubPreviewPosListenable?.value ?? widget.scrubPreviewPos;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.scrubPreviewPosListenable?.addListener(_onScrubPosChanged);
+    _scheduleFrameFor(_currentPos);
+  }
+
+  @override
+  void didUpdateWidget(covariant SwipeSeekPreviewHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scrubPreviewPosListenable !=
+        widget.scrubPreviewPosListenable) {
+      oldWidget.scrubPreviewPosListenable?.removeListener(_onScrubPosChanged);
+      widget.scrubPreviewPosListenable?.addListener(_onScrubPosChanged);
+    }
+    if (oldWidget.scrubPreviewPos != widget.scrubPreviewPos ||
+        oldWidget.onRequestTrickplayFrame != widget.onRequestTrickplayFrame) {
+      _scheduleFrameFor(_currentPos);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.scrubPreviewPosListenable?.removeListener(_onScrubPosChanged);
+    _requestGen++;
+    super.dispose();
+  }
+
+  void _onScrubPosChanged() {
+    _scheduleFrameFor(_currentPos);
+  }
+
+  void _scheduleFrameFor(Duration? pos) {
+    if (pos == null) {
+      _lastRequestedBucketSec = null;
+      return;
+    }
+    final bucket = pos.inSeconds.clamp(0, 1 << 30);
+    if (_lastRequestedBucketSec == bucket) return;
+    _lastRequestedBucketSec = bucket;
+    final gen = ++_requestGen;
+    unawaited(
+      widget.onRequestTrickplayFrame(pos).then((loaded) {
+        if (!mounted || gen != _requestGen) return;
+        if (loaded != null && loaded.hasArtwork) {
+          setState(() => _frame = loaded);
+        }
+      }).catchError((_) {}),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pos = _currentPos;
+    if (pos == null) return const SizedBox.shrink();
+    final chapterTitle = findActiveChapterForPosition(
+      widget.chapters,
+      pos,
+    )?.title;
+    return buildPlayerCenterFeedbackPill(
+          dragMode: FiraDragGestureMode.seek,
+          brightness: 1.0,
+          volume: 100.0,
+          seekOrigin: widget.seekOrigin,
+          scrubPreviewPos: pos,
+          seekPreviewFrame: _frame,
+          seekPreviewChapterTitle: chapterTitle,
+        ) ??
+        const SizedBox.shrink();
   }
 }
 

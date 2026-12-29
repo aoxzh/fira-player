@@ -5,18 +5,18 @@
 // - 桌面端置顶小窗（Always-on-Top Mini Window，基于 window_manager）
 
 import 'dart:convert';
-import 'dart:io';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
-import 'package:window_manager/window_manager.dart';
 
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
+import 'player_audio_eq.dart';
 import 'player_engine_types.dart';
 import 'video_player_hud.dart';
+
+export 'player_desktop_window_controllers.dart';
 
 /// A-B 区间复读状态（PLY-08）。
 @immutable
@@ -165,16 +165,25 @@ abstract final class MpvProControls {
     PlayerAudioEnhanceState state, {
     bool includeLoudnorm = false,
     FiraAudioChannelMode channelMode = FiraAudioChannelMode.auto,
+    bool audioPitchCorrection = true,
+    FiraAudioPassthroughMode passthroughMode = FiraAudioPassthroughMode.off,
+    FiraAudioEqState audioEq = const FiraAudioEqState(),
   }) {
+    if (passthroughMode != FiraAudioPassthroughMode.off) {
+      return '';
+    }
     final lavfiParts = <String>[
       if (includeLoudnorm) 'loudnorm',
       if (state.nightModeDrc) 'dynaudnorm=f=150:g=15:p=0.95',
       if (state.voiceBoost)
         'acompressor=threshold=-20dB:ratio=4:attack=5:release=50,equalizer=f=2500:width_type=o:width=2:g=4',
+      ...audioEq.toLavfiFilters(),
     ];
-    final base = lavfiParts.isEmpty
-        ? 'scaletempo2=max-speed=8'
-        : 'lavfi=[${lavfiParts.join(',')}],scaletempo2=max-speed=8';
+    final filterParts = <String>[
+      if (lavfiParts.isNotEmpty) 'lavfi=[${lavfiParts.join(',')}]',
+      if (audioPitchCorrection) 'scaletempo2=max-speed=8',
+    ];
+    final base = filterParts.join(',');
     return mergeMpvAudioFilterWithChannelMode(base, channelMode);
   }
 
@@ -183,6 +192,9 @@ abstract final class MpvProControls {
     PlayerAudioEnhanceState state, {
     bool includeLoudnorm = false,
     FiraAudioChannelMode channelMode = FiraAudioChannelMode.auto,
+    bool audioPitchCorrection = true,
+    FiraAudioPassthroughMode passthroughMode = FiraAudioPassthroughMode.off,
+    FiraAudioEqState audioEq = const FiraAudioEqState(),
   }) async {
     final platform = player.platform;
     if (platform is NativePlayer) {
@@ -196,6 +208,9 @@ abstract final class MpvProControls {
             state,
             includeLoudnorm: includeLoudnorm,
             channelMode: channelMode,
+            audioPitchCorrection: audioPitchCorrection,
+            passthroughMode: passthroughMode,
+            audioEq: audioEq,
           ),
         );
       } catch (_) {}
@@ -371,256 +386,6 @@ abstract final class MpvEditionController {
   }
 }
 
-/// Standalone desktop Always-on-Top pin mode (decoupled from Mini-Window sizing).
-enum FiraAlwaysOnTopMode { off, always, whilePlaying }
-
-/// Controls main desktop window Always-on-Top state independently of
-/// [DesktopMiniWindowController] (never mutates window bounds or minimum size).
-class DesktopAlwaysOnTopController {
-  DesktopAlwaysOnTopController({DesktopWindowAdapter? adapter})
-    : _adapter = adapter ?? const _RealWindowManagerAdapter();
-
-  final DesktopWindowAdapter _adapter;
-  FiraAlwaysOnTopMode _mode = FiraAlwaysOnTopMode.off;
-  bool _isPlaying = false;
-  bool _isPinned = false;
-
-  bool get isSupported => _adapter.isSupported;
-  FiraAlwaysOnTopMode get mode => _mode;
-  bool get isPlaying => _isPlaying;
-  bool get isPinned => _isPinned;
-  bool get shouldBePinned =>
-      _mode == FiraAlwaysOnTopMode.always || (_mode == FiraAlwaysOnTopMode.whilePlaying && _isPlaying);
-
-  Future<bool> _applyPin(bool target) async {
-    if (!_adapter.isSupported) return false;
-    try {
-      await _adapter.setAlwaysOnTop(target);
-      _isPinned = target;
-    } catch (_) {}
-    return _isPinned;
-  }
-
-  Future<bool> setMode(FiraAlwaysOnTopMode mode) {
-    _mode = mode;
-    return _applyPin(shouldBePinned);
-  }
-
-  Future<bool> togglePin() => setMode(
-    _mode == FiraAlwaysOnTopMode.off ? FiraAlwaysOnTopMode.always : FiraAlwaysOnTopMode.off,
-  );
-
-  Future<bool> cycleMode() => setMode(switch (_mode) {
-    FiraAlwaysOnTopMode.off => FiraAlwaysOnTopMode.always,
-    FiraAlwaysOnTopMode.always => FiraAlwaysOnTopMode.whilePlaying,
-    FiraAlwaysOnTopMode.whilePlaying => FiraAlwaysOnTopMode.off,
-  });
-
-  Future<bool> syncPlaybackState({required bool isPlaying}) async {
-    _isPlaying = isPlaying;
-    if (_mode != FiraAlwaysOnTopMode.whilePlaying) return _isPinned;
-    final desired = shouldBePinned;
-    return desired == _isPinned ? _isPinned : _applyPin(desired);
-  }
-
-  Future<void> restoreIfNeeded() async {
-    final wasPinned = _isPinned;
-    _mode = FiraAlwaysOnTopMode.off;
-    if (wasPinned) await _applyPin(false);
-  }
-}
-
-/// 桌面窗口管理适配器（便于测试注入，不依赖真实桌面窗口句柄）。
-abstract class DesktopWindowAdapter {
-  bool get isSupported;
-  Future<Rect> getBounds();
-  Future<void> setBounds(Rect bounds);
-  Future<void> setAlwaysOnTop(bool alwaysOnTop);
-  Future<void> setMinimumSize(Size size);
-}
-
-class _RealWindowManagerAdapter implements DesktopWindowAdapter {
-  const _RealWindowManagerAdapter();
-
-  @override
-  bool get isSupported =>
-      !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
-
-  Window? get _win => WindowManager.instance.getCurrent();
-
-  @override
-  Future<Rect> getBounds() async => _win?.bounds.toRect() ?? Rect.zero;
-
-  @override
-  Future<void> setBounds(Rect bounds) async {
-    final win = _win;
-    if (win != null) win.bounds = bounds.toNative();
-  }
-
-  @override
-  Future<void> setAlwaysOnTop(bool alwaysOnTop) async {
-    final win = _win;
-    if (win != null) win.isAlwaysOnTop = alwaysOnTop;
-  }
-
-  @override
-  Future<void> setMinimumSize(Size size) async {
-    final win = _win;
-    if (win != null) win.minimumSize = size.toNative();
-  }
-}
-
-/// 桌面端置顶小窗（Always-on-Top Mini Window，PLY-11）控制器。
-class DesktopMiniWindowController {
-  DesktopMiniWindowController({
-    DesktopWindowAdapter? adapter,
-    this.miniSize = const Size(512, 288),
-    this.defaultMinSize = const Size(960, 620),
-  }) : _adapter = adapter ?? const _RealWindowManagerAdapter();
-
-  final DesktopWindowAdapter _adapter;
-  final Size miniSize;
-  final Size defaultMinSize;
-
-  bool _isMiniMode = false;
-  Rect? _savedBounds;
-
-  bool get isSupported => _adapter.isSupported;
-  bool get isMiniMode => _isMiniMode;
-  Rect? get savedBounds => _savedBounds;
-
-  Future<bool> enterMiniMode() async {
-    if (!_adapter.isSupported || _isMiniMode) return _isMiniMode;
-    try {
-      final current = await _adapter.getBounds();
-      _savedBounds = current;
-      await _adapter.setMinimumSize(const Size(360, 202));
-      await _adapter.setAlwaysOnTop(true);
-      await _adapter.setBounds(
-        Rect.fromLTWH(
-          current.right - miniSize.width,
-          current.bottom - miniSize.height,
-          miniSize.width,
-          miniSize.height,
-        ),
-      );
-      _isMiniMode = true;
-    } catch (_) {
-      return false;
-    }
-    return true;
-  }
-
-  Future<bool> exitMiniMode() async {
-    if (!_adapter.isSupported || !_isMiniMode) return false;
-    try {
-      await _adapter.setAlwaysOnTop(false);
-      await _adapter.setMinimumSize(defaultMinSize);
-      final prev = _savedBounds;
-      if (prev != null) {
-        await _adapter.setBounds(prev);
-      }
-      _isMiniMode = false;
-      _savedBounds = null;
-    } catch (_) {
-      return false;
-    }
-    return true;
-  }
-
-  Future<bool> toggleMiniMode() async {
-    if (_isMiniMode) {
-      await exitMiniMode();
-    } else {
-      await enterMiniMode();
-    }
-    return _isMiniMode;
-  }
-
-  Future<void> restoreIfNeeded() async {
-    if (_isMiniMode) {
-      await exitMiniMode();
-    }
-  }
-}
-
-/// 桌面端全屏切换适配器（独立于 [DesktopWindowAdapter]，便于测试注入）。
-abstract class DesktopFullscreenAdapter {
-  bool get isSupported;
-  Future<bool> getFullScreen();
-  Future<void> setFullScreen(bool fullscreen);
-}
-
-class _RealFullscreenAdapter implements DesktopFullscreenAdapter {
-  const _RealFullscreenAdapter();
-
-  @override
-  bool get isSupported =>
-      !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
-
-  Window? get _win => WindowManager.instance.getCurrent();
-
-  @override
-  Future<bool> getFullScreen() async => _win?.isFullScreen ?? false;
-
-  @override
-  Future<void> setFullScreen(bool fullscreen) async {
-    final win = _win;
-    if (win != null) win.isFullScreen = fullscreen;
-  }
-}
-
-/// 桌面端影院全屏状态控制器（支持双击切换全屏、Esc 优先退出全屏、退出播放器自动恢复窗口）。
-class DesktopFullscreenController {
-  DesktopFullscreenController({DesktopFullscreenAdapter? adapter})
-    : _adapter = adapter ?? const _RealFullscreenAdapter();
-
-  final DesktopFullscreenAdapter _adapter;
-  bool _isFullScreen = false;
-
-  bool get isSupported => _adapter.isSupported;
-  bool get isFullScreen => _isFullScreen;
-
-  Future<bool> syncState() async {
-    if (!_adapter.isSupported) return false;
-    try {
-      _isFullScreen = await _adapter.getFullScreen();
-    } catch (_) {}
-    return _isFullScreen;
-  }
-
-  Future<bool> setFullScreen(bool value) async {
-    if (!_adapter.isSupported) return false;
-    try {
-      await _adapter.setFullScreen(value);
-      _isFullScreen = value;
-    } catch (_) {
-      return _isFullScreen;
-    }
-    return _isFullScreen;
-  }
-
-  Future<bool> toggleFullScreen() async {
-    await syncState();
-    return setFullScreen(!_isFullScreen);
-  }
-
-  /// 处理 Esc 键：若当前处于全屏则仅退出全屏并返回 `true`，否则返回 `false` 交由上层退出页面。
-  Future<bool> handleEscapeKey() async {
-    if (!_adapter.isSupported) return false;
-    await syncState();
-    if (!_isFullScreen) return false;
-    await setFullScreen(false);
-    return true;
-  }
-
-  Future<void> restoreIfNeeded() async {
-    if (_isFullScreen) {
-      await setFullScreen(false);
-    }
-  }
-}
-
 /// 播放器悬浮 A-B 复读状态胶囊。
 class AbRepeatBadgePill extends StatelessWidget {
   const AbRepeatBadgePill({
@@ -717,9 +482,107 @@ class PlayerProControlsSheet extends StatelessWidget {
   final ValueChanged<PlayerAudioEnhanceState> onAudioEnhanceChanged;
   final VoidCallback onToggleMiniWindow;
 
+  static ({
+    String header,
+    String abRepeat,
+    String setA,
+    String setB,
+    String clear,
+    String rotateMirror,
+    String mirrorH,
+    String flipV,
+    String reset,
+    String gainNight,
+    String nightTitle,
+    String nightSubtitle,
+    String voiceTitle,
+    String voiceSubtitle,
+    String miniTitle,
+    String miniSubtitle,
+  }) _copyFor(Locale locale) {
+    final isHant =
+        locale.scriptCode == 'Hant' ||
+        locale.countryCode == 'TW' ||
+        locale.countryCode == 'HK';
+    return switch (locale.languageCode) {
+      'zh' when isHant => (
+        header: '進階播控 · 音訊增強與畫面變換',
+        abRepeat: 'A-B 區間復讀',
+        setA: '設 A 點',
+        setB: '設 B 點',
+        clear: '清除',
+        rotateMirror: '畫面旋轉與鏡像',
+        mirrorH: '水平鏡像',
+        flipV: '垂直翻轉',
+        reset: '重設',
+        gainNight: '音訊增益與夜間模式',
+        nightTitle: '夜間防爆音模式 (DRC)',
+        nightSubtitle: '動態壓縮爆炸聲與低語音量差，深夜觀影更舒適',
+        voiceTitle: '人聲對話增強',
+        voiceSubtitle: '強化中頻對白清晰度',
+        miniTitle: '桌面置頂小窗模式',
+        miniSubtitle: '切換為 512×288 置頂小窗，離開時自動還原原尺寸',
+      ),
+      'zh' => (
+        header: '极客播控 · 音频增强与画面变换',
+        abRepeat: 'A-B 区间复读',
+        setA: '设 A 点',
+        setB: '设 B 点',
+        clear: '清除',
+        rotateMirror: '画面旋转与镜像',
+        mirrorH: '水平镜像',
+        flipV: '垂直翻转',
+        reset: '重置',
+        gainNight: '音频增益与夜间模式',
+        nightTitle: '夜间防爆音模式 (DRC)',
+        nightSubtitle: '动态压缩爆炸声与低语音量差，深夜观影更舒适',
+        voiceTitle: '人声对话增强',
+        voiceSubtitle: '强化中频对白清晰度',
+        miniTitle: '桌面置顶小窗模式',
+        miniSubtitle: '切换为 512×288 置顶小窗，退出时自动恢复原尺寸',
+      ),
+      'ja' => (
+        header: '詳細コントロール · 音声強化と画面変形',
+        abRepeat: 'A-B リピート',
+        setA: 'A 地点を設定',
+        setB: 'B 地点を設定',
+        clear: 'クリア',
+        rotateMirror: '回転とミラー反転',
+        mirrorH: '左右反転',
+        flipV: '上下反転',
+        reset: 'リセット',
+        gainNight: '音声ゲインとナイトモード',
+        nightTitle: 'ナイトモード (DRC)',
+        nightSubtitle: '爆発音とささやき声の音量差を抑えて深夜視聴を快適に',
+        voiceTitle: 'セリフ強調',
+        voiceSubtitle: '中音域のセリフを聞き取りやすく調整',
+        miniTitle: '常に手前のミニウィンドウ',
+        miniSubtitle: '512×288 のミニ表示へ切替、終了時に元のサイズへ復元',
+      ),
+      _ => (
+        header: 'Pro Controls · Audio & Transform',
+        abRepeat: 'A-B Repeat',
+        setA: 'Set A',
+        setB: 'Set B',
+        clear: 'Clear',
+        rotateMirror: 'Rotate & Mirror',
+        mirrorH: 'Mirror H',
+        flipV: 'Flip V',
+        reset: 'Reset',
+        gainNight: 'Audio Gain & Night Mode',
+        nightTitle: 'Night Mode (DRC)',
+        nightSubtitle: 'Dynamic range compression to tame loud peaks at night',
+        voiceTitle: 'Voice Boost',
+        voiceSubtitle: 'Enhance midrange dialogue clarity',
+        miniTitle: 'Always-on-Top Mini Window',
+        miniSubtitle: 'Compact 512×288 pinned window; restores bounds on exit',
+      ),
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final copy = _copyFor(Localizations.localeOf(context));
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
 
@@ -744,7 +607,7 @@ class PlayerProControlsSheet extends StatelessWidget {
                 ),
                 const SizedBox(width: FiraSpacing.sm),
                 Text(
-                  zh ? '极客播控 · 音频增强与画面变换' : 'Pro Controls · Audio & Transform',
+                  copy.header,
                   style: textTheme.titleMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
@@ -755,7 +618,7 @@ class PlayerProControlsSheet extends StatelessWidget {
 
             // 1. A-B 复读
             Text(
-              zh ? 'A-B 区间复读' : 'A-B Repeat',
+              copy.abRepeat,
               style: textTheme.labelMedium?.copyWith(
                 color: colors.onSurfaceVariant,
                 fontWeight: FontWeight.w600,
@@ -770,18 +633,18 @@ class PlayerProControlsSheet extends StatelessWidget {
                 FilledButton.tonalIcon(
                   onPressed: onSetPointA,
                   icon: const Icon(Icons.first_page_rounded, size: 18),
-                  label: Text(zh ? '设 A 点' : 'Set A'),
+                  label: Text(copy.setA),
                 ),
                 FilledButton.tonalIcon(
                   onPressed: onSetPointB,
                   icon: const Icon(Icons.last_page_rounded, size: 18),
-                  label: Text(zh ? '设 B 点' : 'Set B'),
+                  label: Text(copy.setB),
                 ),
                 if (abRepeat.hasA)
                   OutlinedButton.icon(
                     onPressed: onClearAb,
                     icon: const Icon(Icons.clear_rounded, size: 18),
-                    label: Text(zh ? '清除' : 'Clear'),
+                    label: Text(copy.clear),
                   ),
                 if (abRepeat.hasA)
                   Text(
@@ -797,9 +660,7 @@ class PlayerProControlsSheet extends StatelessWidget {
 
             // 2. 画面旋转与镜像
             Text(
-              zh
-                  ? '画面旋转与镜像 (${videoTransform.rotationDegrees}°)'
-                  : 'Rotate & Mirror (${videoTransform.rotationDegrees}°)',
+              '${copy.rotateMirror} (${videoTransform.rotationDegrees}°)',
               style: textTheme.labelMedium?.copyWith(
                 color: colors.onSurfaceVariant,
                 fontWeight: FontWeight.w600,
@@ -818,7 +679,7 @@ class PlayerProControlsSheet extends StatelessWidget {
                 ),
                 FilterChip(
                   avatar: const Icon(Icons.flip_rounded, size: 18),
-                  label: Text(zh ? '水平镜像' : 'Mirror H'),
+                  label: Text(copy.mirrorH),
                   selected: videoTransform.mirrorHorizontal,
                   onSelected: (_) => onTransformChanged(
                     videoTransform.toggleMirrorHorizontal(),
@@ -826,7 +687,7 @@ class PlayerProControlsSheet extends StatelessWidget {
                 ),
                 FilterChip(
                   avatar: const Icon(Icons.swap_vert_rounded, size: 18),
-                  label: Text(zh ? '垂直翻转' : 'Flip V'),
+                  label: Text(copy.flipV),
                   selected: videoTransform.mirrorVertical,
                   onSelected: (_) => onTransformChanged(
                     videoTransform.toggleMirrorVertical(),
@@ -836,7 +697,7 @@ class PlayerProControlsSheet extends StatelessWidget {
                   TextButton(
                     onPressed: () =>
                         onTransformChanged(videoTransform.reset()),
-                    child: Text(zh ? '重置' : 'Reset'),
+                    child: Text(copy.reset),
                   ),
               ],
             ),
@@ -844,9 +705,7 @@ class PlayerProControlsSheet extends StatelessWidget {
 
             // 3. 音频软件增益与夜间模式 DRC
             Text(
-              zh
-                  ? '音频增益与夜间模式 (${audioEnhance.clampedGain.round()}%)'
-                  : 'Audio Gain & Night Mode (${audioEnhance.clampedGain.round()}%)',
+              '${copy.gainNight} (${audioEnhance.clampedGain.round()}%)',
               style: textTheme.labelMedium?.copyWith(
                 color: colors.onSurfaceVariant,
                 fontWeight: FontWeight.w600,
@@ -882,12 +741,8 @@ class PlayerProControlsSheet extends StatelessWidget {
             SwitchListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
-              title: Text(zh ? '夜间防爆音模式 (DRC)' : 'Night Mode (DRC)'),
-              subtitle: Text(
-                zh
-                    ? '动态压缩爆炸声与低语音量差，深夜观影更舒适'
-                    : 'Dynamic range compression to tame loud peaks at night',
-              ),
+              title: Text(copy.nightTitle),
+              subtitle: Text(copy.nightSubtitle),
               value: audioEnhance.nightModeDrc,
               onChanged: (v) => onAudioEnhanceChanged(
                 audioEnhance.copyWith(nightModeDrc: v),
@@ -896,10 +751,8 @@ class PlayerProControlsSheet extends StatelessWidget {
             SwitchListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
-              title: Text(zh ? '人声对话增强' : 'Voice Boost'),
-              subtitle: Text(
-                zh ? '强化中频对白清晰度' : 'Enhance midrange dialogue clarity',
-              ),
+              title: Text(copy.voiceTitle),
+              subtitle: Text(copy.voiceSubtitle),
               value: audioEnhance.voiceBoost,
               onChanged: (v) =>
                   onAudioEnhanceChanged(audioEnhance.copyWith(voiceBoost: v)),
@@ -922,12 +775,8 @@ class PlayerProControlsSheet extends StatelessWidget {
                   Icons.picture_in_picture_alt_rounded,
                   color: colors.cinemaCyan,
                 ),
-                title: Text(zh ? '桌面置顶小窗模式' : 'Always-on-Top Mini Window'),
-                subtitle: Text(
-                  zh
-                      ? '切换为 512×288 置顶小窗，退出时自动恢复原尺寸'
-                      : 'Compact 512×288 pinned window; restores bounds on exit',
-                ),
+                title: Text(copy.miniTitle),
+                subtitle: Text(copy.miniSubtitle),
                 value: isMiniWindow,
                 onChanged: (_) => onToggleMiniWindow(),
               ),

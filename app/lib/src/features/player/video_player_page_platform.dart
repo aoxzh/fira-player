@@ -23,6 +23,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
   }
 
   void _handlePlaybackCompleted() {
+    unawaited(_persistAndAutoCleanOnCompletion());
     final queue = _queue;
     if (queue != null && queue.loopMode == FiraQueueLoopMode.one) {
       _playbackEndedVN.value = false;
@@ -191,6 +192,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
         isPaused: !_playing,
         isStopped: fromDispose,
       );
+      _maybeAutoCleanAfterProgressPersisted(posMs: posMs, durMs: durMs);
       if (fromDispose) {
         unawaited(Future.microtask(() { try { _refreshTickNotifier.bump(); } catch (_) {} }));
         _autoSyncController.onPlaybackStopped();
@@ -928,18 +930,23 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
       _saveTrackPreferences();
     }
     final l10n = AppLocalizations.of(context);
+    final destLabel = formatSubtitleSaveDestinationLabel(
+      Localizations.localeOf(context),
+      savedToSidecar: download.savedToSidecar,
+      registeredInDb: download.registeredInDb,
+    );
     _showTransient(FiraTransientFeedback(
       icon: Icons.subtitles_rounded,
       label: l10n.playerOnlineSubtitleLoaded,
-      subtitle: mountedTrack.title,
+      subtitle: destLabel,
       accentColor: FiraPalette.darkCinemaCyan,
     ));
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
         content: Text(
           mountedTrack.title != null && mountedTrack.title!.isNotEmpty
-              ? '${l10n.playerOnlineSubtitleLoaded}: ${mountedTrack.title}'
-              : l10n.playerOnlineSubtitleLoaded,
+              ? '${l10n.playerOnlineSubtitleLoaded}: ${mountedTrack.title} · $destLabel'
+              : '${l10n.playerOnlineSubtitleLoaded} · $destLabel',
         ),
       ),
     );
