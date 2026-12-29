@@ -169,9 +169,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
   }
 
   void _handleDoubleTapPlayPause() {
-    final willPlay = !_playing;
-    unawaited(_backendPlayOrPause());
-    if (willPlay) { _syncPlay.sendPlay(_positionVN.value); } else { _syncPlay.sendPause(_positionVN.value); }
+    final willPlay = _togglePlayPauseWithSyncPlay();
     _showTransient(buildPlayPauseFeedback(willPlay));
     _revealOsd();
   }
@@ -622,15 +620,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
         },
         onBack: () => unawaited(_exitPlayer()),
         onExitTabletopMode: _toggleTabletopMode,
-        onPlayOrPause: () {
-          final willPlay = !_playing;
-          unawaited(_backendPlayOrPause());
-          if (willPlay) {
-            _syncPlay.sendPlay(_positionVN.value);
-          } else {
-            _syncPlay.sendPause(_positionVN.value);
-          }
-        },
+        onPlayOrPause: _togglePlayPauseWithSyncPlay,
         onSeekRelative: _seekRelative,
         onSliderStart: () => _hideTimer?.cancel(),
         onSliderChange: (v) => _sliderDragMsVN.value = v,

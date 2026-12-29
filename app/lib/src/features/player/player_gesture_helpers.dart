@@ -3,6 +3,7 @@
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart'
     show
         PointerDeviceKind,
@@ -238,6 +239,7 @@ class VideoPlayerGestureLayer extends StatefulWidget {
     this.brightnessVN,
     required this.speed,
     this.zoomScale = 1.0,
+    this.zoomScaleVN,
     this.doubleTapSeekSec = 10,
     this.holdBoostSpeed = 2.0,
     this.swipeVolumeMax = 150.0,
@@ -286,6 +288,7 @@ class VideoPlayerGestureLayer extends StatefulWidget {
   final ValueNotifier<double>? brightnessVN;
   final double speed;
   final double zoomScale;
+  final ValueListenable<double>? zoomScaleVN;
   final int doubleTapSeekSec;
   final double holdBoostSpeed;
   final double swipeVolumeMax;
@@ -419,6 +422,8 @@ class _VideoPlayerGestureLayerState extends State<VideoPlayerGestureLayer> {
     super.dispose();
   }
 
+  double get _effectiveZoomScale => widget.zoomScaleVN?.value ?? widget.zoomScale;
+
   void _resetDrag() {
     if (_dragMode == FiraDragGestureMode.none && _scrubPreviewPos == null) {
       return;
@@ -525,7 +530,7 @@ class _VideoPlayerGestureLayerState extends State<VideoPlayerGestureLayer> {
         if (widget.onMouseWheelZoomDelta != null) {
           widget.onMouseWheelZoomDelta!(delta);
         } else if (widget.onZoomChanged != null) {
-          final nextZoom = (widget.zoomScale + delta).clamp(0.5, 3.0);
+          final nextZoom = (_effectiveZoomScale + delta).clamp(0.5, 3.0);
           widget.onZoomChanged!(nextZoom);
           widget.onZoomEnd?.call(nextZoom);
         }
@@ -696,8 +701,8 @@ class _VideoPlayerGestureLayerState extends State<VideoPlayerGestureLayer> {
                 final maxVol = widget.swipeVolumeMax.clamp(100.0, 200.0);
                 _dragVolume = (widget.volumeVN?.value ?? widget.volume)
                     .clamp(0.0, maxVol);
-                _pinchStartZoom = widget.zoomScale;
-                _currentZoom = widget.zoomScale;
+                _pinchStartZoom = _effectiveZoomScale;
+                _currentZoom = _effectiveZoomScale;
                 _crossedOneZoom = false;
                 if (d.pointerCount >= 2 && widget.onZoomChanged != null) {
                   _dragMode = FiraDragGestureMode.zoom;
@@ -713,7 +718,7 @@ class _VideoPlayerGestureLayerState extends State<VideoPlayerGestureLayer> {
                   if (_dragMode != FiraDragGestureMode.zoom) {
                     _dragMode = FiraDragGestureMode.zoom;
                     _scrubPreviewPos = null;
-                    _pinchStartZoom = widget.zoomScale;
+                    _pinchStartZoom = _effectiveZoomScale;
                   }
                   final prevZoom = _currentZoom;
                   _currentZoom = (_pinchStartZoom * d.scale).clamp(0.5, 3.0);
@@ -730,7 +735,7 @@ class _VideoPlayerGestureLayerState extends State<VideoPlayerGestureLayer> {
                 if (_dragMode == FiraDragGestureMode.zoom) return;
 
                 if (widget.onPanDelta != null &&
-                    widget.zoomScale > 1.01 &&
+                    _effectiveZoomScale > 1.01 &&
                     d.pointerCount == 1) {
                   widget.onPanDelta!(
                     d.focalPointDelta,

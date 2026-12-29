@@ -729,7 +729,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                 locked: _locked, gesturesDisabled: _discMenuInteractive,
                 volume: _volume.clamp(0.0, gesturePrefs.swipeVolumeMax.toDouble()), brightness: _brightness,
                 volumeVN: _volumeVN, brightnessVN: _brightnessVN,
-                speed: _speed, zoomScale: _videoZoom,
+                speed: _speed, zoomScale: _videoZoom, zoomScaleVN: _v042.zoomVN,
                 doubleTapSeekSec: gesturePrefs.doubleTapSeekSec, holdBoostSpeed: gesturePrefs.holdBoostSpeed,
                 swipeVolumeMax: gesturePrefs.swipeVolumeMax.toDouble(),
                 mouseWheelAction: gesturePrefs.mouseWheelAction, invertMouseWheel: gesturePrefs.invertMouseWheel,
@@ -886,9 +886,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                           },
                           onSeekRelative: _seekRelative,
                           onPlayOrPause: () {
-                            final willPlay = !_playing;
-                            unawaited(_backendPlayOrPause());
-                            if (willPlay) { _syncPlay.sendPlay(_positionVN.value); _scheduleHideOsd(); } else { _syncPlay.sendPause(_positionVN.value); }
+                            if (_togglePlayPauseWithSyncPlay()) _scheduleHideOsd();
                           },
                           onToggleMute: _toggleMute, onSelectSpeed: (v) => _setPlaybackSpeed(v),
                           onOpenAudioTracks: () => _openUnifiedCinemaDrawer(PlayerDrawerTab.audio),

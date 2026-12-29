@@ -317,13 +317,7 @@ extension _VideoPlayerMobileSystem on _VideoPlayerPageState {
       onExit: () => unawaited(_handleExit()),
       onRevealLockHint: _revealLockHint,
       onPlayOrPause: () {
-        final willPlay = !_playing;
-        unawaited(_backendPlayOrPause());
-        if (willPlay) {
-          _syncPlay.sendPlay(_positionVN.value);
-        } else {
-          _syncPlay.sendPause(_positionVN.value);
-        }
+        _togglePlayPauseWithSyncPlay();
         _revealOsd();
       },
       onSeekRelative: (d) {

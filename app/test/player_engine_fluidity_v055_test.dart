@@ -341,6 +341,116 @@ void main() {
       await gesture.up();
       await tester.pump();
     });
+
+    testWidgets('zoomScaleVN keeps single-finger pan and Ctrl+wheel zoom in sync without parent rebuilds', (
+      tester,
+    ) async {
+      final posVN = ValueNotifier<Duration>(const Duration(minutes: 2));
+      final durVN = ValueNotifier<Duration>(const Duration(minutes: 30));
+      final zoomVN = ValueNotifier<double>(1.0);
+      addTearDown(() {
+        posVN.dispose();
+        durVN.dispose();
+        zoomVN.dispose();
+      });
+
+      final panDeltas = <Offset>[];
+      final seekCommits = <Duration>[];
+      final zoomChanges = <double>[];
+
+      await tester.pumpWidget(
+        _wrapApp(
+          VideoPlayerGestureLayer(
+            volume: 80,
+            brightness: 1.0,
+            speed: 1.0,
+            zoomScale: 1.0,
+            zoomScaleVN: zoomVN,
+            ctrlWheelZoom: true,
+            isControlPressedOverride: () => true,
+            positionVN: posVN,
+            durationVN: durVN,
+            onHover: () {},
+            onTapToggleOsd: () {},
+            onRevealLockHint: () {},
+            onSeekRelative: (_) {},
+            onSeekCommit: seekCommits.add,
+            onDoubleTapPlayPause: () {},
+            onZoomChanged: (z) {
+              zoomVN.value = z;
+              zoomChanges.add(z);
+            },
+            onPanDelta: (delta, _) => panDeltas.add(delta),
+            onBrightnessChanged: (_) {},
+            onVolumeChanged: (_) {},
+            onDragStateChanged: (_, _, _) {},
+            onSpeedBoostChanged: (_, _) {},
+            child: const SizedBox.expand(),
+          ),
+        ),
+      );
+
+      // Simulate Unified Drawer slider updating zoomVN to 1.8 without rebuilding parent widget.
+      zoomVN.value = 1.8;
+
+      // Single-finger horizontal drag must pan (not scrub-seek!) because live zoomVN > 1.01.
+      final center = tester.getCenter(find.byType(VideoPlayerGestureLayer));
+      await tester.dragFrom(center, const Offset(60, 0));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(panDeltas, isNotEmpty);
+      expect(seekCommits, isEmpty);
+
+      // Two consecutive Ctrl+wheel ticks must step from live 1.8 -> 1.9 -> 2.0 (never snapping back to 1.0).
+      for (var i = 0; i < 2; i++) {
+        tester.binding.handlePointerEvent(
+          PointerScrollEvent(
+            position: center,
+            scrollDelta: const Offset(0, -120),
+          ),
+        );
+      }
+      await tester.pump();
+      expect(zoomChanges.length, 2);
+      expect(zoomChanges[0], closeTo(1.9, 0.001));
+      expect(zoomChanges[1], closeTo(2.0, 0.001));
+    });
+  });
+
+  group('SyncPlay play/pause toggle parity during buffering', () {
+    test('resolvePlayStateAfterToggle pauses when buffering with desiredPlaying=true', () {
+      expect(
+        resolvePlayStateAfterToggle(
+          isPlaying: false,
+          isBuffering: true,
+          desiredPlaying: true,
+        ),
+        isFalse,
+      );
+      expect(
+        resolvePlayStateAfterToggle(
+          isPlaying: true,
+          isBuffering: false,
+          desiredPlaying: true,
+        ),
+        isFalse,
+      );
+      expect(
+        resolvePlayStateAfterToggle(
+          isPlaying: false,
+          isBuffering: false,
+          desiredPlaying: false,
+        ),
+        isTrue,
+      );
+      expect(
+        resolvePlayStateAfterToggle(
+          isPlaying: false,
+          isBuffering: true,
+          desiredPlaying: false,
+        ),
+        isTrue,
+      );
+    });
   });
 
   group('OSD Chrome Offstage, Cursor Auto-Hide & Media3 Live Drawer Host', () {

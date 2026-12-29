@@ -25,7 +25,32 @@ bool areSkipSegmentsEqual(
   return true;
 }
 
+/// Resolves whether a user Play/Pause toggle transitions to playing (`true`)
+/// or pausing (`false`), strictly matching `_backendPlayOrPause` when buffering.
+bool resolvePlayStateAfterToggle({
+  required bool isPlaying,
+  required bool isBuffering,
+  required bool desiredPlaying,
+}) => !(isPlaying || (isBuffering && desiredPlaying));
+
 extension _VideoPlayerBackendSync on _VideoPlayerPageState {
+  /// Toggles playback and broadcasts the matching Play/Pause state to SyncPlay
+  /// peers, returning `true` when transitioning to playing.
+  bool _togglePlayPauseWithSyncPlay() {
+    final willPlay = resolvePlayStateAfterToggle(
+      isPlaying: _playing,
+      isBuffering: _bufferingVN.value,
+      desiredPlaying: _desiredPlaying,
+    );
+    unawaited(_backendPlayOrPause());
+    if (willPlay) {
+      _syncPlay.sendPlay(_positionVN.value);
+    } else {
+      _syncPlay.sendPause(_positionVN.value);
+    }
+    return willPlay;
+  }
+
   /// Commits a user-initiated seek to [targetPos], keeping active playback
   /// backend, SyncPlay room peers, and OS MediaSession / SMTC in sync.
   void _commitUserSeek(Duration targetPos, {bool rescheduleOsd = false}) {
