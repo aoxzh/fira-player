@@ -40,6 +40,8 @@ use tokio::sync::mpsc;
 const TOKEN_TTL: Duration = Duration::from_secs(12 * 3600);
 /// 代理令牌表最大常驻容量（超过后按 LRU 淘汰最久未访问令牌，避免长时播放/蓝光切轨造成 VFS/字幕句柄泄漏）。
 pub const MAX_PROXY_TOKENS: usize = 64;
+/// 图片代理令牌表最大常驻容量（与 `DirectModeCache` 4096 项对齐，避免浏览海量海报/剧照挤掉活跃视频与字幕播放令牌）。
+pub const MAX_IMAGE_PROXY_TOKENS: usize = 4096;
 /// 每次从 VFS 拉取的顺序大流分块大小（桌面 2 MiB 解锁 4K REMUX 100+ Mbps 高 BDP 吞吐；移动端 1 MiB 兼顾流畅度与内存峰值）。
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 const READ_CHUNK_SIZE: u64 = 2 * 1024 * 1024;
@@ -336,6 +338,7 @@ pub struct ProxyDiagnosticsSnapshot {
 #[derive(Clone)]
 struct ProxyState {
     tokens: Arc<Mutex<TokenTable>>,
+    image_tokens: Arc<Mutex<TokenTable>>,
     block_cache: BlockCache,
     metrics: Arc<ProxyMetrics>,
     rng: Arc<SystemRandom>,
@@ -439,6 +442,9 @@ impl LoopbackStreamProxy {
         let addr = listener.0.local_addr()?;
         let state = ProxyState {
             tokens: Arc::new(Mutex::new(TokenTable::with_capacity(max_tokens))),
+            image_tokens: Arc::new(Mutex::new(TokenTable::with_capacity(
+                MAX_IMAGE_PROXY_TOKENS,
+            ))),
             block_cache: build_block_cache(),
             metrics: Arc::new(ProxyMetrics::default()),
             rng: Arc::new(SystemRandom::new()),
@@ -460,6 +466,10 @@ impl LoopbackStreamProxy {
             .route(
                 "/sub/{token}/{*filename}",
                 get(handle_stream).head(handle_stream),
+            )
+            .route(
+                "/img/{token}/{*filename}",
+                get(handle_image).head(handle_image),
             )
             .route(
                 "/hls/{token}/{sub_id}",
@@ -489,22 +499,81 @@ impl LoopbackStreamProxy {
         self.addr
     }
 
-    /// 显式释放指定回环代理 URL 或令牌，及时回收底层 VFS/ISO/HLS 句柄。
+    /// 显式释放指定回环代理 URL 或令牌，及时回收底层 VFS/ISO/HLS 或图片句柄。
     pub fn release_stream_url(&self, uri_or_token: &str) -> bool {
         let Some(token) = extract_proxy_token(uri_or_token) else {
             return false;
         };
-        self.state
+        let removed_media = self
+            .state
             .tokens
+            .lock()
+            .map(|mut table| table.remove(&token))
+            .unwrap_or(false);
+        if removed_media {
+            return true;
+        }
+        self.state
+            .image_tokens
             .lock()
             .map(|mut table| table.remove(&token))
             .unwrap_or(false)
     }
 
-    /// 返回当前未过期的活跃代理令牌数。
+    /// 检查给定回环代理 URL 或令牌是否仍处于有效未过期状态（供 `DirectModeCache` 避免复用已淘汰 URL）。
+    pub fn is_token_live(&self, uri_or_token: &str) -> bool {
+        let Some(token) = extract_proxy_token(uri_or_token) else {
+            return false;
+        };
+        if uri_or_token.contains("/img/") {
+            return self
+                .state
+                .image_tokens
+                .lock()
+                .map(|table| {
+                    table
+                        .get(&token)
+                        .is_some_and(|e| e.created_at.elapsed() < TOKEN_TTL)
+                })
+                .unwrap_or(false);
+        }
+        let in_media = self
+            .state
+            .tokens
+            .lock()
+            .map(|table| {
+                table
+                    .get(&token)
+                    .is_some_and(|e| e.created_at.elapsed() < TOKEN_TTL)
+            })
+            .unwrap_or(false);
+        if in_media {
+            return true;
+        }
+        self.state
+            .image_tokens
+            .lock()
+            .map(|table| {
+                table
+                    .get(&token)
+                    .is_some_and(|e| e.created_at.elapsed() < TOKEN_TTL)
+            })
+            .unwrap_or(false)
+    }
+
+    /// 返回当前未过期的活跃媒体/字幕代理令牌数。
     pub fn active_token_count(&self) -> usize {
         self.state
             .tokens
+            .lock()
+            .map(|table| table.active_count())
+            .unwrap_or(0)
+    }
+
+    /// 返回当前未过期的活跃图片代理令牌数（独立于媒体/字幕 64 槽位池）。
+    pub fn active_image_token_count(&self) -> usize {
+        self.state
+            .image_tokens
             .lock()
             .map(|table| table.active_count())
             .unwrap_or(0)
@@ -805,6 +874,60 @@ impl LoopbackStreamProxy {
         )
     }
 
+    /// 为远端需要认证头的图片资源（海报、背景图、头像、Trickplay 雪碧图）签发独立图片池回环 URL。
+    ///
+    /// 使用容量为 [`MAX_IMAGE_PROXY_TOKENS`]（4096）的独立 `image_tokens` LRU 表，
+    /// 彻底隔离海量浏览图片请求与活跃视频/字幕播放流（64 槽位 `tokens` 表）。
+    pub async fn register_upstream_image_with_tls(
+        &self,
+        url: String,
+        headers: Vec<(String, String)>,
+        file_name: Option<String>,
+        allow_insecure_tls: bool,
+    ) -> Result<String> {
+        let client = self.state.client_no_redirect(allow_insecure_tls)?;
+        let name = file_name
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| "image.jpg".to_string());
+        let content_type = mime_for_filename(&name);
+        let backing = StreamBacking::Http {
+            client,
+            url,
+            headers,
+        };
+        self.insert_image_stream(&TokenSpec {
+            backing,
+            size: 0,
+            content_type,
+            file_name: &name,
+        })
+    }
+
+    /// 为内存中的静态图片字节（如 Trickplay 缩略图/雪碧图缓存）签发独立图片池回环 URL。
+    pub fn register_memory_image(&self, bytes: Bytes, file_name: &str) -> Result<String> {
+        let size = bytes.len() as u64;
+        let content_type = mime_for_filename(file_name);
+        self.insert_image_stream(&TokenSpec {
+            backing: StreamBacking::Memory { bytes },
+            size,
+            content_type,
+            file_name,
+        })
+    }
+
+    /// 为指定 VFS 图片文件（如本地/NAS Trickplay 雪碧图）签发独立图片池回环 URL（不占用 64 上限的媒体流令牌池）。
+    pub async fn register_vfs_image(&self, vfs: Arc<dyn Vfs>, path: VfsPath) -> Result<String> {
+        let size = vfs.stat(&path).await?.size;
+        let file_name = path.file_name().unwrap_or("image.jpg").to_string();
+        let content_type = mime_for_filename(&file_name);
+        self.insert_image_stream(&TokenSpec {
+            backing: StreamBacking::Vfs { vfs, path },
+            size,
+            content_type,
+            file_name: &file_name,
+        })
+    }
+
     /// 为远端 HTTP/HTTPS 视频流或 HLS (`.m3u8`) 播放列表签发本机回环代理地址（支持自定义 `Referer` /
     /// `User-Agent` / `Origin` 等请求头，专供 Kazumi 规则流与防盗链 CDN 播放）。
     ///
@@ -956,10 +1079,39 @@ impl LoopbackStreamProxy {
             self.addr.port()
         ))
     }
+
+    fn insert_image_stream(&self, spec: &TokenSpec<'_>) -> Result<String> {
+        let token = random_hex_token(&self.state.rng)?;
+        {
+            let mut table = self
+                .state
+                .image_tokens
+                .lock()
+                .map_err(|_| FiraError::internal("stream proxy image token map poisoned"))?;
+            let _ = table.insert_bounded(
+                token.clone(),
+                RegisteredStream {
+                    backing: spec.backing.clone(),
+                    size: spec.size,
+                    content_type: spec.content_type,
+                    created_at: Instant::now(),
+                    last_accessed_seq: 0,
+                },
+            );
+        }
+        let encoded_name = percent_encoding::utf8_percent_encode(
+            spec.file_name,
+            percent_encoding::NON_ALPHANUMERIC,
+        );
+        Ok(format!(
+            "http://127.0.0.1:{}/img/{token}/{encoded_name}",
+            self.addr.port()
+        ))
+    }
 }
 
 /// Extracts the proxy stream token from either a loopback proxy URL
-/// (`http://127.0.0.1:<port>/(stream|sub|hls)/<token>/...`) or a raw hex token string.
+/// (`http://127.0.0.1:<port>/(stream|sub|img|hls)/<token>/...`) or a raw hex token string.
 fn extract_proxy_token(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -968,7 +1120,7 @@ fn extract_proxy_token(raw: &str) -> Option<String> {
     if let Ok(parsed) = reqwest::Url::parse(trimmed) {
         let mut segs = parsed.path_segments()?;
         let kind = segs.next()?;
-        if matches!(kind, "stream" | "sub" | "hls") {
+        if matches!(kind, "stream" | "sub" | "img" | "hls") {
             let tok = segs.next()?.trim();
             if !tok.is_empty() {
                 return Some(tok.to_string());
@@ -1134,7 +1286,31 @@ async fn handle_stream(
         };
         table.touch_and_clone(&token)
     };
+    serve_stream_entry(method, state, token, entry, headers).await
+}
 
+async fn handle_image(
+    method: Method,
+    State(state): State<ProxyState>,
+    AxumPath((token, _filename)): AxumPath<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let entry = {
+        let Ok(mut table) = state.image_tokens.lock() else {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        };
+        table.touch_and_clone(&token)
+    };
+    serve_stream_entry(method, state, token, entry, headers).await
+}
+
+async fn serve_stream_entry(
+    method: Method,
+    state: ProxyState,
+    token: String,
+    entry: Option<RegisteredStream>,
+    headers: HeaderMap,
+) -> Response {
     let Some(entry) = entry else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -5080,5 +5256,71 @@ mod tests {
         );
         assert_eq!(cross.len(), 2);
         assert!(cross.iter().all(|(k, _)| !is_sensitive_auth_header(k)));
+    }
+
+    #[tokio::test]
+    async fn image_pool_isolation_never_evicts_active_media_tokens() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_proxy_img_pool_test_{}_{}",
+            std::process::id(),
+            fira_types::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("movie.mkv"), b"media-payload").unwrap();
+
+        let proxy = LoopbackStreamProxy::start_with_max_tokens(2).await.unwrap();
+        let vfs: Arc<dyn Vfs> = Arc::new(LocalVfs::new(&dir).unwrap());
+        let media_url = proxy
+            .register_video(Arc::clone(&vfs), VfsPath::parse("movie.mkv").unwrap(), None)
+            .await
+            .unwrap();
+        assert!(proxy.is_token_live(&media_url));
+
+        // Register 100 images into the dedicated image_tokens pool -> must NEVER evict media_url!
+        let mut last_img_url = String::new();
+        for i in 0..100 {
+            last_img_url = proxy
+                .register_memory_image(
+                    Bytes::from_static(b"\xFF\xD8\xFF\xD9"),
+                    &format!("p{i}.jpg"),
+                )
+                .unwrap();
+            assert!(last_img_url.contains("/img/"));
+        }
+        assert_eq!(proxy.active_token_count(), 1);
+        assert_eq!(proxy.active_image_token_count(), 100);
+        assert!(proxy.is_token_live(&media_url));
+        assert!(proxy.is_token_live(&last_img_url));
+
+        let client = reqwest::Client::new();
+        assert_eq!(
+            client
+                .get(&media_url)
+                .send()
+                .await
+                .unwrap()
+                .bytes()
+                .await
+                .unwrap(),
+            Bytes::from_static(b"media-payload")
+        );
+        assert_eq!(
+            client
+                .get(&last_img_url)
+                .send()
+                .await
+                .unwrap()
+                .bytes()
+                .await
+                .unwrap(),
+            Bytes::from_static(b"\xFF\xD8\xFF\xD9")
+        );
+
+        assert!(proxy.release_stream_url(&last_img_url));
+        assert!(!proxy.is_token_live(&last_img_url));
+        assert!(proxy.is_token_live(&media_url));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

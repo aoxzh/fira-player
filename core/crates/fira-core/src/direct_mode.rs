@@ -813,7 +813,9 @@ impl FiraCore {
         Ok((record.config, token, base_urls, is_away))
     }
 
-    /// 将需要认证头的远端图片 URL 注册到本机回环代理，返回无凭据 `127.0.0.1` URL 并缓存去重。
+    /// 将需要认证头的远端图片 URL 注册到独立图片池回环代理（4096 LRU），返回无凭据 `127.0.0.1` URL 并缓存去重。
+    ///
+    /// 由调用方直接传入 `allow_insecure_tls`，彻底消除每张图片的 N+1 SQLite `get_source` 查询。
     async fn proxy_image_url(
         &self,
         source_id: SourceId,
@@ -821,6 +823,7 @@ impl FiraCore {
         headers: Vec<(String, String)>,
         token_hash: &str,
         file_name: &str,
+        allow_insecure_tls: bool,
     ) -> Option<String> {
         let key = ImageCacheKey {
             source_id,
@@ -828,21 +831,17 @@ impl FiraCore {
             upstream_url: upstream_url.clone(),
         };
         if let Some(cached) = self.direct_cache.get_image(&key) {
-            return Some(cached);
+            if self.proxy.is_token_live(&cached) {
+                return Some(cached);
+            }
         }
-        let insecure_tls = self
-            .library
-            .get_source(source_id)
-            .await
-            .map(|s| s.config.allow_insecure_tls())
-            .unwrap_or(false);
         let proxied = self
             .proxy
-            .register_upstream_subtitle_with_tls(
+            .register_upstream_image_with_tls(
                 upstream_url,
                 headers,
                 Some(file_name.to_string()),
-                insecure_tls,
+                allow_insecure_tls,
             )
             .await
             .ok()?;
@@ -1270,12 +1269,14 @@ impl FiraCore {
         Ok(picked.id.clone())
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn jf_item_to_direct(
         &self,
         source_id: SourceId,
         base_url: &str,
         token: &str,
         token_hash: &str,
+        allow_insecure_tls: bool,
         item: &JfDirectItem,
     ) -> DirectMediaItem {
         let (_, _, resolution_badge, hdr_badge, video_codec, _) = extract_jf_video_specs(item);
@@ -1283,15 +1284,29 @@ impl FiraCore {
         let headers = jf_headers(token);
         let poster_url = match jf_primary_image_url(base_url, item) {
             Some(url) => {
-                self.proxy_image_url(source_id, url, headers.clone(), token_hash, "poster.jpg")
-                    .await
+                self.proxy_image_url(
+                    source_id,
+                    url,
+                    headers.clone(),
+                    token_hash,
+                    "poster.jpg",
+                    allow_insecure_tls,
+                )
+                .await
             }
             None => None,
         };
         let backdrop_url = match jf_backdrop_image_url(base_url, item) {
             Some(url) => {
-                self.proxy_image_url(source_id, url, headers, token_hash, "backdrop.jpg")
-                    .await
+                self.proxy_image_url(
+                    source_id,
+                    url,
+                    headers,
+                    token_hash,
+                    "backdrop.jpg",
+                    allow_insecure_tls,
+                )
+                .await
             }
             None => None,
         };
@@ -1352,12 +1367,20 @@ impl FiraCore {
         let token_hash = token_fingerprint(token);
         let headers = jf_headers(token);
 
+        let insecure_tls = config.allow_insecure_tls();
         let mut out = Vec::with_capacity(items.len());
         for item in items {
             let image_url = match jf_primary_image_url(base_url, &item) {
                 Some(url) => {
-                    self.proxy_image_url(source_id, url, headers.clone(), &token_hash, "view.jpg")
-                        .await
+                    self.proxy_image_url(
+                        source_id,
+                        url,
+                        headers.clone(),
+                        &token_hash,
+                        "view.jpg",
+                        insecure_tls,
+                    )
+                    .await
                 }
                 None => None,
             };
@@ -1456,24 +1479,25 @@ impl FiraCore {
         };
 
         let token_hash = token_fingerprint(token);
+        let insecure_tls = config.allow_insecure_tls();
         let mut continue_watching = Vec::with_capacity(resume_items.len());
         for it in &resume_items {
             continue_watching.push(
-                self.jf_item_to_direct(source_id, base_url, token, &token_hash, it)
+                self.jf_item_to_direct(source_id, base_url, token, &token_hash, insecure_tls, it)
                     .await,
             );
         }
         let mut next_up = Vec::with_capacity(next_items.len());
         for it in &next_items {
             next_up.push(
-                self.jf_item_to_direct(source_id, base_url, token, &token_hash, it)
+                self.jf_item_to_direct(source_id, base_url, token, &token_hash, insecure_tls, it)
                     .await,
             );
         }
         let mut recently_added = Vec::with_capacity(latest_items.len());
         for it in &latest_items {
             recently_added.push(
-                self.jf_item_to_direct(source_id, base_url, token, &token_hash, it)
+                self.jf_item_to_direct(source_id, base_url, token, &token_hash, insecure_tls, it)
                     .await,
             );
         }
@@ -1594,10 +1618,11 @@ impl FiraCore {
         let body = jf_get_text(&client, base_url, token, &path, &params, "jellyfin browse").await?;
         let (raw_items, total_opt) = parse_jf_items_flexible(&body, "jellyfin browse")?;
         let token_hash = token_fingerprint(token);
+        let insecure_tls = config.allow_insecure_tls();
         let mut items = Vec::with_capacity(raw_items.len());
         for it in &raw_items {
             items.push(
-                self.jf_item_to_direct(source_id, base_url, token, &token_hash, it)
+                self.jf_item_to_direct(source_id, base_url, token, &token_hash, insecure_tls, it)
                     .await,
             );
         }
@@ -1648,18 +1673,33 @@ impl FiraCore {
         let kind = jf_normalize_kind(&item.item_type).to_string();
         let token_hash = token_fingerprint(token);
         let headers = jf_headers(token);
+        let insecure_tls = config.allow_insecure_tls();
 
         let poster_url = match jf_primary_image_url(base_url, &item) {
             Some(url) => {
-                self.proxy_image_url(source_id, url, headers.clone(), &token_hash, "poster.jpg")
-                    .await
+                self.proxy_image_url(
+                    source_id,
+                    url,
+                    headers.clone(),
+                    &token_hash,
+                    "poster.jpg",
+                    insecure_tls,
+                )
+                .await
             }
             None => None,
         };
         let backdrop_url = match jf_backdrop_image_url(base_url, &item) {
             Some(url) => {
-                self.proxy_image_url(source_id, url, headers.clone(), &token_hash, "backdrop.jpg")
-                    .await
+                self.proxy_image_url(
+                    source_id,
+                    url,
+                    headers.clone(),
+                    &token_hash,
+                    "backdrop.jpg",
+                    insecure_tls,
+                )
+                .await
             }
             None => None,
         };
@@ -1671,6 +1711,7 @@ impl FiraCore {
                     headers.clone(),
                     &token_hash,
                     "clearlogo.png",
+                    insecure_tls,
                 )
                 .await
             }
@@ -1694,8 +1735,15 @@ impl FiraCore {
                         encode_segment(pid),
                         encode_segment(tag)
                     );
-                    self.proxy_image_url(source_id, url, headers.clone(), &token_hash, "person.jpg")
-                        .await
+                    self.proxy_image_url(
+                        source_id,
+                        url,
+                        headers.clone(),
+                        &token_hash,
+                        "person.jpg",
+                        insecure_tls,
+                    )
+                    .await
                 }
                 _ => None,
             };
@@ -1741,6 +1789,7 @@ impl FiraCore {
                 &token_hash,
                 &user_id,
                 remote_id,
+                insecure_tls,
             )
             .await
             .unwrap_or_default()
@@ -1796,6 +1845,7 @@ impl FiraCore {
         token_hash: &str,
         user_id: &str,
         series_id: &str,
+        allow_insecure_tls: bool,
     ) -> Result<Vec<DirectSeason>> {
         let enc_series = encode_segment(series_id);
         let seasons_path = format!("/Shows/{enc_series}/Seasons");
@@ -1846,8 +1896,15 @@ impl FiraCore {
             let s_no = s.index_number.unwrap_or(1);
             let poster_url = match jf_primary_image_url(base_url, s) {
                 Some(url) => {
-                    self.proxy_image_url(source_id, url, headers.clone(), token_hash, "season.jpg")
-                        .await
+                    self.proxy_image_url(
+                        source_id,
+                        url,
+                        headers.clone(),
+                        token_hash,
+                        "season.jpg",
+                        allow_insecure_tls,
+                    )
+                    .await
                 }
                 None => None,
             };
@@ -1870,7 +1927,14 @@ impl FiraCore {
 
         for ep in &raw_episodes {
             let direct_ep = self
-                .jf_item_to_direct(source_id, base_url, token, token_hash, ep)
+                .jf_item_to_direct(
+                    source_id,
+                    base_url,
+                    token,
+                    token_hash,
+                    allow_insecure_tls,
+                    ep,
+                )
                 .await;
             let s_no = direct_ep.season_no.unwrap_or(1);
             let entry = season_map.entry(s_no).or_insert_with(|| DirectSeason {
@@ -1965,12 +2029,15 @@ impl FiraCore {
             .and_then(|v| v.trim().parse::<u64>().ok())
             .filter(|&b| b > 0);
 
-        let negotiated = media_server::jellyfin_negotiate_playback_stream_with_options_and_tls(
+        let device_id = self.library.local_device_id().await.unwrap_or_default();
+        let negotiated = media_server::jellyfin_negotiate_playback_stream_with_device_and_tls(
             config.kind,
             base_url,
             token,
+            &device_id,
             remote_id,
             max_bitrate_bps,
+            None,
             direct_play,
             insecure_tls,
         )
@@ -2120,6 +2187,31 @@ impl FiraCore {
                 source_bitrate_bps,
             }),
         );
+        if delivery_mode == "hls_transcode" || play_session_id.is_some() {
+            let kind = config.kind;
+            let bg_base = base_url.to_string();
+            let bg_token = token.to_string();
+            let bg_dev = device_id.clone();
+            let bg_remote = remote_id.to_string();
+            let bg_msid = media_source_id.clone();
+            let bg_psid = play_session_id.clone();
+            let is_transcode = delivery_mode == "hls_transcode";
+            tokio::spawn(async move {
+                let _ = media_server::jellyfin_report_playing_start_with_tls(
+                    kind,
+                    &bg_base,
+                    &bg_token,
+                    &bg_dev,
+                    &bg_remote,
+                    bg_msid.as_deref(),
+                    bg_psid.as_deref(),
+                    resume_position_ms,
+                    is_transcode,
+                    insecure_tls,
+                )
+                .await;
+            });
+        }
 
         let mut external_subtitles = Vec::new();
         for s in streams.iter().filter(|s| s.is_external) {
@@ -2658,12 +2750,14 @@ fn plex_extract_markers(el: &XmlElement) -> Vec<DirectIntroSegment> {
 }
 
 impl FiraCore {
+    #[allow(clippy::too_many_arguments)]
     async fn plex_element_to_direct(
         &self,
         source_id: SourceId,
         base_url: &str,
         token: &str,
         token_hash: &str,
+        allow_insecure_tls: bool,
         el: &XmlElement,
     ) -> Option<DirectMediaItem> {
         let remote_id = plex_rating_key(el)?;
@@ -2734,16 +2828,30 @@ impl FiraCore {
             .or_else(|| el.attr("grandparentThumb"));
         let poster_url = match poster_raw.and_then(|p| plex_resolve_url(base_url, p)) {
             Some(url) => {
-                self.proxy_image_url(source_id, url, headers.clone(), token_hash, "poster.jpg")
-                    .await
+                self.proxy_image_url(
+                    source_id,
+                    url,
+                    headers.clone(),
+                    token_hash,
+                    "poster.jpg",
+                    allow_insecure_tls,
+                )
+                .await
             }
             None => None,
         };
         let backdrop_raw = el.attr("art").or_else(|| el.attr("grandparentArt"));
         let backdrop_url = match backdrop_raw.and_then(|p| plex_resolve_url(base_url, p)) {
             Some(url) => {
-                self.proxy_image_url(source_id, url, headers, token_hash, "backdrop.jpg")
-                    .await
+                self.proxy_image_url(
+                    source_id,
+                    url,
+                    headers,
+                    token_hash,
+                    "backdrop.jpg",
+                    allow_insecure_tls,
+                )
+                .await
             }
             None => None,
         };
@@ -2794,6 +2902,7 @@ impl FiraCore {
         .await?;
         let token_hash = token_fingerprint(token);
         let headers = plex_headers(token);
+        let insecure_tls = config.allow_insecure_tls();
 
         let mut out = Vec::new();
         for dir in root.children_named("Directory") {
@@ -2817,6 +2926,7 @@ impl FiraCore {
                         headers.clone(),
                         &token_hash,
                         "section.jpg",
+                        insecure_tls,
                     )
                     .await
                 }
@@ -2877,6 +2987,7 @@ impl FiraCore {
         );
 
         let token_hash = token_fingerprint(token);
+        let insecure_tls = config.allow_insecure_tls();
         let mut fallback_on_deck: Option<Vec<DirectMediaItem>> = None;
 
         let continue_watching = match cw_res {
@@ -2884,7 +2995,14 @@ impl FiraCore {
                 let mut list = Vec::new();
                 for el in plex_collect_media_elements(&root) {
                     if let Some(it) = self
-                        .plex_element_to_direct(source_id, base_url, token, &token_hash, el)
+                        .plex_element_to_direct(
+                            source_id,
+                            base_url,
+                            token,
+                            &token_hash,
+                            insecure_tls,
+                            el,
+                        )
                         .await
                     {
                         list.push(it);
@@ -2900,6 +3018,7 @@ impl FiraCore {
                             base_url,
                             token,
                             &token_hash,
+                            insecure_tls,
                             &page_query,
                         )
                         .await?;
@@ -2915,6 +3034,7 @@ impl FiraCore {
                         base_url,
                         token,
                         &token_hash,
+                        insecure_tls,
                         &page_query,
                     )
                     .await?;
@@ -2929,7 +3049,14 @@ impl FiraCore {
                 let mut list = Vec::new();
                 for el in plex_collect_media_elements(&root) {
                     if let Some(it) = self
-                        .plex_element_to_direct(source_id, base_url, token, &token_hash, el)
+                        .plex_element_to_direct(
+                            source_id,
+                            base_url,
+                            token,
+                            &token_hash,
+                            insecure_tls,
+                            el,
+                        )
                         .await
                     {
                         list.push(it);
@@ -2954,7 +3081,14 @@ impl FiraCore {
                 let mut list = Vec::new();
                 for el in plex_collect_media_elements(&root) {
                     if let Some(it) = self
-                        .plex_element_to_direct(source_id, base_url, token, &token_hash, el)
+                        .plex_element_to_direct(
+                            source_id,
+                            base_url,
+                            token,
+                            &token_hash,
+                            insecure_tls,
+                            el,
+                        )
                         .await
                     {
                         list.push(it);
@@ -2973,6 +3107,7 @@ impl FiraCore {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn plex_fetch_on_deck(
         &self,
         source_id: SourceId,
@@ -2980,6 +3115,7 @@ impl FiraCore {
         base_url: &str,
         token: &str,
         token_hash: &str,
+        allow_insecure_tls: bool,
         page_query: &[(&str, String)],
     ) -> Result<Vec<DirectMediaItem>> {
         match plex_get_container(
@@ -2996,7 +3132,14 @@ impl FiraCore {
                 let mut list = Vec::new();
                 for el in plex_collect_media_elements(&root) {
                     if let Some(it) = self
-                        .plex_element_to_direct(source_id, base_url, token, token_hash, el)
+                        .plex_element_to_direct(
+                            source_id,
+                            base_url,
+                            token,
+                            token_hash,
+                            allow_insecure_tls,
+                            el,
+                        )
                         .await
                     {
                         list.push(it);
@@ -3160,10 +3303,11 @@ impl FiraCore {
         };
 
         let token_hash = token_fingerprint(token);
+        let insecure_tls = config.allow_insecure_tls();
         let mut items = Vec::new();
         for el in plex_collect_media_elements(&root) {
             if let Some(it) = self
-                .plex_element_to_direct(source_id, base_url, token, &token_hash, el)
+                .plex_element_to_direct(source_id, base_url, token, &token_hash, insecure_tls, el)
                 .await
             {
                 if filter_mode == "unwatched" && it.is_watched {
@@ -3230,8 +3374,9 @@ impl FiraCore {
 
         let token_hash = token_fingerprint(token);
         let headers = plex_headers(token);
+        let insecure_tls = config.allow_insecure_tls();
         let base_item = self
-            .plex_element_to_direct(source_id, base_url, token, &token_hash, el)
+            .plex_element_to_direct(source_id, base_url, token, &token_hash, insecure_tls, el)
             .await
             .ok_or_else(|| FiraError::not_found("plex item missing ratingKey"))?;
         let (container, file_size, resolution_badge, hdr_badge, video_codec, streams) =
@@ -3258,6 +3403,7 @@ impl FiraCore {
                     headers.clone(),
                     &token_hash,
                     "clearlogo.png",
+                    insecure_tls,
                 )
                 .await
             }
@@ -3290,6 +3436,7 @@ impl FiraCore {
                             headers.clone(),
                             &token_hash,
                             "person.jpg",
+                            insecure_tls,
                         )
                         .await
                     }
@@ -3319,6 +3466,7 @@ impl FiraCore {
                 token,
                 &token_hash,
                 remote_id,
+                insecure_tls,
             )
             .await
             .unwrap_or_default()
@@ -3360,6 +3508,7 @@ impl FiraCore {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn plex_fetch_series_seasons(
         &self,
         source_id: SourceId,
@@ -3368,6 +3517,7 @@ impl FiraCore {
         token: &str,
         token_hash: &str,
         series_id: &str,
+        allow_insecure_tls: bool,
     ) -> Result<Vec<DirectSeason>> {
         let enc_id = encode_segment(series_id);
         let seasons_path = format!("/library/metadata/{enc_id}/children");
@@ -3409,6 +3559,7 @@ impl FiraCore {
                             headers.clone(),
                             token_hash,
                             "season.jpg",
+                            allow_insecure_tls,
                         )
                         .await
                     }
@@ -3431,7 +3582,14 @@ impl FiraCore {
         if let Ok(root) = leaves_res {
             for ep_el in root.children_named("Video") {
                 if let Some(ep) = self
-                    .plex_element_to_direct(source_id, base_url, token, token_hash, ep_el)
+                    .plex_element_to_direct(
+                        source_id,
+                        base_url,
+                        token,
+                        token_hash,
+                        allow_insecure_tls,
+                        ep_el,
+                    )
                     .await
                 {
                     let s_no = ep.season_no.unwrap_or(1);

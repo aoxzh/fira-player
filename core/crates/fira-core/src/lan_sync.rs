@@ -925,26 +925,11 @@ impl LanSyncManager {
             }
         }
 
-        // 2. Gather additional UIDs from continue-watching & viewing stats so
-        //    records persist even if NAS/HTTP sync already acked sync_outbox.
-        let mut candidate_uids: BTreeSet<String> = outbox_hlcs.keys().cloned().collect();
-        if let Ok(in_progress) = library.list_continue_watching(500).await {
-            for item in in_progress {
-                if is_valid_item_uid(&item.uid.0) {
-                    candidate_uids.insert(item.uid.0);
-                }
-            }
-        }
-        if let Ok(stats) = library.viewing_stats_detailed(None, 365, 2000).await {
-            for entry in stats.watch_history {
-                if is_valid_item_uid(&entry.item.uid.0) {
-                    candidate_uids.insert(entry.item.uid.0);
-                }
-            }
-        }
+        // 2. Bulk-load all current SQLite watch_progress rows in a single query
+        //    (eliminates per-UID N+1 SQLite queries) and union with outbox + ledger UIDs
+        //    so local deletions via `remove_watch_history_entry` are also detected.
+        let bulk_progress = library.list_all_watch_progress().await?;
 
-        // Also check every UID currently tracked in our ledger so local
-        // updates or deletions via `remove_watch_history_entry` are detected.
         let tracked_uids: Vec<String> = {
             let guard = self
                 .ledger
@@ -952,15 +937,22 @@ impl LanSyncManager {
                 .map_err(|_| FiraError::internal("lan_sync ledger mutex poisoned"))?;
             guard.records.keys().cloned().collect()
         };
+
+        let mut candidate_uids: BTreeSet<String> = outbox_hlcs.keys().cloned().collect();
+        for uid in bulk_progress.keys() {
+            if is_valid_item_uid(uid) {
+                candidate_uids.insert(uid.clone());
+            }
+        }
         for uid in tracked_uids {
             candidate_uids.insert(uid);
         }
 
-        // 3. Query current SQLite watch_progress for all candidate UIDs.
+        // 3. Map candidate UIDs directly against the single bulk SQLite snapshot.
         let mut live_progress: HashMap<String, Option<fira_types::WatchProgress>> =
             HashMap::with_capacity(candidate_uids.len());
         for uid in candidate_uids {
-            let wp = library.watch_progress(uid.clone()).await?;
+            let wp = bulk_progress.get(&uid).cloned();
             live_progress.insert(uid, wp);
         }
 

@@ -69,27 +69,6 @@ impl FiraCore {
         self.populate_nfo_ids_genres_credits(item_id, &mut doc)
             .await;
 
-        if include_artwork {
-            if has_local_artwork_file(detail.summary.poster_path.as_deref()) {
-                doc.thumbs.push(NfoArtwork {
-                    url: "poster.jpg".to_string(),
-                    aspect: Some("poster".to_string()),
-                    preview: None,
-                    season: None,
-                });
-            }
-            if has_local_artwork_file(detail.summary.backdrop_path.as_deref()) {
-                doc.fanarts.push(NfoArtwork {
-                    url: "fanart.jpg".to_string(),
-                    aspect: Some("fanart".to_string()),
-                    preview: None,
-                    season: None,
-                });
-            }
-        }
-
-        let xml = render_nfo(&doc)?;
-
         let (source_id, rel_path, is_series_dir) =
             if let (Some(sid), Some(rp)) = (detail.source_id, detail.file_path.clone()) {
                 (sid, rp, detail.summary.kind == MediaKind::Series)
@@ -139,6 +118,44 @@ impl FiraCore {
             Some(self.vfs_for_source(&source.config)?)
         };
 
+        // 共享/扁平目录中的单文件电影使用 `<stem>-poster.jpg` / `<stem>-fanart.jpg`，
+        // 避免不同电影互相覆盖公共 `poster.jpg` / `fanart.jpg`。
+        let use_stem_artwork = !is_series_dir
+            && !is_disc_rel_path(&rel_path)
+            && is_shared_or_flat_movie_dir(
+                &main_dir_rel,
+                local_base.as_deref(),
+                remote_vfs.as_deref(),
+            )
+            .await;
+        let (poster_file_name, fanart_file_name) = if use_stem_artwork {
+            let stem = video_stem_from_rel(&rel_path);
+            (format!("{stem}-poster.jpg"), format!("{stem}-fanart.jpg"))
+        } else {
+            ("poster.jpg".to_string(), "fanart.jpg".to_string())
+        };
+
+        if include_artwork {
+            if has_local_artwork_file(detail.summary.poster_path.as_deref()) {
+                doc.thumbs.push(NfoArtwork {
+                    url: poster_file_name.clone(),
+                    aspect: Some("poster".to_string()),
+                    preview: None,
+                    season: None,
+                });
+            }
+            if has_local_artwork_file(detail.summary.backdrop_path.as_deref()) {
+                doc.fanarts.push(NfoArtwork {
+                    url: fanart_file_name.clone(),
+                    aspect: Some("fanart".to_string()),
+                    preview: None,
+                    season: None,
+                });
+            }
+        }
+
+        let xml = render_nfo(&doc)?;
+
         let (main_nfo_path, main_outcome) = if let Some(ref base) = local_base {
             let full = PathBuf::from(crate::join_local_path(base, &target_rel));
             let outcome = write_nfo_atomic(&full, &xml, overwrite)?;
@@ -162,11 +179,11 @@ impl FiraCore {
             artwork_skipped: 0,
         };
 
-        // 1. 导出主条目侧车海报与横幅剧照 (`poster.jpg` / `fanart.jpg`)
+        // 1. 导出主条目侧车海报与横幅剧照 (`poster.jpg`/`fanart.jpg` 或共享目录 `<stem>-poster.jpg`/`<stem>-fanart.jpg`)
         if include_artwork {
             if let Some(poster_src) = detail.summary.poster_path.as_deref() {
                 if let Some(jpeg_bytes) = load_local_artwork_as_jpeg(poster_src) {
-                    let art_rel = join_rel_dir(&main_dir_rel, "poster.jpg");
+                    let art_rel = join_rel_dir(&main_dir_rel, &poster_file_name);
                     if let Ok(outcome) = write_sidecar_bytes(
                         local_base.as_deref(),
                         remote_vfs.as_deref(),
@@ -185,7 +202,7 @@ impl FiraCore {
             }
             if let Some(backdrop_src) = detail.summary.backdrop_path.as_deref() {
                 if let Some(jpeg_bytes) = load_local_artwork_as_jpeg(backdrop_src) {
-                    let art_rel = join_rel_dir(&main_dir_rel, "fanart.jpg");
+                    let art_rel = join_rel_dir(&main_dir_rel, &fanart_file_name);
                     if let Ok(outcome) = write_sidecar_bytes(
                         local_base.as_deref(),
                         remote_vfs.as_deref(),
@@ -204,7 +221,9 @@ impl FiraCore {
             }
         }
 
-        // 2. 若为剧集且开启分集导出，逐集写出 `<ep_stem>.nfo` 与可选 `<ep_stem>-thumb.jpg`
+        // 2. 若为剧集且开启分集导出，逐集写出 `<ep_stem>.nfo`、分季 `season.nfo` 与可选 `<ep_stem>-thumb.jpg`
+        let mut season_dirs: std::collections::BTreeMap<u32, String> =
+            std::collections::BTreeMap::new();
         if include_episodes && detail.summary.kind == MediaKind::Series {
             for ep in &detail.episodes {
                 let Ok(ep_detail) = self.library.get_media_detail(ep.id).await else {
@@ -216,6 +235,11 @@ impl FiraCore {
                 // 仅写入同一媒体源的分集（避免跨源路径错位）
                 if ep_detail.source_id != Some(source_id) {
                     continue;
+                }
+                let s_no = ep_detail.summary.season_no.unwrap_or(1);
+                let ep_dir = parent_dir_of_rel(ep_rel);
+                if ep_dir != main_dir_rel {
+                    season_dirs.entry(s_no).or_insert(ep_dir);
                 }
 
                 let mut ep_doc = build_tmm_nfo_document(&ep_detail.summary);
@@ -268,6 +292,29 @@ impl FiraCore {
                                     NfoWriteOutcome::SkippedExisting => report.artwork_skipped += 1,
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // 为每个分季子目录导出标准 `season.nfo`
+            for (season_no, season_dir) in season_dirs {
+                let season_title = if season_no == 0 {
+                    "Specials".to_string()
+                } else {
+                    format!("Season {season_no}")
+                };
+                let mut season_doc = NfoDocument::season(season_no, &season_title);
+                season_doc.year = detail.summary.year;
+                if let Ok(season_xml) = render_nfo(&season_doc) {
+                    let season_nfo_rel =
+                        join_rel_dir(&season_dir, fira_scanner::SEASON_NFO_FILENAME);
+                    if let Some(ref base) = local_base {
+                        let full = PathBuf::from(crate::join_local_path(base, &season_nfo_rel));
+                        let _ = write_nfo_atomic(&full, &season_xml, overwrite);
+                    } else if let Some(vfs) = remote_vfs.as_deref() {
+                        if let Some(vp) = VfsPath::parse(&season_nfo_rel) {
+                            let _ = write_nfo_vfs(vfs, &vp, &season_xml, overwrite).await;
                         }
                     }
                 }
@@ -352,7 +399,8 @@ impl FiraCore {
                         name: credit.name,
                         role: credit.character_name,
                         order: Some(credit.position),
-                        thumb: credit.profile_image_path,
+                        // 仅保留公开 HTTP(S) 头像地址，严禁把本机磁盘缓存路径泄漏写入 `.nfo` 文件。
+                        thumb: sanitize_actor_thumb_for_nfo(credit.profile_image_path.as_deref()),
                     }),
                     fira_library::CreditRole::Producer | fira_library::CreditRole::Crew => {}
                 }
@@ -472,6 +520,81 @@ fn join_rel_dir(dir: &str, file: &str) -> String {
     } else {
         format!("{d}/{file}")
     }
+}
+
+fn sanitize_actor_thumb_for_nfo(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+fn is_disc_rel_path(rel_path: &str) -> bool {
+    let upper = rel_path.replace('\\', "/").to_ascii_uppercase();
+    upper.contains("/BDMV/")
+        || upper.starts_with("BDMV/")
+        || upper.contains("/VIDEO_TS/")
+        || upper.starts_with("VIDEO_TS/")
+}
+
+fn video_stem_from_rel(rel_path: &str) -> String {
+    let normalized = rel_path.trim().replace('\\', "/");
+    let file_name = normalized
+        .rsplit_once('/')
+        .map(|(_, f)| f)
+        .unwrap_or(&normalized);
+    Path::new(file_name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(file_name)
+        .to_string()
+}
+
+/// 判断影片所在目录是否为根目录或包含多个视频文件的共享/扁平目录。
+async fn is_shared_or_flat_movie_dir(
+    dir_rel: &str,
+    local_base: Option<&str>,
+    remote_vfs: Option<&dyn Vfs>,
+) -> bool {
+    if dir_rel.trim().is_empty() {
+        return true;
+    }
+    if let Some(base) = local_base {
+        let dir_path = PathBuf::from(crate::join_local_path(base, dir_rel));
+        if let Ok(read_dir) = std::fs::read_dir(&dir_path) {
+            let mut video_count = 0usize;
+            for entry in read_dir.flatten() {
+                if entry.file_type().is_ok_and(|t| t.is_file()) {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if fira_scanner::is_video_file(&name) {
+                        video_count += 1;
+                        if video_count > 1 {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+    if let Some(vfs) = remote_vfs {
+        if let Some(vpath) = VfsPath::parse(dir_rel) {
+            if let Ok(entries) = vfs.list_dir(&vpath).await {
+                let video_count = entries
+                    .iter()
+                    .filter(|e| {
+                        e.meta.kind == fira_vfs::EntryKind::File
+                            && e.path.file_name().is_some_and(fira_scanner::is_video_file)
+                    })
+                    .count();
+                return video_count > 1;
+            }
+        }
+    }
+    false
 }
 
 fn has_local_artwork_file(path: Option<&str>) -> bool {
@@ -661,6 +784,125 @@ mod tests {
         assert_eq!(batch.written, 0);
         assert_eq!(batch.skipped, 1);
         assert_eq!(batch.failed, 0);
+
+        // season.nfo 也应已写入季目录
+        assert!(
+            season_dir.join("season.nfo").exists(),
+            "series NFO export should emit season.nfo inside season folder"
+        );
+
+        let _ = std::fs::remove_dir_all(&base_dir);
+    }
+
+    #[tokio::test]
+    async fn nfo_flat_folder_uses_stem_artwork_and_strips_local_actor_thumb() {
+        let base_dir = std::env::temp_dir().join(format!(
+            "fira_tmm_flat_nfo_test_{}_{}",
+            std::process::id(),
+            fira_types::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&base_dir);
+        let data_dir = base_dir.join("data");
+        let media_dir = base_dir.join("movies");
+        std::fs::create_dir_all(&media_dir).unwrap();
+
+        // Shared flat directory containing TWO distinct movies
+        std::fs::write(media_dir.join("MovieA.2020.mkv"), b"movie-a").unwrap();
+        std::fs::write(media_dir.join("MovieB.2021.mkv"), b"movie-b").unwrap();
+
+        let poster_src = base_dir.join("poster_src.png");
+        let tiny_png: &[u8] = &[
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
+            0x00, 0x90, 0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08,
+            0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D,
+            0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+        std::fs::write(&poster_src, tiny_png).unwrap();
+
+        let core = FiraCore::open(&data_dir, None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "FlatMovies".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+
+        let movies = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 10, 0)
+            .await
+            .unwrap();
+        let movie_a = movies
+            .iter()
+            .find(|m| m.title.contains("MovieA"))
+            .expect("MovieA");
+        core.library()
+            .apply_enrich_metadata(
+                movie_a.id,
+                fira_library::EnrichApplyPayload {
+                    poster_path: Some(poster_src.to_string_lossy().to_string()),
+                    backdrop_path: Some(poster_src.to_string_lossy().to_string()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        core.library()
+            .upsert_item_credits(
+                movie_a.id,
+                vec![
+                    fira_library::CreditInput {
+                        name: "Local Cached Actor".into(),
+                        original_name: None,
+                        tmdb_id: None,
+                        biography: None,
+                        profile_image_path: Some("/var/cache/fira/actor.webp".into()),
+                        role: fira_library::CreditRole::Actor,
+                        character_name: Some("Lead".into()),
+                        position: 0,
+                    },
+                    fira_library::CreditInput {
+                        name: "Public Url Actor".into(),
+                        original_name: None,
+                        tmdb_id: None,
+                        biography: None,
+                        profile_image_path: Some("https://image.tmdb.org/t/p/w185/abc.jpg".into()),
+                        role: fira_library::CreditRole::Actor,
+                        character_name: Some("Support".into()),
+                        position: 1,
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+
+        let report = core
+            .write_nfo_bundle_for_item(movie_a.id, true, false, true)
+            .await
+            .unwrap();
+        assert_eq!(report.main_outcome, NfoWriteOutcome::Written);
+        // Flat folder MUST use `<stem>-poster.jpg` & `<stem>-fanart.jpg` instead of clobbering `poster.jpg`
+        assert!(media_dir.join("MovieA.2020-poster.jpg").exists());
+        assert!(media_dir.join("MovieA.2020-fanart.jpg").exists());
+        assert!(!media_dir.join("poster.jpg").exists());
+        assert!(!media_dir.join("fanart.jpg").exists());
+
+        let nfo = std::fs::read_to_string(media_dir.join("MovieA.2020.nfo")).unwrap();
+        assert!(
+            !nfo.contains("/var/cache/fira"),
+            "local cache path must be stripped from NfoActor.thumb: {nfo}"
+        );
+        assert!(nfo.contains("https://image.tmdb.org/t/p/w185/abc.jpg"));
 
         let _ = std::fs::remove_dir_all(&base_dir);
     }

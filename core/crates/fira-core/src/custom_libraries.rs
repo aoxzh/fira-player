@@ -533,6 +533,11 @@ impl FiraCore {
                 .list_known_source_files(source_id)
                 .await
                 .unwrap_or_default();
+            let known_probes = self
+                .library
+                .list_known_source_probes(source_id)
+                .await
+                .unwrap_or_default();
             let nfo_fp_setting_key = format!("scanner.nfo_fingerprints.{}", source_id.0);
             let stored_nfo_fingerprints: std::collections::HashMap<String, u64> = self
                 .library
@@ -552,7 +557,8 @@ impl FiraCore {
                 known_files,
                 known_nfo_fingerprints: stored_nfo_fingerprints.clone(),
                 track_nfo_changes: true,
-                known_probes: std::collections::HashMap::new(),
+                known_probes,
+                cancel: None,
             };
 
             let scan_res = crate::scan_selected_paths_with_report(

@@ -15,7 +15,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// 仅保留在本机的设置键前缀（设备 ID、同步通道配置、扫描器指纹缓存、临时 Fix Match 覆写与官方 NSFW 插件配置等不参与跨设备同步）。
+/// 仅保留在本机的设置键前缀（设备 ID、同步通道配置、扫描器指纹缓存、临时 Fix Match 覆写、网络/离线/局域网同步与当前激活家庭档案等不参与跨设备同步）。
 const LOCAL_SETTING_PREFIXES: &[&str] = &[
     "sync.",
     "scanner.",
@@ -23,6 +23,10 @@ const LOCAL_SETTING_PREFIXES: &[&str] = &[
     "cast.",
     "enrich.manual_",
     "plugins.official_nsfw_",
+    "profile.active_id",
+    "network.",
+    "offline.",
+    "lan_sync.",
     "__fira_cmd",
     "__fira_query__",
 ];
@@ -2353,5 +2357,29 @@ mod tests {
 
         drop(lib_b);
         let _ = std::fs::remove_file(&path_b);
+    }
+
+    #[test]
+    fn local_only_settings_exclude_device_local_profile_network_offline_and_lan_sync() {
+        for key in [
+            "profile.active_id",
+            "network.metered",
+            "network.manual_away",
+            "offline.quota_mb",
+            "offline.wifi_only",
+            "offline.auto_clean_watched",
+            "lan_sync.enabled",
+            "lan_sync.port",
+            "sync.device_id",
+            "__fira_cmd__:scan:cancel",
+            "__fira_query__:source:diagnose:{}",
+        ] {
+            assert!(
+                is_local_only_setting(key),
+                "device-local setting `{key}` must never sync across devices"
+            );
+        }
+        assert!(!is_local_only_setting("player.default_subtitle_lang"));
+        assert!(!is_local_only_setting("ui.theme_mode"));
     }
 }

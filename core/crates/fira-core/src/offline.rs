@@ -36,12 +36,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
-use tokio::sync::watch;
+use tokio::sync::{watch, Semaphore};
 
 /// 离线缓存空间配额设置键（单位 MiB，`"0"` 表示不限）。
 pub const SETTING_OFFLINE_QUOTA_MB: &str = "offline.quota_mb";
 /// 仅在 Wi-Fi 下允许离线下载设置键（`"true"` / `"false"`，默认 `"true"`）。
 pub const SETTING_OFFLINE_WIFI_ONLY: &str = "offline.wifi_only";
+/// 看完后自动清理离线缓存设置键（`"true"` / `"false"`，默认 `"false"`）。
+pub const SETTING_OFFLINE_AUTO_CLEAN_WATCHED: &str = "offline.auto_clean_watched";
+/// 同时执行的最大离线下载并发任务数上限（防多任务争抢宽带与磁盘 IO）。
+pub const MAX_CONCURRENT_OFFLINE_DOWNLOADS: usize = 2;
 /// 当前网络是否处于计费/蜂窝连接设置键（`"true"` / `"false"`）。
 pub const SETTING_NETWORK_METERED: &str = "network.metered";
 /// 默认配额：20 GiB。
@@ -151,10 +155,20 @@ struct ActiveDownload {
     tx: watch::Sender<DownloadStopSignal>,
 }
 
-#[derive(Default)]
 pub(crate) struct OfflineHub {
     next_generation: AtomicU64,
     signals: Mutex<HashMap<MediaItemId, ActiveDownload>>,
+    download_sem: Arc<Semaphore>,
+}
+
+impl Default for OfflineHub {
+    fn default() -> Self {
+        Self {
+            next_generation: AtomicU64::new(0),
+            signals: Mutex::new(HashMap::new()),
+            download_sem: Arc::new(Semaphore::new(MAX_CONCURRENT_OFFLINE_DOWNLOADS)),
+        }
+    }
 }
 
 impl OfflineHub {
@@ -724,6 +738,58 @@ impl FiraCore {
         Ok(rec)
     }
 
+    /// 启动自愈：把上次应用崩溃或强退遗留的 `Downloading` / `Queued` 离线任务状态收口为 `Paused`，
+    /// 按磁盘实际 `.part` 大小回收虚占的 `reserved_bytes` 配额，避免残留孤儿状态卡死队列。
+    pub async fn reconcile_interrupted_downloads(&self) -> Result<usize> {
+        let records = self.offline_list().await?;
+        let mut reconciled = 0usize;
+        for rec in records {
+            if !matches!(
+                rec.status,
+                OfflineStatus::Downloading | OfflineStatus::Queued
+            ) {
+                continue;
+            }
+            if self.offline.is_active(rec.item_id) {
+                continue;
+            }
+            let preserved = if rec.local_path.is_empty() {
+                0
+            } else {
+                std::fs::metadata(part_path(Path::new(&rec.local_path)))
+                    .map(|m| m.len())
+                    .unwrap_or(0)
+            };
+            let total = rec.bytes_total.max(preserved);
+            self.library
+                .update_offline_progress(rec.item_id, OfflineStatus::Paused, preserved, total, None)
+                .await?;
+            reconciled += 1;
+        }
+        Ok(reconciled)
+    }
+
+    /// 当用户开启 `offline.auto_clean_watched` 时，在观影完成保存后自动清理已看离线缓存。
+    pub(crate) async fn maybe_auto_clean_watched_downloads(&self) {
+        let enabled = self
+            .library
+            .get_setting(SETTING_OFFLINE_AUTO_CLEAN_WATCHED.to_string())
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
+        if !enabled {
+            return;
+        }
+        if let Err(err) = self.auto_clean_watched_downloads().await {
+            tracing::debug!(
+                target: "fira_core::offline",
+                error = %err,
+                "auto_clean_watched_downloads after watch completion failed"
+            );
+        }
+    }
+
     async fn resolve_offline_target(
         &self,
         item_id: MediaItemId,
@@ -742,75 +808,203 @@ impl FiraCore {
             .await
             .unwrap_or_default();
 
-        if let Some(fid) = explicit_file_id {
-            let chosen = versions
-                .iter()
-                .find(|v| v.file_id == fid)
-                .cloned()
-                .ok_or_else(|| {
-                    FiraError::not_found(format!(
-                        "version file {fid} not found for media item {}",
-                        item_id.0
-                    ))
-                })?;
-            let target = self
-                .resolve_playback_for_file(detail.summary.id, chosen.file_id)
-                .await?;
-            return Ok((
-                detail,
-                target,
-                Some(chosen.file_id),
-                Some(chosen.source_id),
-                Some(chosen.path),
-            ));
-        }
-
-        if !versions.is_empty() {
-            let mut source_map: HashMap<SourceId, SourceConfig> = HashMap::new();
-            for v in &versions {
-                if let std::collections::hash_map::Entry::Vacant(slot) =
-                    source_map.entry(v.source_id)
-                {
-                    if let Ok(rec) = self.library.get_source(v.source_id).await {
-                        slot.insert(rec.config);
-                    }
-                }
-            }
-            let is_away = self.is_network_away();
-            if let Some(chosen) = pick_best_version_for_network(
-                &versions,
-                is_away,
-                |sid| {
-                    source_map
-                        .get(&sid)
-                        .is_some_and(|cfg| has_remote_address(&cfg.addresses))
-                },
-                |entry| {
-                    source_map
-                        .get(&entry.source_id)
-                        .and_then(|cfg| cfg.addresses.first())
-                        .is_some_and(|base| Path::new(&join_local_path(base, &entry.path)).exists())
-                },
-            )
-            .cloned()
-            {
+        let (mut target, selected_file_id, selected_source_id, selected_rel_path) =
+            if let Some(fid) = explicit_file_id {
+                let chosen = versions
+                    .iter()
+                    .find(|v| v.file_id == fid)
+                    .cloned()
+                    .ok_or_else(|| {
+                        FiraError::not_found(format!(
+                            "version file {fid} not found for media item {}",
+                            item_id.0
+                        ))
+                    })?;
                 let target = self
                     .resolve_playback_for_file(detail.summary.id, chosen.file_id)
                     .await?;
-                return Ok((
-                    detail,
+                (
                     target,
                     Some(chosen.file_id),
                     Some(chosen.source_id),
                     Some(chosen.path),
-                ));
+                )
+            } else if !versions.is_empty() {
+                let mut source_map: HashMap<SourceId, SourceConfig> = HashMap::new();
+                for v in &versions {
+                    if let std::collections::hash_map::Entry::Vacant(slot) =
+                        source_map.entry(v.source_id)
+                    {
+                        if let Ok(rec) = self.library.get_source(v.source_id).await {
+                            slot.insert(rec.config);
+                        }
+                    }
+                }
+                let is_away = self.is_network_away();
+                if let Some(chosen) = pick_best_version_for_network(
+                    &versions,
+                    is_away,
+                    |sid| {
+                        source_map
+                            .get(&sid)
+                            .is_some_and(|cfg| has_remote_address(&cfg.addresses))
+                    },
+                    |entry| {
+                        source_map
+                            .get(&entry.source_id)
+                            .and_then(|cfg| cfg.addresses.first())
+                            .is_some_and(|base| {
+                                Path::new(&join_local_path(base, &entry.path)).exists()
+                            })
+                    },
+                )
+                .cloned()
+                {
+                    let target = self
+                        .resolve_playback_for_file(detail.summary.id, chosen.file_id)
+                        .await?;
+                    (
+                        target,
+                        Some(chosen.file_id),
+                        Some(chosen.source_id),
+                        Some(chosen.path),
+                    )
+                } else {
+                    let target = self.resolve_playback_uncached(item_id).await?;
+                    (target, None, detail.source_id, detail.file_path.clone())
+                }
+            } else {
+                let target = self.resolve_playback_uncached(item_id).await?;
+                (target, None, detail.source_id, detail.file_path.clone())
+            };
+
+        // 若目标为 `.strm` 快捷方式文件，先检验其实际指向地址是否为 HLS `.m3u8`，
+        // 避免回环代理重命名为 `.mkv` 后把播放列表文本当作视频下载落盘。
+        if let (Some(sid), Some(rel_path)) = (selected_source_id, selected_rel_path.as_ref()) {
+            if crate::is_strm_path(rel_path) {
+                if let Ok(source) = self.library.get_source(sid).await {
+                    let strm_text = if source.config.kind == fira_types::SourceKind::Local {
+                        source.config.addresses.first().and_then(|base| {
+                            std::fs::read_to_string(crate::join_local_path(base, rel_path)).ok()
+                        })
+                    } else if source.config.kind.is_filesystem() {
+                        if let (Ok(vfs), Some(vpath)) = (
+                            self.vfs_for_source(&source.config),
+                            VfsPath::parse(rel_path),
+                        ) {
+                            vfs.read_range(&vpath, 0..4096)
+                                .await
+                                .ok()
+                                .map(|b| String::from_utf8_lossy(&b).to_string())
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(raw) = strm_text {
+                        if let Some(strm_target) = crate::parse_strm_target(&raw) {
+                            let target_no_q = strm_target
+                                .split('?')
+                                .next()
+                                .unwrap_or(&strm_target)
+                                .to_ascii_lowercase();
+                            if target_no_q.ends_with(".m3u8") {
+                                let _ = self.release_proxy_stream_url(&target.uri);
+                                return Err(FiraError::unsupported(
+                                    "offline download does not support HLS (.m3u8) streams",
+                                ));
+                            }
+                        }
+                    }
+                }
             }
         }
 
-        let target = self.resolve_playback_uncached(item_id).await?;
-        let src_id = detail.source_id;
-        let rel_path = detail.file_path.clone();
-        Ok((detail, target, None, src_id, rel_path))
+        // 离线下载必须使用原始文件直连流（DirectPlay），绝不能把 HLS `.m3u8` 文本清单当成视频文件下载。
+        let looks_hls = target.container.eq_ignore_ascii_case("m3u8")
+            || target
+                .uri
+                .split('?')
+                .next()
+                .unwrap_or(&target.uri)
+                .to_ascii_lowercase()
+                .ends_with(".m3u8");
+        if looks_hls {
+            if let (Some(sid), Some(rel_path)) = (selected_source_id, selected_rel_path.as_ref()) {
+                if let Ok(source) = self.library.get_source(sid).await {
+                    if matches!(
+                        source.config.kind,
+                        fira_types::SourceKind::Jellyfin | fira_types::SourceKind::Emby
+                    ) {
+                        if let (Ok(base_url), Some(token)) = (
+                            crate::media_server::server_base_url_for_network(
+                                &source.config,
+                                self.is_network_away(),
+                            ),
+                            self.resolve_password(&source.config, None)
+                                .filter(|t| !t.trim().is_empty()),
+                        ) {
+                            let (direct_url, direct_headers) =
+                                crate::media_server::jellyfin_stream_source(
+                                    source.config.kind,
+                                    &base_url,
+                                    &token,
+                                    rel_path,
+                                )?;
+                            let direct_container = versions
+                                .iter()
+                                .find(|v| Some(v.file_id) == selected_file_id)
+                                .map(|v| v.container.clone())
+                                .filter(|c| !c.trim().is_empty() && !c.eq_ignore_ascii_case("m3u8"))
+                                .unwrap_or_else(|| "mkv".to_string());
+                            let direct_size = versions
+                                .iter()
+                                .find(|v| Some(v.file_id) == selected_file_id)
+                                .map(|v| v.size_bytes)
+                                .unwrap_or(target.size_bytes);
+                            let proxied = self
+                                .proxy
+                                .register_upstream_video_with_tls(
+                                    direct_url,
+                                    direct_headers,
+                                    (direct_size > 0).then_some(direct_size),
+                                    Some(format!("video.{direct_container}")),
+                                    source.config.allow_insecure_tls(),
+                                )
+                                .await?;
+                            // 释放刚才误协商出的 HLS 代理令牌与服务端转码会话。
+                            let _ = self.release_proxy_stream_url(&target.uri);
+                            target.uri = proxied;
+                            target.container = direct_container;
+                            target.size_bytes = direct_size;
+                        }
+                    }
+                }
+            }
+        }
+
+        let still_hls = target.container.eq_ignore_ascii_case("m3u8")
+            || target
+                .uri
+                .split('?')
+                .next()
+                .unwrap_or(&target.uri)
+                .to_ascii_lowercase()
+                .ends_with(".m3u8");
+        if still_hls {
+            return Err(FiraError::unsupported(
+                "offline download does not support HLS (.m3u8) playlist streams; DirectPlay source file is required",
+            ));
+        }
+
+        Ok((
+            detail,
+            target,
+            selected_file_id,
+            selected_source_id,
+            selected_rel_path,
+        ))
     }
 
     async fn resolve_download_source(
@@ -1155,6 +1349,53 @@ async fn run_download_task(
     signal_rx: watch::Receiver<DownloadStopSignal>,
 ) {
     let part = part_path(&final_path);
+    let mut wait_rx = signal_rx.clone();
+    // 使用有界信号量（Semaphore(2)）限制并发离线下载数，排队期间仍响应暂停/取消信号。
+    let _permit = tokio::select! {
+        biased;
+        _ = wait_rx.changed() => {
+            if *wait_rx.borrow() != DownloadStopSignal::Running {
+                let preserved = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+                if *wait_rx.borrow() != DownloadStopSignal::Cancel {
+                    let err_msg = (*wait_rx.borrow() == DownloadStopSignal::PauseMetered)
+                        .then(|| OFFLINE_WIFI_ONLY_BLOCKED_ERR.to_string());
+                    let _ = core
+                        .library
+                        .update_offline_progress(
+                            item_id,
+                            OfflineStatus::Paused,
+                            preserved,
+                            expected_size.max(preserved),
+                            err_msg,
+                        )
+                        .await;
+                }
+                core.offline.finish(item_id, generation);
+                return;
+            }
+            match Arc::clone(&core.offline.download_sem).acquire_owned().await {
+                Ok(p) => p,
+                Err(_) => {
+                    core.offline.finish(item_id, generation);
+                    return;
+                }
+            }
+        }
+        permit = Arc::clone(&core.offline.download_sem).acquire_owned() => {
+            match permit {
+                Ok(p) => p,
+                Err(_) => {
+                    core.offline.finish(item_id, generation);
+                    return;
+                }
+            }
+        }
+    };
+    if *signal_rx.borrow() != DownloadStopSignal::Running {
+        core.offline.finish(item_id, generation);
+        return;
+    }
+
     let existing_bytes = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
     let _ = core
         .library
@@ -3230,5 +3471,175 @@ mod tests {
         hub.cancel(id);
         assert_eq!(*rx2.borrow(), DownloadStopSignal::Cancel);
         assert!(!hub.is_active(id));
+    }
+
+    #[tokio::test]
+    async fn offline_reconcile_interrupted_downloads_and_auto_clean_watched_trigger() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_offline_reconcile_autoclean_{}_{}",
+            std::process::id(),
+            fira_types::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let media_dir = dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        let payload = vec![0x55u8; 64 * 1024];
+        std::fs::write(media_dir.join("WatchedMovie.2024.mkv"), &payload).unwrap();
+        std::fs::write(media_dir.join("InterruptedMovie.2024.mkv"), &payload).unwrap();
+
+        let data_dir = dir.join("data");
+        let core = FiraCore::open(&data_dir, None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Local".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+        let items = core.library().list_media(None, 10, 0).await.unwrap();
+        let watched_item = items
+            .iter()
+            .find(|m| m.title.contains("Watched"))
+            .unwrap()
+            .clone();
+        let interrupted_item = items
+            .iter()
+            .find(|m| m.title.contains("Interrupted"))
+            .unwrap()
+            .clone();
+
+        // 1. Download WatchedMovie to completion.
+        core.offline_enqueue(watched_item.id).await.unwrap();
+        let done = wait_for_offline_terminal_or_status(
+            &core,
+            watched_item.id,
+            &[OfflineStatus::Completed],
+        )
+        .await;
+        assert_eq!(done.status, OfflineStatus::Completed);
+        assert!(Path::new(&done.local_path).exists());
+
+        // 2. Simulate an interrupted Downloading row left from a crash, then reopen FiraCore.
+        core.library()
+            .upsert_offline_download(OfflineDownloadRecord {
+                item_id: interrupted_item.id,
+                item_uid: interrupted_item.uid.0.clone(),
+                title: interrupted_item.title.clone(),
+                subtitle: None,
+                container: "mkv".into(),
+                poster_path: None,
+                local_path: dir.join("stale.mkv").to_string_lossy().to_string(),
+                status: OfflineStatus::Downloading,
+                bytes_done: 1024,
+                bytes_total: payload.len() as u64,
+                error: None,
+                updated_at: fira_types::now_ms(),
+                file_id: None,
+                source_fingerprint: None,
+                reserved_bytes: payload.len() as u64,
+            })
+            .await
+            .unwrap();
+        drop(core);
+
+        let reopened = FiraCore::open(&data_dir, None).await.unwrap();
+        let reconciled = reopened
+            .library()
+            .get_offline_download(interrupted_item.id)
+            .await
+            .unwrap()
+            .expect("interrupted row exists");
+        assert_eq!(
+            reconciled.status,
+            OfflineStatus::Paused,
+            "boot-time reconcile_interrupted_downloads must mark stale Downloading rows as Paused"
+        );
+
+        // 3. Enable offline.auto_clean_watched and save watched completion -> local cached copy is cleaned automatically.
+        reopened
+            .set_setting(
+                SETTING_OFFLINE_AUTO_CLEAN_WATCHED.to_string(),
+                "true".to_string(),
+            )
+            .await
+            .unwrap();
+        reopened
+            .save_watch_progress(fira_types::WatchProgress {
+                item_uid: watched_item.uid.0.clone(),
+                position_ms: 95_000,
+                duration_ms: 100_000,
+                is_watched: true,
+                play_count: 1,
+                last_played_at: fira_types::now_ms(),
+                selected_audio_lang: None,
+                selected_sub_lang: None,
+                sub_offset_ms: 0,
+                audio_offset_ms: 0,
+            })
+            .await
+            .unwrap();
+        assert!(
+            reopened
+                .library()
+                .get_offline_download(watched_item.id)
+                .await
+                .unwrap()
+                .is_none(),
+            "watched completed download must be auto-cleaned when offline.auto_clean_watched=true"
+        );
+        assert!(!Path::new(&done.local_path).exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn resolve_offline_target_rejects_hls_m3u8_streams() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_offline_reject_hls_{}_{}",
+            std::process::id(),
+            fira_types::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let media_dir = dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        std::fs::write(
+            media_dir.join("LiveStream.strm"),
+            "https://example.invalid/hls/master.m3u8\n",
+        )
+        .unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "StrmLocal".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+        let items = core.library().list_media(None, 10, 0).await.unwrap();
+        let err = core
+            .resolve_offline_target(items[0].id, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Unsupported);
+        assert!(err.message.to_ascii_lowercase().contains("hls"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

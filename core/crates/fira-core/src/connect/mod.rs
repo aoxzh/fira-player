@@ -39,6 +39,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
+/// 零 FRB 变更内部命令键：把直连/在线/IPTV/未入库 HTTP(S) 流转交至已配对的 Fira Connect 对端播放。
+pub const CMD_CONNECT_PLAY_DIRECT: &str = "__fira_cmd__:connect:play_direct";
+
 /// 设置项：本机在其他设备上显示的名字。
 pub const SETTING_DEVICE_NAME: &str = "connect.device_name";
 /// 设置项：是否允许其他设备控制本机（默认允许，仍需配对）。
@@ -844,6 +847,160 @@ impl FiraCore {
         }
     }
 
+    /// 向已配对的 Fira Connect 对端设备投送直连 HTTP(S) 流（支持 Direct Mode / 在线流 / IPTV / 未入库视频）。
+    ///
+    /// - 严格校验 `http://` / `https://` 协议并拒绝云元数据/未指定地址；
+    /// - 若 URI 指向本机 `127.0.0.1` 回环代理或带有自定义请求头，则通过本机 Connect LAN 流服务器安全中继，
+    ///   保证凭据与请求头不离开本机，且远端设备能通过局域网 IP 可达地播放。
+    pub async fn connect_play_direct_on(
+        &self,
+        device_id: String,
+        uri: String,
+        title: String,
+        headers: Vec<(String, String)>,
+        position_ms: u64,
+    ) -> Result<QueueReport> {
+        let trimmed_device = device_id.trim();
+        if trimmed_device.is_empty() {
+            return Err(FiraError::invalid("connect:play_direct missing device_id"));
+        }
+        let parsed = crate::ssrf::validate_outbound_url(
+            &uri,
+            crate::ssrf::OutboundUrlPolicy::AllowExplicitLanOrLoopback,
+        )?;
+        let (host, port) = self
+            .connect
+            .device_addr(trimmed_device)
+            .ok_or_else(|| unknown_device(trimmed_device))?;
+        let session = self.ensure_session(trimmed_device).await?;
+
+        let clean_headers: Vec<(String, String)> = headers
+            .into_iter()
+            .filter_map(|(k, v)| {
+                let k = k.trim();
+                let v = v.trim();
+                if k.is_empty()
+                    || v.is_empty()
+                    || k.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0)
+                    || v.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0)
+                {
+                    return None;
+                }
+                Some((k.to_string(), v.to_string()))
+            })
+            .collect();
+
+        let is_loopback = parsed.host_str().is_some_and(|h| {
+            let clean = h
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .to_ascii_lowercase();
+            clean == "localhost"
+                || clean.ends_with(".localhost")
+                || clean.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+        });
+
+        let ext = stream::extension_from_uri_or_container("", parsed.as_str());
+        let resolved_title = if title.trim().is_empty() {
+            "Direct Stream".to_string()
+        } else {
+            title.trim().to_string()
+        };
+
+        let peer_stream_url = if is_loopback || !clean_headers.is_empty() {
+            let loopback_url = if is_loopback {
+                parsed.to_string()
+            } else {
+                self.proxy
+                    .register_remote_http_stream(parsed.to_string(), clean_headers)
+                    .await?
+            };
+            let listen_port = {
+                let p = self.connect.port();
+                if p != 0 {
+                    p
+                } else {
+                    port
+                }
+            };
+            let local_ip = local_ip_for(&host, port).await?;
+            let content_type = stream::content_type_for_extension(&ext).to_string();
+            let token = self.connect.tokens.issue(stream::StreamEntry {
+                uid: format!("direct-handoff:{}", crypto::random_hex(8)?),
+                title: resolved_title.clone(),
+                subtitle: None,
+                duration_ms: 0,
+                source: stream::StreamSource::Loopback { url: loopback_url },
+                extension: ext.clone(),
+                content_type,
+                artwork: None,
+                created_at: Instant::now(),
+            })?;
+            let host_part = match local_ip {
+                IpAddr::V4(v4) => v4.to_string(),
+                IpAddr::V6(v6) => format!("[{v6}]"),
+            };
+            format!("http://{host_part}:{listen_port}/stream/{token}.{ext}")
+        } else {
+            parsed.to_string()
+        };
+
+        let media_ref = MediaRef {
+            uid: format!("direct:{}", crypto::random_hex(8)?),
+            title: resolved_title,
+            subtitle: None,
+            duration_ms: 0,
+            container: ext,
+            files: Vec::new(),
+            stream_url: Some(peer_stream_url),
+        };
+
+        match session
+            .request(Request::SetQueue {
+                items: vec![media_ref],
+                start: 0,
+                position_ms,
+                play: true,
+            })
+            .await?
+        {
+            Reply::Queued { report } => Ok(report),
+            _ => Err(FiraError::invalid("unexpected reply")),
+        }
+    }
+
+    /// 经 `set_setting` 分发的 `__fira_cmd__:connect:play_direct` RPC 处理器。
+    pub(crate) async fn handle_connect_cmd(&self, key: &str, value: &str) -> Result<()> {
+        if key != CMD_CONNECT_PLAY_DIRECT {
+            return Err(FiraError::unsupported(format!(
+                "unsupported connect command: {key}"
+            )));
+        }
+        #[derive(serde::Deserialize)]
+        struct PlayDirectCmd {
+            device_id: String,
+            uri: String,
+            #[serde(default)]
+            title: String,
+            #[serde(default)]
+            headers: Vec<(String, String)>,
+            #[serde(default)]
+            position_ms: u64,
+        }
+        let cmd: PlayDirectCmd = serde_json::from_str(value.trim())
+            .map_err(|e| FiraError::invalid(format!("invalid connect:play_direct payload: {e}")))?;
+        let _ = self
+            .connect_play_direct_on(
+                cmd.device_id,
+                cmd.uri,
+                cmd.title,
+                cmd.headers,
+                cmd.position_ms,
+            )
+            .await?;
+        Ok(())
+    }
+
     /// 让远端设备播放指定片库条目（转交播放队列），返回队列解析报告。
     pub async fn connect_play_on(
         &self,
@@ -1215,5 +1372,83 @@ mod tests {
         assert!(text.ends_with("4567"), "{text}");
 
         core.connect_stop().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn connect_play_direct_rpc_validates_scheme_and_relays_to_paired_peer() {
+        let server = test_core("direct-server").await;
+        let client = test_core("direct-client").await;
+        let port = server.connect_start(opts()).await.unwrap();
+        client.connect_start(opts()).await.unwrap();
+
+        let added = client
+            .connect_add_device("127.0.0.1".into(), port)
+            .await
+            .unwrap();
+        let device_id = added.device_id.clone();
+        let _ = client.connect_pair(device_id.clone()).await.unwrap();
+        let code = wait_for_code(&server, Duration::from_secs(5)).expect("pairing code");
+        client
+            .connect_pair_confirm(device_id.clone(), code)
+            .await
+            .unwrap();
+
+        // 1. Non-HTTP(S) schemes must be rejected.
+        let bad_payload = serde_json::json!({
+            "device_id": device_id,
+            "uri": "file:///etc/passwd",
+            "title": "Evil",
+            "headers": [],
+            "position_ms": 0
+        })
+        .to_string();
+        assert!(client
+            .set_setting(CMD_CONNECT_PLAY_DIRECT.to_string(), bad_payload)
+            .await
+            .is_err());
+
+        // 2. Valid HTTP stream with custom headers is proxied & delivered via SetQueue -> LocalCommand::Load.
+        let ok_payload = serde_json::json!({
+            "device_id": device_id,
+            "uri": "http://192.0.2.10:8080/live/channel.m3u8",
+            "title": "IPTV HD",
+            "headers": [["Referer", "https://example.invalid/"]],
+            "position_ms": 42_000
+        })
+        .to_string();
+        client
+            .set_setting(CMD_CONNECT_PLAY_DIRECT.to_string(), ok_payload)
+            .await
+            .unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut loaded = None;
+        while Instant::now() < deadline {
+            for cmd in server.connect_poll_commands() {
+                if let LocalCommand::PlayQueue {
+                    items, position_ms, ..
+                } = cmd
+                {
+                    if let Some(first) = items.into_iter().next() {
+                        loaded = Some((first.uri, first.title, position_ms));
+                        break;
+                    }
+                }
+            }
+            if loaded.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let (uri, title, pos) = loaded.expect("peer must receive LocalCommand::Load");
+        assert!(
+            uri.contains("/stream/"),
+            "header-bearing URI must be relayed: {uri}"
+        );
+        assert_eq!(title, "IPTV HD");
+        assert_eq!(pos, 42_000);
+
+        let _ = client.connect_stop().await;
+        let _ = server.connect_stop().await;
     }
 }

@@ -136,6 +136,7 @@ mod tests {
                 status: 200,
                 headers: BTreeMap::from([("X-Example".into(), "yes".into())]),
                 text: r#"{"ok":true}"#.into(),
+                bytes: None,
             })
         }
     }

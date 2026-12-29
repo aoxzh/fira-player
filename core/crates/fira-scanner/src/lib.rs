@@ -53,11 +53,15 @@ pub use strm::{parse_strm, parse_strm_bytes, ParsedStrm};
 
 use crate::filename::{parse_video_filename, ParsedFilename};
 use crate::shared_index::ShardEntry;
-use fira_types::{HdrFormat, MediaStreamInfo, Result, StreamKind, VideoProbeInfo};
+use fira_types::{
+    ErrorCode, FiraError, HdrFormat, MediaStreamInfo, Result, StreamKind, VideoProbeInfo,
+};
 use fira_vfs::{EntryKind, Vfs, VfsPath};
 use futures_util::stream::{self, StreamExt};
 use std::collections::HashMap;
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 /// 支持的视频与光盘镜像文件扩展名（小写）。
 pub const VIDEO_EXTENSIONS: &[&str] = &[
@@ -147,6 +151,17 @@ pub struct ScanOptions {
     pub track_nfo_changes: bool,
     /// 可选的已缓存视频探测结果（`vfs_path -> VideoProbeInfo`），供仅 NFO 变更的增量刷新直接复用而无需重复探测视频文件。
     pub known_probes: HashMap<String, VideoProbeInfo>,
+    /// 可选协作式取消标记：置 `true` 后扫描器将在下一安全点（列目录/单文件探测/批次回调前）尽快返回 `ErrorCode::Cancelled`。
+    pub cancel: Option<Arc<AtomicBool>>,
+}
+
+impl ScanOptions {
+    /// 返回是否已收到外部协作式取消请求。
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+    }
 }
 
 impl Default for ScanOptions {
@@ -161,6 +176,7 @@ impl Default for ScanOptions {
             known_nfo_fingerprints: HashMap::new(),
             track_nfo_changes: false,
             known_probes: HashMap::new(),
+            cancel: None,
         }
     }
 }
@@ -379,6 +395,9 @@ where
     let probe_concurrency = concurrency;
 
     while !current_level.is_empty() {
+        if options.is_cancelled() {
+            return Err(FiraError::new(ErrorCode::Cancelled, "scan cancelled"));
+        }
         // 同一层目录优先遍历正片与分季目录，再遍历 Extras/特典等二级目录，确保流式入库时父影片/剧集先建库；
         // 同层互不为祖先，按 VFS 建议并发度并行执行 `list_dir` 显著加速大库与远端 NAS 遍历。
         current_level.sort_by_key(|p| {
@@ -387,14 +406,24 @@ where
         });
         let mut next_level: Vec<VfsPath> = Vec::new();
         let mut listed_stream = stream::iter(current_level.into_iter().map(|dir| async move {
+            if options.is_cancelled() {
+                return (
+                    dir,
+                    Err(FiraError::new(ErrorCode::Cancelled, "scan cancelled")),
+                );
+            }
             let res = vfs.list_dir(&dir).await;
             (dir, res)
         }))
         .buffered(concurrency);
 
         while let Some((dir, entries_res)) = listed_stream.next().await {
+            if options.is_cancelled() {
+                return Err(FiraError::new(ErrorCode::Cancelled, "scan cancelled"));
+            }
             let entries = match entries_res {
                 Ok(e) => e,
+                Err(err) if err.code == ErrorCode::Cancelled => return Err(err),
                 Err(err) => {
                     if is_root_level {
                         // 根目录本身列目录失败（断连 / 认证失败 / 路径不存在）必须把错误冒泡给调用方，
@@ -1258,7 +1287,9 @@ where
                                     .map(|(_, _, p)| p.clone())
                             };
 
-                            let probe = if reused_probe.is_some() {
+                            let probe = if options.is_cancelled() {
+                                None
+                            } else if reused_probe.is_some() {
                                 reused_probe
                             } else if video_unchanged {
                                 // 视频文件 `(size, mtime_ms)` 未变更且仅因 `.nfo` 变更触发增量刷新：
@@ -1391,6 +1422,9 @@ where
             .collect()
             .await;
 
+            if options.is_cancelled() {
+                return Err(FiraError::new(ErrorCode::Cancelled, "scan cancelled"));
+            }
             let mut shard_entries: Vec<ShardEntry> = Vec::with_capacity(processed_dir.len());
             let mut dir_batch: Vec<ScannedVideo> = Vec::with_capacity(processed_dir.len());
             for (shard_entry, scanned, entry_dirty) in processed_dir {
@@ -4819,6 +4853,68 @@ mod tests {
             .sidecar_episode_thumb
             .as_ref()
             .is_some_and(|p| p.as_str().ends_with("metadata/Ep01.jpg")));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn scan_directory_streaming_honors_cooperative_cancel_token() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira-scanner-cancel-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(dir.join("DirA")).unwrap();
+        std::fs::create_dir_all(dir.join("DirB")).unwrap();
+        std::fs::write(dir.join("DirA/MovieA (2024).mkv"), b"a").unwrap();
+        std::fs::write(dir.join("DirB/MovieB (2024).mkv"), b"b").unwrap();
+
+        let vfs = fira_vfs::LocalVfs::new(&dir).unwrap();
+        let cancel = Arc::new(AtomicBool::new(true));
+        let err = scan_directory_with_report(
+            &vfs,
+            &VfsPath::root(),
+            &ScanOptions {
+                probe_headers: false,
+                use_shared_index: false,
+                cancel: Some(cancel),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("pre-cancelled scan must return ErrorCode::Cancelled");
+        assert_eq!(err.code, ErrorCode::Cancelled);
+
+        // 中途在首个批次回调中触发取消，后续目录不再继续遍历。
+        let cancel_mid = Arc::new(AtomicBool::new(false));
+        let cancel_trigger = Arc::clone(&cancel_mid);
+        let batches = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let batches_ref = Arc::clone(&batches);
+        let err = scan_directory_streaming(
+            &vfs,
+            &VfsPath::root(),
+            &ScanOptions {
+                probe_headers: false,
+                use_shared_index: false,
+                cancel: Some(cancel_mid),
+                ..Default::default()
+            },
+            move |_batch| {
+                let trigger = Arc::clone(&cancel_trigger);
+                let count = Arc::clone(&batches_ref);
+                async move {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    trigger.store(true, Ordering::SeqCst);
+                    Ok(())
+                }
+            },
+        )
+        .await
+        .expect_err("mid-scan cancellation must abort remaining dirs");
+        assert_eq!(err.code, ErrorCode::Cancelled);
+        assert_eq!(batches.load(Ordering::SeqCst), 1);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

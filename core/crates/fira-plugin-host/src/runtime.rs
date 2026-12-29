@@ -688,29 +688,47 @@ impl PluginRuntime for JsRuntime {
             };
 
             match tx.send(req) {
-                Ok(()) => match reply_rx.await {
-                    Ok(result) => {
-                        if result.is_err() {
+                Ok(()) => {
+                    // QuickJS 中断回调在同步宿主调用（如阻塞 HTTP / 原生扩展）期间不会触发，
+                    // 因此必须在异步外层套一层 `tokio::time::timeout` 防护，超时后丢弃卡死的工作线程。
+                    let grace = self
+                        .call_timeout
+                        .min(Duration::from_secs(2))
+                        .max(Duration::from_millis(100));
+                    let outer_timeout = self.call_timeout.saturating_add(grace);
+                    match tokio::time::timeout(outer_timeout, reply_rx).await {
+                        Ok(Ok(result)) => {
+                            if result.is_err() {
+                                if let Ok(mut slot) = self.worker.lock() {
+                                    *slot = None;
+                                }
+                            }
+                            return result;
+                        }
+                        Ok(Err(_)) => {
                             if let Ok(mut slot) = self.worker.lock() {
                                 *slot = None;
                             }
+                            return Err(FiraError::new(
+                                ErrorCode::Plugin,
+                                format!(
+                                    "插件 {} 的 {} 调用线程异常退出",
+                                    self.manifest.id,
+                                    capability_name(capability)
+                                ),
+                            ));
                         }
-                        return result;
-                    }
-                    Err(_) => {
-                        if let Ok(mut slot) = self.worker.lock() {
-                            *slot = None;
+                        Err(_) => {
+                            if let Ok(mut slot) = self.worker.lock() {
+                                *slot = None;
+                            }
+                            return Err(timeout_error(
+                                &self.manifest.id,
+                                capability_name(capability),
+                            ));
                         }
-                        return Err(FiraError::new(
-                            ErrorCode::Plugin,
-                            format!(
-                                "插件 {} 的 {} 调用线程异常退出",
-                                self.manifest.id,
-                                capability_name(capability)
-                            ),
-                        ));
                     }
-                },
+                }
                 Err(std_mpsc::SendError(returned)) => {
                     // 旧工作线程已达到 max_calls 或空闲 TTL 退出，自动重建重试一次。
                     if let Ok(mut slot) = self.worker.lock() {
@@ -1203,6 +1221,7 @@ mod tests {
                     status: 200,
                     headers: BTreeMap::new(),
                     text: text.to_string(),
+                    bytes: None,
                 },
             }
         }
@@ -1475,6 +1494,7 @@ mod tests {
                     status: 200,
                     headers: BTreeMap::new(),
                     text: text.into(),
+                    bytes: None,
                 })
             }
         }
@@ -1663,6 +1683,7 @@ mod tests {
                     status: 200,
                     headers: BTreeMap::new(),
                     text: "{}".into(),
+                    bytes: None,
                 })
             }
         }
@@ -1701,5 +1722,91 @@ mod tests {
         assert!(!looks_like_module(
             r#"const s = "export nope"; function y() {}"#
         ));
+    }
+
+    #[tokio::test]
+    async fn host_http_bytes_preserves_arbitrary_binary_payload_without_utf8_corruption() {
+        let raw_payload = vec![0x00u8, 0x80, 0xFE, 0xFF, 0x01, 0xC3, 0x28, 0x7F, 0xA5];
+        struct BinaryTransport(Vec<u8>);
+        impl HttpTransport for BinaryTransport {
+            fn fetch(&self, _: HttpRequest) -> std::result::Result<HttpResponse, HostError> {
+                Ok(HttpResponse::from_bytes(
+                    200,
+                    BTreeMap::from([("content-type".into(), "application/octet-stream".into())]),
+                    self.0.clone(),
+                ))
+            }
+        }
+        let runtime = runtime_with_transport(
+            &["cdn.example.com"],
+            r#"async function search() {
+                const res = await host.http.get("https://cdn.example.com/sub.bin");
+                const buf = await res.bytes();
+                return { bytes: Array.from(buf) };
+            }"#,
+            Arc::new(BinaryTransport(raw_payload.clone())),
+        );
+        let out = runtime.call(Capability::Search, json!({})).await.unwrap();
+        let got: Vec<u8> = out["bytes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_u64().unwrap() as u8)
+            .collect();
+        assert_eq!(got, raw_payload);
+    }
+
+    #[tokio::test]
+    async fn js_runtime_outer_timeout_recovers_from_blocking_host_http_call() {
+        use std::sync::atomic::AtomicUsize;
+        struct WedgedOnceTransport {
+            calls: AtomicUsize,
+        }
+        impl HttpTransport for WedgedOnceTransport {
+            fn fetch(&self, _: HttpRequest) -> std::result::Result<HttpResponse, HostError> {
+                let n = self.calls.fetch_add(1, Ordering::SeqCst);
+                if n == 0 {
+                    // 阻塞时间远大于 call_timeout，QuickJS interrupt handler 在宿主阻塞调用期间不会触发，
+                    // 验证外层 tokio::time::timeout 能够及时返回超时并在下一次调用自动重建工作线程。
+                    std::thread::sleep(Duration::from_millis(800));
+                }
+                Ok(HttpResponse::from_bytes(
+                    200,
+                    BTreeMap::new(),
+                    br#"{"ok":true}"#.to_vec(),
+                ))
+            }
+        }
+        let transport = Arc::new(WedgedOnceTransport {
+            calls: AtomicUsize::new(0),
+        });
+        let mut runtime = runtime_with_transport(
+            &["slow.example.com"],
+            r#"async function search() {
+                const res = await host.http.get("https://slow.example.com/hang");
+                return await res.json();
+            }"#,
+            transport,
+        );
+        runtime.set_call_timeout(Duration::from_millis(60));
+
+        let started = Instant::now();
+        let err = runtime
+            .call(Capability::Search, json!({}))
+            .await
+            .expect_err("blocking host HTTP must hit outer tokio timeout");
+        assert_eq!(err.code, ErrorCode::Plugin);
+        assert!(
+            started.elapsed() < Duration::from_millis(600),
+            "outer timeout should fire well before 800ms blocking sleep, elapsed={:?}",
+            started.elapsed()
+        );
+
+        // 工作线程已被丢弃，下一次调用应自动重建并快速成功。
+        let ok = runtime
+            .call(Capability::Search, json!({}))
+            .await
+            .expect("fresh worker must succeed after timeout");
+        assert_eq!(ok["ok"], true);
     }
 }

@@ -776,6 +776,7 @@ mod tests {
                 status: 200,
                 headers: BTreeMap::new(),
                 text: r#"{"ok":true}"#.into(),
+                bytes: None,
             })
         }
     }

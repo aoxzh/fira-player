@@ -291,30 +291,49 @@ async fn handle_avtransport_soap(
         "SetAVTransportURI" => {
             let uri = xml_tag_text(&body_str, "CurrentURI").unwrap_or_default();
             let meta = xml_tag_text(&body_str, "CurrentURIMetaData").unwrap_or_default();
-            if uri.starts_with("http://") || uri.starts_with("https://") {
-                *st.current_uri.lock().await = uri.clone();
-                *st.current_meta.lock().await = meta.clone();
-                let (title, subtitle, duration_ms) = parse_didl_summary(&meta, &uri);
-                let container = crate::connect::stream::extension_from_uri_or_container("", &uri);
-                let target = PlaybackTarget {
-                    item_id: MediaItemId(0),
-                    item_uid: format!("dlna:{uri}"),
-                    title,
-                    subtitle,
-                    uri,
-                    via_proxy: false,
-                    container,
-                    size_bytes: 0,
-                    resume_position_ms: 0,
-                    duration_ms,
-                    external_subtitles: Vec::new(),
-                };
-                st.connect.enqueue_command(LocalCommand::PlayQueue {
-                    items: vec![target],
-                    start: 0,
-                    position_ms: 0,
-                    play: true,
-                });
+            match crate::ssrf::validate_outbound_url(
+                &uri,
+                crate::ssrf::OutboundUrlPolicy::DlnaReceiverUri,
+            ) {
+                Ok(validated) => {
+                    let clean_uri = validated.to_string();
+                    *st.current_uri.lock().await = clean_uri.clone();
+                    *st.current_meta.lock().await = meta.clone();
+                    let (title, subtitle, duration_ms) = parse_didl_summary(&meta, &clean_uri);
+                    let container =
+                        crate::connect::stream::extension_from_uri_or_container("", &clean_uri);
+                    let target = PlaybackTarget {
+                        item_id: MediaItemId(0),
+                        item_uid: format!("dlna:{clean_uri}"),
+                        title,
+                        subtitle,
+                        uri: clean_uri,
+                        via_proxy: false,
+                        container,
+                        size_bytes: 0,
+                        resume_position_ms: 0,
+                        duration_ms,
+                        external_subtitles: Vec::new(),
+                    };
+                    st.connect.enqueue_command(LocalCommand::PlayQueue {
+                        items: vec![target],
+                        start: 0,
+                        position_ms: 0,
+                        play: true,
+                    });
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        target: "fira_core::dlna_receiver",
+                        error = %err,
+                        "rejected unsafe SetAVTransportURI target"
+                    );
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        [(header::CONTENT_TYPE, "text/xml; charset=\"utf-8\"")],
+                        r#"<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault><faultcode>s:Client</faultcode><faultstring>UPnPError</faultstring><detail><UPnPError xmlns="urn:schemas-upnp-org:control-1-0"><errorCode>716</errorCode><errorDescription>Resource not allowed</errorDescription></UPnPError></detail></s:Fault></s:Body></s:Envelope>"#.to_string(),
+                    );
+                }
             }
             String::new()
         }
@@ -473,7 +492,11 @@ fn sanitize_soap_action_name(action: &str) -> &str {
     }
 }
 
-fn soap_ok(service: &str, action: &str, inner: &str) -> impl IntoResponse {
+fn soap_ok(
+    service: &str,
+    action: &str,
+    inner: &str,
+) -> (StatusCode, [(header::HeaderName, &'static str); 1], String) {
     let act = sanitize_soap_action_name(action);
     let body = format!(
         concat!(
@@ -598,13 +621,19 @@ fn xml_unescape(raw: &str) -> String {
         .replace("&amp;", "&")
 }
 
-fn detect_lan_ipv4() -> Option<Ipv4Addr> {
+fn probe_default_route_ipv4() -> Option<Ipv4Addr> {
     let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
     sock.connect("8.8.8.8:80").ok()?;
     match sock.local_addr().ok()?.ip() {
         std::net::IpAddr::V4(ip) if !ip.is_loopback() => Some(ip),
         _ => None,
     }
+}
+
+fn detect_lan_ipv4() -> Option<Ipv4Addr> {
+    let candidates = crate::cast::dlna_probe::enumerate_lan_ipv4_interfaces();
+    let route_hint = probe_default_route_ipv4();
+    crate::cast::dlna_probe::select_best_local_lan_ipv4(&candidates, route_hint).or(route_hint)
 }
 
 async fn run_ssdp_responder(
@@ -692,7 +721,15 @@ async fn run_ssdp_responder(
 }
 
 fn bind_ssdp_socket() -> std::io::Result<UdpSocket> {
-    let sock = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, SSDP_PORT))?;
+    let socket = socket2::Socket::new(
+        socket2::Domain::IPV4,
+        socket2::Type::DGRAM,
+        Some(socket2::Protocol::UDP),
+    )?;
+    socket.set_reuse_address(true)?;
+    let addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, SSDP_PORT));
+    socket.bind(&addr.into())?;
+    let sock: UdpSocket = socket.into();
     let _ = sock.join_multicast_v4(&SSDP_ADDR, &Ipv4Addr::UNSPECIFIED);
     Ok(sock)
 }
@@ -775,6 +812,28 @@ mod tests {
             }
             other => panic!("unexpected command: {other:?}"),
         }
+
+        // SSRF vectors (loopback + cloud metadata) must be rejected with 400 and never enqueued.
+        for evil_uri in [
+            "http://127.0.0.1:49152/stream/secret",
+            "http://169.254.169.254/latest/meta-data/",
+        ] {
+            let bad_soap = format!(
+                r#"<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:SetAVTransportURI xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID><CurrentURI>{evil_uri}</CurrentURI><CurrentURIMetaData></CurrentURIMetaData></u:SetAVTransportURI></s:Body></s:Envelope>"#
+            );
+            let resp = client
+                .post(format!("http://127.0.0.1:{port}/upnp/control/avtransport"))
+                .header(
+                    "SOAPACTION",
+                    "\"urn:schemas-upnp-org:service:AVTransport:1#SetAVTransportURI\"",
+                )
+                .body(bad_soap)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        }
+        assert!(hub.take_commands().is_empty());
 
         running.stop();
         let _ = std::fs::remove_dir_all(&dir);

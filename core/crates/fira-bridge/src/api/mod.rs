@@ -2190,11 +2190,7 @@ pub fn clear_watch_progress(item_id: i64) -> std::result::Result<(), String> {
 pub fn set_favorite(item_id: i64, favorite: bool) -> std::result::Result<(), String> {
     let st = state().map_err(|e| e.to_string())?;
     st.runtime
-        .block_on(
-            st.core
-                .library()
-                .set_favorite(MediaItemId(item_id), favorite),
-        )
+        .block_on(st.core.set_favorite(MediaItemId(item_id), favorite))
         .map_err(|e| e.to_string())
 }
 

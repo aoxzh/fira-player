@@ -970,7 +970,7 @@ where
     Ok(out)
 }
 
-/// 分块写完整数据。
+/// 分块写完整数据（兼容服务端 `wtmax` 小于 `WRITE_CHUNK` 导致的合法短写）。
 async fn write_all<IO>(conn: &mut Nfs3ClientRef<IO>, fh: &nfs_fh3, data: &[u8]) -> Result<()>
 where
     IO: nfs3_client::io::AsyncRead + nfs3_client::io::AsyncWrite + Send,
@@ -987,18 +987,51 @@ where
             stable: stable_how::UNSTABLE,
             data: Opaque::borrowed(chunk),
         };
-        match conn.write(&args).await.map_err(rpc_err)? {
-            nfs3::Nfs3Result::Ok(ok) => {
-                if ok.count as usize != chunk.len() {
-                    return Err(FiraError::new(
-                        ErrorCode::Io,
-                        format!("NFS: 短写 {}/{}", ok.count, chunk.len()),
-                    ));
-                }
-            }
+        let written = match conn.write(&args).await.map_err(rpc_err)? {
+            nfs3::Nfs3Result::Ok(ok) => ok.count,
             nfs3::Nfs3Result::Err((code, _)) => return Err(nfsstat_err(code, "write")),
-        }
-        pos = end;
+        };
+        pos = advance_write_pos(pos, chunk.len(), written)?;
+    }
+    Ok(())
+}
+
+/// 校验并推进 NFS 写偏移：支持服务端 `wtmax` 小于单块大小引起的合法短写，
+/// 拒绝 0 字节无进展写与超出请求长度的异常响应。
+fn advance_write_pos(pos: usize, chunk_len: usize, written: u32) -> Result<usize> {
+    let n = written as usize;
+    if n == 0 {
+        return Err(FiraError::new(
+            ErrorCode::Io,
+            format!("NFS: 零字节短写 (offset={pos}, want={chunk_len})"),
+        ));
+    }
+    if n > chunk_len {
+        return Err(FiraError::new(
+            ErrorCode::Io,
+            format!("NFS: 异常写长度 {n}/{chunk_len}"),
+        ));
+    }
+    Ok(pos + n)
+}
+
+#[cfg(test)]
+async fn write_all_with<'a, F, Fut>(
+    data: &'a [u8],
+    chunk_limit: usize,
+    mut write_chunk: F,
+) -> Result<()>
+where
+    F: FnMut(u64, &'a [u8]) -> Fut,
+    Fut: std::future::Future<Output = Result<u32>>,
+{
+    let step = chunk_limit.max(1);
+    let mut pos = 0usize;
+    while pos < data.len() {
+        let end = (pos + step).min(data.len());
+        let chunk = &data[pos..end];
+        let written = write_chunk(pos as u64, chunk).await?;
+        pos = advance_write_pos(pos, chunk.len(), written)?;
     }
     Ok(())
 }
@@ -1591,5 +1624,37 @@ mod tests {
         .expect("reused timed-out session should remount once and succeed");
         assert_eq!(val, 2);
         assert_eq!(mounts.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn write_all_advances_across_64kib_short_writes_and_rejects_zero_progress() {
+        // 模拟 64 KiB wtmax NFSv3 导出，写入 200 KiB（> 64 KiB）时每次只接受 64 KiB。
+        let payload: Vec<u8> = (0..200 * 1024usize).map(|i| (i % 251) as u8).collect();
+        let written = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::<u8>::new()));
+        let offsets = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::<u64>::new()));
+
+        let w_ref = std::sync::Arc::clone(&written);
+        let o_ref = std::sync::Arc::clone(&offsets);
+        write_all_with(&payload, WRITE_CHUNK, move |offset, chunk| {
+            let w_ref = std::sync::Arc::clone(&w_ref);
+            let o_ref = std::sync::Arc::clone(&o_ref);
+            async move {
+                o_ref.lock().await.push(offset);
+                let accept = chunk.len().min(64 * 1024);
+                w_ref.lock().await.extend_from_slice(&chunk[..accept]);
+                Ok(accept as u32)
+            }
+        })
+        .await
+        .expect("short writes must advance pos += ok.count");
+
+        assert_eq!(*written.lock().await, payload);
+        assert_eq!(*offsets.lock().await, vec![0, 65_536, 131_072, 196_608]);
+
+        // 零字节短写必须报错而不是死循环。
+        let err = write_all_with(&payload[..128], WRITE_CHUNK, |_, _| async { Ok(0) })
+            .await
+            .expect_err("zero-byte write must fail");
+        assert_eq!(err.code, ErrorCode::Io);
     }
 }

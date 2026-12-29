@@ -323,6 +323,7 @@ impl OpenListVfs {
     pub async fn list_entries(&self, dir: &VfsPath) -> Result<Vec<OpenListEntry>> {
         let remote_path = self.remote_path(dir);
         let mut all = Vec::new();
+        let mut seen_raw: u64 = 0;
         let mut page: u32 = 1;
 
         while page <= MAX_LIST_PAGES {
@@ -334,13 +335,16 @@ impl OpenListVfs {
                 "refresh": self.refresh,
             });
             let data = self.post_api("/api/fs/list", &payload).await?;
-            let total = data.get("total").and_then(Value::as_u64).unwrap_or(0);
+            // 部分存储驱动会省略 `total` 或固定返回 `0`：此时只能依赖页大小与空页判断末尾，
+            // 绝不能在 `total == 0` 时把第一页就误判为 `all.len() >= total` 而提前终止。
+            let total = data.get("total").and_then(Value::as_u64).filter(|&t| t > 0);
             let Some(content) = data.get("content").and_then(Value::as_array) else {
                 break;
             };
             if content.is_empty() {
                 break;
             }
+            seen_raw = seen_raw.saturating_add(content.len() as u64);
             for item in content {
                 let name = item
                     .get("name")
@@ -391,7 +395,7 @@ impl OpenListVfs {
                 });
             }
 
-            if (all.len() as u64) >= total || (content.len() as u32) < self.per_page {
+            if total.is_some_and(|t| seen_raw >= t) || (content.len() as u32) < self.per_page {
                 break;
             }
             page += 1;
@@ -1200,6 +1204,50 @@ mod tests {
             .await
             .expect("capped 200 OK read");
         assert_eq!(slice.as_ref(), &(15u8..25u8).collect::<Vec<u8>>()[..]);
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn openlist_paginates_past_page_one_when_total_is_zero_or_missing() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+
+        let server = tokio::spawn(async move {
+            for _ in 0..4 {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = vec![0u8; 4096];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                if n == 0 {
+                    continue;
+                }
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let body_part = req.split("\r\n\r\n").nth(1).unwrap_or("");
+                let v: Value = serde_json::from_str(body_part).unwrap_or(Value::Null);
+                let page = v.get("page").and_then(Value::as_u64).unwrap_or(1);
+                // 第 1 页 total=0（2 条，等于 per_page），第 2 页省略 total（1 条 < per_page -> 终止）。
+                let json_body = if page == 1 {
+                    r#"{"code":200,"message":"success","data":{"total":0,"content":[{"name":"Ep01.mkv","size":100,"is_dir":false},{"name":"Ep02.mkv","size":100,"is_dir":false}]}}"#
+                } else {
+                    r#"{"code":200,"message":"success","data":{"content":[{"name":"Ep03.mkv","size":100,"is_dir":false}]}}"#
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    json_body.len(),
+                    json_body
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let mut cfg = OpenListConfig::new(format!("http://{addr}"));
+        cfg.per_page = 2;
+        let vfs = OpenListVfs::new(cfg).expect("openlist vfs");
+        let entries = vfs.list_dir(&VfsPath::root()).await.expect("list_dir");
+        let names: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(names, vec!["Ep01.mkv", "Ep02.mkv", "Ep03.mkv"]);
 
         server.abort();
     }

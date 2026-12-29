@@ -27,7 +27,9 @@ pub mod playback_diagnostics;
 pub mod plugins;
 pub mod scrobbler;
 pub mod source_browse;
+pub mod source_diagnose;
 pub mod speed_test;
+pub mod ssrf;
 pub mod stats_rpc;
 pub mod stream_proxy;
 pub mod subtitles_danmaku;
@@ -58,8 +60,9 @@ pub use discovery::{DiscoveredKind, DiscoveredService, DiscoveryProtocol};
 pub use enrich::{
     parse_bangumi_subject_genres_and_credits, parse_tmdb_detail_genres_and_credits,
     ApplyEnrichResult, BatchScrapeResult, EnrichConfigStatus, EnrichRunStats, MatchWorkbenchItem,
-    SearchEnrichCandidate, CMD_ENRICH_APPLY_CANDIDATE, CMD_ENRICH_SET_MANUAL_OVERWRITE_NEXT,
-    CMD_RESULT_ENRICH_PREFIX, CRED_BANGUMI_TOKEN, CRED_TMDB_API_KEY,
+    SearchEnrichCandidate, CMD_ENRICH_APPLY_CANDIDATE, CMD_ENRICH_CANCEL,
+    CMD_ENRICH_SET_MANUAL_OVERWRITE_NEXT, CMD_RESULT_ENRICH_PREFIX, CRED_BANGUMI_TOKEN,
+    CRED_TMDB_API_KEY,
 };
 pub use fira_enrich::{
     decode_subtitle_bytes, BangumiWatchingAnime, ScrobbleAction, ScrobbleMediaIds, ScrobbleOutcome,
@@ -102,6 +105,7 @@ pub fn compute_resume_position_ms(
 
 /// 设置键：当前激活的家庭档案 ID（默认指向 `"owner"` 主档案）。
 pub const SETTING_ACTIVE_PROFILE_ID: &str = "profile.active_id";
+pub use connect::CMD_CONNECT_PLAY_DIRECT;
 pub use fira_media_probe::trickplay::{
     encode_bif, encode_bif_from_frames, BifFrameEntry, BifHeader, BifIndex, TrickplaySheet,
     TrickplaySpriteCue,
@@ -137,8 +141,10 @@ pub use nsfw_plugin::{
 pub use offline::{
     OfflineSourceIdentity, OfflineStorageSummary, DEFAULT_OFFLINE_QUOTA_MB,
     OFFLINE_QUOTA_EXCEEDED_ERR, OFFLINE_SOURCE_CHANGED_ERR, OFFLINE_WIFI_ONLY_BLOCKED_ERR,
-    SETTING_NETWORK_METERED, SETTING_OFFLINE_QUOTA_MB, SETTING_OFFLINE_WIFI_ONLY,
+    SETTING_NETWORK_METERED, SETTING_OFFLINE_AUTO_CLEAN_WATCHED, SETTING_OFFLINE_QUOTA_MB,
+    SETTING_OFFLINE_WIFI_ONLY,
 };
+pub use playback_diagnostics::CMD_PLAYBACK_STOP_SESSION;
 pub use plugins::{
     parse_glsl_metadata, GalleryPluginView, InstalledPluginInfo, InstalledShaderFile,
     InstalledShaderPack, PluginSettingFieldView, PluginSettingsSnapshot,
@@ -150,21 +156,25 @@ pub use plugins::{
 };
 pub use scrobbler::{
     ScrobbleProviderReport, ScrobblerConfig, ScrobblerCredentialStatus, TraktPlaybackSyncReport,
-    TraktSyncReport, CRED_BANGUMI_ACCESS_TOKEN, CRED_SIMKL_ACCESS_TOKEN, CRED_SIMKL_CLIENT_ID,
+    TraktSyncReport, CMD_RESULT_SCROBBLER_SIMKL_SYNC, CMD_SCROBBLER_SIMKL_SYNC,
+    CRED_BANGUMI_ACCESS_TOKEN, CRED_SIMKL_ACCESS_TOKEN, CRED_SIMKL_CLIENT_ID,
     CRED_TRAKT_ACCESS_TOKEN, CRED_TRAKT_CLIENT_ID, CRED_TRAKT_CLIENT_SECRET,
     CRED_TRAKT_REFRESH_TOKEN, DEFAULT_AUTO_SCROBBLE_THRESHOLD_PERCENT,
+    QUERY_SCROBBLER_BANGUMI_WATCHING,
 };
 pub use source_browse::{SourceListing, SourceVideoEntry};
+pub use source_diagnose::{SourceDiagnoseResult, QUERY_SOURCE_DIAGNOSE_PREFIX};
 pub use speed_test::{
     SourceSpeedTestReport, DEFAULT_SPEED_TEST_SAMPLE_BYTES, MAX_SPEED_TEST_SAMPLE_BYTES,
 };
 pub use stream_proxy::LoopbackStreamProxy;
 pub use subtitles_danmaku::{
-    BilingualTranslationOutcome, BilingualTranslationRequest, DanmakuFetchResult, LoadedTrickplay,
-    NfoWriteReport, OnlineSubtitleDownloadResult, SaveSubtitleSidecarOutcome,
-    SaveSubtitleSidecarRequest, TrickplayFrame, CMD_RESULT_SUBTITLE_PREFIX,
-    CMD_SUBTITLE_SAVE_SIDECAR, CRED_AI_TRANSLATOR_API_KEY, CRED_DANDANPLAY_APP_ID,
-    CRED_DANDANPLAY_APP_SECRET, CRED_OPENSUBTITLES_API_KEY,
+    BilingualTranslationOutcome, BilingualTranslationRequest, DanmakuFetchResult,
+    DirectTrickplayFrame, LoadedTrickplay, NfoWriteReport, OnlineSubtitleDownloadResult,
+    SaveSubtitleSidecarOutcome, SaveSubtitleSidecarRequest, TrickplayFrame,
+    CMD_RESULT_SUBTITLE_PREFIX, CMD_SUBTITLE_SAVE_SIDECAR, CRED_AI_TRANSLATOR_API_KEY,
+    CRED_DANDANPLAY_APP_ID, CRED_DANDANPLAY_APP_SECRET, CRED_OPENSUBTITLES_API_KEY,
+    QUERY_TRICKPLAY_DIRECT_PREFIX,
 };
 pub use sync_engine::{
     SyncConfig, SyncConfigureInput, SyncReport, CMD_RESULT_SYNC_REPLAY_PENDING,
@@ -218,6 +228,8 @@ pub const CMD_RESULT_RESCAN_ALL_SOURCES: &str = "__fira_cmd_result__:rescan_all_
 pub const CMD_RESCAN_SOURCE: &str = "__fira_cmd__:rescan_source";
 /// `CMD_RESCAN_SOURCE` 执行结果 JSON 写入键。
 pub const CMD_RESULT_RESCAN_SOURCE: &str = "__fira_cmd_result__:rescan_source";
+/// 经 `set_setting` 路由的协作式取消扫描命令键（负载 `{"source_id": i64|null}`，缺省或 `null` 表示取消全部进行中的扫描）。
+pub const CMD_SCAN_CANCEL: &str = "__fira_cmd__:scan:cancel";
 /// 实时片源导入/扫描进度快照只读键（以 `__fira_cmd_result__:` 开头，自动排除跨设备同步与配置备份）。
 pub const SETTING_PROGRESS_SCAN: &str = "__fira_cmd_result__:progress_scan";
 /// 实时元数据刮削进度快照只读键（以 `__fira_cmd_result__:` 开头，自动排除跨设备同步与配置备份）。
@@ -229,6 +241,8 @@ pub const QUERY_PLAYBACK_INFO_PREFIX: &str = "__fira_query__:playback:info:";
 pub const QUERY_PLAYBACK_RENEGOTIATE_PREFIX: &str = "__fira_query__:playback:renegotiate:";
 /// 经 `get_setting` 路由的单条影视 `overlay_json` 富元数据只读查询前缀（零 FRB 变更，含 `local_clearlogo`/`season_posters`/`seasons`/`lock_data` 等）。
 pub const QUERY_MEDIA_OVERLAY_PREFIX: &str = "__fira_query__:media:overlay:";
+/// 经 `get_setting` 路由的单条影视外部 ID 只读查询前缀（返回 `{"tmdb_id", "imdb_id", "bangumi_id", "tvdb_id"}`，受当前家庭档案分级门禁保护）。
+pub const QUERY_MEDIA_EXTERNAL_IDS_PREFIX: &str = "__fira_query__:media:external_ids:";
 
 /// 播放流运行时元数据与转码能力信息（供播放器画质抽屉与播放信息面板展示）。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -415,6 +429,9 @@ pub trait CredentialStore: Send + Sync {
     }
 }
 
+pub(crate) type DirectTrickplayCache =
+    Arc<RwLock<HashMap<(SourceId, String), Option<Arc<subtitles_danmaku::DirectTrickplayData>>>>>;
+
 /// Fira 核心服务实例（由 FFI 桥接层或 `fira-node` 持有）。
 #[derive(Clone)]
 pub struct FiraCore {
@@ -440,13 +457,20 @@ pub struct FiraCore {
     pub(crate) iptv: Arc<OnceLock<iptv::IptvHub>>,
     pub(crate) direct_cache: Arc<direct_mode::DirectModeCache>,
     pub(crate) trickplay_cache: Arc<RwLock<HashMap<MediaItemId, Option<Arc<LoadedTrickplay>>>>>,
+    pub(crate) trickplay_vfs_cache:
+        Arc<RwLock<HashMap<MediaItemId, subtitles_danmaku::CachedTrickplayHandle>>>,
     pub(crate) trickplay_sprite_urls: Arc<RwLock<HashMap<(MediaItemId, String), String>>>,
+    pub(crate) direct_trickplay_cache: DirectTrickplayCache,
+    pub(crate) direct_trickplay_tile_urls: Arc<RwLock<HashMap<String, String>>>,
     pub(crate) search_candidate_cache:
         Arc<RwLock<HashMap<(String, String), fira_enrich::EnrichMatch>>>,
     pub(crate) rpc_results: Arc<std::sync::Mutex<HashMap<String, String>>>,
     pub(crate) manual_overwrite_next: Arc<std::sync::Mutex<std::collections::HashSet<i64>>>,
     pub(crate) manual_overwrite_next_any: Arc<AtomicBool>,
     active_scans: Arc<RwLock<HashMap<SourceId, Arc<AtomicBool>>>>,
+    enrich_cancel: Arc<AtomicBool>,
+    distribution_channel: Arc<RwLock<DistributionChannel>>,
+    bangumi_episode_cache: Arc<RwLock<HashMap<u64, Vec<fira_enrich::BangumiEpisode>>>>,
     playback_streams: Arc<RwLock<HashMap<String, PlaybackStreamRecord>>>,
 }
 
@@ -591,7 +615,10 @@ impl FiraCore {
             iptv: Arc::new(OnceLock::new()),
             direct_cache: Arc::new(direct_mode::DirectModeCache::default()),
             trickplay_cache: Arc::new(RwLock::new(HashMap::new())),
+            trickplay_vfs_cache: Arc::new(RwLock::new(HashMap::new())),
             trickplay_sprite_urls: Arc::new(RwLock::new(HashMap::new())),
+            direct_trickplay_cache: Arc::new(RwLock::new(HashMap::new())),
+            direct_trickplay_tile_urls: Arc::new(RwLock::new(HashMap::new())),
             search_candidate_cache: Arc::new(RwLock::new(HashMap::new())),
             rpc_results: Arc::new(std::sync::Mutex::new(HashMap::new())),
             manual_overwrite_next: Arc::new(
@@ -599,8 +626,23 @@ impl FiraCore {
             ),
             manual_overwrite_next_any: Arc::new(AtomicBool::new(false)),
             active_scans: Arc::new(RwLock::new(HashMap::new())),
+            enrich_cancel: Arc::new(AtomicBool::new(false)),
+            distribution_channel: Arc::new(RwLock::new(
+                option_env!("FIRA_DISTRIBUTION_CHANNEL")
+                    .and_then(DistributionChannel::parse)
+                    .unwrap_or(DistributionChannel::OpenSource),
+            )),
+            bangumi_episode_cache: Arc::new(RwLock::new(HashMap::new())),
             playback_streams: Arc::new(RwLock::new(HashMap::new())),
         };
+        // 启动前先把上次崩溃/强退遗留的 `Downloading` / `Queued` 离线任务状态收口为 `Paused`，释放残留锁。
+        if let Err(err) = core.reconcile_interrupted_downloads().await {
+            tracing::warn!(
+                target: "fira_core::offline",
+                error = %err,
+                "boot-time reconcile_interrupted_downloads failed"
+            );
+        }
         // 启动自愈移至后台 post-boot 任务执行，避免冷启动被全库 FTS5 孤立扫描阻塞（P0-7）。
         let bg_core = core.clone();
         tokio::spawn(async move {
@@ -620,6 +662,42 @@ impl FiraCore {
     /// 数据目录。
     pub fn data_dir(&self) -> &Path {
         &self.data_dir
+    }
+
+    /// 设置当前运行时分发渠道（若编译期已锁定 `FIRA_DISTRIBUTION_CHANNEL=app_store`，则无法降级为 `OpenSource`）。
+    pub fn set_distribution_channel(&self, channel: DistributionChannel) {
+        if option_env!("FIRA_DISTRIBUTION_CHANNEL").and_then(DistributionChannel::parse)
+            == Some(DistributionChannel::AppStore)
+        {
+            return;
+        }
+        if let Ok(mut guard) = self.distribution_channel.write() {
+            *guard = channel;
+        }
+    }
+
+    /// 返回当前生效的分发渠道（编译期锁定 > 内存渠道 > 持久化设置 `app.distribution_channel`）。
+    pub async fn effective_distribution_channel(&self) -> DistributionChannel {
+        if option_env!("FIRA_DISTRIBUTION_CHANNEL").and_then(DistributionChannel::parse)
+            == Some(DistributionChannel::AppStore)
+        {
+            return DistributionChannel::AppStore;
+        }
+        if let Ok(guard) = self.distribution_channel.read() {
+            if *guard == DistributionChannel::AppStore {
+                return DistributionChannel::AppStore;
+            }
+        }
+        if let Ok(Some(raw)) = self
+            .library
+            .get_setting("app.distribution_channel".to_string())
+            .await
+        {
+            if DistributionChannel::parse(&raw) == Some(DistributionChannel::AppStore) {
+                return DistributionChannel::AppStore;
+            }
+        }
+        DistributionChannel::OpenSource
     }
 
     /// 惰性加载并获取 Kazumi 规则中枢（首次访问时从 `<data_dir>/kazumi_rules` 读取）。
@@ -744,6 +822,34 @@ impl FiraCore {
         {
             return self.try_handle_cast_direct_query(&key).await;
         }
+        if key.starts_with(source_diagnose::QUERY_SOURCE_DIAGNOSE_PREFIX) {
+            return self.try_handle_source_diagnose_query(&key).await;
+        }
+        if key.starts_with(subtitles_danmaku::QUERY_TRICKPLAY_DIRECT_PREFIX) {
+            return self.try_handle_trickplay_direct_query(&key).await;
+        }
+        if key == scrobbler::QUERY_SCROBBLER_BANGUMI_WATCHING {
+            return self.try_handle_scrobbler_query(&key).await;
+        }
+        if let Some(raw_id) = key.strip_prefix(QUERY_MEDIA_EXTERNAL_IDS_PREFIX) {
+            let item_id = raw_id.trim().parse::<i64>().map_err(|_| {
+                FiraError::invalid(format!("invalid media external_ids item_id: {raw_id}"))
+            })?;
+            // 强制按当前激活家庭档案执行内容分级访问校验。
+            let _ = self.get_media_detail(MediaItemId(item_id)).await?;
+            let (tmdb_id, imdb_id, bangumi_id) = self
+                .library
+                .get_item_external_ids(MediaItemId(item_id))
+                .await?;
+            let encoded = serde_json::json!({
+                "tmdb_id": tmdb_id,
+                "imdb_id": imdb_id,
+                "bangumi_id": bangumi_id,
+                "tvdb_id": serde_json::Value::Null,
+            })
+            .to_string();
+            return Ok(Some(encoded));
+        }
         if let Some(raw_id) = key.strip_prefix(QUERY_MEDIA_OVERLAY_PREFIX) {
             let item_id = raw_id.trim().parse::<i64>().map_err(|_| {
                 FiraError::invalid(format!("invalid media overlay item_id: {raw_id}"))
@@ -866,6 +972,64 @@ impl FiraCore {
         }
     }
 
+    /// 若指定回环 URI 对应一条已记录的 Jellyfin/Emby 转码或播放会话，后台上报停止并回收服务端 `ActiveEncodings`。
+    pub(crate) fn spawn_stop_transcode_session_for_uri(&self, uri: &str, position_ms: Option<u64>) {
+        let key = normalize_playback_stream_key(uri);
+        let removed = self
+            .playback_streams
+            .write()
+            .ok()
+            .and_then(|mut map| map.remove(&key));
+        let Some(rec) = removed else {
+            return;
+        };
+        let Some(origin) = rec.origin else {
+            return;
+        };
+        if rec.info.delivery_mode != "hls_transcode" && rec.info.play_session_id.is_none() {
+            return;
+        }
+        let library = self.library.clone();
+        let credentials = self.credentials.clone();
+        let is_away = self.is_network_away();
+        let play_session_id = rec.info.play_session_id;
+        let media_source_id = rec.info.media_source_id;
+        tokio::spawn(async move {
+            let Ok(source) = library.get_source(origin.source_id).await else {
+                return;
+            };
+            if !matches!(source.config.kind, SourceKind::Jellyfin | SourceKind::Emby) {
+                return;
+            }
+            let Ok(base_url) = media_server::server_base_url_for_network(&source.config, is_away)
+            else {
+                return;
+            };
+            let token = source
+                .config
+                .credential_ref
+                .as_deref()
+                .and_then(|k| credentials.as_ref().and_then(|c| c.get(k)))
+                .filter(|t| !t.trim().is_empty());
+            let Some(token) = token else {
+                return;
+            };
+            let device_id = library.local_device_id().await.unwrap_or_default();
+            let _ = media_server::jellyfin_stop_transcode_session_with_tls(
+                source.config.kind,
+                &base_url,
+                &token,
+                &device_id,
+                Some(&origin.remote_id),
+                media_source_id.as_deref(),
+                play_session_id.as_deref(),
+                position_ms,
+                source.config.allow_insecure_tls(),
+            )
+            .await;
+        });
+    }
+
     /// 为支持服务端转码的媒体服务器流（Jellyfin / Emby）重新协商画质与码率并签发新回环代理地址。
     pub async fn renegotiate_playback_quality(
         &self,
@@ -882,6 +1046,7 @@ impl FiraCore {
             })?;
         let origin = record
             .origin
+            .clone()
             .filter(|_| record.info.transcodable)
             .ok_or_else(|| {
                 FiraError::unsupported("playback stream does not support server-side transcoding")
@@ -901,15 +1066,37 @@ impl FiraCore {
             .filter(|t| !t.trim().is_empty())
             .ok_or_else(|| FiraError::new(ErrorCode::Auth, "missing media server credential"))?;
         let insecure_tls = source.config.allow_insecure_tls();
+        let device_id = self.library.local_device_id().await.unwrap_or_default();
+
+        // 若旧流是服务端 HLS 转码会话，切换画质前主动结束旧转码会话，避免服务端滞留孤儿 ffmpeg 进程。
+        if record.info.delivery_mode == "hls_transcode" || record.info.play_session_id.is_some() {
+            let _ = media_server::jellyfin_stop_transcode_session_with_tls(
+                source.config.kind,
+                &base_url,
+                &token,
+                &device_id,
+                Some(&origin.remote_id),
+                record.info.media_source_id.as_deref(),
+                record.info.play_session_id.as_deref(),
+                None,
+                insecure_tls,
+            )
+            .await;
+            let _ = self.proxy.release_stream_url(&req.uri);
+            if let Ok(mut map) = self.playback_streams.write() {
+                map.remove(&key);
+            }
+        }
 
         let requested_bitrate = req.max_bitrate_bps.filter(|&b| b > 0);
         let requested_height = req.max_height.filter(|&h| h > 0);
         let want_transcode = requested_bitrate.is_some() || requested_height.is_some();
 
-        let negotiated = media_server::jellyfin_negotiate_playback_stream_with_quality_and_tls(
+        let negotiated = media_server::jellyfin_negotiate_playback_stream_with_device_and_tls(
             source.config.kind,
             &base_url,
             &token,
+            &device_id,
             &origin.remote_id,
             requested_bitrate,
             requested_height,
@@ -974,9 +1161,33 @@ impl FiraCore {
             requested_bitrate_bps: requested_bitrate,
             actual_bitrate_bps,
             requested_max_height: requested_height,
-            play_session_id: negotiated.play_session_id,
-            media_source_id: negotiated.media_source_id,
+            play_session_id: negotiated.play_session_id.clone(),
+            media_source_id: negotiated.media_source_id.clone(),
         };
+        if is_hls || info.play_session_id.is_some() {
+            let kind = source.config.kind;
+            let bg_base = base_url.clone();
+            let bg_token = token.clone();
+            let bg_dev = device_id.clone();
+            let bg_remote = origin.remote_id.clone();
+            let bg_msid = negotiated.media_source_id;
+            let bg_psid = negotiated.play_session_id;
+            tokio::spawn(async move {
+                let _ = media_server::jellyfin_report_playing_start_with_tls(
+                    kind,
+                    &bg_base,
+                    &bg_token,
+                    &bg_dev,
+                    &bg_remote,
+                    bg_msid.as_deref(),
+                    bg_psid.as_deref(),
+                    0,
+                    is_hls,
+                    insecure_tls,
+                )
+                .await;
+            });
+        }
         self.record_playback_stream(info.clone(), Some(origin));
         Ok(info)
     }
@@ -1029,6 +1240,28 @@ impl FiraCore {
         }
         if key.starts_with("__fira_cmd__:enrich:") {
             return self.handle_enrich_cmd(&key, &value).await;
+        }
+        if key.starts_with("__fira_cmd__:connect:") {
+            return self.handle_connect_cmd(&key, &value).await;
+        }
+        if key.starts_with("__fira_cmd__:scrobbler:") {
+            return self.handle_scrobbler_cmd(&key, &value).await;
+        }
+        if key == CMD_SCAN_CANCEL {
+            let source_id = if value.trim().is_empty() {
+                None
+            } else {
+                let parsed: serde_json::Value =
+                    serde_json::from_str(value.trim()).map_err(|e| {
+                        FiraError::invalid(format!("invalid scan:cancel payload json: {e}"))
+                    })?;
+                parsed
+                    .get("source_id")
+                    .and_then(|v| v.as_i64())
+                    .map(SourceId)
+            };
+            let _ = self.cancel_scan(source_id);
+            return Ok(());
         }
         if key == batch_actions::CMD_LIBRARY_BATCH_ACTION {
             return self.handle_library_batch_cmd(&key, &value).await;
@@ -1145,6 +1378,9 @@ impl FiraCore {
             if let Ok(mut tc) = self.trickplay_cache.write() {
                 tc.retain(|k, _| !removed_set.contains(k));
             }
+            if let Ok(mut tv) = self.trickplay_vfs_cache.write() {
+                tv.retain(|k, _| !removed_set.contains(k));
+            }
             if let Ok(mut ts) = self.trickplay_sprite_urls.write() {
                 ts.retain(|(k, _), _| !removed_set.contains(k));
             }
@@ -1227,8 +1463,17 @@ impl FiraCore {
         if let Ok(mut tc) = self.trickplay_cache.write() {
             tc.clear();
         }
+        if let Ok(mut tv) = self.trickplay_vfs_cache.write() {
+            tv.clear();
+        }
         if let Ok(mut ts) = self.trickplay_sprite_urls.write() {
             ts.clear();
+        }
+        if let Ok(mut dtc) = self.direct_trickplay_cache.write() {
+            dtc.clear();
+        }
+        if let Ok(mut dtu) = self.direct_trickplay_tile_urls.write() {
+            dtu.clear();
         }
         if let Ok(mut sc) = self.search_candidate_cache.write() {
             sc.clear();
@@ -1594,62 +1839,69 @@ impl FiraCore {
 
         if profile.uid == DEFAULT_OWNER_PROFILE_UID {
             let uid = detail.summary.uid.0.clone();
-            let dur_ms = detail.summary.duration_ms;
-            let pos_ms = if watched { dur_ms } else { 0 };
             if let Ok(Some((source_id, remote_item_id))) =
                 self.library.find_media_file_link_by_uid(uid).await
             {
-                if let Ok(source) = self.library.get_source(source_id).await {
-                    let is_away = self.is_network_away();
-                    let insecure_tls = source.config.allow_insecure_tls();
-                    if matches!(source.config.kind, SourceKind::Jellyfin | SourceKind::Emby) {
-                        if let (Ok(base_url), Some(token)) = (
-                            media_server::server_base_url_for_network(&source.config, is_away),
-                            self.resolve_password(&source.config, None)
-                                .filter(|t| !t.trim().is_empty()),
-                        ) {
-                            let kind = source.config.kind;
-                            tokio::spawn(async move {
-                                let _ = media_server::jellyfin_report_progress_with_tls(
-                                    kind,
-                                    &base_url,
-                                    &token,
-                                    &remote_item_id,
-                                    pos_ms,
-                                    watched,
-                                    insecure_tls,
-                                )
-                                .await;
-                            });
-                        }
-                    } else if source.config.kind == SourceKind::Plex {
-                        if let (Ok(base_url), Some(token)) = (
-                            media_server::server_base_url_for_network(&source.config, is_away),
-                            self.resolve_password(&source.config, None)
-                                .filter(|t| !t.trim().is_empty()),
-                        ) {
-                            tokio::spawn(async move {
-                                let _ = media_server::plex_report_progress_with_tls(
-                                    &base_url,
-                                    &token,
-                                    &remote_item_id,
-                                    pos_ms,
-                                    dur_ms,
-                                    watched,
-                                    insecure_tls,
-                                )
-                                .await;
-                            });
-                        }
-                    }
-                }
+                self.spawn_sync_server_watched(source_id, remote_item_id, watched)
+                    .await;
             }
+        }
+        if watched {
+            self.maybe_auto_clean_watched_downloads().await;
         }
 
         let _ = self.events.send(CoreEvent::LibraryChanged {
             scope: LibraryScope::Catalog,
         });
         Ok(())
+    }
+
+    async fn spawn_sync_server_watched(
+        &self,
+        source_id: SourceId,
+        remote_item_id: String,
+        watched: bool,
+    ) {
+        let Ok(source) = self.library.get_source(source_id).await else {
+            return;
+        };
+        let is_away = self.is_network_away();
+        let insecure_tls = source.config.allow_insecure_tls();
+        let Ok(base_url) = media_server::server_base_url_for_network(&source.config, is_away)
+        else {
+            return;
+        };
+        let Some(token) = self
+            .resolve_password(&source.config, None)
+            .filter(|t| !t.trim().is_empty())
+        else {
+            return;
+        };
+        if matches!(source.config.kind, SourceKind::Jellyfin | SourceKind::Emby) {
+            let kind = source.config.kind;
+            tokio::spawn(async move {
+                let _ = media_server::jellyfin_set_watched_with_tls(
+                    kind,
+                    &base_url,
+                    &token,
+                    &remote_item_id,
+                    watched,
+                    insecure_tls,
+                )
+                .await;
+            });
+        } else if source.config.kind == SourceKind::Plex {
+            tokio::spawn(async move {
+                let _ = media_server::plex_set_watched_with_tls(
+                    &base_url,
+                    &token,
+                    &remote_item_id,
+                    watched,
+                    insecure_tls,
+                )
+                .await;
+            });
+        }
     }
 
     /// 显式切换剧集指定季全部单集的已看/未看状态（按当前激活家庭档案隔离），返回更新分集数。
@@ -1660,14 +1912,104 @@ impl FiraCore {
         watched: bool,
     ) -> Result<u32> {
         let active = self.get_active_profile().await?;
+        let detail = self
+            .library
+            .get_media_detail_for_profile(series_id, active.id)
+            .await
+            .ok();
         let updated = self
             .library
             .set_season_watched_for_profile(series_id, season_number, watched, active.id)
             .await?;
+        if active.uid == DEFAULT_OWNER_PROFILE_UID {
+            if let Some(detail) = detail {
+                let mut targets: Vec<(SourceId, String)> = Vec::new();
+                for ep in detail
+                    .episodes
+                    .iter()
+                    .filter(|e| e.season_no == Some(season_number as u32))
+                {
+                    if let Ok(Some(link)) = self
+                        .library
+                        .find_media_file_link_by_uid(ep.uid.0.clone())
+                        .await
+                    {
+                        targets.push(link);
+                    }
+                }
+                for (source_id, remote_id) in targets {
+                    self.spawn_sync_server_watched(source_id, remote_id, watched)
+                        .await;
+                }
+            }
+        }
         let _ = self.events.send(CoreEvent::LibraryChanged {
             scope: LibraryScope::Catalog,
         });
         Ok(updated)
+    }
+
+    /// 切换单部影视条目的收藏状态，并在主档案且关联媒体服务器（Jellyfin/Emby/Plex）时异步回写服务端。
+    pub async fn set_favorite(&self, item_id: MediaItemId, favorite: bool) -> Result<()> {
+        let active = self.get_active_profile().await?;
+        let detail = self
+            .library
+            .get_media_detail_for_profile(item_id, active.id)
+            .await
+            .ok();
+        self.library.set_favorite(item_id, favorite).await?;
+
+        if active.uid == DEFAULT_OWNER_PROFILE_UID {
+            if let Some(detail) = detail {
+                if let Ok(Some((source_id, remote_item_id))) = self
+                    .library
+                    .find_media_file_link_by_uid(detail.summary.uid.0)
+                    .await
+                {
+                    if let Ok(source) = self.library.get_source(source_id).await {
+                        let is_away = self.is_network_away();
+                        let insecure_tls = source.config.allow_insecure_tls();
+                        if let (Ok(base_url), Some(token)) = (
+                            media_server::server_base_url_for_network(&source.config, is_away),
+                            self.resolve_password(&source.config, None)
+                                .filter(|t| !t.trim().is_empty()),
+                        ) {
+                            if matches!(source.config.kind, SourceKind::Jellyfin | SourceKind::Emby)
+                            {
+                                let kind = source.config.kind;
+                                tokio::spawn(async move {
+                                    let _ = media_server::jellyfin_set_favorite_with_tls(
+                                        kind,
+                                        &base_url,
+                                        &token,
+                                        &remote_item_id,
+                                        favorite,
+                                        insecure_tls,
+                                    )
+                                    .await;
+                                });
+                            } else if source.config.kind == SourceKind::Plex {
+                                tokio::spawn(async move {
+                                    let _ = media_server::plex_set_favorite_with_tls(
+                                        &base_url,
+                                        &token,
+                                        &remote_item_id,
+                                        favorite,
+                                        insecure_tls,
+                                    )
+                                    .await;
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let _ = self.events.send(CoreEvent::LibraryChanged {
+            scope: LibraryScope::Catalog,
+        });
+        Ok(())
     }
 
     /// 清除单个条目的「继续观看」未看完续播断点（按当前激活家庭档案隔离，不将其标记为已看）。
@@ -2515,11 +2857,14 @@ impl FiraCore {
                 flag.store(true, Ordering::Release);
             }
         }
-        // 2. 释放 VFS 与 Direct Mode 缓存。
+        // 2. 释放 VFS、Direct Mode 与 Trickplay 缓存。
         if let Ok(mut cache) = self.vfs_cache.write() {
             cache.remove(&id);
         }
         self.direct_cache.clear_source(id);
+        if let Ok(mut dtc) = self.direct_trickplay_cache.write() {
+            dtc.retain(|(sid, _), _| *sid != id);
+        }
 
         // 3. 在单事务中彻底清理源、文件、独占影视条目、父剧集、FTS5 索引、观影进度、跳过区间与片单/演职员/类型关联。
         let report = self.library.delete_source_and_report(id).await?;
@@ -2655,6 +3000,31 @@ impl FiraCore {
         Ok(out)
     }
 
+    /// 协作式取消正在进行的片源扫描任务（`source_id == None` 时取消全部活跃扫描），返回收到取消信号的扫描数。
+    pub fn cancel_scan(&self, source_id: Option<SourceId>) -> usize {
+        let Ok(scans) = self.active_scans.read() else {
+            return 0;
+        };
+        match source_id {
+            Some(sid) => {
+                if let Some(flag) = scans.get(&sid) {
+                    flag.store(true, Ordering::Release);
+                    1
+                } else {
+                    0
+                }
+            }
+            None => {
+                let mut count = 0usize;
+                for flag in scans.values() {
+                    flag.store(true, Ordering::Release);
+                    count += 1;
+                }
+                count
+            }
+        }
+    }
+
     /// 扫描指定文件系统媒体源（本地 / SMB / WebDAV / NFS / SFTP）并入库。
     ///
     /// - 若源配置为 `selected` 模式，仅扫描其 `selected_paths` 列表内的子目录或视频文件；
@@ -2732,15 +3102,20 @@ impl FiraCore {
             .flatten()
             .and_then(|raw| serde_json::from_str::<HashMap<String, u64>>(&raw).ok())
             .unwrap_or_default();
-        let (known_files, known_nfo_fingerprints) = if force_bypass_shared_index {
-            (HashMap::new(), HashMap::new())
+        let (known_files, known_nfo_fingerprints, known_probes) = if force_bypass_shared_index {
+            (HashMap::new(), HashMap::new(), HashMap::new())
         } else {
             let kf = self
                 .library
                 .list_known_source_files(source_id)
                 .await
                 .unwrap_or_default();
-            (kf, stored_nfo_fingerprints.clone())
+            let kp = self
+                .library
+                .list_known_source_probes(source_id)
+                .await
+                .unwrap_or_default();
+            (kf, stored_nfo_fingerprints.clone(), kp)
         };
         let options = ScanOptions {
             probe_headers,
@@ -2751,7 +3126,8 @@ impl FiraCore {
             known_files,
             known_nfo_fingerprints,
             track_nfo_changes: true,
-            known_probes: HashMap::new(),
+            known_probes,
+            cancel: Some(cancel_token.clone()),
         };
         let scan_mode = record.config.scan_mode();
         let started_at = std::time::Instant::now();
@@ -2778,6 +3154,18 @@ impl FiraCore {
                     .await
                 {
                     Ok(v) => v,
+                    Err(err) if err.code == ErrorCode::Cancelled || scan_guard.is_cancelled() => {
+                        self.publish_scan_progress(ScanProgressSnapshot {
+                            active: false,
+                            finished: true,
+                            source_id: source_id.0,
+                            source_name: source_name.clone(),
+                            phase: "cancelled".to_string(),
+                            ..Default::default()
+                        })
+                        .await;
+                        return Ok(IngestStats::default());
+                    }
                     Err(err) => {
                         tracing::warn!(
                             target: "fira_core::scanner",
@@ -3355,6 +3743,18 @@ impl FiraCore {
         ));
         let insecure_tls = config.allow_insecure_tls();
         for base_url in &base_urls {
+            if scan_guard.is_cancelled() {
+                self.publish_scan_progress(ScanProgressSnapshot {
+                    active: false,
+                    finished: true,
+                    source_id: source_id.0,
+                    source_name: source_name.clone(),
+                    phase: "cancelled".to_string(),
+                    ..Default::default()
+                })
+                .await;
+                return Ok(IngestStats::default());
+            }
             let attempt = match config.kind {
                 SourceKind::Jellyfin | SourceKind::Emby => {
                     media_server::jellyfin_scan_with_tls(
@@ -3412,6 +3812,15 @@ impl FiraCore {
         };
         let total = entries.len() as u64;
         if scan_guard.is_cancelled() {
+            self.publish_scan_progress(ScanProgressSnapshot {
+                active: false,
+                finished: true,
+                source_id: source_id.0,
+                source_name: source_name.clone(),
+                phase: "cancelled".to_string(),
+                ..Default::default()
+            })
+            .await;
             return Ok(IngestStats::default());
         }
         let first_title = entries
@@ -3449,6 +3858,17 @@ impl FiraCore {
             Err(err) => return Err(err),
         };
         if scan_guard.is_cancelled() {
+            self.publish_scan_progress(ScanProgressSnapshot {
+                active: false,
+                finished: true,
+                source_id: source_id.0,
+                source_name: source_name.clone(),
+                phase: "cancelled".to_string(),
+                done: total,
+                total: Some(total),
+                ..Default::default()
+            })
+            .await;
             return Ok(IngestStats::default());
         }
         let _ = self.events.send(CoreEvent::ScanProgress {
@@ -3889,6 +4309,7 @@ impl FiraCore {
                         .and_then(|v| v.trim().parse::<u64>().ok())
                         .filter(|&b| b > 0);
 
+                    let device_id = self.library.local_device_id().await.unwrap_or_default();
                     let (
                         url,
                         headers,
@@ -3899,12 +4320,14 @@ impl FiraCore {
                         media_source_id,
                         negotiated_bitrate_bps,
                     ) = if !direct_play || max_bitrate_bps.is_some() {
-                        match media_server::jellyfin_negotiate_playback_stream_with_options_and_tls(
+                        match media_server::jellyfin_negotiate_playback_stream_with_device_and_tls(
                             source.config.kind,
                             &base_url,
                             &token,
+                            &device_id,
                             &rel_path,
                             max_bitrate_bps,
+                            None,
                             direct_play,
                             insecure_tls,
                         )
@@ -4023,8 +4446,8 @@ impl FiraCore {
                             requested_bitrate_bps: max_bitrate_bps,
                             actual_bitrate_bps: negotiated_bitrate_bps.or(source_bitrate_bps),
                             requested_max_height: None,
-                            play_session_id,
-                            media_source_id,
+                            play_session_id: play_session_id.clone(),
+                            media_source_id: media_source_id.clone(),
                         },
                         Some(TranscodeOrigin {
                             source_id,
@@ -4035,6 +4458,35 @@ impl FiraCore {
                             source_bitrate_bps,
                         }),
                     );
+                    if is_hls || play_session_id.is_some() {
+                        let kind = source.config.kind;
+                        let bg_base = base_url.clone();
+                        let bg_token = token.clone();
+                        let bg_dev = device_id.clone();
+                        let bg_remote = rel_path.clone();
+                        let bg_msid = media_source_id.clone();
+                        let bg_psid = play_session_id.clone();
+                        let bg_pos = compute_resume_position_ms(
+                            detail.summary.position_ms,
+                            detail.summary.is_watched,
+                            false,
+                        );
+                        tokio::spawn(async move {
+                            let _ = media_server::jellyfin_report_playing_start_with_tls(
+                                kind,
+                                &bg_base,
+                                &bg_token,
+                                &bg_dev,
+                                &bg_remote,
+                                bg_msid.as_deref(),
+                                bg_psid.as_deref(),
+                                bg_pos,
+                                is_hls,
+                                insecure_tls,
+                            )
+                            .await;
+                        });
+                    }
                     for s in streams.iter().filter(|s| s.is_external) {
                         if let Some(ref delivery) = s.external_path {
                             if let Ok((surl, sh)) = media_server::jellyfin_subtitle_source(
@@ -4105,6 +4557,34 @@ impl FiraCore {
                             insecure_tls,
                         )
                         .await?;
+                    for s in streams.iter().filter(|s| s.is_external) {
+                        if let Some(ref stream_key) = s.external_path {
+                            if let Ok((surl, sh)) =
+                                media_server::plex_subtitle_source(&base_url, &token, stream_key)
+                            {
+                                if let Ok(sub_url) = self
+                                    .proxy
+                                    .register_upstream_subtitle_with_tls(
+                                        surl,
+                                        sh,
+                                        Some(format!("subtitle.{}", s.codec)),
+                                        insecure_tls,
+                                    )
+                                    .await
+                                {
+                                    subs.push(ExternalSubtitleTarget {
+                                        title: s
+                                            .title
+                                            .clone()
+                                            .unwrap_or_else(|| stream_key.clone()),
+                                        language: s.language.clone(),
+                                        format: s.codec.clone(),
+                                        uri: sub_url,
+                                    });
+                                }
+                            }
+                        }
+                    }
                     let eff_size = size_hint.unwrap_or(file_size);
                     self.record_playback_stream(
                         PlaybackStreamInfo {
@@ -4283,6 +4763,11 @@ impl FiraCore {
             _ => detail.summary.year.map(|y| y.to_string()),
         };
 
+        // 播放文件系统视频时若尚无片头/片尾跳过区间，后台按 Range 探测容器内封章节并懒写入 `intro_segment`（绝不阻塞起播）。
+        if source.config.kind.is_filesystem() {
+            self.spawn_lazy_chapter_intro_detection(detail.summary.id);
+        }
+
         Ok(PlaybackTarget {
             item_id: detail.summary.id,
             item_uid: detail.summary.uid.0,
@@ -4341,6 +4826,9 @@ impl FiraCore {
                     },
                 )
                 .await?;
+            if computed_watched {
+                self.maybe_auto_clean_watched_downloads().await;
+            }
             return Ok(());
         }
 
@@ -4369,6 +4857,10 @@ impl FiraCore {
             .flatten()
             .map(|saved| saved.is_watched)
             .unwrap_or(computed_watched);
+
+        if is_watched {
+            self.maybe_auto_clean_watched_downloads().await;
+        }
 
         if skip_remote_zero_wipe {
             return Ok(());
@@ -5536,6 +6028,7 @@ fn validate_source_config(config: &SourceConfig) -> Result<()> {
 }
 
 /// `scan_selected_paths_with_report` 的完整扫描返回结构（含跳过未变更路径与目录错误标志）。
+#[derive(Debug)]
 pub(crate) struct SelectedPathsScanReport {
     pub(crate) videos: Vec<ScannedVideo>,
     pub(crate) skipped_paths: Vec<String>,
@@ -5568,6 +6061,12 @@ pub(crate) async fn scan_selected_paths_with_report(
     let root_str = root.as_str();
 
     for raw in selected_paths {
+        if options.is_cancelled() {
+            return Err(FiraError::new(
+                ErrorCode::Cancelled,
+                "source scan cancelled",
+            ));
+        }
         let Some(parsed) = VfsPath::parse(raw) else {
             continue;
         };
@@ -5612,6 +6111,12 @@ pub(crate) async fn scan_selected_paths_with_report(
                 .await
                 {
                     Ok(r) => r,
+                    Err(err) if err.code == ErrorCode::Cancelled || options.is_cancelled() => {
+                        return Err(FiraError::new(
+                            ErrorCode::Cancelled,
+                            "source scan cancelled",
+                        ));
+                    }
                     Err(err) => {
                         tracing::warn!(
                             target: "fira_core",
@@ -9699,6 +10204,382 @@ mod tests {
         assert_eq!(errs.len(), 1);
         assert!(errs[0].as_str().unwrap_or_default().contains("Offline NAS"));
 
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn scan_cancel_rpc_and_known_probes_and_media_server_sync_back_work() {
+        use axum::extract::Query;
+        use axum::routing::{delete, get, post, put};
+        use axum::{Json, Router};
+
+        let base = std::env::temp_dir().join(format!(
+            "fira_core_v056_e2e_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let media_dir = base.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        std::fs::write(media_dir.join("TestMovie.2024.mkv"), b"fake-mkv").unwrap();
+
+        #[derive(Default)]
+        struct MemKeychain(std::sync::Mutex<HashMap<String, String>>);
+        impl CredentialStore for MemKeychain {
+            fn get(&self, key: &str) -> Option<String> {
+                self.0.lock().unwrap().get(key).cloned()
+            }
+            fn set(&self, key: &str, secret: &str) -> Result<()> {
+                self.0.lock().unwrap().insert(key.into(), secret.into());
+                Ok(())
+            }
+            fn delete(&self, key: &str) -> Result<()> {
+                self.0.lock().unwrap().remove(key);
+                Ok(())
+            }
+        }
+        let creds = Arc::new(MemKeychain::default());
+        creds.set("jf_k", "jf-tok").unwrap();
+        creds.set("plex_k", "plex-tok").unwrap();
+
+        let core = FiraCore::open(base.join("data"), Some(creds))
+            .await
+            .unwrap();
+
+        // 1. __fira_cmd__:scan:cancel cancels both specific source_id and all active scans,
+        //    and scan_selected_paths_with_report honors cancel token.
+        let guard1 = ActiveScanGuard::register(core.active_scans.clone(), SourceId(101));
+        let guard2 = ActiveScanGuard::register(core.active_scans.clone(), SourceId(202));
+        core.set_setting(
+            CMD_SCAN_CANCEL.to_string(),
+            serde_json::json!({ "source_id": 101 }).to_string(),
+        )
+        .await
+        .unwrap();
+        assert!(guard1.is_cancelled());
+        assert!(!guard2.is_cancelled());
+        core.set_setting(
+            CMD_SCAN_CANCEL.to_string(),
+            r#"{"source_id":null}"#.to_string(),
+        )
+        .await
+        .unwrap();
+        assert!(guard2.is_cancelled());
+
+        let vfs = LocalVfs::new(&media_dir).unwrap();
+        let cancel_flag = Arc::new(AtomicBool::new(true));
+        let cancel_err = scan_selected_paths_with_report(
+            &vfs,
+            &VfsPath::root(),
+            &["TestMovie.2024.mkv".to_string()],
+            &ScanOptions {
+                cancel: Some(cancel_flag),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(cancel_err.code, ErrorCode::Cancelled);
+
+        // 2. Indexed Jellyfin watched/season/favorite sync-back + transcode ActiveEncodings stop
+        let jf_calls = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let jf_calls_c = jf_calls.clone();
+        let jf_app = Router::new()
+            .route(
+                "/Users/Me",
+                get(|| async { Json(serde_json::json!({ "Id": "user-1" })) }),
+            )
+            .route(
+                "/Items",
+                get(|| async {
+                    Json(serde_json::json!({
+                        "TotalRecordCount": 1,
+                        "Items": [{
+                            "Id": "jf-ep-1",
+                            "Name": "Episode One",
+                            "Type": "Episode",
+                            "SeriesId": "jf-show-1",
+                            "SeriesName": "Demo Show",
+                            "ParentIndexNumber": 1,
+                            "IndexNumber": 1,
+                            "RunTimeTicks": 12_000_000_000i64,
+                            "MediaSources": [{
+                                "Id": "ms-1",
+                                "Container": "mkv",
+                                "Size": 1024000,
+                                "Bitrate": 8_000_000
+                            }]
+                        }]
+                    }))
+                }),
+            )
+            .route(
+                "/Users/{uid}/PlayedItems/jf-ep-1",
+                post({
+                    let log = jf_calls_c.clone();
+                    move || {
+                        let log = log.clone();
+                        async move {
+                            log.lock().unwrap().push("POST PlayedItems".into());
+                            axum::http::StatusCode::OK
+                        }
+                    }
+                })
+                .delete({
+                    let log = jf_calls_c.clone();
+                    move || {
+                        let log = log.clone();
+                        async move {
+                            log.lock().unwrap().push("DELETE PlayedItems".into());
+                            axum::http::StatusCode::OK
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/Users/{uid}/FavoriteItems/jf-ep-1",
+                post({
+                    let log = jf_calls_c.clone();
+                    move || {
+                        let log = log.clone();
+                        async move {
+                            log.lock().unwrap().push("POST FavoriteItems".into());
+                            axum::http::StatusCode::OK
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/Items/jf-ep-1/PlaybackInfo",
+                post(|| async {
+                    Json(serde_json::json!({
+                        "PlaySessionId": "ps-42",
+                        "MediaSources": [{
+                            "Id": "ms-1",
+                            "Container": "mkv",
+                            "SupportsDirectPlay": false,
+                            "SupportsTranscoding": true,
+                            "TranscodingUrl": "/Videos/jf-ep-1/master.m3u8?PlaySessionId=ps-42"
+                        }]
+                    }))
+                }),
+            )
+            .route(
+                "/Sessions/Playing",
+                post({
+                    let log = jf_calls_c.clone();
+                    move || {
+                        let log = log.clone();
+                        async move {
+                            log.lock().unwrap().push("POST Sessions/Playing".into());
+                            axum::http::StatusCode::NO_CONTENT
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/Videos/ActiveEncodings",
+                delete({
+                    let log = jf_calls_c.clone();
+                    move || {
+                        let log = log.clone();
+                        async move {
+                            log.lock().unwrap().push("DELETE ActiveEncodings".into());
+                            axum::http::StatusCode::NO_CONTENT
+                        }
+                    }
+                }),
+            );
+        let jf_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let jf_addr = jf_listener.local_addr().unwrap();
+        let jf_server = tokio::spawn(async move {
+            let _ = axum::serve(jf_listener, jf_app).await;
+        });
+
+        let jf_sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Jellyfin,
+                name: "JF-Sync".into(),
+                addresses: vec![format!("http://{jf_addr}")],
+                root_path: String::new(),
+                credential_ref: Some("jf_k".into()),
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.scan_source(jf_sid, false).await.unwrap();
+        let jf_eps = core
+            .library()
+            .list_media(Some(MediaKind::Episode), 10, 0)
+            .await
+            .unwrap();
+        let jf_ep = &jf_eps[0];
+
+        core.set_item_watched(jf_ep.id, true).await.unwrap();
+        core.set_item_watched(jf_ep.id, false).await.unwrap();
+        core.set_favorite(jf_ep.id, true).await.unwrap();
+        if let Some(parent_id) = jf_ep.parent_id {
+            core.set_season_watched(parent_id, 1, true).await.unwrap();
+        }
+        // Force transcode playback -> POST /Sessions/Playing -> stop -> DELETE /Videos/ActiveEncodings
+        core.set_setting("playback.direct_play".into(), "false".into())
+            .await
+            .unwrap();
+        let target = core.resolve_playback(jf_ep.id).await.unwrap();
+        core.set_setting(
+            CMD_PLAYBACK_STOP_SESSION.to_string(),
+            serde_json::json!({ "uri": target.uri, "position_ms": 5000 }).to_string(),
+        )
+        .await
+        .unwrap();
+
+        // Give spawned Jellyfin sync-back tasks a brief moment to hit localhost mock
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            let snapshot = jf_calls.lock().unwrap().clone();
+            if snapshot.iter().any(|s| s == "POST PlayedItems")
+                && snapshot.iter().any(|s| s == "DELETE PlayedItems")
+                && snapshot.iter().any(|s| s == "POST FavoriteItems")
+                && snapshot.iter().any(|s| s == "POST Sessions/Playing")
+                && snapshot.iter().any(|s| s == "DELETE ActiveEncodings")
+            {
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                panic!("missing Jellyfin sync-back calls; observed={snapshot:?}");
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+
+        // 3. Indexed Plex scan preserves external subtitles + playback proxies them + scrobble/favorite sync-back
+        let plex_calls = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let plex_calls_c = plex_calls.clone();
+        let plex_app = Router::new()
+            .without_v07_checks()
+            .route(
+                "/library/sections",
+                get(|| async {
+                    r#"<MediaContainer><Directory key="1" type="movie" title="Movies"/></MediaContainer>"#
+                }),
+            )
+            .route(
+                "/library/sections/1/all",
+                get(|| async {
+                    r#"<MediaContainer totalSize="1">
+                        <Video ratingKey="901" type="movie" title="Plex Film" year="2024" duration="7200000">
+                            <Media container="mkv" videoCodec="hevc" width="1920" height="1080">
+                                <Part key="/library/parts/10/file.mkv" size="2048000" container="mkv">
+                                    <Stream streamType="3" codec="srt" language="English" languageCode="eng" displayTitle="English (External)" key="/library/streams/555"/>
+                                </Part>
+                            </Media>
+                        </Video>
+                    </MediaContainer>"#
+                }),
+            )
+            .route(
+                "/library/metadata/901",
+                get(|| async {
+                    r#"<MediaContainer>
+                        <Video ratingKey="901" type="movie" title="Plex Film">
+                            <Media container="mkv">
+                                <Part key="/library/parts/10/file.mkv" size="2048000" container="mkv"/>
+                            </Media>
+                        </Video>
+                    </MediaContainer>"#
+                }),
+            )
+            .route(
+                "/:/scrobble",
+                get({
+                    let log = plex_calls_c.clone();
+                    move |Query(q): Query<HashMap<String, String>>| {
+                        let log = log.clone();
+                        async move {
+                            log.lock().unwrap().push(format!(
+                                "scrobble:{}",
+                                q.get("key").cloned().unwrap_or_default()
+                            ));
+                            axum::http::StatusCode::OK
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/:/rate",
+                put({
+                    let log = plex_calls_c.clone();
+                    move |Query(q): Query<HashMap<String, String>>| {
+                        let log = log.clone();
+                        async move {
+                            log.lock().unwrap().push(format!(
+                                "rate:{}:{}",
+                                q.get("key").cloned().unwrap_or_default(),
+                                q.get("rating").cloned().unwrap_or_default()
+                            ));
+                            axum::http::StatusCode::OK
+                        }
+                    }
+                }),
+            );
+        let plex_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let plex_addr = plex_listener.local_addr().unwrap();
+        let plex_server = tokio::spawn(async move {
+            let _ = axum::serve(plex_listener, plex_app).await;
+        });
+
+        let plex_sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Plex,
+                name: "Plex-Sync".into(),
+                addresses: vec![format!("http://{plex_addr}")],
+                root_path: String::new(),
+                credential_ref: Some("plex_k".into()),
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.scan_source(plex_sid, false).await.unwrap();
+        let plex_movies = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 10, 0)
+            .await
+            .unwrap();
+        let plex_movie = plex_movies
+            .iter()
+            .find(|m| m.title == "Plex Film")
+            .expect("scanned Plex movie");
+        let plex_target = core.resolve_playback(plex_movie.id).await.unwrap();
+        assert_eq!(
+            plex_target.external_subtitles.len(),
+            1,
+            "Plex indexed playback must register external subtitles"
+        );
+        assert!(plex_target.external_subtitles[0].uri.contains("/sub/"));
+
+        core.set_item_watched(plex_movie.id, true).await.unwrap();
+        core.set_favorite(plex_movie.id, true).await.unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            let snapshot = plex_calls.lock().unwrap().clone();
+            if snapshot.iter().any(|s| s == "scrobble:901")
+                && snapshot.iter().any(|s| s == "rate:901:10")
+            {
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                panic!("missing Plex sync-back calls; observed={snapshot:?}");
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+
+        jf_server.abort();
+        plex_server.abort();
         let _ = std::fs::remove_dir_all(&base);
     }
 }

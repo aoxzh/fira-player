@@ -20,6 +20,7 @@ pub const COMMON_DLNA_PORTS: &[u16] = &[49152, 8200, 1400, 38400, 55000, 9197];
 /// Common UPnP device description XML paths tried for each candidate host:port.
 pub const COMMON_DESCRIPTION_PATHS: &[&str] = &[
     "/description.xml",
+    "/device.xml",
     "/DeviceDescription.xml",
     "/dmr/description.xml",
     "/upnp/desc.xml",
@@ -999,6 +1000,19 @@ mod tests {
         assert_eq!(
             select_best_local_lan_ipv4(&dual_nic, Some(Ipv4Addr::new(192, 168, 2, 20))),
             Some(Ipv4Addr::new(192, 168, 2, 20))
+        );
+    }
+
+    #[test]
+    fn candidate_probe_urls_include_device_xml_fallback() {
+        let validated = validate_probe_target("192.168.1.44:49152").unwrap();
+        assert!(
+            validated
+                .candidate_urls
+                .iter()
+                .any(|u| u.ends_with("/device.xml")),
+            "expected /device.xml fallback in {:?}",
+            validated.candidate_urls
         );
     }
 }

@@ -779,6 +779,254 @@ pub async fn jellyfin_report_progress(
     .await
 }
 
+/// 构造 Jellyfin / Emby 标准 `X-Emby-Authorization` 头，携带稳定 `DeviceId` 以便服务端关联转码与播放会话。
+pub fn jellyfin_emby_authorization(device_id: &str, token: &str) -> String {
+    let clean_device: String = device_id
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .take(64)
+        .collect();
+    let effective_device = if clean_device.is_empty() {
+        "fira-player-device"
+    } else {
+        clean_device.as_str()
+    };
+    let clean_token = token.replace('"', "");
+    format!(
+        r#"MediaBrowser Client="{APP_NAME}", Device="{DEVICE_NAME}", DeviceId="{effective_device}", Version="{}", Token="{clean_token}""#,
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+/// 解析 Jellyfin / Emby 当前 Token 对应的用户 ID（先查 `/Users/Me`，失败回退 `/Users` 首用户）。
+async fn jellyfin_resolve_user_id(client: &JellyfinClient) -> Result<String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct JfUser {
+        #[serde(default)]
+        id: String,
+    }
+    if let Ok(body) = client.get_text("/Users/Me", &[], "jellyfin user me").await {
+        if let Ok(u) = serde_json::from_str::<JfUser>(&body) {
+            if !u.id.trim().is_empty() {
+                return Ok(u.id);
+            }
+        }
+    }
+    let body = client.get_text("/Users", &[], "jellyfin users").await?;
+    let users: Vec<JfUser> = serde_json::from_str(&body)
+        .map_err(|e| FiraError::new(ErrorCode::Decode, format!("jellyfin users decode: {e}")))?;
+    users
+        .into_iter()
+        .find(|u| !u.id.trim().is_empty())
+        .map(|u| u.id)
+        .ok_or_else(|| FiraError::new(ErrorCode::Auth, "no jellyfin user found for token"))
+}
+
+/// 通过标准 `/Users/{uid}/PlayedItems/{item_id}` (POST/DELETE) 同步 Jellyfin / Emby 的已看/未看状态。
+pub async fn jellyfin_set_watched_with_tls(
+    kind: SourceKind,
+    base_url: &str,
+    token: &str,
+    item_id: &str,
+    watched: bool,
+    allow_insecure_tls: bool,
+) -> Result<()> {
+    let client =
+        JellyfinClient::new_with_tls(kind, base_url, token.to_string(), allow_insecure_tls)?;
+    let user_id = jellyfin_resolve_user_id(&client).await?;
+    let url = format!(
+        "{}/Users/{}/PlayedItems/{}",
+        client.base_url,
+        encode_segment(&user_id),
+        encode_segment(item_id)
+    );
+    let req = if watched {
+        client.client.post(&url)
+    } else {
+        client.client.delete(&url)
+    };
+    let resp = req
+        .header(client.auth_header(), &client.token)
+        .timeout(Duration::from_secs(8))
+        .send()
+        .await
+        .map_err(|e| network_err("jellyfin set watched", e))?;
+    if !resp.status().is_success() {
+        return Err(status_err("jellyfin set watched", resp.status()));
+    }
+    Ok(())
+}
+
+/// 通过标准 `/Users/{uid}/FavoriteItems/{item_id}` (POST/DELETE) 同步 Jellyfin / Emby 的收藏状态。
+pub async fn jellyfin_set_favorite_with_tls(
+    kind: SourceKind,
+    base_url: &str,
+    token: &str,
+    item_id: &str,
+    favorite: bool,
+    allow_insecure_tls: bool,
+) -> Result<()> {
+    let client =
+        JellyfinClient::new_with_tls(kind, base_url, token.to_string(), allow_insecure_tls)?;
+    let user_id = jellyfin_resolve_user_id(&client).await?;
+    let url = format!(
+        "{}/Users/{}/FavoriteItems/{}",
+        client.base_url,
+        encode_segment(&user_id),
+        encode_segment(item_id)
+    );
+    let req = if favorite {
+        client.client.post(&url)
+    } else {
+        client.client.delete(&url)
+    };
+    let resp = req
+        .header(client.auth_header(), &client.token)
+        .timeout(Duration::from_secs(8))
+        .send()
+        .await
+        .map_err(|e| network_err("jellyfin set favorite", e))?;
+    if !resp.status().is_success() {
+        return Err(status_err("jellyfin set favorite", resp.status()));
+    }
+    Ok(())
+}
+
+/// 上报 Jellyfin / Emby 播放开始事件（`POST /Sessions/Playing`），关联 `PlaySessionId` 与 `MediaSourceId`。
+#[allow(clippy::too_many_arguments)]
+pub async fn jellyfin_report_playing_start_with_tls(
+    kind: SourceKind,
+    base_url: &str,
+    token: &str,
+    device_id: &str,
+    item_id: &str,
+    media_source_id: Option<&str>,
+    play_session_id: Option<&str>,
+    position_ms: u64,
+    is_transcode: bool,
+    allow_insecure_tls: bool,
+) -> Result<()> {
+    let client =
+        JellyfinClient::new_with_tls(kind, base_url, token.to_string(), allow_insecure_tls)?;
+    let url = format!("{}/Sessions/Playing", client.base_url);
+    let mut body = serde_json::json!({
+        "ItemId": item_id,
+        "PositionTicks": position_ms.saturating_mul(10_000),
+        "PlayMethod": if is_transcode { "Transcode" } else { "DirectPlay" },
+        "CanSeek": true,
+        "IsPaused": false,
+    });
+    if let Some(obj) = body.as_object_mut() {
+        if let Some(msid) = media_source_id.map(str::trim).filter(|s| !s.is_empty()) {
+            obj.insert("MediaSourceId".to_string(), serde_json::json!(msid));
+        }
+        if let Some(psid) = play_session_id.map(str::trim).filter(|s| !s.is_empty()) {
+            obj.insert("PlaySessionId".to_string(), serde_json::json!(psid));
+        }
+    }
+    let resp = client
+        .client
+        .post(&url)
+        .header(client.auth_header(), &client.token)
+        .header(
+            "X-Emby-Authorization",
+            jellyfin_emby_authorization(device_id, &client.token),
+        )
+        .timeout(Duration::from_secs(6))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| network_err("jellyfin report playing start", e))?;
+    if !resp.status().is_success() {
+        return Err(status_err("jellyfin report playing start", resp.status()));
+    }
+    Ok(())
+}
+
+/// 停止 Jellyfin / Emby 服务端孤儿转码进程（`DELETE /Videos/ActiveEncodings`）并上报 `POST /Sessions/Playing/Stopped`。
+#[allow(clippy::too_many_arguments)]
+pub async fn jellyfin_stop_transcode_session_with_tls(
+    kind: SourceKind,
+    base_url: &str,
+    token: &str,
+    device_id: &str,
+    item_id: Option<&str>,
+    media_source_id: Option<&str>,
+    play_session_id: Option<&str>,
+    position_ms: Option<u64>,
+    allow_insecure_tls: bool,
+) -> Result<()> {
+    let client =
+        JellyfinClient::new_with_tls(kind, base_url, token.to_string(), allow_insecure_tls)?;
+    let emby_auth = jellyfin_emby_authorization(device_id, &client.token);
+
+    // 1. 若已知 item_id，先上报 Sessions/Playing/Stopped 带 PlaySessionId/MediaSourceId。
+    if let Some(iid) = item_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let stop_url = format!("{}/Sessions/Playing/Stopped", client.base_url);
+        let mut body = serde_json::json!({
+            "ItemId": iid,
+            "Failed": false,
+        });
+        if let Some(obj) = body.as_object_mut() {
+            if let Some(pos) = position_ms {
+                obj.insert(
+                    "PositionTicks".to_string(),
+                    serde_json::json!(pos.saturating_mul(10_000)),
+                );
+            }
+            if let Some(msid) = media_source_id.map(str::trim).filter(|s| !s.is_empty()) {
+                obj.insert("MediaSourceId".to_string(), serde_json::json!(msid));
+            }
+            if let Some(psid) = play_session_id.map(str::trim).filter(|s| !s.is_empty()) {
+                obj.insert("PlaySessionId".to_string(), serde_json::json!(psid));
+            }
+        }
+        let _ = client
+            .client
+            .post(&stop_url)
+            .header(client.auth_header(), &client.token)
+            .header("X-Emby-Authorization", &emby_auth)
+            .timeout(Duration::from_secs(6))
+            .json(&body)
+            .send()
+            .await;
+    }
+
+    // 2. 主动回收服务端 FFmpeg 转码任务（DELETE /Videos/ActiveEncodings）。
+    let mut del_url = reqwest::Url::parse(&format!("{}/Videos/ActiveEncodings", client.base_url))
+        .map_err(|e| FiraError::invalid(format!("invalid server url: {e}")))?;
+    {
+        let mut pairs = del_url.query_pairs_mut();
+        let clean_dev = device_id.trim();
+        pairs.append_pair(
+            "deviceId",
+            if clean_dev.is_empty() {
+                "fira-player-device"
+            } else {
+                clean_dev
+            },
+        );
+        if let Some(psid) = play_session_id.map(str::trim).filter(|s| !s.is_empty()) {
+            pairs.append_pair("playSessionId", psid);
+        }
+    }
+    let resp = client
+        .client
+        .delete(del_url)
+        .header(client.auth_header(), &client.token)
+        .header("X-Emby-Authorization", &emby_auth)
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await
+        .map_err(|e| network_err("jellyfin stop active encodings", e))?;
+    if !resp.status().is_success() && resp.status() != reqwest::StatusCode::NOT_FOUND {
+        return Err(status_err("jellyfin stop active encodings", resp.status()));
+    }
+    Ok(())
+}
+
 /// 将本机观影进度双向回写至 Jellyfin / Emby 服务端，并显式控制是否允许自签名/无效 HTTPS 证书。
 pub async fn jellyfin_report_progress_with_tls(
     kind: SourceKind,
@@ -1081,6 +1329,33 @@ pub async fn jellyfin_negotiate_playback_stream_with_quality_and_tls(
     allow_direct_play: bool,
     allow_insecure_tls: bool,
 ) -> Result<NegotiatedPlaybackStream> {
+    jellyfin_negotiate_playback_stream_with_device_and_tls(
+        kind,
+        base_url,
+        token,
+        "fira-player-device",
+        item_id,
+        max_bitrate_bps,
+        max_height,
+        allow_direct_play,
+        allow_insecure_tls,
+    )
+    .await
+}
+
+/// 带稳定 `DeviceId` (`X-Emby-Authorization`) 的 Jellyfin / Emby `PlaybackInfo` 播放流协商。
+#[allow(clippy::too_many_arguments)]
+pub async fn jellyfin_negotiate_playback_stream_with_device_and_tls(
+    kind: SourceKind,
+    base_url: &str,
+    token: &str,
+    device_id: &str,
+    item_id: &str,
+    max_bitrate_bps: Option<u64>,
+    max_height: Option<u32>,
+    allow_direct_play: bool,
+    allow_insecure_tls: bool,
+) -> Result<NegotiatedPlaybackStream> {
     #[derive(Deserialize)]
     #[serde(rename_all = "PascalCase")]
     struct PlaybackInfoResponse {
@@ -1165,10 +1440,12 @@ pub async fn jellyfin_negotiate_playback_stream_with_quality_and_tls(
         }
     }
 
+    let emby_auth = jellyfin_emby_authorization(device_id, &client.token);
     let resp = client
         .client
         .post(&url)
         .header(client.auth_header(), &client.token)
+        .header("X-Emby-Authorization", &emby_auth)
         .timeout(Duration::from_secs(10))
         .json(&body)
         .send()
@@ -1183,7 +1460,10 @@ pub async fn jellyfin_negotiate_playback_stream_with_quality_and_tls(
         .await
         .map_err(|e| FiraError::new(ErrorCode::Decode, format!("playback info decode: {e}")))?;
 
-    let headers = vec![(client.auth_header().to_string(), client.token.clone())];
+    let headers = vec![
+        (client.auth_header().to_string(), client.token.clone()),
+        ("X-Emby-Authorization".to_string(), emby_auth),
+    ];
     let primary = info.media_sources.into_iter().next();
 
     if let Some(src) = primary {
@@ -1592,6 +1872,12 @@ impl PlexClient {
                         entry.resolution_badge =
                             resolution_badge(width, height).map(str::to_string);
                     }
+                    let external_key = stream
+                        .attr("key")
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    let is_external = kind == StreamKind::Subtitle && external_key.is_some();
                     entry.streams.push(MediaStreamInfo {
                         index: s_index,
                         kind,
@@ -1609,8 +1895,8 @@ impl PlexClient {
                         channels: stream.attr_parse::<u16>("channels"),
                         is_default: stream.attr("default").is_some_and(|v| v == "1"),
                         is_forced: stream.attr("forced").is_some_and(|v| v == "1"),
-                        is_external: false,
-                        external_path: None,
+                        is_external,
+                        external_path: if is_external { external_key } else { None },
                     });
                 }
             }
@@ -1848,6 +2134,114 @@ pub async fn plex_stream_source_with_tls(
         ),
     ];
     Ok((url, headers, container, size))
+}
+
+/// 构造 Plex 外挂字幕的上游下载 URL 与认证头（与 `direct_mode` 保持一致）。
+pub fn plex_subtitle_source(
+    base_url: &str,
+    token: &str,
+    stream_key: &str,
+) -> Result<(String, Vec<(String, String)>)> {
+    let base_url = normalize_base_url(base_url)?;
+    if token.trim().is_empty() {
+        return Err(FiraError::new(ErrorCode::Auth, "plex token is empty"));
+    }
+    let key = stream_key.trim();
+    if key.is_empty() {
+        return Err(FiraError::invalid("plex subtitle key is empty"));
+    }
+    let url = if key.starts_with("http://") || key.starts_with("https://") {
+        key.to_string()
+    } else {
+        let base = reqwest::Url::parse(&base_url)
+            .map_err(|e| FiraError::invalid(format!("invalid server url: {e}")))?;
+        base.join(key)
+            .map_err(|e| FiraError::invalid(format!("invalid plex subtitle url: {e}")))?
+            .to_string()
+    };
+    let headers = vec![
+        ("X-Plex-Token".to_string(), token.to_string()),
+        ("X-Plex-Product".to_string(), PLEX_PRODUCT.to_string()),
+        (
+            "X-Plex-Version".to_string(),
+            env!("CARGO_PKG_VERSION").to_string(),
+        ),
+        (
+            "X-Plex-Client-Identifier".to_string(),
+            "fira-player-indexed".to_string(),
+        ),
+    ];
+    Ok((url, headers))
+}
+
+/// 显式切换 Plex 条目的已看/未看状态（`/:/scrobble` 与 `/:/unscrobble`）。
+pub async fn plex_set_watched_with_tls(
+    base_url: &str,
+    token: &str,
+    rating_key: &str,
+    watched: bool,
+    allow_insecure_tls: bool,
+) -> Result<()> {
+    let client = PlexClient::new_with_tls(base_url, token.to_string(), allow_insecure_tls)?;
+    let rk = rating_key.trim();
+    if rk.is_empty() {
+        return Err(FiraError::invalid("plex rating_key is empty"));
+    }
+    let endpoint = if watched {
+        "/:/scrobble"
+    } else {
+        "/:/unscrobble"
+    };
+    let mut url = reqwest::Url::parse(&format!("{}{endpoint}", client.base_url))
+        .map_err(|e| FiraError::invalid(format!("invalid server url: {e}")))?;
+    {
+        let mut pairs = url.query_pairs_mut();
+        pairs.append_pair("identifier", "com.plexapp.plugins.library");
+        pairs.append_pair("key", rk);
+    }
+    let resp = client
+        .apply_headers(client.client.get(url))
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await
+        .map_err(|e| network_err("plex set watched", e))?;
+    if !resp.status().is_success() {
+        return Err(status_err("plex set watched", resp.status()));
+    }
+    Ok(())
+}
+
+/// 显式切换 Plex 条目的收藏（评分 10 / 取消 -1）状态（`PUT /:/rate`）。
+pub async fn plex_set_favorite_with_tls(
+    base_url: &str,
+    token: &str,
+    rating_key: &str,
+    favorite: bool,
+    allow_insecure_tls: bool,
+) -> Result<()> {
+    let client = PlexClient::new_with_tls(base_url, token.to_string(), allow_insecure_tls)?;
+    let rk = rating_key.trim();
+    if rk.is_empty() {
+        return Err(FiraError::invalid("plex rating_key is empty"));
+    }
+    let mut url = reqwest::Url::parse(&format!("{}/:/rate", client.base_url))
+        .map_err(|e| FiraError::invalid(format!("invalid server url: {e}")))?;
+    {
+        let mut pairs = url.query_pairs_mut();
+        pairs.append_pair("identifier", "com.plexapp.plugins.library");
+        pairs.append_pair("key", rk);
+        pairs.append_pair("rating", if favorite { "10" } else { "-1" });
+    }
+    let resp = client
+        .apply_headers(client.client.put(url))
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await
+        .map_err(|e| network_err("plex set favorite", e))?;
+    if !resp.status().is_success() {
+        return Err(status_err("plex set favorite", resp.status()));
+    }
+    Ok(())
 }
 
 /// 将本机观影进度双向回写至 Plex 服务端（`GET /:/timeline`，当进度 >= 90% 或已看完时追加 `GET /:/scrobble`）。

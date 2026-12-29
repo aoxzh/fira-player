@@ -48,6 +48,15 @@ pub const CRED_SIMKL_CLIENT_ID: &str = "scrobbler.simkl_client_id";
 /// Simkl Access Token 在系统钥匙串中的引用键名。
 pub const CRED_SIMKL_ACCESS_TOKEN: &str = "scrobbler.simkl_access_token";
 
+/// 零 FRB 变更内部查询键：拉取当前配置 Bangumi 用户的「在看」番剧列表 JSON 数组。
+pub const QUERY_SCROBBLER_BANGUMI_WATCHING: &str = "__fira_query__:scrobbler:bangumi_watching";
+
+/// 零 FRB 变更内部命令键：触发 Simkl 凭据校验与已看历史同步。
+pub const CMD_SCROBBLER_SIMKL_SYNC: &str = "__fira_cmd__:scrobbler:simkl_sync";
+
+/// `CMD_SCROBBLER_SIMKL_SYNC` 执行结果 JSON 写入键。
+pub const CMD_RESULT_SCROBBLER_SIMKL_SYNC: &str = "__fira_cmd_result__:scrobbler:simkl_sync";
+
 /// 默认自动标记已看进度百分比阈值（85%）。
 pub const DEFAULT_AUTO_SCROBBLE_THRESHOLD_PERCENT: f32 = 85.0;
 
@@ -598,6 +607,117 @@ impl FiraCore {
         client.fetch_watching_anime(username).await
     }
 
+    /// 校验 Simkl 凭据并拉取已看历史归并到本地资料库，返回同步摘要 JSON 并写入 `CMD_RESULT_SCROBBLER_SIMKL_SYNC`。
+    pub async fn simkl_sync_watched_history(&self, limit: u32) -> Result<serde_json::Value> {
+        let client = match self.build_simkl_client() {
+            Ok(c) => c,
+            Err(err) => {
+                let err_json = serde_json::json!({
+                    "ok": false,
+                    "pulled": 0,
+                    "matched": 0,
+                    "updated": 0,
+                    "pushed": 0,
+                    "error": err.message,
+                })
+                .to_string();
+                let _ = self
+                    .library
+                    .set_setting(CMD_RESULT_SCROBBLER_SIMKL_SYNC.to_string(), err_json)
+                    .await;
+                return Err(err);
+            }
+        };
+        self.simkl_sync_watched_history_with_client(&client, limit)
+            .await
+    }
+
+    /// 使用自定义 [`SimklClient`] 执行 Simkl 已看历史同步（便于离线单测）。
+    pub async fn simkl_sync_watched_history_with_client(
+        &self,
+        client: &SimklClient,
+        limit: u32,
+    ) -> Result<serde_json::Value> {
+        let effective_limit = if limit == 0 { 100 } else { limit.clamp(1, 200) };
+        let entries = match client.pull_watched_history(effective_limit).await {
+            Ok(list) => list,
+            Err(err) => {
+                let err_json = serde_json::json!({
+                    "ok": false,
+                    "pulled": 0,
+                    "matched": 0,
+                    "updated": 0,
+                    "pushed": 0,
+                    "error": err.message,
+                })
+                .to_string();
+                let _ = self
+                    .library
+                    .set_setting(CMD_RESULT_SCROBBLER_SIMKL_SYNC.to_string(), err_json)
+                    .await;
+                return Err(err);
+            }
+        };
+        let pulled = entries.len() as u64;
+        let inputs: Vec<TraktWatchedSyncInput> = entries
+            .into_iter()
+            .map(|e| TraktWatchedSyncInput {
+                tmdb_id: e.ids.tmdb_id.and_then(|v| i64::try_from(v).ok()),
+                imdb_id: e.ids.imdb_id,
+                season: e.ids.season,
+                episode: e.ids.episode,
+                watched_at_ms: crate::media_server::parse_iso8601_utc_ms(&e.watched_at),
+            })
+            .collect();
+        let (matched, updated) = self.library.reconcile_trakt_watched_history(inputs).await?;
+        if updated > 0 {
+            let _ = self.events.send(CoreEvent::LibraryChanged {
+                scope: LibraryScope::Catalog,
+            });
+        }
+        let summary = serde_json::json!({
+            "ok": true,
+            "pulled": pulled,
+            "matched": matched,
+            "updated": updated,
+            "pushed": 0u64,
+            "error": serde_json::Value::Null,
+        });
+        let _ = self
+            .library
+            .set_setting(
+                CMD_RESULT_SCROBBLER_SIMKL_SYNC.to_string(),
+                summary.to_string(),
+            )
+            .await;
+        Ok(summary)
+    }
+
+    /// 经 `get_setting` 分发 `__fira_query__:scrobbler:*`。
+    pub(crate) async fn try_handle_scrobbler_query(&self, key: &str) -> Result<Option<String>> {
+        if key == QUERY_SCROBBLER_BANGUMI_WATCHING {
+            let items = self.bangumi_fetch_watching_anime().await?;
+            let json = serde_json::to_string(&items)
+                .map_err(|e| FiraError::internal(format!("encode bangumi watching: {e}")))?;
+            return Ok(Some(json));
+        }
+        Ok(None)
+    }
+
+    /// 经 `set_setting` 分发 `__fira_cmd__:scrobbler:*`。
+    pub(crate) async fn handle_scrobbler_cmd(&self, key: &str, value: &str) -> Result<()> {
+        if key == CMD_SCROBBLER_SIMKL_SYNC {
+            let limit = serde_json::from_str::<serde_json::Value>(value.trim())
+                .ok()
+                .and_then(|v| v.get("limit").and_then(|n| n.as_u64()))
+                .and_then(|n| u32::try_from(n).ok())
+                .unwrap_or(100);
+            let _ = self.simkl_sync_watched_history(limit).await?;
+            return Ok(());
+        }
+        Err(FiraError::invalid(format!("unknown scrobbler cmd: {key}")))
+    }
+
     /// 拉取当前 Trakt 账号的最近观影历史记录（自动处理过期或 401 令牌轮换）。
     pub async fn trakt_pull_watched_history(&self, limit: u32) -> Result<Vec<WatchedHistoryEntry>> {
         let _ = self.trakt_refresh_token_if_needed(false).await;
@@ -794,6 +914,51 @@ impl FiraCore {
         })
     }
 
+    /// 解析并缓存 Bangumi `subject_id` 对应的全局 `bangumi_episode_id`（优先读取内存缓存，未命中时调用 `BangumiClient::fetch_bangumi_episodes`）。
+    pub(crate) async fn resolve_bangumi_episode_id_with_client(
+        &self,
+        client: &fira_enrich::BangumiClient,
+        subject_id: u64,
+        season: Option<u32>,
+        episode: u32,
+    ) -> Option<u64> {
+        if subject_id == 0 || episode == 0 {
+            return None;
+        }
+        let cached = self
+            .bangumi_episode_cache
+            .read()
+            .ok()
+            .and_then(|map| map.get(&subject_id).cloned());
+        let episodes = match cached {
+            Some(list) => list,
+            None => {
+                let fetched = client.fetch_bangumi_episodes(subject_id).await.ok()?;
+                if let Ok(mut map) = self.bangumi_episode_cache.write() {
+                    if map.len() >= 128 {
+                        map.clear();
+                    }
+                    map.insert(subject_id, fetched.clone());
+                }
+                fetched
+            }
+        };
+        let want_season = match season {
+            Some(0) => 0u32,
+            _ => 1u32,
+        };
+        episodes
+            .iter()
+            .find(|ep| ep.season_no == want_season && ep.episode_no == episode)
+            .or_else(|| {
+                episodes
+                    .iter()
+                    .find(|ep| ep.season_no == want_season && ep.sort == Some(episode))
+            })
+            .or_else(|| episodes.iter().find(|ep| ep.episode_no == episode))
+            .map(|ep| ep.id)
+    }
+
     async fn build_scrobble_media_ids(&self, item_id: MediaItemId) -> Result<ScrobbleMediaIds> {
         let detail = self.library.get_media_detail(item_id).await?;
         let mut ids = ScrobbleMediaIds {
@@ -804,6 +969,22 @@ impl FiraCore {
             ..Default::default()
         };
         apply_uid_to_scrobble_ids(&detail.summary.uid.0, &mut ids);
+
+        // 对所有条目（含电影与单集）均读取数据库保存的外部 ID，避免电影丢弃 IMDb / TMDB / Bangumi ID。
+        if let Ok((tmdb_opt, imdb_opt, bgm_opt)) = self.library.get_item_external_ids(item_id).await
+        {
+            if ids.tmdb_id.is_none() {
+                ids.tmdb_id = tmdb_opt.filter(|&v| v > 0).map(|v| v as u64);
+            }
+            if ids.imdb_id.is_none() {
+                ids.imdb_id = imdb_opt
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+            }
+            if ids.bangumi_id.is_none() {
+                ids.bangumi_id = bgm_opt.filter(|&v| v > 0).map(|v| v as u64);
+            }
+        }
 
         // 单集条目回溯父剧集以补全剧名、年份及 TMDB / Bangumi / IMDb ID
         if detail.summary.kind == MediaKind::Episode {
@@ -817,6 +998,21 @@ impl FiraCore {
                     }
                     apply_uid_to_scrobble_ids(&parent_detail.summary.uid.0, &mut ids);
                 }
+                if let Ok((tmdb_opt, imdb_opt, bgm_opt)) =
+                    self.library.get_item_external_ids(parent_id).await
+                {
+                    if ids.tmdb_id.is_none() {
+                        ids.tmdb_id = tmdb_opt.filter(|&v| v > 0).map(|v| v as u64);
+                    }
+                    if ids.imdb_id.is_none() {
+                        ids.imdb_id = imdb_opt
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty());
+                    }
+                    if ids.bangumi_id.is_none() {
+                        ids.bangumi_id = bgm_opt.filter(|&v| v > 0).map(|v| v as u64);
+                    }
+                }
                 if let Ok(provider_ids) = self.library.get_series_provider_ids(parent_id).await {
                     if ids.tmdb_id.is_none() {
                         ids.tmdb_id = provider_ids.tmdb_id.filter(|&v| v > 0).map(|v| v as u64);
@@ -826,6 +1022,29 @@ impl FiraCore {
                             provider_ids.bangumi_id.filter(|&v| v > 0).map(|v| v as u64);
                     }
                 }
+            }
+        }
+
+        if ids.bangumi_id.is_some() {
+            ids.is_anime = true;
+        }
+
+        // Bangumi E2E: 若已具备 subject_id 与集号但缺少 bangumi_episode_id，自动通过 BangumiClient 拉取并缓存解析。
+        if let (Some(subject_id), Some(ep_no), None) =
+            (ids.bangumi_id, ids.episode, ids.bangumi_episode_id)
+        {
+            let bgm_token = self
+                .read_scrobbler_secret(CRED_BANGUMI_ACCESS_TOKEN)
+                .or_else(|| self.read_scrobbler_secret(crate::enrich::CRED_BANGUMI_TOKEN));
+            if let Ok(bgm_client) = fira_enrich::BangumiClient::new(bgm_token) {
+                ids.bangumi_episode_id = self
+                    .resolve_bangumi_episode_id_with_client(
+                        &bgm_client,
+                        subject_id,
+                        ids.season,
+                        ep_no,
+                    )
+                    .await;
             }
         }
 
@@ -1569,6 +1788,171 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(deleted_id.load(Ordering::SeqCst), 77);
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn simkl_sync_result_bangumi_episode_cache_and_movie_external_ids_work() {
+        let dir = temp_scrobbler_dir("v056_scrobbler");
+        let media_dir = dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        std::fs::write(media_dir.join("Spirited.Away.2001.mkv"), b"movie").unwrap();
+
+        let keychain = Arc::new(MemoryKeychain::default());
+        let core = FiraCore::open(dir.join("data"), Some(keychain))
+            .await
+            .unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Local".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+        let movie = core.library().list_media(None, 10, 0).await.unwrap()[0].clone();
+
+        // Populate DB external IDs (while UID remains local/non-tmdb)
+        core.library()
+            .set_manual_metadata_override(
+                movie.id,
+                fira_library::ManualMetadataOverride {
+                    tmdb_id: Some(Some(129)),
+                    imdb_id: Some(Some("tt0245429".into())),
+                    bangumi_id: Some(Some(311)),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+
+        // 1. Movie build_scrobble_media_ids must load get_item_external_ids from SQLite!
+        let media_ids = core.build_scrobble_media_ids(movie.id).await.unwrap();
+        assert_eq!(media_ids.tmdb_id, Some(129));
+        assert_eq!(media_ids.imdb_id.as_deref(), Some("tt0245429"));
+        assert_eq!(media_ids.bangumi_id, Some(311));
+        assert!(media_ids.is_anime);
+
+        // 2. __fira_query__:media:external_ids:<id> returns aligned JSON payload!
+        let ext_raw = core
+            .get_setting(format!(
+                "{}{}",
+                crate::QUERY_MEDIA_EXTERNAL_IDS_PREFIX,
+                movie.id.0
+            ))
+            .await
+            .unwrap()
+            .expect("external_ids json");
+        let ext_val: serde_json::Value = serde_json::from_str(&ext_raw).unwrap();
+        assert_eq!(ext_val["tmdb_id"], 129);
+        assert_eq!(ext_val["imdb_id"], "tt0245429");
+        assert_eq!(ext_val["bangumi_id"], 311);
+        assert!(ext_val["tvdb_id"].is_null());
+
+        // 3. Bangumi episode_id resolution caches /v0/episodes calls
+        let ep_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let ep_hits_route = ep_hits.clone();
+        let app = Router::new()
+            .route(
+                "/v0/episodes",
+                get(move || {
+                    let h = ep_hits_route.clone();
+                    async move {
+                        h.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        Json(serde_json::json!({
+                            "total": 2,
+                            "data": [
+                                { "id": 90001, "type": 0, "ep": 1.0, "sort": 1.0 },
+                                { "id": 90002, "type": 0, "ep": 2.0, "sort": 2.0 }
+                            ]
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/sync/history",
+                get(|| async {
+                    Json(serde_json::json!({
+                        "movies": [{
+                            "last_watched_at": "2026-01-01T00:00:00Z",
+                            "movie": {
+                                "title": "Spirited Away",
+                                "year": 2001,
+                                "ids": { "tmdb": "129", "imdb": "tt0245429" }
+                            }
+                        }]
+                    }))
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let bgm_client = fira_enrich::BangumiClient::with_endpoint(
+            format!("http://{addr}"),
+            None,
+            reqwest::Client::new(),
+        )
+        .unwrap();
+        let ep1 = core
+            .resolve_bangumi_episode_id_with_client(&bgm_client, 400602, Some(1), 1)
+            .await;
+        let ep2 = core
+            .resolve_bangumi_episode_id_with_client(&bgm_client, 400602, Some(1), 2)
+            .await;
+        assert_eq!(ep1, Some(90001));
+        assert_eq!(ep2, Some(90002));
+        assert_eq!(
+            ep_hits.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "Bangumi episode list must be cached per subject_id"
+        );
+
+        // 4. Simkl sync writes structured JSON to __fira_cmd_result__:scrobbler:simkl_sync
+        let simkl_client = SimklClient::with_endpoint(
+            format!("http://{addr}"),
+            "cid",
+            "tok",
+            reqwest::Client::new(),
+        )
+        .unwrap();
+        let summary = core
+            .simkl_sync_watched_history_with_client(&simkl_client, 50)
+            .await
+            .unwrap();
+        assert_eq!(summary["ok"], true);
+        assert_eq!(summary["pulled"], 1);
+        assert_eq!(summary["matched"], 1);
+        assert_eq!(summary["updated"], 1);
+        let stored_res = core
+            .get_setting(CMD_RESULT_SCROBBLER_SIMKL_SYNC.to_string())
+            .await
+            .unwrap()
+            .expect("simkl sync result key");
+        let parsed: serde_json::Value = serde_json::from_str(&stored_res).unwrap();
+        assert_eq!(parsed["ok"], true);
+        assert_eq!(parsed["updated"], 1);
+
+        // 5. Missing Bangumi creds/username on __fira_query__:scrobbler:bangumi_watching hits wired route
+        let bgm_err = core
+            .get_setting(QUERY_SCROBBLER_BANGUMI_WATCHING.to_string())
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            bgm_err.code,
+            ErrorCode::Auth | ErrorCode::InvalidArgument
+        ));
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);

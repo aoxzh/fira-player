@@ -147,8 +147,16 @@ pub(crate) async fn resolve_media_ref(
             }
         }
     }
-    // 3. 控制端的局域网流。
+    // 3. 控制端的局域网流或直连 HTTP/HTTPS URL（严格校验 scheme 且拒绝云元数据/非 HTTP SSRF）。
     let url = r.stream_url.clone().filter(|u| !u.trim().is_empty())?;
+    if crate::ssrf::validate_outbound_url(
+        &url,
+        crate::ssrf::OutboundUrlPolicy::AllowExplicitLanOrLoopback,
+    )
+    .is_err()
+    {
+        return None;
+    }
     Some((
         PlaybackTarget {
             item_id: MediaItemId(0),

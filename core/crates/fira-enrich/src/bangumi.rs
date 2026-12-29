@@ -21,6 +21,21 @@ pub const DEFAULT_BANGUMI_API_BASE: &str = "https://api.bgm.tv";
 /// 发送给 Bangumi 等公开 API 的标准 `User-Agent`。
 pub const BANGUMI_USER_AGENT: &str = "FiraPlayer/0.1 (https://github.com/aoxzh/fira-player)";
 
+/// Bangumi 分集记录（含官方分集 `id`，用于 E2E 同步分集已看状态）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BangumiEpisode {
+    /// Bangumi 分集唯一 ID（用于 Bangumi v0 分集进度同步接口）。
+    pub id: u64,
+    /// Bangumi 分集类型（`0` = 本篇正片，`1` = SP 特别篇）。
+    pub ep_type: u8,
+    /// 归一化季号（本篇 `1`，SP `0`）。
+    pub season_no: u32,
+    /// 归一化集号（取 `ep` 或 `sort`）。
+    pub episode_no: u32,
+    /// 原始排序号（`sort` 取整）。
+    pub sort: Option<u32>,
+}
+
 /// Bangumi 客户端。
 #[derive(Clone)]
 pub struct BangumiClient {
@@ -408,6 +423,83 @@ impl BangumiClient {
         }
         Ok(all)
     }
+
+    /// 拉取指定 Bangumi 条目的原始分集列表（含官方 `episode_id`，供 Scrobbler 映射 `bangumi_episode_id`）。
+    pub async fn fetch_bangumi_episodes(&self, subject_id: u64) -> Result<Vec<BangumiEpisode>> {
+        if !self.enabled || subject_id == 0 {
+            return Ok(Vec::new());
+        }
+        let mut all = Vec::new();
+        let mut seen = 0usize;
+        for page in 0..10usize {
+            let offset = page * 100;
+            let url = format!(
+                "{}/v0/episodes?subject_id={subject_id}&limit=100&offset={offset}",
+                self.api_base
+            );
+            let mut req = self
+                .client
+                .get(&url)
+                .header(reqwest::header::USER_AGENT, BANGUMI_USER_AGENT);
+            if let Some(token) = self.access_token.as_deref() {
+                req = req.bearer_auth(token);
+            }
+            let resp = req.send().await.map_err(|e| {
+                FiraError::new(
+                    ErrorCode::Network,
+                    format!("Bangumi episodes request failed: {}", e.without_url()),
+                )
+            })?;
+            let status = resp.status().as_u16();
+            if status == 404 {
+                break;
+            }
+            if !resp.status().is_success() {
+                return Err(map_bangumi_status(status));
+            }
+            let body: BgmEpisodesResponse = resp.json().await.map_err(|e| {
+                FiraError::new(
+                    ErrorCode::Decode,
+                    format!(
+                        "failed to parse Bangumi episodes response: {}",
+                        e.without_url()
+                    ),
+                )
+            })?;
+            let batch_len = body.data.len();
+            seen += batch_len;
+            for ep in body.data {
+                if ep.id == 0 {
+                    continue;
+                }
+                let season_no = match ep.ep_type {
+                    0 => 1u32,
+                    1 => 0u32,
+                    _ => continue,
+                };
+                let raw_no = ep.ep.or(ep.sort).unwrap_or(0.0);
+                if raw_no <= 0.0 {
+                    continue;
+                }
+                let episode_no = raw_no.round() as u32;
+                let sort = ep
+                    .sort
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                    .map(|v| v.round() as u32);
+                all.push(BangumiEpisode {
+                    id: ep.id,
+                    ep_type: ep.ep_type,
+                    season_no,
+                    episode_no,
+                    sort,
+                });
+            }
+            if batch_len < 100 || (body.total > 0 && seen >= body.total) {
+                break;
+            }
+        }
+        Ok(all)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -420,6 +512,8 @@ struct BgmEpisodesResponse {
 
 #[derive(Debug, Deserialize)]
 struct BgmEpisodeItem {
+    #[serde(default)]
+    id: u64,
     #[serde(rename = "type", default)]
     ep_type: u8,
     ep: Option<f64>,

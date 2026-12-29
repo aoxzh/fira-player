@@ -219,23 +219,31 @@ impl FiraCore {
     }
 
     /// 从用户主动输入的 HTTP/HTTPS URL 导入单条 Kazumi 规则、规则数组或规则仓库 `index.json`。
+    ///
+    /// 生产路径强制使用 [`crate::ssrf::OutboundUrlPolicy::PublicHttpOrHttps`] 逐跳校验重定向，
+    /// 拒绝 `127.0.0.1`、内网私网与云元数据地址。
     pub async fn kazumi_import_from_url(&self, url: &str) -> Result<Vec<StoredKazumiRule>> {
-        let parsed = reqwest::Url::parse(url.trim())
-            .map_err(|e| FiraError::invalid(format!("invalid Kazumi rule URL: {e}")))?;
-        if !matches!(parsed.scheme(), "http" | "https") {
-            return Err(FiraError::invalid(
-                "Kazumi rule URL must use http or https scheme",
-            ));
-        }
+        self.kazumi_import_from_url_with_policy(
+            url,
+            crate::ssrf::OutboundUrlPolicy::PublicHttpOrHttps,
+        )
+        .await
+    }
 
-        let client = reqwest::Client::builder()
-            .user_agent(fira_enrich::BANGUMI_USER_AGENT)
-            .connect_timeout(Duration::from_secs(8))
-            .timeout(REMOTE_OP_TIMEOUT)
-            .build()
-            .map_err(|e| FiraError::internal(format!("build Kazumi import client: {e}")))?;
+    async fn kazumi_import_from_url_with_policy(
+        &self,
+        url: &str,
+        policy: crate::ssrf::OutboundUrlPolicy,
+    ) -> Result<Vec<StoredKazumiRule>> {
+        let parsed = crate::ssrf::validate_outbound_url(url, policy)?;
 
-        let body = fetch_bounded_text(&client, parsed.as_str()).await?;
+        let client = crate::ssrf::build_no_redirect_client(
+            REMOTE_OP_TIMEOUT,
+            Duration::from_secs(8),
+            Some(fira_enrich::BANGUMI_USER_AGENT),
+        )?;
+
+        let body = fetch_bounded_text(&client, &parsed, policy).await?;
 
         // 1. 优先尝试作为单条 Kazumi 规则或规则数组导入
         if let Ok(stored) =
@@ -257,7 +265,7 @@ impl FiraCore {
                 .filter(|s| !s.is_empty())
             {
                 match parsed.join(explicit) {
-                    Ok(u) if matches!(u.scheme(), "http" | "https") => u.to_string(),
+                    Ok(u) if crate::ssrf::validate_redirect_hop(&parsed, &u, policy).is_ok() => u,
                     _ => continue,
                 }
             } else {
@@ -267,7 +275,7 @@ impl FiraCore {
                 );
                 let rel = format!("{encoded_name}.json");
                 match parsed.join(&rel) {
-                    Ok(u) if matches!(u.scheme(), "http" | "https") => u.to_string(),
+                    Ok(u) if crate::ssrf::validate_redirect_hop(&parsed, &u, policy).is_ok() => u,
                     _ => continue,
                 }
             };
@@ -278,8 +286,8 @@ impl FiraCore {
                 let Ok(_permit) = s.acquire_owned().await else {
                     return None;
                 };
-                let text = fetch_bounded_text(&c, &rule_url).await.ok()?;
-                Some((rule_url, text))
+                let text = fetch_bounded_text(&c, &rule_url, policy).await.ok()?;
+                Some((rule_url.to_string(), text))
             });
         }
 
@@ -443,6 +451,21 @@ impl FiraCore {
         rule_id: &str,
         episode_url: &str,
     ) -> Result<KazumiPlaybackResolution> {
+        self.resolve_kazumi_playback_with_policy(
+            rule_id,
+            episode_url,
+            crate::ssrf::OutboundUrlPolicy::PublicHttpOrHttps,
+        )
+        .await
+    }
+
+    async fn resolve_kazumi_playback_with_policy(
+        &self,
+        rule_id: &str,
+        episode_url: &str,
+        policy: crate::ssrf::OutboundUrlPolicy,
+    ) -> Result<KazumiPlaybackResolution> {
+        let _ = crate::ssrf::validate_outbound_url(episode_url, policy)?;
         let stored = self.kazumi_get_rule(rule_id)?;
         let engine = KazumiRuleEngine::new()?;
         let resolved = tokio::time::timeout(
@@ -473,9 +496,10 @@ impl FiraCore {
         }
 
         let proxy_stream_url = if let Some(ref direct) = resolved.stream_url {
+            let validated = crate::ssrf::validate_outbound_url(direct, policy)?;
             Some(
                 self.proxy
-                    .register_remote_http_stream(direct.clone(), headers.clone())
+                    .register_remote_http_stream(validated.to_string(), headers.clone())
                     .await?,
             )
         } else {
@@ -542,35 +566,24 @@ fn persist_stored_rule(dir: &Path, stored: &StoredKazumiRule) -> Result<()> {
     Ok(())
 }
 
-async fn fetch_bounded_text(client: &reqwest::Client, url: &str) -> Result<String> {
-    let resp = client.get(url).send().await.map_err(|e| {
-        FiraError::new(
-            ErrorCode::Network,
-            format!("fetch rule URL failed: {}", e.without_url()),
-        )
-    })?;
-    if !resp.status().is_success() {
+async fn fetch_bounded_text(
+    client: &reqwest::Client,
+    url: &url::Url,
+    policy: crate::ssrf::OutboundUrlPolicy,
+) -> Result<String> {
+    let (status, bytes) = crate::ssrf::fetch_bytes_guarded(
+        client,
+        url,
+        policy,
+        &[],
+        MAX_REMOTE_RULE_BYTES,
+        REMOTE_OP_TIMEOUT,
+    )
+    .await?;
+    if !status.is_success() {
         return Err(FiraError::new(
             ErrorCode::Network,
-            format!("fetch rule URL returned HTTP {}", resp.status().as_u16()),
-        ));
-    }
-    if let Some(len) = resp.content_length() {
-        if len as usize > MAX_REMOTE_RULE_BYTES {
-            return Err(FiraError::invalid(
-                "remote Kazumi rule file exceeds 4 MiB limit",
-            ));
-        }
-    }
-    let bytes = resp.bytes().await.map_err(|e| {
-        FiraError::new(
-            ErrorCode::Network,
-            format!("read rule body failed: {}", e.without_url()),
-        )
-    })?;
-    if bytes.len() > MAX_REMOTE_RULE_BYTES {
-        return Err(FiraError::invalid(
-            "remote Kazumi rule file exceeds 4 MiB limit",
+            format!("fetch rule URL returned HTTP {}", status.as_u16()),
         ));
     }
     Ok(String::from_utf8_lossy(&bytes).into_owned())
@@ -779,9 +792,19 @@ mod tests {
         let dir = temp_kazumi_dir("e2e");
         let core = FiraCore::open(dir.join("data"), None).await.unwrap();
 
-        // 1. 从 index.json 仓库 URL 导入规则
-        let imported = core
+        // 1. 生产默认策略严格拒绝本机回环 / 云元数据 URL
+        let blocked = core
             .kazumi_import_from_url(&format!("{base}/repo/index.json"))
+            .await
+            .expect_err("public Kazumi import must reject 127.0.0.1");
+        assert_eq!(blocked.code, ErrorCode::PermissionDenied);
+
+        // 1b. 使用显式测试策略从本机 mock index.json 仓库 URL 导入规则
+        let imported = core
+            .kazumi_import_from_url_with_policy(
+                &format!("{base}/repo/index.json"),
+                crate::ssrf::OutboundUrlPolicy::AllowExplicitLanOrLoopback,
+            )
             .await
             .unwrap();
         assert_eq!(imported.len(), 1);
@@ -802,9 +825,19 @@ mod tests {
         assert_eq!(roads.len(), 1);
         assert_eq!(roads[0].episodes.len(), 2);
 
-        // 4. 解析第 1 集直链并通过 127.0.0.1 回环代理播放受防盗链保护的 HLS 流
-        let playback = core
+        // 4. 生产默认策略拒绝本机回环流解析；使用显式测试策略通过 127.0.0.1 回环代理播放受防盗链保护的 HLS 流
+        let blocked_ep = core
             .resolve_kazumi_playback(&rule_id, &roads[0].episodes[0].url)
+            .await
+            .expect_err("public Kazumi resolve_episode must reject 127.0.0.1");
+        assert_eq!(blocked_ep.code, ErrorCode::PermissionDenied);
+
+        let playback = core
+            .resolve_kazumi_playback_with_policy(
+                &rule_id,
+                &roads[0].episodes[0].url,
+                crate::ssrf::OutboundUrlPolicy::AllowExplicitLanOrLoopback,
+            )
             .await
             .unwrap();
         assert!(!playback.needs_webview_sniff);
@@ -834,7 +867,11 @@ mod tests {
 
         // 5. 第 2 集无直链时返回 needs_webview_sniff = true
         let webview_res = core
-            .resolve_kazumi_playback(&rule_id, &roads[0].episodes[1].url)
+            .resolve_kazumi_playback_with_policy(
+                &rule_id,
+                &roads[0].episodes[1].url,
+                crate::ssrf::OutboundUrlPolicy::AllowExplicitLanOrLoopback,
+            )
             .await
             .unwrap();
         assert!(webview_res.needs_webview_sniff);

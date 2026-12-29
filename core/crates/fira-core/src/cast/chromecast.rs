@@ -267,12 +267,117 @@ fn read_varint(bytes: &mut &[u8]) -> Result<u64> {
     }
 }
 
-/// 一条已建立的 Chromecast 控制会话。
+/// 一条已建立的 Chromecast 控制会话（内置后台 5 秒 `PING`/`PONG` 心跳保活，防止长时静默断连）。
 pub(crate) struct CastSession {
-    stream: TlsStream<TcpStream>,
+    stream: Arc<tokio::sync::Mutex<TlsStream<TcpStream>>>,
     transport_id: String,
     media_session_id: i64,
     next_request_id: u64,
+    heartbeat_stop: Option<tokio::sync::watch::Sender<bool>>,
+    heartbeat_task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Drop for CastSession {
+    fn drop(&mut self) {
+        if let Some(stop) = self.heartbeat_stop.take() {
+            let _ = stop.send(true);
+        }
+        if let Some(task) = self.heartbeat_task.take() {
+            task.abort();
+        }
+    }
+}
+
+/// 构造 Chromecast `LOAD` 指令载荷（包含可选 `tracks[]` 与 `activeTrackIds` 外挂字幕配置）。
+fn build_load_payload(load_id: u64, item: &CastMediaItem) -> Value {
+    let mut images = Vec::new();
+    if let Some(art) = &item.artwork_url {
+        images.push(json!({ "url": art }));
+    }
+    let mut media = json!({
+        "contentId": item.stream_url,
+        "streamType": "BUFFERED",
+        "contentType": item.mime_type,
+        "metadata": {
+            "metadataType": 0,
+            "title": item.title,
+            "studio": item.subtitle,
+            "images": images,
+        }
+    });
+    let mut active_track_ids: Vec<u64> = Vec::new();
+    if !item.subtitles.is_empty() {
+        let tracks: Vec<Value> = item
+            .subtitles
+            .iter()
+            .enumerate()
+            .map(|(idx, sub)| {
+                let id = (idx as u64) + 1;
+                if idx == 0 {
+                    active_track_ids.push(id);
+                }
+                let mut track = json!({
+                    "trackId": id,
+                    "type": "TEXT",
+                    "subtype": "SUBTITLES",
+                    "trackContentId": sub.url,
+                    "trackContentType": sub.mime_type,
+                    "name": sub.title,
+                });
+                if let Some(lang) = sub.language.as_deref().filter(|s| !s.trim().is_empty()) {
+                    if let Some(obj) = track.as_object_mut() {
+                        obj.insert("language".to_string(), json!(lang));
+                    }
+                }
+                track
+            })
+            .collect();
+        if let Some(obj) = media.as_object_mut() {
+            obj.insert("tracks".to_string(), Value::Array(tracks));
+        }
+    }
+    let mut payload = json!({
+        "type": "LOAD",
+        "requestId": load_id,
+        "autoplay": true,
+        "currentTime": (item.start_position_ms as f64) / 1000.0,
+        "media": media,
+    });
+    if !active_track_ids.is_empty() {
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert("activeTrackIds".to_string(), json!(active_track_ids));
+        }
+    }
+    payload
+}
+
+async fn write_cast_json_on_stream(
+    stream: &mut TlsStream<TcpStream>,
+    dest: &str,
+    namespace: &str,
+    payload: Value,
+) -> Result<()> {
+    let msg = CastMessage {
+        source_id: SENDER_ID.to_string(),
+        destination_id: dest.to_string(),
+        namespace: namespace.to_string(),
+        payload_utf8: payload.to_string(),
+    };
+    let encoded = msg.encode();
+    let len = (encoded.len() as u32).to_be_bytes();
+    stream
+        .write_all(&len)
+        .await
+        .map_err(|e| FiraError::new(ErrorCode::Network, format!("cast write len: {e}")))?;
+    stream
+        .write_all(&encoded)
+        .await
+        .map_err(|e| FiraError::new(ErrorCode::Network, format!("cast write body: {e}")))?;
+    stream
+        .flush()
+        .await
+        .map_err(|e| FiraError::new(ErrorCode::Network, format!("cast flush: {e}")))?;
+    Ok(())
 }
 
 impl CastSession {
@@ -308,10 +413,12 @@ impl CastSession {
                 .map_err(|e| FiraError::new(ErrorCode::Network, format!("chromecast tls: {e}")))?;
 
         let mut sess = Self {
-            stream,
+            stream: Arc::new(tokio::sync::Mutex::new(stream)),
             transport_id: String::new(),
             media_session_id: 0,
             next_request_id: 1,
+            heartbeat_stop: None,
+            heartbeat_task: None,
         };
 
         // 1) 建立 receiver-0 连接
@@ -339,39 +446,80 @@ impl CastSession {
         sess.send_json(&transport_id, NS_CONNECTION, json!({ "type": "CONNECT" }))
             .await?;
 
-        // 4) 发送 LOAD 指令
+        // 4) 发送 LOAD 指令（携带可选外挂字幕 tracks[]）
         let load_id = sess.alloc_req();
-        let mut images = Vec::new();
-        if let Some(art) = &item.artwork_url {
-            images.push(json!({ "url": art }));
-        }
-        sess.send_json(
-            &transport_id,
-            NS_MEDIA,
-            json!({
-                "type": "LOAD",
-                "requestId": load_id,
-                "autoplay": true,
-                "currentTime": (item.start_position_ms as f64) / 1000.0,
-                "media": {
-                    "contentId": item.stream_url,
-                    "streamType": "BUFFERED",
-                    "contentType": item.mime_type,
-                    "metadata": {
-                        "metadataType": 0,
-                        "title": item.title,
-                        "studio": item.subtitle,
-                        "images": images,
-                    }
-                }
-            }),
-        )
-        .await?;
+        let load_payload = build_load_payload(load_id, item);
+        sess.send_json(&transport_id, NS_MEDIA, load_payload)
+            .await?;
 
         // 等待 MEDIA_STATUS 拿到 mediaSessionId
         if let Ok(Some((_, _, mid))) = sess.wait_for_media_status(Duration::from_secs(8)).await {
             sess.media_session_id = mid;
         }
+
+        // 启动后台 5 秒 PING/PONG 心跳保活任务，防止空闲超过 15 秒被 Chromecast 断开连接。
+        let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
+        let hb_stream = Arc::clone(&sess.stream);
+        let hb_task = tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(5));
+            interval.tick().await; // 跳过首次立即触发
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = stop_rx.changed() => break,
+                    _ = interval.tick() => {
+                        let mut guard = hb_stream.lock().await;
+                        if write_cast_json_on_stream(
+                            &mut guard,
+                            RECEIVER_ID,
+                            NS_HEARTBEAT,
+                            json!({ "type": "PING" }),
+                        )
+                        .await
+                        .is_err()
+                        {
+                            break;
+                        }
+                        // 短超时读取对端回复的 PONG（或主动 PING -> 回 PONG），不长时间占用锁。
+                        let mut len_buf = [0u8; 4];
+                        if let Ok(Ok(_)) = tokio::time::timeout(
+                            Duration::from_millis(250),
+                            guard.read_exact(&mut len_buf),
+                        )
+                        .await
+                        {
+                            let len = u32::from_be_bytes(len_buf) as usize;
+                            if len > 0 && len <= 2 * 1024 * 1024 {
+                                let mut body = vec![0u8; len];
+                                if tokio::time::timeout(
+                                    Duration::from_millis(250),
+                                    guard.read_exact(&mut body),
+                                )
+                                .await
+                                .is_ok_and(|r| r.is_ok())
+                                {
+                                    if let Ok(msg) = CastMessage::decode(&body) {
+                                        if msg.namespace == NS_HEARTBEAT
+                                            && msg.payload_utf8.contains("PING")
+                                        {
+                                            let _ = write_cast_json_on_stream(
+                                                &mut guard,
+                                                RECEIVER_ID,
+                                                NS_HEARTBEAT,
+                                                json!({ "type": "PONG" }),
+                                            )
+                                            .await;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        sess.heartbeat_stop = Some(stop_tx);
+        sess.heartbeat_task = Some(hb_task);
         Ok(sess)
     }
 
@@ -436,6 +584,12 @@ impl CastSession {
     }
 
     pub(crate) async fn stop(&mut self) -> Result<()> {
+        if let Some(stop) = self.heartbeat_stop.take() {
+            let _ = stop.send(true);
+        }
+        if let Some(task) = self.heartbeat_task.take() {
+            task.abort();
+        }
         let req = self.alloc_req();
         let dest = self.transport_id.clone();
         let _ = self
@@ -486,32 +640,14 @@ impl CastSession {
     }
 
     async fn send_json(&mut self, dest: &str, namespace: &str, payload: Value) -> Result<()> {
-        let msg = CastMessage {
-            source_id: SENDER_ID.to_string(),
-            destination_id: dest.to_string(),
-            namespace: namespace.to_string(),
-            payload_utf8: payload.to_string(),
-        };
-        let encoded = msg.encode();
-        let len = (encoded.len() as u32).to_be_bytes();
-        self.stream
-            .write_all(&len)
-            .await
-            .map_err(|e| FiraError::new(ErrorCode::Network, format!("cast write len: {e}")))?;
-        self.stream
-            .write_all(&encoded)
-            .await
-            .map_err(|e| FiraError::new(ErrorCode::Network, format!("cast write body: {e}")))?;
-        self.stream
-            .flush()
-            .await
-            .map_err(|e| FiraError::new(ErrorCode::Network, format!("cast flush: {e}")))?;
-        Ok(())
+        let mut guard = self.stream.lock().await;
+        write_cast_json_on_stream(&mut guard, dest, namespace, payload).await
     }
 
     async fn recv_msg(&mut self, timeout: Duration) -> Result<CastMessage> {
+        let mut guard = self.stream.lock().await;
         let mut len_buf = [0u8; 4];
-        tokio::time::timeout(timeout, self.stream.read_exact(&mut len_buf))
+        tokio::time::timeout(timeout, guard.read_exact(&mut len_buf))
             .await
             .map_err(|_| FiraError::new(ErrorCode::Network, "cast read timeout"))?
             .map_err(|e| FiraError::new(ErrorCode::Network, format!("cast read len: {e}")))?;
@@ -520,16 +656,20 @@ impl CastSession {
             return Err(FiraError::new(ErrorCode::Network, "cast message too large"));
         }
         let mut body = vec![0u8; len];
-        tokio::time::timeout(timeout, self.stream.read_exact(&mut body))
+        tokio::time::timeout(timeout, guard.read_exact(&mut body))
             .await
             .map_err(|_| FiraError::new(ErrorCode::Network, "cast body timeout"))?
             .map_err(|e| FiraError::new(ErrorCode::Network, format!("cast read body: {e}")))?;
         let msg = CastMessage::decode(&body)?;
         // 自动回复心跳，防止连接被 Chromecast 踢掉。
         if msg.namespace == NS_HEARTBEAT && msg.payload_utf8.contains("PING") {
-            let _ = self
-                .send_json(RECEIVER_ID, NS_HEARTBEAT, json!({ "type": "PONG" }))
-                .await;
+            let _ = write_cast_json_on_stream(
+                &mut guard,
+                RECEIVER_ID,
+                NS_HEARTBEAT,
+                json!({ "type": "PONG" }),
+            )
+            .await;
         }
         Ok(msg)
     }
@@ -619,5 +759,36 @@ mod tests {
         assert_eq!(decoded.destination_id, "receiver-0");
         assert_eq!(decoded.namespace, NS_HEARTBEAT);
         assert_eq!(decoded.payload_utf8, r#"{"type":"PING"}"#);
+    }
+
+    #[test]
+    fn load_payload_includes_subtitle_tracks_and_active_track_id() {
+        let item = CastMediaItem {
+            item_id: 7,
+            stream_url: "http://192.168.1.5:5000/stream/v.mp4".into(),
+            artwork_url: None,
+            mime_type: "video/mp4".into(),
+            title: "Arrival".into(),
+            subtitle: "2016".into(),
+            duration_ms: 6_000_000,
+            start_position_ms: 12_000,
+            delivery_mode: "lan_relay",
+            subtitles: vec![super::super::CastSubtitleTrack {
+                url: "http://192.168.1.5:5000/stream/sub.vtt".into(),
+                title: "简体中文".into(),
+                language: Some("zh-Hans".into()),
+                mime_type: "text/vtt".into(),
+                format: "vtt".into(),
+            }],
+        };
+        let payload = build_load_payload(9, &item);
+        assert_eq!(payload["activeTrackIds"], json!([1]));
+        assert_eq!(payload["media"]["tracks"][0]["type"], "TEXT");
+        assert_eq!(payload["media"]["tracks"][0]["subtype"], "SUBTITLES");
+        assert_eq!(
+            payload["media"]["tracks"][0]["trackContentId"],
+            "http://192.168.1.5:5000/stream/sub.vtt"
+        );
+        assert_eq!(payload["media"]["tracks"][0]["language"], "zh-Hans");
     }
 }

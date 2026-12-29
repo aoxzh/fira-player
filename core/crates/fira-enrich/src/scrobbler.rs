@@ -50,6 +50,18 @@ pub struct ScrobbleMediaIds {
     /// TheTVDB ID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tvdb_id: Option<u64>,
+    /// MyAnimeList ID (used by Simkl anime scrobble & history sync).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mal_id: Option<u64>,
+    /// AniList ID (used by Simkl anime scrobble & history sync).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anilist_id: Option<u64>,
+    /// Simkl native ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub simkl_id: Option<u64>,
+    /// Whether this item is anime (routes Simkl history & scrobble payloads accurately).
+    #[serde(default)]
+    pub is_anime: bool,
     /// Media title (movie or series title).
     pub title: String,
     /// Optional release / first-air year.
@@ -778,6 +790,10 @@ fn parse_trakt_object_ids(primary: &Value, episode: Option<&Value>) -> ScrobbleM
         bangumi_id: None,
         bangumi_episode_id: None,
         tvdb_id: ids.and_then(|i| i.get("tvdb")).and_then(Value::as_u64),
+        mal_id: None,
+        anilist_id: None,
+        simkl_id: None,
+        is_anime: false,
         title: primary
             .get("title")
             .and_then(Value::as_str)
@@ -1176,7 +1192,7 @@ impl ScrobblerProvider for SimklClient {
             ));
         }
         let progress = clamp_progress(progress_percent);
-        let payload = build_trakt_scrobble_body(media, progress);
+        let payload = build_simkl_scrobble_body(media, progress);
         let url = format!("{}/scrobble/{}", self.api_base, action.as_str());
 
         let resp = self
@@ -1265,7 +1281,7 @@ impl ScrobblerProvider for SimklClient {
                     .to_string();
                 out.push(WatchedHistoryEntry {
                     provider: "simkl".to_string(),
-                    ids: parse_trakt_object_ids(movie, None),
+                    ids: parse_simkl_object_ids(movie, None, false),
                     watched_at,
                 });
             }
@@ -1281,7 +1297,26 @@ impl ScrobblerProvider for SimklClient {
                     .to_string();
                 out.push(WatchedHistoryEntry {
                     provider: "simkl".to_string(),
-                    ids: parse_trakt_object_ids(show, item.get("episode")),
+                    ids: parse_simkl_object_ids(show, item.get("episode"), false),
+                    watched_at,
+                });
+            }
+        }
+        if let Some(anime_list) = body.get("anime").and_then(Value::as_array) {
+            for item in anime_list {
+                let anime = item
+                    .get("show")
+                    .or_else(|| item.get("anime"))
+                    .unwrap_or(item);
+                let watched_at = item
+                    .get("last_watched_at")
+                    .or_else(|| item.get("watched_at"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                out.push(WatchedHistoryEntry {
+                    provider: "simkl".to_string(),
+                    ids: parse_simkl_object_ids(anime, item.get("episode"), true),
                     watched_at,
                 });
             }
@@ -1300,7 +1335,7 @@ impl ScrobblerProvider for SimklClient {
                 "Simkl scrobbler circuit breaker is open",
             ));
         }
-        let payload = build_trakt_history_push_body(entries);
+        let payload = build_simkl_history_push_body(entries);
         let url = format!("{}/sync/history", self.api_base);
 
         let resp = self
@@ -1339,8 +1374,156 @@ impl ScrobblerProvider for SimklClient {
             .and_then(|a| a.get("episodes"))
             .and_then(Value::as_u64)
             .unwrap_or(0);
-        Ok(movies + shows + episodes)
+        let anime = added
+            .and_then(|a| a.get("anime"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        Ok(movies + shows + episodes + anime)
     }
+}
+
+fn build_simkl_ids(ids: &ScrobbleMediaIds) -> Value {
+    let mut map = serde_json::Map::new();
+    if let Some(simkl) = ids.simkl_id {
+        map.insert("simkl".into(), json!(simkl));
+    }
+    if let Some(tmdb) = ids.tmdb_id {
+        map.insert("tmdb".into(), json!(tmdb));
+    }
+    if let Some(imdb) = ids.imdb_id.as_deref().filter(|s| !s.trim().is_empty()) {
+        map.insert("imdb".into(), json!(imdb.trim()));
+    }
+    if let Some(tvdb) = ids.tvdb_id {
+        map.insert("tvdb".into(), json!(tvdb));
+    }
+    if let Some(mal) = ids.mal_id {
+        map.insert("mal".into(), json!(mal));
+    }
+    if let Some(anilist) = ids.anilist_id {
+        map.insert("anilist".into(), json!(anilist));
+    }
+    Value::Object(map)
+}
+
+fn is_simkl_anime(media: &ScrobbleMediaIds) -> bool {
+    media.is_anime
+        || media.mal_id.is_some()
+        || media.anilist_id.is_some()
+        || media.bangumi_id.is_some()
+}
+
+fn build_simkl_scrobble_body(media: &ScrobbleMediaIds, progress: f32) -> Value {
+    let ids = build_simkl_ids(media);
+    if media.is_episode() {
+        let mut ep = serde_json::Map::new();
+        if let Some(season) = media.season {
+            ep.insert("season".into(), json!(season));
+        } else if !is_simkl_anime(media) {
+            ep.insert("season".into(), json!(1));
+        }
+        ep.insert("number".into(), json!(media.episode.unwrap_or(1)));
+        if is_simkl_anime(media) {
+            json!({
+                "anime": {
+                    "title": media.title,
+                    "year": media.year,
+                    "ids": ids,
+                },
+                "episode": Value::Object(ep),
+                "progress": progress,
+            })
+        } else {
+            json!({
+                "show": {
+                    "title": media.title,
+                    "year": media.year,
+                    "ids": ids,
+                },
+                "episode": Value::Object(ep),
+                "progress": progress,
+            })
+        }
+    } else {
+        json!({
+            "movie": {
+                "title": media.title,
+                "year": media.year,
+                "ids": ids,
+            },
+            "progress": progress,
+        })
+    }
+}
+
+fn build_simkl_history_push_body(entries: &[WatchedHistoryEntry]) -> Value {
+    let mut movies = Vec::new();
+    let mut shows = Vec::new();
+    let mut anime = Vec::new();
+    for entry in entries {
+        let ids = build_simkl_ids(&entry.ids);
+        if entry.ids.is_episode() && is_simkl_anime(&entry.ids) {
+            anime.push(json!({
+                "title": entry.ids.title,
+                "year": entry.ids.year,
+                "ids": ids,
+                "episodes": [{
+                    "number": entry.ids.episode.unwrap_or(1),
+                    "watched_at": entry.watched_at,
+                }],
+            }));
+        } else if entry.ids.is_episode() {
+            shows.push(json!({
+                "title": entry.ids.title,
+                "year": entry.ids.year,
+                "ids": ids,
+                "seasons": [{
+                    "number": entry.ids.season.unwrap_or(1),
+                    "episodes": [{
+                        "number": entry.ids.episode.unwrap_or(1),
+                        "watched_at": entry.watched_at,
+                    }],
+                }],
+            }));
+        } else {
+            movies.push(json!({
+                "title": entry.ids.title,
+                "year": entry.ids.year,
+                "ids": ids,
+                "watched_at": entry.watched_at,
+            }));
+        }
+    }
+    let mut body = serde_json::Map::new();
+    if !movies.is_empty() {
+        body.insert("movies".into(), Value::Array(movies));
+    }
+    if !shows.is_empty() {
+        body.insert("shows".into(), Value::Array(shows));
+    }
+    if !anime.is_empty() {
+        body.insert("anime".into(), Value::Array(anime));
+    }
+    Value::Object(body)
+}
+
+fn parse_simkl_object_ids(
+    obj: &Value,
+    episode: Option<&Value>,
+    is_anime: bool,
+) -> ScrobbleMediaIds {
+    let mut ids = parse_trakt_object_ids(obj, episode);
+    let raw_ids = obj.get("ids");
+    let parse_u64 = |key: &str| -> Option<u64> {
+        raw_ids.and_then(|v| v.get(key)).and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+        })
+    };
+    ids.mal_id = parse_u64("mal");
+    ids.anilist_id = parse_u64("anilist");
+    ids.simkl_id = parse_u64("simkl");
+    ids.is_anime = is_anime || ids.mal_id.is_some() || ids.anilist_id.is_some();
+    ids
 }
 
 // ============================================================================
@@ -1749,6 +1932,30 @@ mod tests {
 
         let pushed = client.push_watched_history(&pulled).await.unwrap();
         assert_eq!(pushed, 1);
+
+        // 验证番剧 Simkl payload 使用 anime 字段并携带 mal/anilist ID。
+        let anime_ep = ScrobbleMediaIds {
+            title: "Frieren".into(),
+            year: Some(2023),
+            episode: Some(5),
+            mal_id: Some(52991),
+            anilist_id: Some(154587),
+            is_anime: true,
+            ..Default::default()
+        };
+        let scrobble_body = build_simkl_scrobble_body(&anime_ep, 92.0);
+        assert_eq!(scrobble_body["anime"]["ids"]["mal"], 52991);
+        assert_eq!(scrobble_body["anime"]["ids"]["anilist"], 154587);
+        assert_eq!(scrobble_body["episode"]["number"], 5);
+        assert!(scrobble_body.get("show").is_none());
+
+        let push_body = build_simkl_history_push_body(&[WatchedHistoryEntry {
+            provider: "simkl".into(),
+            ids: anime_ep,
+            watched_at: "2026-12-23T08:00:00Z".into(),
+        }]);
+        assert_eq!(push_body["anime"][0]["ids"]["mal"], 52991);
+        assert_eq!(push_body["anime"][0]["episodes"][0]["number"], 5);
 
         server.abort();
     }

@@ -32,6 +32,28 @@ pub const BOOTSTRAP_JS: &str = r#"
   "use strict";
   const app = JSON.parse(globalThis.__lekis_app());
 
+  function decodeBase64(b64) {
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const clean = String(b64 || "").replace(/[\r\n\s=]/g, "");
+    const out = new Uint8Array(Math.floor((clean.length * 3) / 4));
+    let outIdx = 0;
+    for (let i = 0; i < clean.length; i += 4) {
+      const c0 = alphabet.indexOf(clean[i]);
+      const c1 = i + 1 < clean.length ? alphabet.indexOf(clean[i + 1]) : 0;
+      const c2 = i + 2 < clean.length ? alphabet.indexOf(clean[i + 2]) : -1;
+      const c3 = i + 3 < clean.length ? alphabet.indexOf(clean[i + 3]) : -1;
+      if (c0 < 0 || c1 < 0) break;
+      out[outIdx++] = (c0 << 2) | (c1 >> 4);
+      if (c2 >= 0) {
+        out[outIdx++] = ((c1 & 0x0f) << 4) | (c2 >> 2);
+      }
+      if (c3 >= 0) {
+        out[outIdx++] = ((c2 & 0x03) << 6) | c3;
+      }
+    }
+    return out.subarray(0, outIdx);
+  }
+
   const host = {
     native: {
       get available() { return globalThis.__lekis_native_available(); },
@@ -44,12 +66,16 @@ pub const BOOTSTRAP_JS: &str = r#"
         const spec = Object.assign({}, options || {}, { url: String(url) });
         const res = JSON.parse(globalThis.__lekis_http(JSON.stringify(spec)));
         const body = res.text;
+        const bodyBase64 = res.bodyBase64;
         return {
           status: res.status,
           headers: res.headers || {},
           async text() { return body; },
           async json() { return JSON.parse(body); },
           async bytes() {
+            if (typeof bodyBase64 === "string") {
+              return decodeBase64(bodyBase64);
+            }
             const out = new Uint8Array(body.length);
             for (let i = 0; i < body.length; i += 1) {
               out[i] = body.charCodeAt(i) & 0xff;
@@ -147,8 +173,23 @@ pub struct HttpResponse {
     pub status: u16,
     /// 响应头。
     pub headers: BTreeMap<String, String>,
-    /// 响应体：按 UTF-8 lossy 解码的文本（二进制内容暂不支持）。
+    /// 响应体：按 UTF-8 lossy 解码的文本。
     pub text: String,
+    /// 原始响应字节（保留给 `host.http.bytes()` 做无损二进制透传；为 `None` 时回退 `text.as_bytes()`）。
+    pub bytes: Option<Vec<u8>>,
+}
+
+impl HttpResponse {
+    /// 从原始字节构造响应，同时保留无损字节与 UTF-8 文本视图。
+    pub fn from_bytes(status: u16, headers: BTreeMap<String, String>, bytes: Vec<u8>) -> Self {
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        Self {
+            status,
+            headers,
+            text,
+            bytes: Some(bytes),
+        }
+    }
 }
 
 /// 宿主 API 错误。`code` 就是插件看到的结构化错误码。
@@ -342,13 +383,7 @@ async fn fetch_async(
         }
         body.extend_from_slice(&chunk);
     }
-    let text = String::from_utf8_lossy(&body).into_owned();
-
-    Ok(HttpResponse {
-        status,
-        headers,
-        text,
-    })
+    Ok(HttpResponse::from_bytes(status, headers, body))
 }
 
 /// `host.http.request` 的参数（引导脚本 `JSON.stringify` 出来的那个对象）。
@@ -570,11 +605,20 @@ impl HostBridge {
                     continue;
                 }
             }
+            let raw_bytes = response
+                .bytes
+                .as_deref()
+                .unwrap_or(response.text.as_bytes());
+            let body_base64 = base64::engine::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                raw_bytes,
+            );
             return serde_json::to_string(&serde_json::json!({
                 "url": request.url,
                 "status": response.status,
                 "headers": response.headers,
                 "text": response.text,
+                "bodyBase64": body_base64,
             }))
             .map_err(|e| HostError::unavailable(format!("响应无法序列化：{e}")));
         }
@@ -1098,6 +1142,7 @@ mod tests {
                     status: 200,
                     headers: BTreeMap::new(),
                     text: text.to_string(),
+                    bytes: None,
                 },
             }
         }
@@ -1188,12 +1233,14 @@ mod tests {
                         status: 302,
                         headers: BTreeMap::from([("Location".into(), self.target.clone())]),
                         text: String::new(),
+                        bytes: None,
                     }
                 } else {
                     HttpResponse {
                         status: 200,
                         headers: BTreeMap::new(),
                         text: "ok".into(),
+                        bytes: None,
                     }
                 })
             }

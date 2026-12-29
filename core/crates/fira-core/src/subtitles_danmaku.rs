@@ -31,14 +31,17 @@ use fira_library::{
 };
 use fira_media_probe::trickplay::{
     parse_trickplay_vtt, read_bif_index_vfs, read_bif_jpeg_at_vfs, BifIndex, TrickplaySheet,
+    TrickplaySpriteCue,
 };
 use fira_scanner::intro_detect::detect_intro_segments;
 use fira_scanner::nfo_writer::{
     nfo_filename_for_video, render_nfo, write_nfo_atomic, write_nfo_vfs, NfoDocument,
     NfoWriteOutcome, TVSHOW_NFO_FILENAME,
 };
-use fira_types::{ChapterMark, ErrorCode, FiraError, MediaItemId, MediaKind, Result, SourceKind};
-use fira_vfs::VfsPath;
+use fira_types::{
+    ChapterMark, ErrorCode, FiraError, MediaItemId, MediaKind, Result, SourceId, SourceKind,
+};
+use fira_vfs::{Vfs, VfsPath};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -66,6 +69,90 @@ pub const CMD_SUBTITLE_SAVE_SIDECAR: &str = "__fira_cmd__:subtitle:save_sidecar"
 
 /// 内部 RPC 结果读取前缀：字幕侧车保存结果（读取即弹出）。
 pub const CMD_RESULT_SUBTITLE_PREFIX: &str = "__fira_cmd_result__:subtitle:";
+
+/// 内部 RPC 只读查询前缀：直连/媒体服务器/未入库条目的进度条缩略图预览帧（支持 Jellyfin 10.9+ `tiles.m3u8`、`<stem>.trickplay/`、`.bif` 与 `.vtt`）。
+pub const QUERY_TRICKPLAY_DIRECT_PREFIX: &str = "__fira_query__:trickplay:direct:";
+
+/// 缓存的已加载 Trickplay 句柄（避免高频拖拽进度条时每帧重查 SQLite）。
+#[derive(Clone)]
+pub(crate) enum CachedTrickplayHandle {
+    /// 文件系统 VFS 句柄（本地 / SMB / WebDAV / NFS / SFTP / OpenList）。
+    Vfs(Arc<dyn Vfs>),
+    /// 媒体服务器直连 Trickplay（Jellyfin 10.9+ / Emby）。
+    MediaServer {
+        source_id: SourceId,
+        remote_id: String,
+    },
+}
+
+/// 缓存的直连 Trickplay 解析结果（支持 BIF / VFS 雪碧图 / Jellyfin 10.9+ 雪碧图网格）。
+pub(crate) enum DirectTrickplayData {
+    /// 文件系统 `.bif` 索引与已复用 VFS 句柄。
+    Bif {
+        vfs: Arc<dyn Vfs>,
+        path: String,
+        index: BifIndex,
+    },
+    /// 文件系统 `.vtt` 或 `<stem>.trickplay/` 目录雪碧图与已复用 VFS 句柄。
+    VfsSprite {
+        vfs: Arc<dyn Vfs>,
+        path: String,
+        sheet: TrickplaySheet,
+        interval_ms: u64,
+    },
+    /// Jellyfin 10.9+ / Emby 服务端 Trickplay 瓦片网格。
+    Jellyfin {
+        token: String,
+        insecure_tls: bool,
+        cell_width: u32,
+        cell_height: u32,
+        cols: u32,
+        rows: u32,
+        interval_ms: u64,
+        thumbnail_count: u32,
+        tile_urls: Vec<String>,
+    },
+}
+
+/// `__fira_query__:trickplay:direct:<json>` 入参。
+#[derive(Debug, Clone, Deserialize)]
+struct DirectTrickplayQuery {
+    source_id: i64,
+    remote_id: String,
+    #[serde(default)]
+    position_ms: u64,
+}
+
+/// `__fira_query__:trickplay:direct:<json>` 响应超集（同时兼容 Rust [`TrickplayFrame`] 与 Flutter `TrickplayPreviewFrame`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DirectTrickplayFrame {
+    /// 来源类型：`"bif"` 或 `"sprite"`。
+    pub kind: String,
+    /// 该预览帧对应的实际时间戳（毫秒）。
+    pub timestamp_ms: u64,
+    /// 雪碧图模式下的可访问代理图片 URL（BIF 模式下为 `None`）。
+    pub image_url: Option<String>,
+    /// BIF 模式下的 Base64 JPEG 字节（雪碧图模式下为 `None`）。
+    pub image_base64: Option<String>,
+    /// 雪碧图裁剪起点 X（像素）。
+    pub x: u32,
+    /// 雪碧图裁剪起点 Y（像素）。
+    pub y: u32,
+    /// 雪碧图裁剪宽度（像素，兼容 `TrickplayFrame.w`）。
+    pub w: u32,
+    /// 雪碧图裁剪高度（像素，兼容 `TrickplayFrame.h`）。
+    pub h: u32,
+    /// 雪碧图裁剪宽度（像素，兼容 Flutter `width`）。
+    pub width: u32,
+    /// 雪碧图裁剪高度（像素，兼容 Flutter `height`）。
+    pub height: u32,
+    /// 帧序号（从 0 开始）。
+    pub index: u32,
+    /// 帧采样间隔（毫秒）。
+    pub interval_ms: u64,
+    /// 可选附加 HTTP 请求头（默认空数组，代理 URL 已在服务端注入凭据）。
+    pub http_headers: Vec<(String, String)>,
+}
 
 /// 显式字幕侧车持久化请求（同时支持 `item_id > 0` 与未入库 `item_id == 0` 远端/本地/BDMV 目标）。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -1514,7 +1601,72 @@ impl FiraCore {
         Ok(stored)
     }
 
-    /// 检查并加载视频同目录的进度条缩略图预览侧车（`.bif` 优先，其次 `.trickplay.vtt` / `.vtt`，PRD `PLY-09`）。
+    /// 懒加载章节 OP/ED 识别：若该条目尚未有任何 `intro_segment` 记录且来自文件系统源，
+    /// 仅按 Range 探测容器头部章节并在识别出 OP/ED/前情提要/下集预告时写入数据库。
+    pub async fn ensure_chapter_intros_detected(
+        &self,
+        item_id: MediaItemId,
+    ) -> Result<Vec<IntroSegmentRecord>> {
+        let detail = self.library.get_media_detail(item_id).await?;
+        let existing = self
+            .library
+            .resolve_effective_intro_segments(&detail.summary.uid.0)
+            .await
+            .unwrap_or_default();
+        if !existing.is_empty() {
+            return Ok(existing);
+        }
+        let (Some(source_id), Some(rel_path)) = (detail.source_id, detail.file_path.as_deref())
+        else {
+            return Ok(Vec::new());
+        };
+        if crate::is_strm_path(rel_path)
+            || rel_path.to_ascii_lowercase().ends_with(".iso")
+            || crate::bluray::is_bdmv_descriptor_path(rel_path)
+        {
+            return Ok(Vec::new());
+        }
+        let source = self.library.get_source(source_id).await?;
+        if !source.config.kind.is_filesystem() {
+            return Ok(Vec::new());
+        }
+        let vfs = self.vfs_for_source(&source.config)?;
+        let Some(vpath) = VfsPath::parse(rel_path) else {
+            return Ok(Vec::new());
+        };
+        let size_hint = (detail.file_size > 0).then_some(detail.file_size);
+        let probe = match tokio::time::timeout(
+            std::time::Duration::from_secs(6),
+            fira_media_probe::probe_vfs(vfs.as_ref(), &vpath, size_hint),
+        )
+        .await
+        {
+            Ok(Ok(info)) => info,
+            _ => return Ok(Vec::new()),
+        };
+        if probe.chapters.is_empty() {
+            return Ok(Vec::new());
+        }
+        let total_dur = if probe.duration_ms > 0 {
+            Some(probe.duration_ms)
+        } else if detail.summary.duration_ms > 0 {
+            Some(detail.summary.duration_ms)
+        } else {
+            None
+        };
+        self.detect_and_store_chapter_intros(item_id, &probe.chapters, total_dur)
+            .await
+    }
+
+    /// 播放解析时非阻塞后台触发章节 OP/ED 懒识别（仅在 `intro_segment` 为空时执行，绝不阻塞起播）。
+    pub(crate) fn spawn_lazy_chapter_intro_detection(&self, item_id: MediaItemId) {
+        let core = self.clone();
+        tokio::spawn(async move {
+            let _ = core.ensure_chapter_intros_detected(item_id).await;
+        });
+    }
+
+    /// 检查并加载视频同目录的进度条缩略图预览侧车（`.bif` 优先，其次 `.trickplay.vtt` / `.vtt` 与 `<stem>.trickplay/` 目录，PRD `PLY-09`）。
     ///
     /// - 对于 `.bif` 文件仅经 `Vfs::read_range` 读取 64 字节头部 + 索引表，绝不下载整片缩略图载荷；
     /// - 未找到侧车或文件不属于文件系统源时返回 `Ok(None)`。
@@ -1522,62 +1674,39 @@ impl FiraCore {
         &self,
         item_id: MediaItemId,
     ) -> Result<Option<LoadedTrickplay>> {
+        let (loaded, _handle) = self.load_trickplay_for_item_with_handle(item_id).await?;
+        Ok(loaded)
+    }
+
+    async fn load_trickplay_for_item_with_handle(
+        &self,
+        item_id: MediaItemId,
+    ) -> Result<(Option<LoadedTrickplay>, Option<CachedTrickplayHandle>)> {
         let detail = self.library.get_media_detail(item_id).await?;
         let (Some(source_id), Some(rel_path)) = (detail.source_id, detail.file_path.as_deref())
         else {
-            return Ok(None);
+            return Ok((None, None));
         };
         let source = self.library.get_source(source_id).await?;
+        if matches!(source.config.kind, SourceKind::Jellyfin | SourceKind::Emby) {
+            return Ok((
+                None,
+                Some(CachedTrickplayHandle::MediaServer {
+                    source_id,
+                    remote_id: rel_path.to_string(),
+                }),
+            ));
+        }
         if !source.config.kind.is_filesystem() {
-            return Ok(None);
+            return Ok((None, None));
         }
 
         let vfs = self.vfs_for_source(&source.config)?;
-        let stem_rel = strip_extension_rel(rel_path);
-
-        // 1. 优先尝试同目录 `<stem>.bif`（仅读头 + 索引）
-        let bif_rel = format!("{stem_rel}.bif");
-        if let Some(vpath) = VfsPath::parse(&bif_rel) {
-            if let Ok(meta) = vfs.stat(&vpath).await {
-                if meta.kind == fira_vfs::EntryKind::File && meta.size >= 64 {
-                    let index = read_bif_index_vfs(vfs.as_ref(), &vpath).await?;
-                    return Ok(Some(LoadedTrickplay::Bif {
-                        path: bif_rel,
-                        index,
-                    }));
-                }
-            }
-        }
-
-        // 2. 回退尝试 `<stem>.trickplay.vtt` 或 `<stem>.vtt`（仅保留含 `#xywh=` 雪碧图坐标的清单）
-        for suffix in ["trickplay.vtt", "vtt"] {
-            let vtt_rel = format!("{stem_rel}.{suffix}");
-            let Some(vpath) = VfsPath::parse(&vtt_rel) else {
-                continue;
-            };
-            let Ok(meta) = vfs.stat(&vpath).await else {
-                continue;
-            };
-            if meta.kind != fira_vfs::EntryKind::File
-                || meta.size == 0
-                || meta.size > MAX_TRICKPLAY_VTT_BYTES
-            {
-                continue;
-            }
-            if let Ok(bytes) = vfs.read_range(&vpath, 0..meta.size).await {
-                let text = decode_subtitle_bytes(&bytes);
-                if let Ok(sheet) = parse_trickplay_vtt(&text) {
-                    if !sheet.cues.is_empty() {
-                        return Ok(Some(LoadedTrickplay::WebVtt {
-                            path: vtt_rel,
-                            sheet,
-                        }));
-                    }
-                }
-            }
-        }
-
-        Ok(None)
+        let loaded = load_vfs_trickplay_for_rel_path(vfs.as_ref(), rel_path).await?;
+        let handle = loaded
+            .as_ref()
+            .map(|_| CachedTrickplayHandle::Vfs(vfs.clone()));
+        Ok((loaded, handle))
     }
 
     /// 配合 [`Self::load_trickplay_for_item`] 按需通过 `Vfs::read_range` 读取 `.bif` 中指定时间点的单帧 JPEG 字节。
@@ -1588,48 +1717,114 @@ impl FiraCore {
         index: &BifIndex,
         timestamp_ms: u64,
     ) -> Result<Option<Vec<u8>>> {
-        let detail = self.library.get_media_detail(item_id).await?;
-        let Some(source_id) = detail.source_id else {
-            return Ok(None);
-        };
-        let source = self.library.get_source(source_id).await?;
-        if !source.config.kind.is_filesystem() {
-            return Ok(None);
-        }
-        let vfs = self.vfs_for_source(&source.config)?;
         let vpath = VfsPath::parse(bif_rel_path)
             .ok_or_else(|| FiraError::invalid("invalid trickplay BIF relative path"))?;
+        // 优先复用内存缓存中的 VFS 句柄，彻底消除拖拽进度条时的逐帧 SQLite 查询。
+        let cached_vfs =
+            self.trickplay_vfs_cache
+                .read()
+                .ok()
+                .and_then(|map| match map.get(&item_id) {
+                    Some(CachedTrickplayHandle::Vfs(v)) => Some(v.clone()),
+                    _ => None,
+                });
+        let vfs = match cached_vfs {
+            Some(v) => v,
+            None => {
+                let detail = self.library.get_media_detail(item_id).await?;
+                let Some(source_id) = detail.source_id else {
+                    return Ok(None);
+                };
+                let source = self.library.get_source(source_id).await?;
+                if !source.config.kind.is_filesystem() {
+                    return Ok(None);
+                }
+                let v = self.vfs_for_source(&source.config)?;
+                if let Ok(mut map) = self.trickplay_vfs_cache.write() {
+                    if map.len() >= 64 {
+                        map.clear();
+                    }
+                    map.insert(item_id, CachedTrickplayHandle::Vfs(v.clone()));
+                }
+                v
+            }
+        };
         let frame = read_bif_jpeg_at_vfs(vfs.as_ref(), &vpath, index, timestamp_ms).await?;
         Ok(frame.map(|b| b.to_vec()))
     }
 
-    /// 获取指定影片在播放进度 `position_ms` 处的进度条悬停预览帧（内存缓存 `.bif` 索引与 `.vtt` 雪碧图）。
+    /// 获取指定影片在播放进度 `position_ms` 处的进度条悬停预览帧（内存缓存 `.bif` 索引/VFS 句柄、`<stem>.trickplay/` 与 Jellyfin 10.9+ 雪碧图）。
     ///
-    /// - 命中 `.bif` 时仅经 `Vfs::read_range` 读取单帧 JPEG 字节；
-    /// - 命中 `.trickplay.vtt` / `.vtt` 时自动通过回环代理（或直连 URL）签发可复用的雪碧图 `image_url` 及裁剪坐标 `(x, y, w, h)`；
-    /// - 无侧车预览文件时记忆负缓存并返回 `Ok(None)`，避免高频悬停重复探测 NAS。
+    /// - 命中 `.bif` 时直接复用内存缓存的 VFS 句柄经 `Vfs::read_range` 读取单帧 JPEG 字节（零逐帧 SQLite 查询）；
+    /// - 命中 `.trickplay.vtt` / `.vtt` / `<stem>.trickplay/` 时通过独立图片令牌池签发雪碧图 `image_url` 及裁剪坐标 `(x, y, w, h)`；
+    /// - 命中已入库 Jellyfin / Emby 源条目时自动查询 Jellyfin 10.9+ Trickplay 并代理瓦片图片；
+    /// - 无可用预览时记忆负缓存并返回 `Ok(None)`，避免高频悬停重复探测 NAS 或媒体服务器。
     pub async fn get_trickplay_frame_for_item(
         &self,
         item_id: MediaItemId,
         position_ms: u64,
     ) -> Result<Option<TrickplayFrame>> {
+        // 先检查是否已缓存为媒体服务器（Jellyfin/Emby）条目。
+        let cached_handle = self
+            .trickplay_vfs_cache
+            .read()
+            .ok()
+            .and_then(|map| map.get(&item_id).cloned());
+        if let Some(CachedTrickplayHandle::MediaServer {
+            source_id,
+            remote_id,
+        }) = cached_handle.as_ref()
+        {
+            return self
+                .get_direct_trickplay_frame_as_legacy(*source_id, remote_id, position_ms)
+                .await;
+        }
+
         let cached = self
             .trickplay_cache
             .read()
             .ok()
             .and_then(|map| map.get(&item_id).cloned());
 
-        let loaded = match cached {
-            Some(entry) => entry,
+        let (loaded, handle) = match cached {
+            Some(entry) => (entry, cached_handle),
             None => {
-                let fetched = self.load_trickplay_for_item(item_id).await?.map(Arc::new);
+                let (fetched, fetched_handle) =
+                    self.load_trickplay_for_item_with_handle(item_id).await?;
+                let fetched_arc = fetched.map(Arc::new);
+                if let Some(h) = fetched_handle.clone() {
+                    if let Ok(mut map) = self.trickplay_vfs_cache.write() {
+                        if map.len() >= 64 {
+                            map.clear();
+                        }
+                        map.insert(item_id, h);
+                    }
+                }
+                if matches!(
+                    fetched_handle,
+                    Some(CachedTrickplayHandle::MediaServer { .. })
+                ) {
+                    if let Some(CachedTrickplayHandle::MediaServer {
+                        source_id,
+                        remote_id,
+                    }) = fetched_handle
+                    {
+                        return self
+                            .get_direct_trickplay_frame_as_legacy(
+                                source_id,
+                                &remote_id,
+                                position_ms,
+                            )
+                            .await;
+                    }
+                }
                 if let Ok(mut map) = self.trickplay_cache.write() {
                     if map.len() >= 64 {
                         map.clear();
                     }
-                    map.insert(item_id, fetched.clone());
+                    map.insert(item_id, fetched_arc.clone());
                 }
-                fetched
+                (fetched_arc, fetched_handle)
             }
         };
 
@@ -1642,10 +1837,21 @@ impl FiraCore {
                 let Some(entry) = index.lookup_frame_at(position_ms) else {
                     return Ok(None);
                 };
-                let Some(bytes) = self
-                    .read_trickplay_bif_frame(item_id, path, index, position_ms)
-                    .await?
-                else {
+                let bytes_opt = match handle {
+                    Some(CachedTrickplayHandle::Vfs(vfs)) => {
+                        let vpath = VfsPath::parse(path).ok_or_else(|| {
+                            FiraError::invalid("invalid trickplay BIF relative path")
+                        })?;
+                        read_bif_jpeg_at_vfs(vfs.as_ref(), &vpath, index, position_ms)
+                            .await?
+                            .map(|b| b.to_vec())
+                    }
+                    _ => {
+                        self.read_trickplay_bif_frame(item_id, path, index, position_ms)
+                            .await?
+                    }
+                };
+                let Some(bytes) = bytes_opt else {
                     return Ok(None);
                 };
                 Ok(Some(TrickplayFrame {
@@ -1673,20 +1879,26 @@ impl FiraCore {
                         .trickplay_sprite_urls
                         .read()
                         .ok()
-                        .and_then(|m| m.get(&cache_key).cloned());
+                        .and_then(|m| m.get(&cache_key).cloned())
+                        .filter(|u| self.proxy.is_token_live(u));
                     if let Some(url) = existing_url {
                         url
                     } else {
-                        let detail = self.library.get_media_detail(item_id).await?;
-                        let Some(source_id) = detail.source_id else {
-                            return Ok(None);
+                        let vfs = match handle {
+                            Some(CachedTrickplayHandle::Vfs(v)) => v,
+                            _ => {
+                                let detail = self.library.get_media_detail(item_id).await?;
+                                let Some(source_id) = detail.source_id else {
+                                    return Ok(None);
+                                };
+                                let source = self.library.get_source(source_id).await?;
+                                self.vfs_for_source(&source.config)?
+                            }
                         };
-                        let source = self.library.get_source(source_id).await?;
-                        let vfs = self.vfs_for_source(&source.config)?;
                         let rel = parent_dir_join_rel(path, &cue.image_path);
                         let vpath = VfsPath::parse(&rel)
                             .ok_or_else(|| FiraError::invalid("invalid trickplay sprite path"))?;
-                        let url = self.proxy.register_subtitle(vfs, vpath).await?;
+                        let url = self.proxy.register_vfs_image(vfs, vpath).await?;
                         if let Ok(mut map) = self.trickplay_sprite_urls.write() {
                             if map.len() >= 128 {
                                 map.clear();
@@ -1709,6 +1921,930 @@ impl FiraCore {
             }
         }
     }
+
+    async fn get_direct_trickplay_frame_as_legacy(
+        &self,
+        source_id: SourceId,
+        remote_id: &str,
+        position_ms: u64,
+    ) -> Result<Option<TrickplayFrame>> {
+        let Some(frame) = self
+            .get_direct_trickplay_frame(source_id, remote_id, position_ms)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let jpeg_bytes = frame
+            .image_base64
+            .as_deref()
+            .and_then(decode_base64_standard);
+        Ok(Some(TrickplayFrame {
+            kind: frame.kind,
+            timestamp_ms: frame.timestamp_ms,
+            jpeg_bytes,
+            image_url: frame.image_url,
+            x: frame.x,
+            y: frame.y,
+            w: frame.w,
+            h: frame.h,
+        }))
+    }
+
+    /// 经 `get_setting` 分发 `__fira_query__:trickplay:direct:<json>`。
+    pub(crate) async fn try_handle_trickplay_direct_query(
+        &self,
+        key: &str,
+    ) -> Result<Option<String>> {
+        let Some(raw_json) = key.strip_prefix(QUERY_TRICKPLAY_DIRECT_PREFIX) else {
+            return Ok(None);
+        };
+        let req: DirectTrickplayQuery = serde_json::from_str(raw_json.trim())
+            .map_err(|e| FiraError::invalid(format!("invalid trickplay:direct query json: {e}")))?;
+        if req.source_id <= 0 || req.remote_id.trim().is_empty() {
+            return Ok(Some("null".to_string()));
+        }
+        let frame = self
+            .get_direct_trickplay_frame(
+                SourceId(req.source_id),
+                req.remote_id.trim(),
+                req.position_ms,
+            )
+            .await?;
+        match frame {
+            Some(f) => {
+                let encoded = serde_json::to_string(&f)
+                    .map_err(|e| FiraError::internal(format!("encode direct trickplay: {e}")))?;
+                Ok(Some(encoded))
+            }
+            None => Ok(Some("null".to_string())),
+        }
+    }
+
+    /// 为直连媒体服务器条目（Jellyfin 10.9+ / Emby）或未入库文件系统文件获取进度条预览帧。
+    pub async fn get_direct_trickplay_frame(
+        &self,
+        source_id: SourceId,
+        remote_id: &str,
+        position_ms: u64,
+    ) -> Result<Option<DirectTrickplayFrame>> {
+        let cache_key = (source_id, remote_id.to_string());
+        let cached = self
+            .direct_trickplay_cache
+            .read()
+            .ok()
+            .and_then(|map| map.get(&cache_key).cloned());
+
+        let loaded = match cached {
+            Some(entry) => entry,
+            None => {
+                let fetched = self
+                    .load_direct_trickplay(source_id, remote_id)
+                    .await?
+                    .map(Arc::new);
+                if let Ok(mut map) = self.direct_trickplay_cache.write() {
+                    if map.len() >= 64 {
+                        map.clear();
+                    }
+                    map.insert(cache_key.clone(), fetched.clone());
+                }
+                fetched
+            }
+        };
+
+        let Some(data) = loaded else {
+            return Ok(None);
+        };
+
+        match data.as_ref() {
+            DirectTrickplayData::Bif { vfs, path, index } => {
+                let Some(entry) = index.lookup_frame_at(position_ms) else {
+                    return Ok(None);
+                };
+                let vpath = VfsPath::parse(path)
+                    .ok_or_else(|| FiraError::invalid("invalid trickplay BIF relative path"))?;
+                let Some(bytes) =
+                    read_bif_jpeg_at_vfs(vfs.as_ref(), &vpath, index, position_ms).await?
+                else {
+                    return Ok(None);
+                };
+                let interval_ms = u64::from(index.header.timestamp_multiplier_ms.max(1));
+                let frame_idx = (entry.timestamp_ms / interval_ms) as u32;
+                Ok(Some(DirectTrickplayFrame {
+                    kind: "bif".to_string(),
+                    timestamp_ms: entry.timestamp_ms,
+                    image_url: None,
+                    image_base64: Some(encode_base64_standard(&bytes)),
+                    x: 0,
+                    y: 0,
+                    w: 0,
+                    h: 0,
+                    width: 0,
+                    height: 0,
+                    index: frame_idx,
+                    interval_ms,
+                    http_headers: Vec::new(),
+                }))
+            }
+            DirectTrickplayData::VfsSprite {
+                vfs,
+                path,
+                sheet,
+                interval_ms,
+            } => {
+                let Some(cue) = sheet.lookup_sprite_at(position_ms) else {
+                    return Ok(None);
+                };
+                let image_url = if cue.image_path.starts_with("http://")
+                    || cue.image_path.starts_with("https://")
+                {
+                    cue.image_path.clone()
+                } else {
+                    let rel = parent_dir_join_rel(path, &cue.image_path);
+                    let tile_key = format!("vfs:{}:{rel}", source_id.0);
+                    let existing = self
+                        .direct_trickplay_tile_urls
+                        .read()
+                        .ok()
+                        .and_then(|m| m.get(&tile_key).cloned())
+                        .filter(|u| self.proxy.is_token_live(u));
+                    if let Some(url) = existing {
+                        url
+                    } else {
+                        let vpath = VfsPath::parse(&rel)
+                            .ok_or_else(|| FiraError::invalid("invalid trickplay sprite path"))?;
+                        let url = self.proxy.register_vfs_image(vfs.clone(), vpath).await?;
+                        if let Ok(mut map) = self.direct_trickplay_tile_urls.write() {
+                            if map.len() >= 256 {
+                                map.clear();
+                            }
+                            map.insert(tile_key, url.clone());
+                        }
+                        url
+                    }
+                };
+                let idx = cue.start_ms.checked_div(*interval_ms).unwrap_or(0) as u32;
+                Ok(Some(DirectTrickplayFrame {
+                    kind: "sprite".to_string(),
+                    timestamp_ms: cue.start_ms,
+                    image_url: Some(image_url),
+                    image_base64: None,
+                    x: cue.x,
+                    y: cue.y,
+                    w: cue.width,
+                    h: cue.height,
+                    width: cue.width,
+                    height: cue.height,
+                    index: idx,
+                    interval_ms: *interval_ms,
+                    http_headers: Vec::new(),
+                }))
+            }
+            DirectTrickplayData::Jellyfin {
+                token,
+                insecure_tls,
+                cell_width,
+                cell_height,
+                cols,
+                rows,
+                interval_ms,
+                thumbnail_count,
+                tile_urls,
+            } => {
+                let eff_interval = (*interval_ms).max(1);
+                let per_tile = cols.saturating_mul(*rows).max(1);
+                let raw_index = (position_ms / eff_interval) as u32;
+                let max_index = if *thumbnail_count > 0 {
+                    thumbnail_count.saturating_sub(1)
+                } else {
+                    (tile_urls.len() as u32)
+                        .saturating_mul(per_tile)
+                        .saturating_sub(1)
+                };
+                let frame_index = raw_index.min(max_index);
+                let tile_idx = (frame_index / per_tile) as usize;
+                let Some(upstream_tile_url) = tile_urls.get(tile_idx) else {
+                    return Ok(None);
+                };
+                let in_tile = frame_index % per_tile;
+                let col = in_tile % (*cols).max(1);
+                let row = in_tile / (*cols).max(1);
+                let x = col.saturating_mul(*cell_width);
+                let y = row.saturating_mul(*cell_height);
+                let tile_key = format!("jf:{}:{remote_id}:{tile_idx}", source_id.0);
+                let proxied_url = {
+                    let existing = self
+                        .direct_trickplay_tile_urls
+                        .read()
+                        .ok()
+                        .and_then(|m| m.get(&tile_key).cloned())
+                        .filter(|u| self.proxy.is_token_live(u));
+                    if let Some(u) = existing {
+                        u
+                    } else {
+                        let headers = vec![
+                            ("X-Emby-Token".to_string(), token.clone()),
+                            ("X-MediaBrowser-Token".to_string(), token.clone()),
+                        ];
+                        let u = self
+                            .proxy
+                            .register_upstream_image_with_tls(
+                                upstream_tile_url.clone(),
+                                headers,
+                                Some(format!("trickplay_{tile_idx}.jpg")),
+                                *insecure_tls,
+                            )
+                            .await?;
+                        if let Ok(mut map) = self.direct_trickplay_tile_urls.write() {
+                            if map.len() >= 256 {
+                                map.clear();
+                            }
+                            map.insert(tile_key, u.clone());
+                        }
+                        u
+                    }
+                };
+                Ok(Some(DirectTrickplayFrame {
+                    kind: "sprite".to_string(),
+                    timestamp_ms: u64::from(frame_index).saturating_mul(eff_interval),
+                    image_url: Some(proxied_url),
+                    image_base64: None,
+                    x,
+                    y,
+                    w: *cell_width,
+                    h: *cell_height,
+                    width: *cell_width,
+                    height: *cell_height,
+                    index: frame_index,
+                    interval_ms: eff_interval,
+                    http_headers: Vec::new(),
+                }))
+            }
+        }
+    }
+
+    async fn load_direct_trickplay(
+        &self,
+        source_id: SourceId,
+        remote_id: &str,
+    ) -> Result<Option<DirectTrickplayData>> {
+        let source = match self.library.get_source(source_id).await {
+            Ok(s) => s,
+            Err(_) => return Ok(None),
+        };
+        if source.config.kind.is_filesystem() {
+            let vfs = self.vfs_for_source(&source.config)?;
+            let Some(loaded) = load_vfs_trickplay_for_rel_path(vfs.as_ref(), remote_id).await?
+            else {
+                return Ok(None);
+            };
+            return Ok(Some(match loaded {
+                LoadedTrickplay::Bif { path, index } => {
+                    DirectTrickplayData::Bif { vfs, path, index }
+                }
+                LoadedTrickplay::WebVtt { path, sheet } => {
+                    let interval_ms = infer_sheet_interval_ms(&sheet);
+                    DirectTrickplayData::VfsSprite {
+                        vfs,
+                        path,
+                        sheet,
+                        interval_ms,
+                    }
+                }
+            }));
+        }
+        if !matches!(source.config.kind, SourceKind::Jellyfin | SourceKind::Emby) {
+            return Ok(None);
+        }
+        let base_url = crate::media_server::server_base_url_for_network(
+            &source.config,
+            self.is_network_away(),
+        )?;
+        let Some(token) = self
+            .resolve_password(&source.config, None)
+            .filter(|t| !t.trim().is_empty())
+        else {
+            return Ok(None);
+        };
+        let insecure_tls = source.config.allow_insecure_tls();
+        load_jellyfin_trickplay_data(&base_url, &token, remote_id, insecure_tls).await
+    }
+}
+
+async fn load_vfs_trickplay_for_rel_path(
+    vfs: &dyn Vfs,
+    rel_path: &str,
+) -> Result<Option<LoadedTrickplay>> {
+    let stem_rel = strip_extension_rel(rel_path);
+
+    // 1. 优先尝试同目录 `<stem>.bif`（仅读头 + 索引）
+    let bif_rel = format!("{stem_rel}.bif");
+    if let Some(vpath) = VfsPath::parse(&bif_rel) {
+        if let Ok(meta) = vfs.stat(&vpath).await {
+            if meta.kind == fira_vfs::EntryKind::File && meta.size >= 64 {
+                let index = read_bif_index_vfs(vfs, &vpath).await?;
+                return Ok(Some(LoadedTrickplay::Bif {
+                    path: bif_rel,
+                    index,
+                }));
+            }
+        }
+    }
+
+    // 2. 回退尝试 `<stem>.trickplay.vtt` 或 `<stem>.vtt`（仅保留含 `#xywh=` 雪碧图坐标的清单）
+    for suffix in ["trickplay.vtt", "vtt"] {
+        let vtt_rel = format!("{stem_rel}.{suffix}");
+        if let Some(sheet) = try_read_vtt_trickplay(vfs, &vtt_rel).await {
+            return Ok(Some(LoadedTrickplay::WebVtt {
+                path: vtt_rel,
+                sheet,
+            }));
+        }
+    }
+
+    // 3. 回退尝试 `<stem>.trickplay/` 目录（支持 `.bif`、`.vtt` 及 Jellyfin `<width> - <cols>x<rows>/*.jpg` 瓦片目录）
+    let folder_rel = format!("{stem_rel}.trickplay");
+    if let Some(folder_vpath) = VfsPath::parse(&folder_rel) {
+        if let Ok(meta) = vfs.stat(&folder_vpath).await {
+            if meta.kind == fira_vfs::EntryKind::Dir {
+                if let Some(loaded) = load_trickplay_folder_vfs(vfs, &folder_rel).await? {
+                    return Ok(Some(loaded));
+                }
+            }
+        }
+    }
+
+    Ok(None)
+}
+
+async fn try_read_vtt_trickplay(vfs: &dyn Vfs, vtt_rel: &str) -> Option<TrickplaySheet> {
+    let vpath = VfsPath::parse(vtt_rel)?;
+    let meta = vfs.stat(&vpath).await.ok()?;
+    if meta.kind != fira_vfs::EntryKind::File
+        || meta.size == 0
+        || meta.size > MAX_TRICKPLAY_VTT_BYTES
+    {
+        return None;
+    }
+    let bytes = vfs.read_range(&vpath, 0..meta.size).await.ok()?;
+    let text = decode_subtitle_bytes(&bytes);
+    let sheet = parse_trickplay_vtt(&text).ok()?;
+    (!sheet.cues.is_empty()).then_some(sheet)
+}
+
+async fn load_trickplay_folder_vfs(
+    vfs: &dyn Vfs,
+    folder_rel: &str,
+) -> Result<Option<LoadedTrickplay>> {
+    let Some(folder_vpath) = VfsPath::parse(folder_rel) else {
+        return Ok(None);
+    };
+    let entries = match vfs.list_dir(&folder_vpath).await {
+        Ok(list) => list,
+        Err(_) => return Ok(None),
+    };
+
+    // 3a. `<stem>.trickplay/*.bif`
+    for e in &entries {
+        let Some(name) = e.path.file_name() else {
+            continue;
+        };
+        if e.meta.kind == fira_vfs::EntryKind::File
+            && e.meta.size >= 64
+            && name.to_ascii_lowercase().ends_with(".bif")
+        {
+            let rel = format!("{folder_rel}/{name}");
+            if let Some(vpath) = VfsPath::parse(&rel) {
+                if let Ok(index) = read_bif_index_vfs(vfs, &vpath).await {
+                    return Ok(Some(LoadedTrickplay::Bif { path: rel, index }));
+                }
+            }
+        }
+    }
+
+    // 3b. `<stem>.trickplay/*.vtt`
+    for e in &entries {
+        let Some(name) = e.path.file_name() else {
+            continue;
+        };
+        if e.meta.kind == fira_vfs::EntryKind::File && name.to_ascii_lowercase().ends_with(".vtt") {
+            let rel = format!("{folder_rel}/{name}");
+            if let Some(sheet) = try_read_vtt_trickplay(vfs, &rel).await {
+                return Ok(Some(LoadedTrickplay::WebVtt { path: rel, sheet }));
+            }
+        }
+    }
+
+    // 3c. `<stem>.trickplay/<width> - <cols>x<rows>/*.jpg`（Jellyfin 10.9+ 本地落盘目录结构）
+    let mut candidates: Vec<(String, u32, u32, u32)> = Vec::new();
+    for e in &entries {
+        let Some(name) = e.path.file_name() else {
+            continue;
+        };
+        if e.meta.kind == fira_vfs::EntryKind::Dir {
+            if let Some((width, cols, rows)) = parse_trickplay_folder_spec(name) {
+                candidates.push((name.to_string(), width, cols, rows));
+            }
+        }
+    }
+    candidates.sort_by_key(|(_, width, _, _)| width.abs_diff(320));
+
+    for (dir_name, width, cols, rows) in candidates {
+        let sub_rel = format!("{folder_rel}/{dir_name}");
+        let Some(sub_vpath) = VfsPath::parse(&sub_rel) else {
+            continue;
+        };
+        let Ok(sub_entries) = vfs.list_dir(&sub_vpath).await else {
+            continue;
+        };
+        let mut tile_files: Vec<(u64, String, u64)> = sub_entries
+            .into_iter()
+            .filter_map(|e| {
+                let name = e.path.file_name()?.to_string();
+                if e.meta.kind != fira_vfs::EntryKind::File || !is_trickplay_tile_image(&name) {
+                    return None;
+                }
+                let stem_num = Path::new(&name)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(u64::MAX);
+                Some((stem_num, name, e.meta.size))
+            })
+            .collect();
+        tile_files.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        if tile_files.is_empty() {
+            continue;
+        }
+
+        // 读取首张瓦片头部以推导精确单元格尺寸（若无法解析则按 16:9 回退）。
+        let (cell_w, cell_h) = {
+            let first_rel = format!("{sub_rel}/{}", tile_files[0].1);
+            let probed = if let Some(fp) = VfsPath::parse(&first_rel) {
+                let head_len = tile_files[0].2.min(65_536);
+                if head_len >= 16 {
+                    vfs.read_range(&fp, 0..head_len)
+                        .await
+                        .ok()
+                        .and_then(|b| parse_image_dimensions(&b))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            match probed {
+                Some((img_w, img_h)) if img_w >= cols && img_h >= rows => {
+                    ((img_w / cols).max(1), (img_h / rows).max(1))
+                }
+                _ => (width, (width.saturating_mul(9) / 16).max(1)),
+            }
+        };
+
+        const DEFAULT_INTERVAL_MS: u64 = 10_000;
+        let mut cues = Vec::new();
+        let mut frame_idx = 0u64;
+        for (_, file_name, _) in tile_files {
+            for r in 0..rows {
+                for c in 0..cols {
+                    let start_ms = frame_idx.saturating_mul(DEFAULT_INTERVAL_MS);
+                    let end_ms = start_ms.saturating_add(DEFAULT_INTERVAL_MS);
+                    cues.push(TrickplaySpriteCue {
+                        start_ms,
+                        end_ms,
+                        image_path: file_name.clone(),
+                        x: c.saturating_mul(cell_w),
+                        y: r.saturating_mul(cell_h),
+                        width: cell_w,
+                        height: cell_h,
+                    });
+                    frame_idx += 1;
+                }
+            }
+        }
+        if !cues.is_empty() {
+            return Ok(Some(LoadedTrickplay::WebVtt {
+                path: format!("{sub_rel}/tiles.vtt"),
+                sheet: TrickplaySheet { cues },
+            }));
+        }
+    }
+
+    Ok(None)
+}
+
+/// 解析 Jellyfin `<stem>.trickplay/` 子目录命名规范（例如 `"320 - 10x10"` -> `(320, 10, 10)`）。
+fn parse_trickplay_folder_spec(name: &str) -> Option<(u32, u32, u32)> {
+    let (left, right) = name.split_once('-')?;
+    let width = left
+        .trim()
+        .split(['x', 'X'])
+        .next()?
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|&w| (32..=3840).contains(&w))?;
+    let (c_str, r_str) = right.trim().split_once(['x', 'X'])?;
+    let cols = c_str
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|&v| (1..=64).contains(&v))?;
+    let rows = r_str
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|&v| (1..=64).contains(&v))?;
+    Some((width, cols, rows))
+}
+
+fn is_trickplay_tile_image(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".jpg")
+        || lower.ends_with(".jpeg")
+        || lower.ends_with(".webp")
+        || lower.ends_with(".png")
+}
+
+fn parse_image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    // PNG: 8-byte signature + IHDR chunk (width @ 16..20, height @ 20..24)
+    if bytes.len() >= 24 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n" {
+        let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        if w > 0 && h > 0 {
+            return Some((w, h));
+        }
+    }
+    // JPEG: scan SOF0/SOF1/SOF2 markers (0xFF 0xC0..=0xC2)
+    if bytes.len() >= 4 && bytes[0] == 0xFF && bytes[1] == 0xD8 {
+        let mut i = 2usize;
+        while i + 9 <= bytes.len() {
+            if bytes[i] != 0xFF {
+                i += 1;
+                continue;
+            }
+            while i < bytes.len() && bytes[i] == 0xFF {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                break;
+            }
+            let marker = bytes[i];
+            i += 1;
+            if marker == 0xD9 || marker == 0xDA {
+                break;
+            }
+            if i + 2 > bytes.len() {
+                break;
+            }
+            let seg_len = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize;
+            if seg_len < 2 || i + seg_len > bytes.len() {
+                break;
+            }
+            if matches!(marker, 0xC0..=0xC2) && seg_len >= 7 {
+                let h = u32::from(u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]));
+                let w = u32::from(u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]));
+                if w > 0 && h > 0 {
+                    return Some((w, h));
+                }
+            }
+            i += seg_len;
+        }
+    }
+    None
+}
+
+fn infer_sheet_interval_ms(sheet: &TrickplaySheet) -> u64 {
+    if let Some(first) = sheet.cues.first() {
+        let span = first.end_ms.saturating_sub(first.start_ms);
+        if span > 0 {
+            return span;
+        }
+    }
+    if sheet.cues.len() >= 2 {
+        let delta = sheet.cues[1]
+            .start_ms
+            .saturating_sub(sheet.cues[0].start_ms);
+        if delta > 0 {
+            return delta;
+        }
+    }
+    10_000
+}
+
+#[derive(Debug, Deserialize)]
+struct JellyfinTrickplayInfoJson {
+    #[serde(rename = "Width", default)]
+    width: u32,
+    #[serde(rename = "Height", default)]
+    height: u32,
+    #[serde(rename = "TileWidth", default)]
+    tile_width: u32,
+    #[serde(rename = "TileHeight", default)]
+    tile_height: u32,
+    #[serde(rename = "ThumbnailCount", default)]
+    thumbnail_count: u32,
+    #[serde(rename = "Interval", default)]
+    interval: u64,
+}
+
+async fn load_jellyfin_trickplay_data(
+    base_url: &str,
+    token: &str,
+    remote_id: &str,
+    insecure_tls: bool,
+) -> Result<Option<DirectTrickplayData>> {
+    let mut builder = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .connect_timeout(std::time::Duration::from_secs(5));
+    if insecure_tls {
+        builder = builder.danger_accept_invalid_certs(true);
+    }
+    let client = builder
+        .build()
+        .map_err(|e| FiraError::internal(format!("trickplay http client: {e}")))?;
+
+    let base = base_url.trim().trim_end_matches('/');
+    let mut meta_candidate: Option<(Option<String>, u32, JellyfinTrickplayInfoJson)> = None;
+
+    // 1. 先尝试 `GET /Items?Ids={id}&Fields=Trickplay` 获取官方 Trickplay 元数据（含可用宽度与参数）
+    let items_url = format!("{base}/Items?Ids={remote_id}&Fields=Trickplay");
+    if let Ok(resp) = client
+        .get(&items_url)
+        .header("X-Emby-Token", token)
+        .header("X-MediaBrowser-Token", token)
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Ok(json) = resp.json::<serde_json::Value>().await {
+                if let Some(trickplay_obj) = json
+                    .get("Items")
+                    .and_then(|v| v.as_array())
+                    .and_then(|arr| arr.first())
+                    .and_then(|item| item.get("Trickplay"))
+                    .and_then(|t| t.as_object())
+                {
+                    let mut best: Option<(Option<String>, u32, JellyfinTrickplayInfoJson)> = None;
+                    for (msid, widths_val) in trickplay_obj {
+                        let Some(widths_map) = widths_val.as_object() else {
+                            continue;
+                        };
+                        for (w_key, info_val) in widths_map {
+                            let Ok(info) = serde_json::from_value::<JellyfinTrickplayInfoJson>(
+                                info_val.clone(),
+                            ) else {
+                                continue;
+                            };
+                            let w = if info.width > 0 {
+                                info.width
+                            } else {
+                                w_key.parse::<u32>().unwrap_or(0)
+                            };
+                            if w == 0 {
+                                continue;
+                            }
+                            let better = match &best {
+                                None => true,
+                                Some((_, prev_w, _)) => w.abs_diff(320) < prev_w.abs_diff(320),
+                            };
+                            if better {
+                                best = Some((Some(msid.clone()), w, info));
+                            }
+                        }
+                    }
+                    meta_candidate = best;
+                }
+            }
+        }
+    }
+
+    // 2. 尝试拉取 Jellyfin 10.9+ `GET /Videos/{id}/Trickplay/{w}/tiles.m3u8`
+    let probe_widths: Vec<u32> = if let Some((_, w, _)) = &meta_candidate {
+        vec![*w]
+    } else {
+        vec![320, 480, 240]
+    };
+
+    for width in probe_widths {
+        let m3u8_url = match &meta_candidate {
+            Some((Some(msid), _, _)) if !msid.is_empty() => {
+                format!(
+                    "{base}/Videos/{remote_id}/Trickplay/{width}/tiles.m3u8?mediaSourceId={msid}"
+                )
+            }
+            _ => format!("{base}/Videos/{remote_id}/Trickplay/{width}/tiles.m3u8"),
+        };
+        if let Ok(resp) = client
+            .get(&m3u8_url)
+            .header("X-Emby-Token", token)
+            .header("X-MediaBrowser-Token", token)
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(text) = resp.text().await {
+                    if let Some(parsed) = parse_jellyfin_trickplay_m3u8(&text, &m3u8_url, width) {
+                        let (mut cw, mut ch, mut cols, mut rows, mut interval_ms, mut thumb_count) = (
+                            parsed.cell_width,
+                            parsed.cell_height,
+                            parsed.cols,
+                            parsed.rows,
+                            parsed.interval_ms,
+                            parsed.thumbnail_count,
+                        );
+                        if let Some((_, _, ref info)) = meta_candidate {
+                            if info.width > 0 {
+                                cw = info.width;
+                            }
+                            if info.height > 0 {
+                                ch = info.height;
+                            }
+                            if info.tile_width > 0 {
+                                cols = info.tile_width;
+                            }
+                            if info.tile_height > 0 {
+                                rows = info.tile_height;
+                            }
+                            if info.interval > 0 {
+                                interval_ms = info.interval;
+                            }
+                            if info.thumbnail_count > 0 {
+                                thumb_count = info.thumbnail_count;
+                            }
+                        }
+                        return Ok(Some(DirectTrickplayData::Jellyfin {
+                            token: token.to_string(),
+                            insecure_tls,
+                            cell_width: cw,
+                            cell_height: ch,
+                            cols,
+                            rows,
+                            interval_ms,
+                            thumbnail_count: thumb_count,
+                            tile_urls: parsed.tile_urls,
+                        }));
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. 若 `Fields=Trickplay` 已提供完整网格信息但服务端未暴露 `tiles.m3u8`，按标准 `/Videos/{id}/Trickplay/{w}/{idx}.jpg` 合成瓦片清单
+    if let Some((msid_opt, width, info)) = meta_candidate {
+        let cols = info.tile_width.max(1);
+        let rows = info.tile_height.max(1);
+        let cell_width = info.width.max(width).max(1);
+        let cell_height = if info.height > 0 {
+            info.height
+        } else {
+            (cell_width.saturating_mul(9) / 16).max(1)
+        };
+        let interval_ms = if info.interval > 0 {
+            info.interval
+        } else {
+            10_000
+        };
+        let per_tile = cols.saturating_mul(rows).max(1);
+        let thumb_count = info.thumbnail_count;
+        if thumb_count > 0 {
+            let tile_count = thumb_count.div_ceil(per_tile).min(512);
+            let mut tile_urls = Vec::with_capacity(tile_count as usize);
+            for idx in 0..tile_count {
+                let u = match msid_opt.as_deref() {
+                    Some(msid) if !msid.is_empty() => format!(
+                        "{base}/Videos/{remote_id}/Trickplay/{width}/{idx}.jpg?mediaSourceId={msid}"
+                    ),
+                    _ => format!("{base}/Videos/{remote_id}/Trickplay/{width}/{idx}.jpg"),
+                };
+                tile_urls.push(u);
+            }
+            return Ok(Some(DirectTrickplayData::Jellyfin {
+                token: token.to_string(),
+                insecure_tls,
+                cell_width,
+                cell_height,
+                cols,
+                rows,
+                interval_ms,
+                thumbnail_count: thumb_count,
+                tile_urls,
+            }));
+        }
+    }
+
+    Ok(None)
+}
+
+struct ParsedJellyfinM3u8 {
+    cell_width: u32,
+    cell_height: u32,
+    cols: u32,
+    rows: u32,
+    interval_ms: u64,
+    thumbnail_count: u32,
+    tile_urls: Vec<String>,
+}
+
+fn parse_jellyfin_trickplay_m3u8(
+    text: &str,
+    playlist_url: &str,
+    fallback_width: u32,
+) -> Option<ParsedJellyfinM3u8> {
+    let base = reqwest::Url::parse(playlist_url).ok()?;
+    let mut cell_width = fallback_width.max(1);
+    let mut cell_height = (cell_width.saturating_mul(9) / 16).max(1);
+    let mut cols = 10u32;
+    let mut rows = 10u32;
+    let mut interval_ms = 10_000u64;
+    let mut tile_urls = Vec::new();
+
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("#EXT-X-TILES:") {
+            for attr in rest.split(',') {
+                let Some((k, v)) = attr.split_once('=') else {
+                    continue;
+                };
+                let k = k.trim();
+                let v = v.trim();
+                if k.eq_ignore_ascii_case("RESOLUTION") {
+                    if let Some((ws, hs)) = v.split_once(['x', 'X']) {
+                        if let (Ok(w), Ok(h)) = (ws.parse::<u32>(), hs.parse::<u32>()) {
+                            if w > 0 && h > 0 {
+                                cell_width = w;
+                                cell_height = h;
+                            }
+                        }
+                    }
+                } else if k.eq_ignore_ascii_case("LAYOUT") {
+                    if let Some((cs, rs)) = v.split_once(['x', 'X']) {
+                        if let (Ok(c), Ok(r)) = (cs.parse::<u32>(), rs.parse::<u32>()) {
+                            if c > 0 && r > 0 {
+                                cols = c;
+                                rows = r;
+                            }
+                        }
+                    }
+                } else if k.eq_ignore_ascii_case("DURATION") {
+                    if let Ok(secs) = v.parse::<f64>() {
+                        if secs.is_finite() && secs > 0.0 {
+                            interval_ms = (secs * 1000.0).round() as u64;
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        if line.starts_with('#') {
+            continue;
+        }
+        if let Ok(resolved) = base.join(line) {
+            if matches!(resolved.scheme(), "http" | "https") {
+                tile_urls.push(resolved.to_string());
+            }
+        }
+    }
+
+    if tile_urls.is_empty() {
+        return None;
+    }
+    let per_tile = cols.saturating_mul(rows).max(1);
+    let thumbnail_count = (tile_urls.len() as u32).saturating_mul(per_tile);
+    Some(ParsedJellyfinM3u8 {
+        cell_width,
+        cell_height,
+        cols,
+        rows,
+        interval_ms: interval_ms.max(1),
+        thumbnail_count,
+        tile_urls,
+    })
+}
+
+fn encode_base64_standard(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = if chunk.len() > 1 { chunk[1] } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] } else { 0 };
+        out.push(TABLE[(b0 >> 2) as usize] as char);
+        out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(b2 & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
 }
 
 fn build_nfo_document(summary: &fira_types::MediaItemSummary) -> NfoDocument {
@@ -3569,6 +4705,277 @@ mod tests {
             .discover_live_sidecar_subtitles(&source_cfg, None, "../../escape.mkv", &empty)
             .await;
         assert!(leaked.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn trickplay_direct_jellyfin_m3u8_local_folder_and_bif_vfs_cache_work() {
+        let dir = temp_test_dir("trickplay_v056");
+        let media_dir = dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+
+        // 1. Local `<stem>.trickplay/320 - 2x2/0.jpg` folder (with a tiny valid 640x360 PNG header)
+        std::fs::write(media_dir.join("FolderMovie.2024.mkv"), b"video").unwrap();
+        let tp_dir = media_dir
+            .join("FolderMovie.2024.trickplay")
+            .join("320 - 2x2");
+        std::fs::create_dir_all(&tp_dir).unwrap();
+        let mut png_640x360 = vec![0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n'];
+        png_640x360.extend_from_slice(&13u32.to_be_bytes());
+        png_640x360.extend_from_slice(b"IHDR");
+        png_640x360.extend_from_slice(&640u32.to_be_bytes());
+        png_640x360.extend_from_slice(&360u32.to_be_bytes());
+        png_640x360.extend_from_slice(&[8, 2, 0, 0, 0, 0, 0, 0, 0]);
+        std::fs::write(tp_dir.join("0.png"), &png_640x360).unwrap();
+
+        // 2. Local `.bif` file to verify in-memory VFS handle cache (zero SQLite per scrub)
+        std::fs::write(media_dir.join("BifMovie.2024.mkv"), b"video").unwrap();
+        let bif_bytes = fira_media_probe::encode_bif(
+            10_000,
+            &[
+                (0, b"\xFF\xD8FRAME0\xFF\xD9"),
+                (1, b"\xFF\xD8FRAME1\xFF\xD9"),
+            ],
+        )
+        .unwrap();
+        std::fs::write(media_dir.join("BifMovie.2024.bif"), &bif_bytes).unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let local_sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "LocalTP".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.scan_source(local_sid, false).await.unwrap();
+        let items = core.library().list_media(None, 10, 0).await.unwrap();
+        let folder_item = items.iter().find(|m| m.title.contains("Folder")).unwrap();
+        let bif_item = items.iter().find(|m| m.title.contains("Bif")).unwrap();
+
+        // `<stem>.trickplay/320 - 2x2/` produces cell (320, 180) at index 3 (row 1, col 1 -> x=320, y=180)
+        let f3 = core
+            .get_trickplay_frame_for_item(folder_item.id, 30_000)
+            .await
+            .unwrap()
+            .expect("folder trickplay frame");
+        assert_eq!(f3.kind, "sprite");
+        assert_eq!((f3.x, f3.y, f3.w, f3.h), (320, 180, 320, 180));
+        assert!(f3.image_url.as_deref().unwrap().contains("/img/"));
+
+        // BIF caches VFS handle in `trickplay_vfs_cache` so subsequent scrubs work purely in memory
+        let b0 = core
+            .get_trickplay_frame_for_item(bif_item.id, 0)
+            .await
+            .unwrap()
+            .expect("bif frame 0");
+        assert_eq!(
+            b0.jpeg_bytes.as_deref(),
+            Some(&b"\xFF\xD8FRAME0\xFF\xD9"[..])
+        );
+        assert!(core
+            .trickplay_vfs_cache
+            .read()
+            .unwrap()
+            .contains_key(&bif_item.id));
+        let b1 = core
+            .get_trickplay_frame_for_item(bif_item.id, 10_000)
+            .await
+            .unwrap()
+            .expect("bif frame 1");
+        assert_eq!(
+            b1.jpeg_bytes.as_deref(),
+            Some(&b"\xFF\xD8FRAME1\xFF\xD9"[..])
+        );
+
+        // 3. Mock Jellyfin 10.9+ server exposing `/Videos/{id}/Trickplay/320/tiles.m3u8` + `0.jpg`
+        let app = Router::new()
+            .route(
+                "/Videos/item-jf-1/Trickplay/320/tiles.m3u8",
+                get(|| async {
+                    "#EXTM3U\n#EXT-X-TILES:RESOLUTION=320x180,LAYOUT=5x5,DURATION=10.000\n#EXTINF:250.0,\n0.jpg\n#EXT-X-ENDLIST\n"
+                }),
+            )
+            .route(
+                "/Videos/item-jf-1/Trickplay/320/0.jpg",
+                get(|headers: axum::http::HeaderMap| async move {
+                    assert_eq!(
+                        headers.get("x-emby-token").and_then(|v| v.to_str().ok()),
+                        Some("jf-secret-tok")
+                    );
+                    Bytes::from_static(b"\xFF\xD8JF_TILE_0\xFF\xD9")
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let mut opts = BTreeMap::new();
+        opts.insert("api_key".to_string(), "jf-secret-tok".to_string());
+        // Store token via credential store or options? Use a core with memory credential store.
+        #[derive(Default)]
+        struct MemStore(std::sync::Mutex<HashMap<String, String>>);
+        impl crate::CredentialStore for MemStore {
+            fn get(&self, key: &str) -> Option<String> {
+                self.0.lock().unwrap().get(key).cloned()
+            }
+            fn set(&self, key: &str, secret: &str) -> Result<()> {
+                self.0.lock().unwrap().insert(key.into(), secret.into());
+                Ok(())
+            }
+            fn delete(&self, key: &str) -> Result<()> {
+                self.0.lock().unwrap().remove(key);
+                Ok(())
+            }
+        }
+        use crate::CredentialStore;
+        let creds = Arc::new(MemStore::default());
+        creds.set("jf_tok_1", "jf-secret-tok").unwrap();
+        let jf_core = FiraCore::open(dir.join("jf_data"), Some(creds))
+            .await
+            .unwrap();
+        let jf_sid = jf_core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Jellyfin,
+                name: "JF".into(),
+                addresses: vec![format!("http://{addr}")],
+                root_path: String::new(),
+                credential_ref: Some("jf_tok_1".into()),
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+
+        let query_key = format!(
+            "{QUERY_TRICKPLAY_DIRECT_PREFIX}{}",
+            serde_json::json!({
+                "source_id": jf_sid.0,
+                "remote_id": "item-jf-1",
+                "position_ms": 60_000
+            })
+        );
+        let raw = jf_core
+            .get_setting(query_key)
+            .await
+            .unwrap()
+            .expect("trickplay direct json");
+        let parsed: DirectTrickplayFrame = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed.kind, "sprite");
+        assert_eq!(parsed.index, 6);
+        assert_eq!(parsed.interval_ms, 10_000);
+        // Layout 5x5 -> index 6 is row 1, col 1 -> x=320, y=180
+        assert_eq!(
+            (parsed.x, parsed.y, parsed.w, parsed.h),
+            (320, 180, 320, 180)
+        );
+        assert_eq!((parsed.width, parsed.height), (320, 180));
+        let tile_url = parsed.image_url.expect("proxied tile url");
+        assert!(tile_url.contains("/img/"));
+        assert!(!tile_url.contains("jf-secret-tok"));
+        let fetched = reqwest::get(&tile_url)
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        assert_eq!(fetched.as_ref(), b"\xFF\xD8JF_TILE_0\xFF\xD9");
+
+        // Unavailable remote_id returns "null"
+        let missing_key = format!(
+            "{QUERY_TRICKPLAY_DIRECT_PREFIX}{}",
+            serde_json::json!({
+                "source_id": jf_sid.0,
+                "remote_id": "item-missing",
+                "position_ms": 0
+            })
+        );
+        assert_eq!(
+            jf_core.get_setting(missing_key).await.unwrap().as_deref(),
+            Some("null")
+        );
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn lazy_chapter_intro_detection_respects_existing_segments() {
+        let dir = temp_test_dir("lazy_intro");
+        let media_dir = dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        std::fs::write(media_dir.join("Anime.S01E01.mkv"), b"not-ebml").unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Local".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+        let items = core
+            .library()
+            .list_media(Some(MediaKind::Episode), 10, 0)
+            .await
+            .unwrap();
+        let ep_id = items[0].id;
+
+        // Empty chapters -> ensure_chapter_intros_detected returns empty without failing.
+        assert!(core
+            .ensure_chapter_intros_detected(ep_id)
+            .await
+            .unwrap()
+            .is_empty());
+
+        // Store chapter-detected OP/ED -> subsequent ensure_chapter_intros_detected returns existing immediately.
+        let stored = core
+            .detect_and_store_chapter_intros(
+                ep_id,
+                &[
+                    ChapterMark {
+                        title: "OP".into(),
+                        start_ms: 0,
+                        end_ms: Some(90_000),
+                    },
+                    ChapterMark {
+                        title: "Main".into(),
+                        start_ms: 90_000,
+                        end_ms: Some(1_320_000),
+                    },
+                    ChapterMark {
+                        title: "ED".into(),
+                        start_ms: 1_320_000,
+                        end_ms: Some(1_410_000),
+                    },
+                ],
+                Some(1_440_000),
+            )
+            .await
+            .unwrap();
+        assert_eq!(stored.len(), 2);
+        let ensured = core.ensure_chapter_intros_detected(ep_id).await.unwrap();
+        assert_eq!(ensured.len(), 2);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

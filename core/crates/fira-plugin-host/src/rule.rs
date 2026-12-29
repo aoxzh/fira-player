@@ -2236,6 +2236,7 @@ mod tests {
             status: 200,
             headers: BTreeMap::from([("content-type".into(), "application/json".into())]),
             text: body.to_string(),
+            bytes: None,
         }
     }
 
@@ -2453,6 +2454,7 @@ mod tests {
                     status: 200,
                     headers: BTreeMap::new(),
                     text: r#"<ul><li data-id="42"><a href="/42">Rock &amp; Roll </a><span> The Band </span></li></ul>"#.into(),
+                    bytes: None,
                 })
             }),
         });

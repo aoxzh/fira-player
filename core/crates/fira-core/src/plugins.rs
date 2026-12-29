@@ -1733,44 +1733,29 @@ impl FiraCore {
             .ok_or_else(|| {
                 FiraError::not_found("subtitle plugin returned neither content nor downloadUrl")
             })?;
-        let parsed = url::Url::parse(download_url)
-            .map_err(|e| FiraError::invalid(format!("invalid plugin subtitle URL: {e}")))?;
-        let host = parsed.host_str().unwrap_or_default();
-        if parsed.scheme() != "https"
-            || fira_plugin_host::is_blocked_metadata_or_unspecified_host(host)
-            || fira_plugin_host::is_loopback_host(host)
-        {
-            return Err(FiraError::new(
-                ErrorCode::PermissionDenied,
-                "plugin subtitle downloadUrl must be a public https:// URL",
-            ));
-        }
-
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(20))
-            .build()
-            .map_err(|e| FiraError::internal(format!("build subtitle download client: {e}")))?;
-        let mut resp = client.get(parsed).send().await.map_err(|e| {
-            FiraError::new(ErrorCode::Network, format!("subtitle fetch failed: {e}"))
-        })?;
-        if !resp.status().is_success() {
+        let parsed = crate::ssrf::validate_outbound_url(
+            download_url,
+            crate::ssrf::OutboundUrlPolicy::PublicHttpsOnly,
+        )?;
+        let client = crate::ssrf::build_no_redirect_client(
+            Duration::from_secs(20),
+            Duration::from_secs(8),
+            None,
+        )?;
+        let (status, bytes) = crate::ssrf::fetch_bytes_guarded(
+            &client,
+            &parsed,
+            crate::ssrf::OutboundUrlPolicy::PublicHttpsOnly,
+            &[],
+            MAX_SUBTITLE_DOWNLOAD_BYTES,
+            Duration::from_secs(20),
+        )
+        .await?;
+        if !status.is_success() {
             return Err(FiraError::new(
                 ErrorCode::Network,
-                format!("subtitle fetch returned HTTP {}", resp.status().as_u16()),
+                format!("subtitle fetch returned HTTP {}", status.as_u16()),
             ));
-        }
-        let mut bytes = Vec::new();
-        while let Some(chunk) = resp
-            .chunk()
-            .await
-            .map_err(|e| FiraError::new(ErrorCode::Network, format!("subtitle read failed: {e}")))?
-        {
-            if bytes.len().saturating_add(chunk.len()) > MAX_SUBTITLE_DOWNLOAD_BYTES {
-                return Err(FiraError::invalid(
-                    "plugin subtitle download exceeds 16 MiB",
-                ));
-            }
-            bytes.extend_from_slice(&chunk);
         }
 
         Ok(DownloadedSubtitle {

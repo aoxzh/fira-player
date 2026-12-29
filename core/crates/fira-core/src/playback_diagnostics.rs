@@ -18,6 +18,9 @@ pub const QUERY_PLAYBACK_PROXY_STATS_PREFIX: &str = "__fira_query__:playback:pro
 /// Zero-FRB `set_setting` command releasing a loopback proxy stream URL / token on player stop.
 pub const CMD_PLAYBACK_RELEASE_TOKEN: &str = "__fira_cmd__:playback:release_token";
 
+/// Zero-FRB `set_setting` command explicitly stopping an active playback / Jellyfin transcode session (`{"uri": "...", "position_ms"?: u64}`).
+pub const CMD_PLAYBACK_STOP_SESSION: &str = "__fira_cmd__:playback:stop_session";
+
 impl FiraCore {
     /// Returns a live diagnostics snapshot from the internal loopback HTTP Range proxy.
     pub fn proxy_diagnostics_snapshot(&self, uri: Option<&str>) -> ProxyDiagnosticsSnapshot {
@@ -27,7 +30,9 @@ impl FiraCore {
 
     /// Explicitly releases a loopback proxy stream URL (or token) to reclaim VFS/ISO handles on stop.
     pub fn release_proxy_stream_url(&self, uri: &str) -> bool {
-        self.proxy.release_stream_url(uri)
+        let released = self.proxy.release_stream_url(uri);
+        self.spawn_stop_transcode_session_for_uri(uri, None);
+        released
     }
 
     pub(crate) fn try_handle_proxy_diagnostics_query(&self, key: &str) -> Result<Option<String>> {
@@ -48,6 +53,28 @@ impl FiraCore {
     ) -> Result<bool> {
         if key == CMD_PLAYBACK_RELEASE_TOKEN {
             let _ = self.release_proxy_stream_url(value);
+            return Ok(true);
+        }
+        if key == CMD_PLAYBACK_STOP_SESSION {
+            let trimmed = value.trim();
+            let (uri, position_ms) = if trimmed.starts_with('{') {
+                let parsed: serde_json::Value = serde_json::from_str(trimmed).map_err(|e| {
+                    FiraError::invalid(format!("invalid playback stop_session json: {e}"))
+                })?;
+                let u = parsed
+                    .get("uri")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let pos = parsed.get("position_ms").and_then(|v| v.as_u64());
+                (u, pos)
+            } else {
+                (trimmed.to_string(), None)
+            };
+            if !uri.is_empty() {
+                let _ = self.proxy.release_stream_url(&uri);
+                self.spawn_stop_transcode_session_for_uri(&uri, position_ms);
+            }
             return Ok(true);
         }
         Ok(false)

@@ -92,6 +92,15 @@ impl StreamTokens {
             .filter(|e| e.created_at.elapsed() < TOKEN_TTL)
             .cloned()
     }
+
+    /// 显式吊销一条局域网流令牌（在停止投放或切换视频时释放句柄）。
+    pub(crate) fn revoke(&self, token: &str) -> bool {
+        self.map
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(token))
+            .is_some()
+    }
 }
 
 /// 局域网流服务句柄（懒启动）。
@@ -135,6 +144,11 @@ impl LanStreamHub {
     /// 签发局域网流令牌。
     pub(crate) fn issue(&self, entry: StreamEntry) -> Result<String> {
         self.tokens.issue(entry)
+    }
+
+    /// 显式吊销局域网流令牌。
+    pub(crate) fn revoke(&self, token: &str) -> bool {
+        self.tokens.revoke(token)
     }
 
     /// 令牌表（测试与诊断用）。

@@ -252,8 +252,13 @@ fn is_ipv6_link_local(ip: std::net::Ipv6Addr) -> bool {
 }
 
 impl FiraCore {
-    /// 返回官方 NSFW 元数据插件当前是否已显式启用（严格默认 `false`）。
+    /// 返回官方 NSFW 元数据插件当前是否已显式启用（严格默认 `false`，且在 `AppStore` 渠道下始终为 `false`）。
     pub async fn is_official_nsfw_enabled(&self) -> bool {
+        if self.effective_distribution_channel().await
+            == fira_plugin_host::DistributionChannel::AppStore
+        {
+            return false;
+        }
         self.library
             .get_setting(SETTING_NSFW_ENABLED.to_string())
             .await
@@ -338,14 +343,34 @@ impl FiraCore {
 
     /// 启用或禁用官方 NSFW 元数据插件。
     ///
-    /// **严格合规门禁**：启用（`enabled == true`）时必须传入非空 `disclaimer_accepted_version`，
-    /// 否则直接拒绝并保持关闭状态。
+    /// **严格合规门禁**：
+    /// - 在 [`fira_plugin_host::DistributionChannel::AppStore`] 渠道下强制拒绝启用；
+    /// - 启用（`enabled == true`）时必须传入非空 `disclaimer_accepted_version`，
+    ///   否则直接拒绝并保持关闭状态。
     pub async fn set_nsfw_plugin_enabled(
         &self,
         enabled: bool,
         disclaimer_accepted_version: Option<String>,
     ) -> Result<NsfwPluginConfig> {
+        let channel = self.effective_distribution_channel().await;
+        self.set_nsfw_plugin_enabled_for_channel(enabled, disclaimer_accepted_version, channel)
+            .await
+    }
+
+    /// 显式按给定分发渠道启用或禁用官方 NSFW 元数据插件（`AppStore` 渠道永远禁止启用）。
+    pub async fn set_nsfw_plugin_enabled_for_channel(
+        &self,
+        enabled: bool,
+        disclaimer_accepted_version: Option<String>,
+        channel: fira_plugin_host::DistributionChannel,
+    ) -> Result<NsfwPluginConfig> {
         if enabled {
+            if channel == fira_plugin_host::DistributionChannel::AppStore {
+                return Err(FiraError::new(
+                    ErrorCode::PermissionDenied,
+                    "official NSFW plugin cannot be enabled in App Store distribution channel",
+                ));
+            }
             let version = disclaimer_accepted_version
                 .as_deref()
                 .map(str::trim)
@@ -600,28 +625,26 @@ impl FiraCore {
                 }
             }
             if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-                let resp = reqwest::Client::builder()
-                    .timeout(Duration::from_secs(12))
-                    .build()
-                    .map_err(|e| FiraError::internal(format!("http client: {e}")))?
-                    .get(trimmed)
-                    .send()
-                    .await
-                    .map_err(|e| {
-                        FiraError::new(
-                            ErrorCode::Network,
-                            format!("fanart fetch failed: {}", e.without_url()),
-                        )
-                    })?;
-                if resp.status().is_success() {
-                    let bytes = resp.bytes().await.map_err(|e| {
-                        FiraError::new(
-                            ErrorCode::Network,
-                            format!("fanart body read failed: {}", e.without_url()),
-                        )
-                    })?;
-                    if !bytes.is_empty() {
-                        return Ok(Some(bytes.to_vec()));
+                if let Ok(parsed) = crate::ssrf::validate_outbound_url(
+                    trimmed,
+                    crate::ssrf::OutboundUrlPolicy::PublicHttpOrHttps,
+                ) {
+                    let client = crate::ssrf::build_no_redirect_client(
+                        Duration::from_secs(12),
+                        Duration::from_secs(5),
+                        None,
+                    )?;
+                    let (status, bytes) = crate::ssrf::fetch_bytes_guarded(
+                        &client,
+                        &parsed,
+                        crate::ssrf::OutboundUrlPolicy::PublicHttpOrHttps,
+                        &[],
+                        crate::MAX_SIDECAR_ARTWORK_BYTES as usize,
+                        Duration::from_secs(12),
+                    )
+                    .await?;
+                    if status.is_success() && !bytes.is_empty() {
+                        return Ok(Some(bytes));
                     }
                 }
             }
@@ -735,13 +758,13 @@ impl FiraCore {
             .map_err(|e| FiraError::invalid(format!("invalid custom search URL: {e}")))?;
         search_url.query_pairs_mut().append_pair("q", query);
 
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .connect_timeout(Duration::from_secs(5))
-            .build()
-            .map_err(|e| FiraError::internal(format!("failed to build HTTP client: {e}")))?;
+        let client = crate::ssrf::build_no_redirect_client(
+            Duration::from_secs(10),
+            Duration::from_secs(5),
+            None,
+        )?;
 
-        let mut req = client.get(search_url);
+        let mut headers = Vec::new();
         if let Some(token) = self
             .credentials
             .as_ref()
@@ -749,16 +772,18 @@ impl FiraCore {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
         {
-            req = req.bearer_auth(token);
+            headers.push(("Authorization".to_string(), format!("Bearer {token}")));
         }
 
-        let resp = req.send().await.map_err(|e| {
-            FiraError::new(
-                ErrorCode::Network,
-                format!("custom NSFW metadata request failed: {}", e.without_url()),
-            )
-        })?;
-        let status = resp.status();
+        let (status, body_bytes) = crate::ssrf::fetch_bytes_guarded(
+            &client,
+            &search_url,
+            crate::ssrf::OutboundUrlPolicy::AllowExplicitLanOrLoopback,
+            &headers,
+            4 * 1024 * 1024,
+            Duration::from_secs(10),
+        )
+        .await?;
         if status.as_u16() == 404 {
             return Ok(Vec::new());
         }
@@ -777,13 +802,10 @@ impl FiraCore {
             ));
         }
 
-        let payload: Value = resp.json().await.map_err(|e| {
+        let payload: Value = serde_json::from_slice(&body_bytes).map_err(|e| {
             FiraError::new(
                 ErrorCode::Decode,
-                format!(
-                    "failed to decode custom NSFW metadata JSON: {}",
-                    e.without_url()
-                ),
+                format!("failed to decode custom NSFW metadata JSON: {e}"),
             )
         })?;
         Ok(parse_custom_endpoint_payload(&payload, query))
@@ -1255,6 +1277,45 @@ mod tests {
         assert_eq!(matches[0].title, "Sample Local Match");
         assert_eq!(matches[0].year, Some(2025));
         assert_eq!(matches[0].actors, vec!["Performer A"]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn app_store_distribution_channel_blocks_official_nsfw_plugin() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_nsfw_appstore_test_{}_{}",
+            std::process::id(),
+            fira_types::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let core = FiraCore::open(&dir, None).await.unwrap();
+
+        // Explicit channel check rejects AppStore even on an OpenSource core.
+        let err = core
+            .set_nsfw_plugin_enabled_for_channel(
+                true,
+                Some("v1".into()),
+                DistributionChannel::AppStore,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::PermissionDenied);
+
+        // First enable under OpenSource, then switch channel to AppStore: must fail closed.
+        core.set_nsfw_plugin_enabled(true, Some("v1".into()))
+            .await
+            .unwrap();
+        assert!(core.is_official_nsfw_enabled().await);
+
+        core.set_distribution_channel(DistributionChannel::AppStore);
+        assert!(!core.is_official_nsfw_enabled().await);
+        let err2 = core
+            .set_nsfw_plugin_enabled(true, Some("v1".into()))
+            .await
+            .unwrap_err();
+        assert_eq!(err2.code, ErrorCode::PermissionDenied);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

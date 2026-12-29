@@ -241,7 +241,7 @@ impl DlnaSession {
     }
 }
 
-/// 构造标准 DIDL-Lite 视频元数据 XML（供 DLNA 设备显示标题、副标题、封面与时长）。
+/// 构造标准 DIDL-Lite 视频元数据 XML（供 DLNA 设备显示标题、副标题、封面、时长与可选外挂字幕）。
 fn build_didl_lite(item: &CastMediaItem) -> String {
     let duration_attr = if item.duration_ms > 0 {
         format!(" duration=\"{}\"", format_dlna_time(item.duration_ms))
@@ -257,16 +257,44 @@ fn build_didl_lite(item: &CastMediaItem) -> String {
     } else {
         format!("<dc:creator>{}</dc:creator>", xml_escape(&item.subtitle))
     };
+    let mut subtitle_elems = String::new();
+    let sec_ns = if let Some(first_sub) = item.subtitles.first() {
+        let sub_type = if first_sub.format.eq_ignore_ascii_case("vtt") {
+            "vtt"
+        } else {
+            "srt"
+        };
+        let escaped_sub_url = xml_escape(&first_sub.url);
+        subtitle_elems.push_str(&format!(
+            "<sec:CaptionInfoEx sec:type=\"{sub_type}\">{escaped_sub_url}</sec:CaptionInfoEx>"
+        ));
+        for sub in &item.subtitles {
+            let sub_mime = if sub.mime_type.is_empty() {
+                "text/srt"
+            } else {
+                sub.mime_type.as_str()
+            };
+            subtitle_elems.push_str(&format!(
+                "<res protocolInfo=\"http-get:*:{}:*\">{}</res>",
+                xml_escape(sub_mime),
+                xml_escape(&sub.url)
+            ));
+        }
+        " xmlns:sec=\"http://www.sec.co.kr/\""
+    } else {
+        ""
+    };
     format!(
         "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" \
          xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
-         xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">\
+         xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\"{sec_ns}>\
          <item id=\"fira-{}\" parentID=\"0\" restricted=\"1\">\
          <dc:title>{}</dc:title>\
          {creator}\
          {art_elem}\
          <upnp:class>object.item.videoItem.movie</upnp:class>\
          <res protocolInfo=\"http-get:*:{}:DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000\"{duration_attr}>{}</res>\
+         {subtitle_elems}\
          </item></DIDL-Lite>",
         item.item_id,
         xml_escape(&item.title),
@@ -323,6 +351,7 @@ mod tests {
             duration_ms: 226_000,
             start_position_ms: 0,
             delivery_mode: "lan_relay",
+            subtitles: Vec::new(),
         }
     }
 
@@ -340,6 +369,21 @@ mod tests {
         assert!(didl.contains("video/x-matroska"));
         assert!(didl.contains("Dune &amp; &lt;Part Two&gt;"));
         assert!(didl.contains("duration=\"00:03:46\""));
+
+        let mut with_sub = sample();
+        with_sub.subtitles.push(super::super::CastSubtitleTrack {
+            url: "http://192.168.1.5:5000/stream/sub.srt".into(),
+            title: "Chinese".into(),
+            language: Some("zh".into()),
+            mime_type: "application/x-subrip".into(),
+            format: "srt".into(),
+        });
+        let sub_didl = build_didl_lite(&with_sub);
+        assert!(sub_didl.contains("xmlns:sec=\"http://www.sec.co.kr/\""));
+        assert!(sub_didl.contains(
+            "<sec:CaptionInfoEx sec:type=\"srt\">http://192.168.1.5:5000/stream/sub.srt</sec:CaptionInfoEx>"
+        ));
+        assert!(sub_didl.contains("application/x-subrip"));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -424,5 +468,21 @@ mod tests {
             .any(|a| a.contains("AVTransport:2#SetAVTransportURI")));
         assert!(actions.iter().any(|a| a.contains("AVTransport:2#Play")));
         server.abort();
+    }
+
+    #[test]
+    fn didl_lite_includes_sec_caption_info_and_subtitle_res() {
+        let mut item = sample();
+        item.subtitles.push(super::super::CastSubtitleTrack {
+            url: "http://192.168.1.5:5000/stream/sub.srt".into(),
+            title: "English".into(),
+            language: Some("en".into()),
+            mime_type: "text/srt".into(),
+            format: "srt".into(),
+        });
+        let xml = build_didl_lite(&item);
+        assert!(xml.contains("xmlns:sec=\"http://www.sec.co.kr/\""));
+        assert!(xml.contains("<sec:CaptionInfoEx sec:type=\"srt\">http://192.168.1.5:5000/stream/sub.srt</sec:CaptionInfoEx>"));
+        assert!(xml.contains("http-get:*:text/srt:*"));
     }
 }

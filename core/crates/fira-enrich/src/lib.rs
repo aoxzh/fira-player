@@ -27,7 +27,7 @@ pub use artwork::{
     BACKDROP_MAX_WIDTH, DEFAULT_RIGHT_CROP_RATIO, LANDSCAPE_CROP_MIN_ASPECT, MAX_IMAGE_BYTES,
     POSTER_MAX_WIDTH,
 };
-pub use bangumi::{BangumiClient, BANGUMI_USER_AGENT, DEFAULT_BANGUMI_API_BASE};
+pub use bangumi::{BangumiClient, BangumiEpisode, BANGUMI_USER_AGENT, DEFAULT_BANGUMI_API_BASE};
 pub use circuit::{CircuitBreaker, CircuitState, DEFAULT_COOLDOWN, DEFAULT_FAILURE_THRESHOLD};
 pub use danmaku::{
     compute_dandanplay_file_hash, compute_dandanplay_file_hash_from_reader, parse_bilibili_xml,

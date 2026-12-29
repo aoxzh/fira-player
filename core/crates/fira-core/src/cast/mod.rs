@@ -77,6 +77,24 @@ pub struct CastDevice {
     pub location_url: Option<String>,
 }
 
+/// 投放时附带的可选外挂字幕轨（供 Chromecast `tracks[]` 与 DLNA `CaptionInfoEx`/`<res>` 使用）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CastSubtitleTrack {
+    pub url: String,
+    pub title: String,
+    pub language: Option<String>,
+    pub mime_type: String,
+    pub format: String,
+}
+
+/// 投放会话关联的本地令牌资源，用于在停止或切换投放时主动释放避免内存/文件句柄泄漏。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct CastAllocatedTokens {
+    pub proxy_uris: Vec<String>,
+    pub lan_tokens: Vec<String>,
+    pub header_proxy_tokens: Vec<String>,
+}
+
 /// 投送到远端设备时的视频元数据。
 #[derive(Debug, Clone)]
 pub(crate) struct CastMediaItem {
@@ -89,6 +107,7 @@ pub(crate) struct CastMediaItem {
     pub duration_ms: u64,
     pub start_position_ms: u64,
     pub delivery_mode: &'static str,
+    pub subtitles: Vec<CastSubtitleTrack>,
 }
 
 /// 当前投放会话的状态快照。
@@ -129,6 +148,7 @@ enum ActiveBackend {
 struct ActiveCast {
     backend: ActiveBackend,
     state: CastPlaybackState,
+    allocated: CastAllocatedTokens,
 }
 
 #[derive(Debug, Clone)]
@@ -198,6 +218,22 @@ impl DirectHeaderProxy {
             },
         );
         Ok(format!("http://127.0.0.1:{port}/direct/{token}"))
+    }
+
+    fn revoke(&self, token_or_url: &str) -> bool {
+        let token = token_or_url
+            .rsplit('/')
+            .next()
+            .unwrap_or(token_or_url)
+            .trim();
+        if token.is_empty() {
+            return false;
+        }
+        self.targets
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(token))
+            .is_some()
     }
 }
 
@@ -414,16 +450,20 @@ fn local_ip_for(remote_host: &str, remote_port: u16) -> Result<IpAddr> {
     Ok(local.ip())
 }
 
-/// 为指定条目准备局域网可访问的 HTTP 流地址和封面地址，并构造投放元数据。
+/// 为指定条目准备局域网可访问的 HTTP 流地址、外挂字幕轨和封面地址，并构造投放元数据。
 async fn prepare_media_item(
     core: &FiraCore,
     hub: &CastHub,
     device: &CastDevice,
     item_id: MediaItemId,
     position_ms: u64,
-) -> Result<(CastMediaItem, String)> {
+) -> Result<(CastMediaItem, String, CastAllocatedTokens)> {
     let port = hub.streams.ensure_started().await?;
     let ip = local_ip_for(&device.host, device.port)?;
+    let host_part = match ip {
+        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => format!("[{v6}]"),
+    };
     let mut detail = core.get_media_detail(item_id).await?;
     if detail.summary.kind == MediaKind::Series {
         let next = detail
@@ -440,6 +480,10 @@ async fn prepare_media_item(
     let ext = stream::extension_from_uri_or_container(&target.container, &target.uri);
     let content_type = stream::content_type_for_extension(&ext).to_string();
     let uid = target.item_uid.clone();
+    let mut allocated = CastAllocatedTokens::default();
+    if target.via_proxy {
+        allocated.proxy_uris.push(target.uri.clone());
+    }
     let artwork = detail
         .summary
         .poster_path
@@ -455,6 +499,64 @@ async fn prepare_media_item(
             .unwrap_or_default(),
     };
 
+    // 将外挂文本字幕通过 LanStreamHub 暴露给 Chromecast / DLNA 渲染器。
+    let mut cast_subtitles = Vec::new();
+    for sub in &target.external_subtitles {
+        let fmt = sub.format.trim().to_ascii_lowercase();
+        let (sub_ext, sub_mime) = match fmt.as_str() {
+            "vtt" | "webvtt" => ("vtt", "text/vtt"),
+            "srt" => ("srt", "application/x-subrip"),
+            "ass" | "ssa" => ("ass", "text/x-ssa"),
+            _ => continue,
+        };
+        let sub_source = if sub.uri.starts_with("http://127.0.0.1:")
+            || sub.uri.starts_with("http://localhost:")
+        {
+            allocated.proxy_uris.push(sub.uri.clone());
+            stream::StreamSource::Loopback {
+                url: sub.uri.clone(),
+            }
+        } else if sub.uri.starts_with("http://") || sub.uri.starts_with("https://") {
+            cast_subtitles.push(CastSubtitleTrack {
+                url: sub.uri.clone(),
+                title: sub.title.clone(),
+                language: sub.language.clone(),
+                mime_type: sub_mime.to_string(),
+                format: sub_ext.to_string(),
+            });
+            continue;
+        } else {
+            let p = PathBuf::from(&sub.uri);
+            let Ok(meta) = std::fs::metadata(&p) else {
+                continue;
+            };
+            stream::StreamSource::File {
+                path: p,
+                size: meta.len(),
+            }
+        };
+        if let Ok(sub_tok) = hub.streams.issue(StreamEntry {
+            uid: format!("{uid}:sub"),
+            title: sub.title.clone(),
+            subtitle: sub.language.clone(),
+            duration_ms: 0,
+            source: sub_source,
+            extension: sub_ext.to_string(),
+            content_type: sub_mime.to_string(),
+            artwork: None,
+            created_at: Instant::now(),
+        }) {
+            allocated.lan_tokens.push(sub_tok.clone());
+            cast_subtitles.push(CastSubtitleTrack {
+                url: format!("http://{host_part}:{port}/stream/{sub_tok}.{sub_ext}"),
+                title: sub.title.clone(),
+                language: sub.language.clone(),
+                mime_type: sub_mime.to_string(),
+                format: sub_ext.to_string(),
+            });
+        }
+    }
+
     if !target.via_proxy
         && (target.uri.starts_with("http://") || target.uri.starts_with("https://"))
     {
@@ -469,8 +571,9 @@ async fn prepare_media_item(
             duration_ms: target.duration_ms,
             start_position_ms: position_ms,
             delivery_mode: "direct",
+            subtitles: cast_subtitles,
         };
-        return Ok((item, uid));
+        return Ok((item, uid, allocated));
     }
 
     let source = if target.via_proxy {
@@ -493,10 +596,7 @@ async fn prepare_media_item(
         artwork: artwork.clone(),
         created_at: Instant::now(),
     })?;
-    let host_part = match ip {
-        IpAddr::V4(v4) => v4.to_string(),
-        IpAddr::V6(v6) => format!("[{v6}]"),
-    };
+    allocated.lan_tokens.push(token.clone());
     let stream_url = format!("http://{host_part}:{port}/stream/{token}.{ext}");
     let artwork_url = artwork
         .as_ref()
@@ -511,8 +611,9 @@ async fn prepare_media_item(
         duration_ms: target.duration_ms,
         start_position_ms: position_ms,
         delivery_mode: "lan_relay",
+        subtitles: cast_subtitles,
     };
-    Ok((item, uid))
+    Ok((item, uid, allocated))
 }
 
 fn validate_direct_http_url(raw: &str) -> Result<url::Url> {
@@ -687,13 +788,14 @@ async fn prepare_direct_media_item(
     title: Option<&str>,
     headers: &HashMap<String, String>,
     position_ms: u64,
-) -> Result<(CastMediaItem, String)> {
+) -> Result<(CastMediaItem, String, CastAllocatedTokens)> {
     let trimmed = uri.trim();
     if trimmed.is_empty() {
         return Err(FiraError::invalid("cast URI cannot be empty"));
     }
     let clean_headers = sanitize_cast_headers(headers)?;
     let resolved_title = infer_direct_title(trimmed, title);
+    let mut allocated = CastAllocatedTokens::default();
 
     let is_http = trimmed
         .get(..7)
@@ -725,8 +827,9 @@ async fn prepare_direct_media_item(
                 duration_ms: 0,
                 start_position_ms: position_ms,
                 delivery_mode: "direct",
+                subtitles: Vec::new(),
             };
-            return Ok((item, uid));
+            return Ok((item, uid, allocated));
         }
 
         // Loopback URLs (e.g. local VFS/Blu-ray/ISO stream proxy on 127.0.0.1) are unreachable
@@ -748,6 +851,7 @@ async fn prepare_direct_media_item(
                 artwork: None,
                 created_at: Instant::now(),
             })?;
+            allocated.lan_tokens.push(token.clone());
             let host_part = match ip {
                 IpAddr::V4(v4) => v4.to_string(),
                 IpAddr::V6(v6) => format!("[{v6}]"),
@@ -763,8 +867,9 @@ async fn prepare_direct_media_item(
                 duration_ms: 0,
                 start_position_ms: position_ms,
                 delivery_mode: "lan_relay",
+                subtitles: Vec::new(),
             };
-            return Ok((item, uid));
+            return Ok((item, uid, allocated));
         }
 
         // Custom headers present: relay through loopback header proxy -> LanStreamHub so
@@ -773,6 +878,7 @@ async fn prepare_direct_media_item(
             .header_proxy
             .register(parsed.to_string(), clean_headers)
             .await?;
+        allocated.header_proxy_tokens.push(loopback_url.clone());
         let port = hub.streams.ensure_started().await?;
         let ip = local_ip_for(&device.host, device.port)?;
         let uid = format!("direct-proxy:{}", crypto::random_hex(8)?);
@@ -787,6 +893,7 @@ async fn prepare_direct_media_item(
             artwork: None,
             created_at: Instant::now(),
         })?;
+        allocated.lan_tokens.push(token.clone());
         let host_part = match ip {
             IpAddr::V4(v4) => v4.to_string(),
             IpAddr::V6(v6) => format!("[{v6}]"),
@@ -802,8 +909,9 @@ async fn prepare_direct_media_item(
             duration_ms: 0,
             start_position_ms: position_ms,
             delivery_mode: "lan_relay",
+            subtitles: Vec::new(),
         };
-        return Ok((item, uid));
+        return Ok((item, uid, allocated));
     }
 
     // Unindexed local video file: serve via LanStreamHub HTTP Range server.
@@ -826,6 +934,7 @@ async fn prepare_direct_media_item(
         artwork: None,
         created_at: Instant::now(),
     })?;
+    allocated.lan_tokens.push(token.clone());
     let host_part = match ip {
         IpAddr::V4(v4) => v4.to_string(),
         IpAddr::V6(v6) => format!("[{v6}]"),
@@ -845,8 +954,9 @@ async fn prepare_direct_media_item(
         duration_ms: 0,
         start_position_ms: position_ms,
         delivery_mode: "lan_relay",
+        subtitles: Vec::new(),
     };
-    Ok((item, uid))
+    Ok((item, uid, allocated))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1023,10 +1133,11 @@ impl FiraCore {
         headers: HashMap<String, String>,
         position_ms: u64,
     ) -> Result<CastPlaybackState> {
-        let (item, uid) =
+        let (item, uid, allocated) =
             prepare_direct_media_item(&self.cast, &device, uri, title, &headers, position_ms)
                 .await?;
-        self.start_cast_session(device, item, uid, None).await
+        self.start_cast_session(device, item, uid, None, allocated)
+            .await
     }
 
     /// Zero-FRB `get_setting` query dispatcher for cast queries:
@@ -1113,15 +1224,28 @@ impl FiraCore {
         Ok(Some(json))
     }
 
+    fn release_cast_allocated_tokens(&self, allocated: CastAllocatedTokens) {
+        for tok in allocated.lan_tokens {
+            let _ = self.cast.streams.revoke(&tok);
+        }
+        for tok in allocated.header_proxy_tokens {
+            let _ = self.cast.header_proxy.revoke(&tok);
+        }
+        for uri in allocated.proxy_uris {
+            let _ = self.release_proxy_stream_url(&uri);
+        }
+    }
+
     async fn start_cast_session(
         &self,
         device: CastDevice,
         item: CastMediaItem,
         uid: String,
         item_id: Option<i64>,
+        allocated: CastAllocatedTokens,
     ) -> Result<CastPlaybackState> {
-        // 先停掉之前的投放会话（若有）。
-        {
+        // 先停掉之前的投放会话并释放其代理与 LanStreamHub 令牌（若有）。
+        let old_allocated = {
             let mut guard = self.cast.active.lock().await;
             if let Some(mut old) = guard.take() {
                 match &mut old.backend {
@@ -1132,23 +1256,33 @@ impl FiraCore {
                         let _ = sess.stop().await;
                     }
                 }
+                Some(old.allocated)
+            } else {
+                None
             }
+        };
+        if let Some(old_tokens) = old_allocated {
+            self.release_cast_allocated_tokens(old_tokens);
         }
 
-        let backend = match device.kind {
+        let backend_res = match device.kind {
             CastKind::Chromecast => {
-                let sess =
-                    chromecast::CastSession::connect_and_load(&device.host, device.port, &item)
-                        .await?;
-                ActiveBackend::Chromecast(sess)
+                chromecast::CastSession::connect_and_load(&device.host, device.port, &item)
+                    .await
+                    .map(ActiveBackend::Chromecast)
             }
-            CastKind::Dlna => {
-                let loc = device
-                    .location_url
-                    .as_deref()
-                    .ok_or_else(|| FiraError::invalid("DLNA device is missing location URL"))?;
-                let sess = dlna::DlnaSession::connect_and_load(loc, &item).await?;
-                ActiveBackend::Dlna(sess)
+            CastKind::Dlna => match device.location_url.as_deref() {
+                Some(loc) => dlna::DlnaSession::connect_and_load(loc, &item)
+                    .await
+                    .map(ActiveBackend::Dlna),
+                None => Err(FiraError::invalid("DLNA device is missing location URL")),
+            },
+        };
+        let backend = match backend_res {
+            Ok(b) => b,
+            Err(err) => {
+                self.release_cast_allocated_tokens(allocated);
+                return Err(err);
             }
         };
 
@@ -1170,6 +1304,7 @@ impl FiraCore {
         *guard = Some(ActiveCast {
             backend,
             state: state.clone(),
+            allocated,
         });
         Ok(state)
     }
@@ -1181,10 +1316,10 @@ impl FiraCore {
         item_id: MediaItemId,
         position_ms: u64,
     ) -> Result<CastPlaybackState> {
-        let (item, uid) =
+        let (item, uid, allocated) =
             prepare_media_item(self, &self.cast, &device, item_id, position_ms).await?;
         let effective_id = item.item_id;
-        self.start_cast_session(device, item, uid, Some(effective_id))
+        self.start_cast_session(device, item, uid, Some(effective_id), allocated)
             .await
     }
 
@@ -1245,18 +1380,26 @@ impl FiraCore {
         Ok(())
     }
 
-    /// 停止并断开当前投放会话。
+    /// 停止并断开当前投放会话，同时释放关联的回环代理与 LanStreamHub 令牌。
     pub async fn cast_stop(&self) -> Result<()> {
-        let mut guard = self.cast.active.lock().await;
-        if let Some(mut active) = guard.take() {
-            match &mut active.backend {
-                ActiveBackend::Chromecast(sess) => {
-                    let _ = sess.stop().await;
+        let old_allocated = {
+            let mut guard = self.cast.active.lock().await;
+            if let Some(mut active) = guard.take() {
+                match &mut active.backend {
+                    ActiveBackend::Chromecast(sess) => {
+                        let _ = sess.stop().await;
+                    }
+                    ActiveBackend::Dlna(sess) => {
+                        let _ = sess.stop().await;
+                    }
                 }
-                ActiveBackend::Dlna(sess) => {
-                    let _ = sess.stop().await;
-                }
+                Some(active.allocated)
+            } else {
+                None
             }
+        };
+        if let Some(allocated) = old_allocated {
+            self.release_cast_allocated_tokens(allocated);
         }
         Ok(())
     }
@@ -1355,7 +1498,7 @@ mod tests {
     async fn direct_http_url_without_headers_passes_straight_through() {
         let hub = CastHub::new();
         let dev = loopback_cast_device();
-        let (item, uid) = prepare_direct_media_item(
+        let (item, uid, _) = prepare_direct_media_item(
             &hub,
             &dev,
             "https://cdn.example.com/movies/Blade%20Runner.mkv?token=1",
@@ -1430,7 +1573,7 @@ mod tests {
         headers.insert("Cookie".to_string(), "sid=abc123".to_string());
         headers.insert("User-Agent".to_string(), "FiraCastTest/1.0".to_string());
 
-        let (item, uid) = prepare_direct_media_item(
+        let (item, uid, _) = prepare_direct_media_item(
             &hub,
             &dev,
             &format!("http://127.0.0.1:{upstream_port}/video.mp4"),
@@ -1473,7 +1616,7 @@ mod tests {
 
         let hub = CastHub::new();
         let dev = loopback_cast_device();
-        let (item, uid) = prepare_direct_media_item(
+        let (item, uid, _) = prepare_direct_media_item(
             &hub,
             &dev,
             &file.to_string_lossy(),
@@ -1583,7 +1726,7 @@ mod tests {
         let hub = CastHub::new();
         let dev = loopback_cast_device();
         let loopback_uri = format!("http://127.0.0.1:{upstream_port}/stream/tok123/bluray.mkv");
-        let (item, uid) = prepare_direct_media_item(
+        let (item, uid, _) = prepare_direct_media_item(
             &hub,
             &dev,
             &loopback_uri,
@@ -1667,7 +1810,7 @@ mod tests {
             "https://origin.example.com/".to_string(),
         );
 
-        let (item1, _) = prepare_direct_media_item(
+        let (item1, _, _) = prepare_direct_media_item(
             &hub,
             &dev,
             &format!("http://127.0.0.1:{redir_meta_port}/start.mp4"),
@@ -1681,7 +1824,7 @@ mod tests {
         let r1 = client.get(&item1.stream_url).send().await.unwrap();
         assert_eq!(r1.status().as_u16(), 502);
 
-        let (item2, _) = prepare_direct_media_item(
+        let (item2, _, _) = prepare_direct_media_item(
             &hub,
             &dev,
             &format!("http://127.0.0.1:{redir_loopback_port}/start.mp4"),
@@ -1759,7 +1902,7 @@ mod tests {
         let dev = loopback_cast_device();
 
         // Owner profile should pick Ep2 as the next unwatched episode.
-        let (owner_cast, _) = prepare_media_item(&core, &hub, &dev, series.id, 0)
+        let (owner_cast, _, _) = prepare_media_item(&core, &hub, &dev, series.id, 0)
             .await
             .unwrap();
         assert_eq!(owner_cast.item_id, ep2.id.0);
@@ -1790,7 +1933,7 @@ mod tests {
         .await
         .unwrap();
 
-        let (member_cast, _) = prepare_media_item(&core, &hub, &dev, series.id, 0)
+        let (member_cast, _, _) = prepare_media_item(&core, &hub, &dev, series.id, 0)
             .await
             .unwrap();
         assert_eq!(
@@ -1857,6 +2000,56 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(raw.as_deref(), Some("null"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn release_cast_allocated_tokens_revokes_lan_and_proxy_tokens() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_cast_token_release_test_{}_{}",
+            std::process::id(),
+            fira_types::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("clip.mp4");
+        std::fs::write(&file, b"mp4-bytes").unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let img_url = core
+            .proxy
+            .register_memory_image(bytes::Bytes::from_static(b"jpg"), "art.jpg")
+            .unwrap();
+        assert!(core.proxy.is_token_live(&img_url));
+
+        let mut allocated = CastAllocatedTokens::default();
+        allocated.proxy_uris.push(img_url.clone());
+        let lan_tok = core
+            .cast
+            .streams
+            .tokens()
+            .issue(crate::connect::stream::StreamEntry {
+                uid: "test-cast".into(),
+                title: "Clip".into(),
+                subtitle: None,
+                duration_ms: 0,
+                source: crate::connect::stream::StreamSource::File {
+                    path: file,
+                    size: 9,
+                },
+                extension: "mp4".into(),
+                content_type: "video/mp4".into(),
+                artwork: None,
+                created_at: std::time::Instant::now(),
+            })
+            .unwrap();
+        assert!(core.cast.streams.tokens().lookup(&lan_tok).is_some());
+        allocated.lan_tokens.push(lan_tok.clone());
+
+        core.release_cast_allocated_tokens(allocated);
+        assert!(!core.proxy.is_token_live(&img_url));
+        assert!(core.cast.streams.tokens().lookup(&lan_tok).is_none());
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

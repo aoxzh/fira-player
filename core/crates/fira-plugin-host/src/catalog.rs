@@ -922,6 +922,7 @@ mod tests {
             status: 200,
             headers: BTreeMap::from([("content-type".to_string(), "application/json".to_string())]),
             text: body.to_string(),
+            bytes: None,
         }
     }
 
@@ -1274,6 +1275,7 @@ mod tests {
                         status: 200,
                         headers: BTreeMap::new(),
                         text: r#"<article data-id="charade_1963"><h3>Charade &amp; Classics</h3></article>"#.into(),
+                        bytes: None,
                     })
                 } else {
                     Ok(HttpResponse {
@@ -1282,6 +1284,7 @@ mod tests {
                         text:
                             r#"<div data-stream="https://untrusted.example.net/hijack.mp4"></div>"#
                                 .into(),
+                        bytes: None,
                     })
                 }
             }),

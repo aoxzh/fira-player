@@ -27,6 +27,9 @@ pub const CRED_BANGUMI_TOKEN: &str = "enrich.bangumi_token";
 pub const CMD_ENRICH_SET_MANUAL_OVERWRITE_NEXT: &str =
     "__fira_cmd__:enrich:set_manual_overwrite_next";
 
+/// 内部 RPC 命令键：协作式取消正在进行的片库或批量刮削循环。
+pub const CMD_ENRICH_CANCEL: &str = "__fira_cmd__:enrich:cancel";
+
 /// 内部 RPC 命令键：带可选 `force_overwrite_local`（默认 `false`）参数的手动候选绑定。
 pub const CMD_ENRICH_APPLY_CANDIDATE: &str = "__fira_cmd__:enrich:apply_candidate";
 
@@ -375,6 +378,10 @@ impl FiraCore {
                     (id, true)
                 };
                 self.set_manual_overwrite_next(MediaItemId(item_id), overwrite);
+                Ok(())
+            }
+            CMD_ENRICH_CANCEL => {
+                self.cancel_enrich();
                 Ok(())
             }
             CMD_ENRICH_APPLY_CANDIDATE => {
@@ -739,12 +746,25 @@ impl FiraCore {
         self.enrich_library_with_service(limit, &service).await
     }
 
-    /// 使用指定 [`EnrichService`] 批量刮削片库（逐条推送实时 `EnrichProgressSnapshot`，便于离线单测）。
+    /// 协作式取消正在进行的片库或批量刮削循环。
+    pub fn cancel_enrich(&self) {
+        self.enrich_cancel
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn is_enrich_cancelled(&self) -> bool {
+        self.enrich_cancel
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// 使用指定 [`EnrichService`] 批量刮削片库（逐条推送实时 `EnrichProgressSnapshot`，支持协作式取消）。
     pub async fn enrich_library_with_service(
         &self,
         limit: u32,
         service: &EnrichService,
     ) -> Result<EnrichRunStats> {
+        self.enrich_cancel
+            .store(false, std::sync::atomic::Ordering::SeqCst);
         let items = self
             .library
             .list_items_needing_enrich_for_source(None, limit)
@@ -775,6 +795,9 @@ impl FiraCore {
         let mut stats = EnrichRunStats::default();
         let mut pending_online = Vec::with_capacity(items.len());
         for item in items {
+            if self.is_enrich_cancelled() {
+                break;
+            }
             if item.has_local_nfo {
                 let prot = self.inspect_local_protection(item.id).await;
                 if let Ok(detail) = self.library.get_media_detail(item.id).await {
@@ -799,6 +822,22 @@ impl FiraCore {
             pending_online.push(item);
         }
 
+        if self.is_enrich_cancelled() {
+            self.publish_enrich_progress(EnrichProgressSnapshot {
+                active: false,
+                finished: true,
+                done: stats.processed,
+                total,
+                current_title: String::new(),
+                matched: stats.auto_applied,
+                pending_review: stats.pending_review,
+                failed: stats.no_match,
+                ..Default::default()
+            })
+            .await;
+            return Ok(stats);
+        }
+
         let series_ids: Vec<MediaItemId> = pending_online
             .iter()
             .filter(|i| i.kind == MediaKind::Series)
@@ -812,8 +851,12 @@ impl FiraCore {
             let query = build_smart_enrich_query_from_row(&item);
             let svc = service.clone();
             let permit_sem = sem.clone();
+            let cancel_flag = self.enrich_cancel.clone();
             set.spawn(async move {
                 let _permit = permit_sem.acquire_owned().await;
+                if cancel_flag.load(std::sync::atomic::Ordering::Acquire) {
+                    return None;
+                }
                 let item_id = query.item_id;
                 let outcome = match svc.enrich_one(&query).await {
                     Ok(out) => out,
@@ -827,12 +870,16 @@ impl FiraCore {
                         EnrichOutcome::NoMatch
                     }
                 };
-                (item_id, item_title, outcome)
+                Some((item_id, item_title, outcome))
             });
         }
 
         while let Some(joined) = set.join_next().await {
-            if let Ok((item_id, item_title, outcome)) = joined {
+            if self.is_enrich_cancelled() {
+                set.abort_all();
+                break;
+            }
+            if let Ok(Some((item_id, item_title, outcome))) = joined {
                 let prev_applied = stats.auto_applied;
                 stats.processed += 1;
                 let _ = self
@@ -857,13 +904,22 @@ impl FiraCore {
                 }
             }
         }
-        for sid in series_ids {
-            let _ = self.enrich_series_episodes(service, sid, None, None).await;
+        if !self.is_enrich_cancelled() {
+            for sid in series_ids {
+                if self.is_enrich_cancelled() {
+                    break;
+                }
+                let _ = self.enrich_series_episodes(service, sid, None, None).await;
+            }
         }
         self.publish_enrich_progress(EnrichProgressSnapshot {
             active: false,
             finished: true,
-            done: total,
+            done: if self.is_enrich_cancelled() {
+                stats.processed
+            } else {
+                total
+            },
             total,
             current_title: String::new(),
             matched: stats.auto_applied,
@@ -1840,7 +1896,7 @@ impl FiraCore {
             .await
     }
 
-    /// 使用指定 [`EnrichService`] 执行批量一键智能刮削（便于离线测试）。
+    /// 使用指定 [`EnrichService`] 执行批量一键智能刮削（支持协作式取消，便于离线测试）。
     pub async fn batch_auto_scrape_unmatched_with_service(
         &self,
         service: &EnrichService,
@@ -1848,6 +1904,8 @@ impl FiraCore {
         write_nfo: bool,
         limit: u32,
     ) -> Result<BatchScrapeResult> {
+        self.enrich_cancel
+            .store(false, std::sync::atomic::Ordering::SeqCst);
         let effective_limit = if limit == 0 { 200 } else { limit.min(1000) };
         let items = self
             .library
@@ -1880,6 +1938,9 @@ impl FiraCore {
         let mut summary = BatchScrapeResult::default();
         let mut pending_online = Vec::with_capacity(items.len());
         for item in items {
+            if self.is_enrich_cancelled() {
+                break;
+            }
             if item.has_local_nfo {
                 let prot = self.inspect_local_protection(item.id).await;
                 if let Ok(detail) = self.library.get_media_detail(item.id).await {
@@ -1904,6 +1965,22 @@ impl FiraCore {
             pending_online.push(item);
         }
 
+        if self.is_enrich_cancelled() {
+            self.publish_enrich_progress(EnrichProgressSnapshot {
+                active: false,
+                finished: true,
+                done: summary.processed,
+                total,
+                current_title: String::new(),
+                matched: summary.auto_applied,
+                pending_review: summary.pending_review,
+                failed: summary.no_match,
+                ..Default::default()
+            })
+            .await;
+            return Ok(summary);
+        }
+
         let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
         let mut set = tokio::task::JoinSet::new();
         for item in pending_online {
@@ -1911,8 +1988,12 @@ impl FiraCore {
             let query = build_smart_enrich_query_from_row(&item);
             let svc = service.clone();
             let permit_sem = sem.clone();
+            let cancel_flag = self.enrich_cancel.clone();
             set.spawn(async move {
                 let _permit = permit_sem.acquire_owned().await;
+                if cancel_flag.load(std::sync::atomic::Ordering::Acquire) {
+                    return None;
+                }
                 let item_id = query.item_id;
                 let outcome = match svc.enrich_one(&query).await {
                     Ok(out) => out,
@@ -1926,12 +2007,16 @@ impl FiraCore {
                         EnrichOutcome::NoMatch
                     }
                 };
-                (item_id, item_title, outcome)
+                Some((item_id, item_title, outcome))
             });
         }
 
         while let Some(joined) = set.join_next().await {
-            if let Ok((item_id, item_title, outcome)) = joined {
+            if self.is_enrich_cancelled() {
+                set.abort_all();
+                break;
+            }
+            if let Ok(Some((item_id, item_title, outcome))) = joined {
                 summary.processed += 1;
                 let was_auto = matches!(outcome, EnrichOutcome::AutoApplied(_));
                 let mut inner_stats = EnrichRunStats::default();
@@ -1974,7 +2059,11 @@ impl FiraCore {
         self.publish_enrich_progress(EnrichProgressSnapshot {
             active: false,
             finished: true,
-            done: total,
+            done: if self.is_enrich_cancelled() {
+                summary.processed
+            } else {
+                total
+            },
             total,
             current_title: String::new(),
             matched: summary.auto_applied,
@@ -4556,6 +4645,99 @@ mod tests {
             .unwrap();
         assert_eq!(batch_res.processed, 0);
         assert_eq!(tmdb_search_hits.load(Ordering::SeqCst), 0);
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn cmd_enrich_cancel_cooperatively_stops_enrichment_loop() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira_enrich_cancel_test_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let media_dir = dir.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        for i in 1..=5 {
+            std::fs::write(media_dir.join(format!("Film{i}.2024.mkv")), b"video").unwrap();
+        }
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Local".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let core_for_cancel = core.clone();
+        let hits_for_route = hits.clone();
+        let app = Router::new().route(
+            "/3/search/movie",
+            get(move || {
+                let h = hits_for_route.clone();
+                let c = core_for_cancel.clone();
+                async move {
+                    if h.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                        // Cancel cooperatively via the locked RPC key on the first item.
+                        let _ = c
+                            .set_setting(CMD_ENRICH_CANCEL.to_string(), "{}".to_string())
+                            .await;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+                    Json(serde_json::json!({ "results": [] }))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let http = reqwest::Client::new();
+        let tmdb = TmdbClient::with_endpoints(
+            format!("http://{addr}/3"),
+            format!("http://{addr}/img"),
+            Some("k".into()),
+            http,
+        )
+        .unwrap();
+        let artwork = ArtworkCache::new(dir.join("data").join("artwork")).unwrap();
+        let service = EnrichService::with_all_clients(
+            tmdb,
+            BangumiClient::disabled(),
+            ItunesClient::disabled(),
+            TvMazeClient::disabled(),
+            AniListClient::disabled(),
+            ImdbSuggestClient::disabled(),
+            artwork,
+        );
+
+        let stats = core
+            .enrich_library_with_service(10, &service)
+            .await
+            .unwrap();
+        assert!(
+            stats.processed < 5,
+            "enrich loop must stop early after __fira_cmd__:enrich:cancel (processed={})",
+            stats.processed
+        );
+        let snap = core.current_enrich_progress().expect("progress snapshot");
+        assert!(!snap.active);
+        assert!(snap.finished);
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);

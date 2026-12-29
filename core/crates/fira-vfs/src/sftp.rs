@@ -581,58 +581,73 @@ fn user_known_hosts() -> Option<PathBuf> {
         .filter(|p| p.exists())
 }
 
+/// 判断服务器出示的主机密钥或证书是否可被信任。
+///
+/// - 公钥：按 TOFU（`known_hosts`）校验；
+/// - 证书（`PublicKeyOrCertificate::Certificate`）或未知形态：本客户端未配置受信 CA，
+///   必须 fail-closed 拒绝，防止中间人伪造主机证书绕过 `known_hosts` 校验。
+fn verify_server_key_or_cert(
+    host: &str,
+    port: u16,
+    server_public_key: &russh::keys::PublicKeyOrCertificate,
+    user_hosts: Option<&std::path::Path>,
+    own_hosts: Option<&std::path::Path>,
+) -> bool {
+    let key = match server_public_key {
+        russh::keys::PublicKeyOrCertificate::PublicKey { key, .. } => key,
+        russh::keys::PublicKeyOrCertificate::Certificate(_) => {
+            tracing::warn!(
+                target: "vfs::sftp",
+                %host,
+                port,
+                "服务器出示了未配置受信 CA 的 SSH 主机证书，按安全策略拒绝连接（防 MITM）"
+            );
+            return false;
+        }
+    };
+    let verdict = verify_host_key(host, port, key, user_hosts, own_hosts);
+    match verdict {
+        HostKeyVerdict::Known => true,
+        HostKeyVerdict::Learned => {
+            tracing::warn!(
+                target: "vfs::sftp",
+                %host,
+                port,
+                "首次连接这台服务器，已记录主机密钥（TOFU）"
+            );
+            true
+        }
+        HostKeyVerdict::Changed => {
+            tracing::warn!(
+                target: "vfs::sftp",
+                %host,
+                port,
+                "主机密钥和记录的不一致，拒绝连接"
+            );
+            false
+        }
+    }
+}
+
 impl russh::client::Handler for HostKeyVerifier {
     type Error = russh::Error;
 
-    /// 主机密钥校验（TOFU）：
+    /// 主机密钥校验（TOFU，拒绝未验签主机证书）：
     ///
     /// - 用户的 `~/.ssh/known_hosts` 或 Lekis 自己的记录里有且一致 → 接受；
     /// - 都没有（首次连接）→ 接受并记进 Lekis 的记录，之后必须一致；
-    /// - 有记录但不一致 → **拒绝**。
+    /// - 有记录但不一致，或服务器出示未配置受信 CA 的主机证书 → **拒绝**。
     async fn check_server_key(
         &mut self,
         server_public_key: &russh::keys::PublicKeyOrCertificate,
     ) -> std::result::Result<bool, Self::Error> {
-        let key = match server_public_key {
-            russh::keys::PublicKeyOrCertificate::PublicKey { key, .. } => key,
-            _ => {
-                // 证书形式的主机密钥需要配 CA 才能验，本实现没有 CA 配置，接受并记录。
-                tracing::debug!(
-                    target: "vfs::sftp",
-                    host = %self.host,
-                    "服务器给出证书形式的主机密钥，未配置 CA，按接受处理"
-                );
-                return Ok(true);
-            }
-        };
-        let verdict = verify_host_key(
+        Ok(verify_server_key_or_cert(
             &self.host,
             self.port,
-            key,
+            server_public_key,
             user_known_hosts().as_deref(),
             own_known_hosts().as_deref(),
-        );
-        match verdict {
-            HostKeyVerdict::Known => Ok(true),
-            HostKeyVerdict::Learned => {
-                tracing::warn!(
-                    target: "vfs::sftp",
-                    host = %self.host,
-                    port = self.port,
-                    "首次连接这台服务器，已记录主机密钥（TOFU）"
-                );
-                Ok(true)
-            }
-            HostKeyVerdict::Changed => {
-                tracing::warn!(
-                    target: "vfs::sftp",
-                    host = %self.host,
-                    port = self.port,
-                    "主机密钥和记录的不一致，拒绝连接"
-                );
-                Ok(false)
-            }
-        }
+        ))
     }
 }
 
@@ -1480,5 +1495,38 @@ mod tests {
                 calls.load(Ordering::SeqCst)
             );
         }
+    }
+
+    #[test]
+    fn unverified_ssh_host_certificate_is_rejected() {
+        // 构造一枚合法格式的 OpenSSH Ed25519 主机证书，确认无 CA 配置时被 fail-closed 拒绝（防 MITM）。
+        use russh::keys::ssh_key::{
+            certificate::{Builder, CertType},
+            private::{Ed25519Keypair, KeypairData},
+            PrivateKey,
+        };
+        use russh::keys::PublicKeyOrCertificate;
+        let ca_key = PrivateKey::new(
+            KeypairData::Ed25519(Ed25519Keypair::from_seed(&[7u8; 32])),
+            "test-ca",
+        )
+        .expect("ca key");
+        let host_key = PrivateKey::new(
+            KeypairData::Ed25519(Ed25519Keypair::from_seed(&[9u8; 32])),
+            "test-host",
+        )
+        .expect("host key");
+        let mut builder =
+            Builder::new(vec![1u8; 32], host_key.public_key(), 0, u64::MAX).expect("cert builder");
+        builder.cert_type(CertType::Host).expect("cert type");
+        builder
+            .valid_principal("nas.example.invalid")
+            .expect("principal");
+        let cert = builder.sign(&ca_key).expect("sign cert");
+        let offered = PublicKeyOrCertificate::Certificate(cert);
+        assert!(
+            !verify_server_key_or_cert("nas.example.invalid", 22, &offered, None, None),
+            "unverified SSH host certificate must be rejected"
+        );
     }
 }

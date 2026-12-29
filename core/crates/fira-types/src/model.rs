@@ -17,8 +17,10 @@ pub enum SourceKind {
     /// SMB 2/3 共享。
     Smb,
     /// WebDAV（Nextcloud、群晖 WebDAV 等）。
+    #[serde(alias = "webdav")]
     WebDav,
     /// OpenList / Alist 原生 REST API v3 网盘聚合源。
+    #[serde(alias = "openlist", alias = "alist")]
     OpenList,
     /// NFS v3 共享。
     Nfs,
@@ -67,8 +69,8 @@ impl SourceKind {
         match s.trim().to_ascii_lowercase().as_str() {
             "local" => Some(Self::Local),
             "smb" => Some(Self::Smb),
-            "webdav" => Some(Self::WebDav),
-            "openlist" | "alist" => Some(Self::OpenList),
+            "webdav" | "web_dav" => Some(Self::WebDav),
+            "openlist" | "open_list" | "alist" => Some(Self::OpenList),
             "nfs" => Some(Self::Nfs),
             "sftp" => Some(Self::Sftp),
             "jellyfin" => Some(Self::Jellyfin),

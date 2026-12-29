@@ -2056,6 +2056,160 @@ impl Library {
         .await
     }
 
+    /// 预加载指定媒体源已入库的文件探测快照 `(path -> VideoProbeInfo)`，供增量扫库在仅 NFO 变更时直接复用旧探测与内封轨。
+    pub async fn list_known_source_probes(
+        &self,
+        source_id: SourceId,
+    ) -> Result<HashMap<String, VideoProbeInfo>> {
+        self.read(move |conn| {
+            let mut file_stmt = conn
+                .prepare(
+                    "SELECT id, path, container, duration_ms, video_codec, width, height, hdr_type, bitrate_bps
+                     FROM media_file WHERE source_id = ?1",
+                )
+                .db()?;
+            let mut by_file_id: HashMap<i64, (String, VideoProbeInfo)> = HashMap::new();
+            let file_rows = file_stmt
+                .query_map(params![source_id.0], |r| {
+                    let file_id: i64 = r.get(0)?;
+                    let path: String = r.get(1)?;
+                    let container: String = r.get::<_, Option<String>>(2)?.unwrap_or_default();
+                    let duration_ms = r.get::<_, i64>(3)?.max(0) as u64;
+                    let video_codec: Option<String> = r.get(4)?;
+                    let width = r.get::<_, Option<i64>>(5)?.map(|v| v.max(0) as u32);
+                    let height = r.get::<_, Option<i64>>(6)?.map(|v| v.max(0) as u32);
+                    let hdr_raw: String = r.get::<_, Option<String>>(7)?.unwrap_or_default();
+                    let bitrate_bps = r.get::<_, Option<i64>>(8)?.map(|v| v.max(0) as u64);
+                    Ok((
+                        file_id,
+                        path,
+                        VideoProbeInfo {
+                            container,
+                            duration_ms,
+                            video_codec,
+                            width,
+                            height,
+                            hdr: HdrFormat::parse(&hdr_raw),
+                            bitrate_bps,
+                            streams: Vec::new(),
+                            chapters: Vec::new(),
+                        },
+                    ))
+                })
+                .db()?;
+            for row in file_rows {
+                let (file_id, path, probe) = row.db()?;
+                by_file_id.insert(file_id, (path, probe));
+            }
+            if by_file_id.is_empty() {
+                return Ok(HashMap::new());
+            }
+
+            let mut stream_stmt = conn
+                .prepare(
+                    "SELECT ms.file_id, ms.stream_index, ms.kind, ms.codec, ms.language, ms.title,
+                            ms.width, ms.height, ms.channels, ms.is_default, ms.is_forced,
+                            ms.is_external, ms.external_path
+                     FROM media_stream ms
+                     INNER JOIN media_file mf ON mf.id = ms.file_id
+                     WHERE mf.source_id = ?1 AND ms.is_external = 0
+                     ORDER BY ms.file_id ASC, ms.stream_index ASC",
+                )
+                .db()?;
+            let stream_rows = stream_stmt
+                .query_map(params![source_id.0], |r| {
+                    let file_id: i64 = r.get(0)?;
+                    let kind_str: String = r.get(2)?;
+                    Ok((
+                        file_id,
+                        MediaStreamInfo {
+                            index: r.get(1)?,
+                            kind: StreamKind::parse(&kind_str).unwrap_or(StreamKind::Video),
+                            codec: r.get(3)?,
+                            language: r.get(4)?,
+                            title: r.get(5)?,
+                            width: r.get::<_, Option<i64>>(6)?.map(|v| v.max(0) as u32),
+                            height: r.get::<_, Option<i64>>(7)?.map(|v| v.max(0) as u32),
+                            channels: r.get::<_, Option<i64>>(8)?.map(|v| v.max(0) as u16),
+                            is_default: r.get::<_, i32>(9)? != 0,
+                            is_forced: r.get::<_, i32>(10)? != 0,
+                            is_external: r.get::<_, i32>(11)? != 0,
+                            external_path: r.get(12)?,
+                        },
+                    ))
+                })
+                .db()?;
+            for row in stream_rows {
+                let (file_id, stream) = row.db()?;
+                if let Some((_, probe)) = by_file_id.get_mut(&file_id) {
+                    probe.streams.push(stream);
+                }
+            }
+
+            let mut out = HashMap::with_capacity(by_file_id.len());
+            for (_, (path, probe)) in by_file_id {
+                let has_probe_data = !probe.container.is_empty()
+                    || probe.duration_ms > 0
+                    || probe.video_codec.is_some()
+                    || !probe.streams.is_empty();
+                if has_probe_data {
+                    out.insert(path, probe);
+                }
+            }
+            Ok(out)
+        })
+        .await
+    }
+
+    /// 一次性批量加载主档案的全部观影进度（消除 LAN Sync 的 N+1 SQLite 查询）。
+    pub async fn list_all_watch_progress(&self) -> Result<HashMap<String, WatchProgress>> {
+        self.read(move |conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT item_uid, position_ms, duration_ms, is_watched, play_count, last_played_at,
+                            selected_audio_lang, selected_sub_lang, sub_offset_ms, audio_offset_ms
+                     FROM watch_progress",
+                )
+                .db()?;
+            let rows = stmt
+                .query_map([], |r| {
+                    let item_uid: String = r.get(0)?;
+                    let position_ms: i64 = r.get(1)?;
+                    let duration_ms: i64 = r.get(2)?;
+                    let is_watched: i32 = r.get(3)?;
+                    let play_count: i64 = r.get(4)?;
+                    let last_played_at: i64 = r.get(5)?;
+                    let selected_audio_lang: Option<String> = r.get(6)?;
+                    let selected_sub_lang: Option<String> = r.get(7)?;
+                    let sub_offset_ms: i64 = r.get(8)?;
+                    let audio_offset_ms: i64 = r.get(9)?;
+                    Ok((
+                        item_uid.clone(),
+                        WatchProgress {
+                            item_uid,
+                            position_ms: position_ms.max(0) as u64,
+                            duration_ms: duration_ms.max(0) as u64,
+                            is_watched: is_watched != 0,
+                            play_count: play_count.max(0) as u32,
+                            last_played_at,
+                            selected_audio_lang,
+                            selected_sub_lang,
+                            sub_offset_ms: sub_offset_ms as i32,
+                            audio_offset_ms: audio_offset_ms as i32,
+                        },
+                    ))
+                })
+                .db()?;
+            let mut map = HashMap::new();
+            for row in rows {
+                let (uid, wp) = row.db()?;
+                map.insert(uid, wp);
+            }
+            Ok(map)
+        })
+        .await
+    }
+
     /// 获取「继续观看」列表（有进度且未看完，按最近播放倒序；分集缺失剧照时回退父剧集海报/背景图）。
     pub async fn list_continue_watching(&self, limit: u32) -> Result<Vec<MediaItemSummary>> {
         self.read(move |conn| {

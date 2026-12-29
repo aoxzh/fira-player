@@ -26,6 +26,7 @@ use quick_xml::Reader;
 use reqwest::header::{AUTHORIZATION, WWW_AUTHENTICATE};
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256, Sha512_256};
 use std::net::IpAddr;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -696,11 +697,38 @@ impl DavEntry {
     }
 }
 
+/// 单个 `<propstat>` 的暂存属性，等闭合时校验 `<status>` 为 2xx 再合入 `DavEntry`。
+#[derive(Default)]
+struct DavPropstat {
+    is_dir: bool,
+    size: Option<u64>,
+    mtime_ms: Option<i64>,
+    status_code: Option<u16>,
+}
+
+/// 解析 `<status>HTTP/1.1 200 OK</status>` 里的三位状态码。
+fn parse_dav_status_code(raw: &str) -> Option<u16> {
+    let mut parts = raw.split_whitespace();
+    let first = parts.next()?;
+    if let Some(second) = parts.next() {
+        if let Ok(code) = second.parse::<u16>() {
+            return Some(code);
+        }
+    }
+    first.parse::<u16>().ok()
+}
+
 /// 解析 `multistatus` 状态机。
 #[derive(Default)]
 struct DavParser {
     entries: Vec<DavEntry>,
     current: Option<DavEntry>,
+    /// 当前 `<response>` 内部嵌套深度（直接子元素如 `<response><href>` 深度为 1）。
+    response_depth: usize,
+    /// 当前 `<propstat>` 暂存块。
+    propstat: Option<DavPropstat>,
+    /// 当前 `<propstat>` 内部嵌套深度（直接子元素如 `<propstat><status>` 深度为 1）。
+    propstat_depth: usize,
     /// 正在收集文本的元素：`(本地名, 缓冲区)`。
     capture: Option<(String, String)>,
 }
@@ -708,17 +736,35 @@ struct DavParser {
 impl DavParser {
     /// 遇到开始标签。
     fn on_start(&mut self, name: &str, empty: bool) {
-        match name {
-            "response" => self.current = Some(DavEntry::default()),
-            "collection" => {
-                if let Some(cur) = self.current.as_mut() {
-                    cur.is_dir = true;
+        if name == "response" && self.current.is_none() {
+            self.current = Some(DavEntry::default());
+            self.response_depth = 0;
+            self.propstat = None;
+            self.propstat_depth = 0;
+        } else if self.current.is_some() {
+            self.response_depth += 1;
+            if name == "propstat" && self.response_depth == 1 && self.propstat.is_none() {
+                self.propstat = Some(DavPropstat::default());
+                self.propstat_depth = 0;
+            } else if self.propstat.is_some() {
+                self.propstat_depth += 1;
+                match name {
+                    "collection" => {
+                        if let Some(ps) = self.propstat.as_mut() {
+                            ps.is_dir = true;
+                        }
+                    }
+                    "getcontentlength" | "getlastmodified" => {
+                        self.capture = Some((name.to_string(), String::new()));
+                    }
+                    "status" if self.propstat_depth == 1 => {
+                        self.capture = Some((name.to_string(), String::new()));
+                    }
+                    _ => {}
                 }
-            }
-            "href" | "getcontentlength" | "getlastmodified" => {
+            } else if name == "href" && self.response_depth == 1 {
                 self.capture = Some((name.to_string(), String::new()));
             }
-            _ => {}
         }
         // `<collection/>`、`<href/>` 这类自闭合标签不会再有 End 事件。
         if empty {
@@ -730,29 +776,81 @@ impl DavParser {
     fn on_end(&mut self, name: &str) {
         if let Some((captured, text)) = self.capture.take() {
             if captured == name {
-                if let Some(cur) = self.current.as_mut() {
-                    match name {
-                        "href" => cur.href = text.trim().to_string(),
-                        "getcontentlength" => {
-                            cur.size = text.trim().parse::<u64>().unwrap_or(0);
+                let trimmed = text.trim();
+                match name {
+                    "href" => {
+                        if self.response_depth == 1 {
+                            if let Some(cur) = self.current.as_mut() {
+                                if !trimmed.is_empty() && cur.href.is_empty() {
+                                    cur.href = trimmed.to_string();
+                                }
+                            }
                         }
-                        "getlastmodified" => {
-                            cur.mtime_ms = parse_http_date_ms(text.trim());
+                    }
+                    "getcontentlength" => {
+                        if let Some(ps) = self.propstat.as_mut() {
+                            if let Ok(size) = trimmed.parse::<u64>() {
+                                ps.size = Some(size);
+                            }
                         }
-                        _ => {}
+                    }
+                    "getlastmodified" => {
+                        if let Some(ps) = self.propstat.as_mut() {
+                            let ms = parse_http_date_ms(trimmed);
+                            if ms > 0 {
+                                ps.mtime_ms = Some(ms);
+                            }
+                        }
+                    }
+                    "status" => {
+                        if let Some(ps) = self.propstat.as_mut() {
+                            ps.status_code = parse_dav_status_code(trimmed);
+                        }
+                    }
+                    _ => {}
+                }
+            } else {
+                // 不是我们关心的元素，放回去继续收集。
+                self.capture = Some((captured, text));
+            }
+        }
+        if self.current.is_some() {
+            if self.response_depth == 0 {
+                if name == "response" {
+                    if let Some(cur) = self.current.take() {
+                        // 多留两条（目录自己 + 1），让 list_dir 能发现超限而不是悄悄截断。
+                        if !cur.href.is_empty() && self.entries.len() < MAX_ENTRIES + 2 {
+                            self.entries.push(cur);
+                        }
+                    }
+                    self.propstat = None;
+                    self.propstat_depth = 0;
+                }
+            } else {
+                if self.propstat.is_some() {
+                    if self.propstat_depth == 0 && name == "propstat" {
+                        if let Some(ps) = self.propstat.take() {
+                            // RFC 4918: 仅 2xx propstat 生效（若服务端省略 `<status>` 则按兼容放行）。
+                            let ok = ps.status_code.is_none_or(|c| (200..300).contains(&c));
+                            if ok {
+                                if let Some(cur) = self.current.as_mut() {
+                                    if ps.is_dir {
+                                        cur.is_dir = true;
+                                    }
+                                    if let Some(size) = ps.size {
+                                        cur.size = size;
+                                    }
+                                    if let Some(mtime_ms) = ps.mtime_ms {
+                                        cur.mtime_ms = mtime_ms;
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        self.propstat_depth = self.propstat_depth.saturating_sub(1);
                     }
                 }
-                return;
-            }
-            // 不是我们关心的元素，放回去继续收集。
-            self.capture = Some((captured, text));
-        }
-        if name == "response" {
-            if let Some(cur) = self.current.take() {
-                // 多留两条（目录自己 + 1），让 list_dir 能发现超限而不是悄悄截断。
-                if !cur.href.is_empty() && self.entries.len() < MAX_ENTRIES + 2 {
-                    self.entries.push(cur);
-                }
+                self.response_depth = self.response_depth.saturating_sub(1);
             }
         }
     }
@@ -1040,7 +1138,21 @@ fn cnonce() -> String {
     format!("{:x}", md5::compute(nanos.to_le_bytes()))
 }
 
-/// 构造 `Authorization: Digest ...`。
+/// 判断 Digest 挑战指定的算法是否受本客户端支持（RFC 2617 + RFC 7616）。
+fn is_supported_digest_algorithm(algorithm: Option<&str>) -> bool {
+    match algorithm.map(|a| a.trim().to_ascii_uppercase()).as_deref() {
+        None
+        | Some("MD5")
+        | Some("MD5-SESS")
+        | Some("SHA-256")
+        | Some("SHA-256-SESS")
+        | Some("SHA-512-256")
+        | Some("SHA-512-256-SESS") => true,
+        Some(_) => false,
+    }
+}
+
+/// 构造 `Authorization: Digest ...`（支持 RFC 2617 MD5/MD5-sess 与 RFC 7616 SHA-256/SHA-512-256）。
 fn digest_authorization(
     user: &str,
     password: &str,
@@ -1050,27 +1162,34 @@ fn digest_authorization(
     nc: u32,
     cnonce: &str,
 ) -> String {
-    let hex_md5 = |input: &str| format!("{:x}", md5::compute(input.as_bytes()));
     let algorithm = challenge
         .algorithm
         .clone()
         .unwrap_or_else(|| "MD5".to_string());
-    let mut ha1 = hex_md5(&format!("{user}:{}:{password}", challenge.realm));
-    if algorithm.eq_ignore_ascii_case("MD5-sess") {
-        ha1 = hex_md5(&format!("{ha1}:{}:{cnonce}", challenge.nonce));
+    let alg_upper = algorithm.trim().to_ascii_uppercase();
+    let hash_hex = |input: &str| -> String {
+        match alg_upper.as_str() {
+            "SHA-256" | "SHA-256-SESS" => hex::encode(Sha256::digest(input.as_bytes())),
+            "SHA-512-256" | "SHA-512-256-SESS" => hex::encode(Sha512_256::digest(input.as_bytes())),
+            _ => format!("{:x}", md5::compute(input.as_bytes())),
+        }
+    };
+    let mut ha1 = hash_hex(&format!("{user}:{}:{password}", challenge.realm));
+    if alg_upper.ends_with("-SESS") {
+        ha1 = hash_hex(&format!("{ha1}:{}:{cnonce}", challenge.nonce));
     }
-    let ha2 = hex_md5(&format!("{method}:{uri}"));
+    let ha2 = hash_hex(&format!("{method}:{uri}"));
     let qop = challenge
         .qop
         .as_deref()
         .and_then(|set| set.split(',').map(str::trim).find(|q| *q == "auth"));
     let nc_hex = format!("{nc:08x}");
     let response = match qop {
-        Some(_) => hex_md5(&format!(
+        Some(_) => hash_hex(&format!(
             "{ha1}:{}:{nc_hex}:{cnonce}:auth:{ha2}",
             challenge.nonce
         )),
-        None => hex_md5(&format!("{ha1}:{}:{ha2}", challenge.nonce)),
+        None => hash_hex(&format!("{ha1}:{}:{ha2}", challenge.nonce)),
     };
     let mut header = format!(
         "Digest username=\"{user}\", realm=\"{}\", nonce=\"{}\", uri=\"{uri}\", \
@@ -1107,7 +1226,8 @@ fn parse_digest_challenge(raw: &str) -> Option<DigestChallenge> {
             _ => {}
         }
     }
-    if challenge.nonce.is_empty() {
+    if challenge.nonce.is_empty() || !is_supported_digest_algorithm(challenge.algorithm.as_deref())
+    {
         return None;
     }
     Some(challenge)
@@ -1967,5 +2087,78 @@ mod tests {
 
         srv.await.expect("srv join");
         assert_eq!(*received_direct_body.lock().await, payload);
+    }
+
+    #[test]
+    fn propfind_gates_on_2xx_propstat_and_ignores_nested_lock_href() {
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<d:multistatus xmlns:d="DAV:">
+  <d:response>
+    <d:href>/dav/Movies/BladeRunner.mkv</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:resourcetype/>
+        <d:getcontentlength>987654321</d:getcontentlength>
+        <d:getlastmodified>Wed, 21 Oct 2015 07:28:00 GMT</d:getlastmodified>
+        <d:lockdiscovery>
+          <d:activelock>
+            <d:owner><d:href>https://evil.invalid/owner</d:href></d:owner>
+          </d:activelock>
+        </d:lockdiscovery>
+      </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+    <d:propstat>
+      <d:prop>
+        <d:resourcetype><d:collection/></d:resourcetype>
+        <d:getcontentlength/>
+        <d:getlastmodified/>
+      </d:prop>
+      <d:status>HTTP/1.1 404 Not Found</d:status>
+    </d:propstat>
+  </d:response>
+</d:multistatus>"#;
+
+        let entries = parse_propfind(xml).expect("parse propfind");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].href, "/dav/Movies/BladeRunner.mkv");
+        assert!(!entries[0].is_dir, "404 propstat must not set is_dir");
+        assert_eq!(
+            entries[0].size, 987_654_321,
+            "404 propstat must not clobber size"
+        );
+        assert_eq!(
+            entries[0].mtime_ms, 1_445_412_480_000,
+            "404 propstat must not clobber mtime"
+        );
+    }
+
+    #[test]
+    fn digest_authorization_matches_rfc7616_sha256_vector() {
+        // RFC 7616 Section 3.9.1 SHA-256 test vector
+        let challenge = DigestChallenge {
+            realm: "http-auth@example.org".to_string(),
+            nonce: "7ypf/xlj9XXwfDPEoM4URrv/xwf94BcCAzFZH4GiTo0v".to_string(),
+            qop: Some("auth".to_string()),
+            opaque: Some("FQhe/qaU925kfnzjCev0ciny7QMkPqMAFRtzCUYo5tdS".to_string()),
+            algorithm: Some("SHA-256".to_string()),
+            stale: false,
+        };
+        let header = digest_authorization(
+            "Mufasa",
+            "Circle of Life",
+            &challenge,
+            "GET",
+            "/dir/index.html",
+            1,
+            "f2/wE4q74E6zIJEtWaHKaf5wv/H5QzzpXusqGemxURZJ",
+        );
+        assert!(
+            header.contains(
+                r#"response="753927fa0e85d155564e2e272a28d1802ca10daf4496794697cf8db5856cb6c1""#
+            ),
+            "RFC 7616 SHA-256 digest mismatch: {header}"
+        );
+        assert!(header.contains("algorithm=SHA-256"));
     }
 }
