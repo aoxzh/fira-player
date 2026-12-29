@@ -628,7 +628,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final bottomClearance = adaptive.shellBottomClearanceFor(context);
     final isTv = context.uiProfile.isTv;
     final batchState = ref.watch(libraryBatchControllerProvider);
-    final loadedPage0 = itemsAsync.asData?.value ?? const <FiraMediaItem>[];
+    final loadedPage0 = itemsAsync.value ?? const <FiraMediaItem>[];
     final combinedForHeader = _extraItems.isEmpty
         ? loadedPage0
         : <FiraMediaItem>[...loadedPage0, ..._extraItems];

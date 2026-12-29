@@ -692,9 +692,21 @@ class _MediaDetailEpisodesSectionState
                           e.hdrBadge != null ||
                           (e.videoCodec != null && e.videoCodec!.isNotEmpty),
                     );
+                    final platform = Theme.of(context).platform;
+                    final isTouchCard =
+                        platform == TargetPlatform.android ||
+                        platform == TargetPlatform.iOS;
+                    final toggleRowMinHeight =
+                        widget.onToggleEpisodeWatched != null
+                        ? (isTouchCard ? FiraSizes.touchTargetMin : 36.0)
+                        : 0.0;
+                    final titleRowHeight = math.max(
+                      toggleRowMinHeight,
+                      (22.0 * cardTitleMaxLines + 6.0) * textScale,
+                    );
                     final footerHeight =
                         (FiraSpacing.md * 2) +
-                        ((22.0 * cardTitleMaxLines + 6.0) * textScale) +
+                        titleRowHeight +
                         (hasOverview
                             ? (46.0 * textScale + FiraSpacing.xs + 2)
                             : 0.0) +

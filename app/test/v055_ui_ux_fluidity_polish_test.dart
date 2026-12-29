@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:fira_player/src/bridge/fira_core_service.dart';
@@ -12,6 +13,7 @@ import 'package:fira_player/src/features/library/backdrop_wall_card.dart';
 import 'package:fira_player/src/features/library/library_list_and_scrubber.dart';
 import 'package:fira_player/src/features/library/library_page.dart';
 import 'package:fira_player/src/features/library/media_detail_hero.dart';
+import 'package:fira_player/src/features/library/media_detail_sections.dart';
 import 'package:fira_player/src/features/library/media_detail_split_layout.dart';
 import 'package:fira_player/src/features/library/poster_card.dart';
 import 'package:fira_player/src/features/podcasts/podcast_service.dart';
@@ -44,6 +46,8 @@ class _V055FakeCore extends FiraCoreService with FiraLibraryBridgeHooks {
   bool failLibraryLoad = false;
   bool failLibraryPage2 = false;
   bool failSearch = false;
+  Completer<void>? page0RefreshGate;
+  int page2Requests = 0;
   int searchMediaCalls = 0;
   int listMediaForProfileCalls = 0;
   final List<int> continueWatchingProfileIds = <int>[];
@@ -160,6 +164,10 @@ class _V055FakeCore extends FiraCoreService with FiraLibraryBridgeHooks {
   Future<List<FiraMediaItem>>? onListItemsFiltered(
     FiraLibraryFilter filter,
   ) async {
+    if (filter.offset > 0) page2Requests++;
+    if (filter.offset == 0 && page0RefreshGate != null) {
+      await page0RefreshGate!.future;
+    }
     if (failLibraryLoad && filter.offset == 0) {
       throw StateError('library sqlite busy');
     }
@@ -993,6 +1001,114 @@ void main() {
           findsOneWidget,
         );
         expect(buildsBeforeTap, greaterThan(0));
+      },
+    );
+
+    testWidgets(
+      'MediaDetailEpisodesBlock fixed-height grid fits 36dp desktop and 48dp mobile watched toggles with zero overflow',
+      (tester) async {
+        addTearDown(tester.view.reset);
+        final eps = [
+          for (var i = 1; i <= 3; i++)
+            FiraMediaItem(
+              id: 400 + i,
+              uid: 'ep:${400 + i}',
+              kind: 'episode',
+              title: 'Episode $i',
+              seasonNo: 1,
+              episodeNo: i,
+              overview: 'Two-line overview summary for episode $i.',
+              durationMs: 2800000,
+              resolutionBadge: '4K',
+              hdrBadge: 'DV',
+              videoCodec: 'hevc',
+              positionMs: 400000,
+              isWatched: false,
+              isFavorite: false,
+              childCount: 0,
+            ),
+        ];
+
+        for (final spec in const [
+          (Size(1280, 900), TargetPlatform.windows, 36.0),
+          (Size(360, 780), TargetPlatform.android, FiraSizes.touchTargetMin),
+        ]) {
+          tester.view.physicalSize = spec.$1;
+          tester.view.devicePixelRatio = 1.0;
+
+          await tester.pumpWidget(
+            _wrapTestApp(
+              SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: MediaDetailEpisodesBlock(
+                  downloadSeasonLabel: 'Download Season',
+                  downloadingSeason: false,
+                  seasonKeys: const [1],
+                  groupedSeasons: {1: eps},
+                  activeSeason: 1,
+                  activeSeasonEpisodes: eps,
+                  seriesBackdropPath: null,
+                  onSelectSeason: (_) {},
+                  onPlayEpisode: (_, _) {},
+                  onToggleEpisodeWatched: (_) {},
+                  onEpisodeSecondaryTapUp: (_, _) {},
+                  onEpisodeLongPress: (_) {},
+                ),
+              ),
+              platform: spec.$2,
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          final btnSize = tester.getSize(
+            find.byKey(const Key('episode_toggle_watched_401')),
+          );
+          expect(btnSize.width, greaterThanOrEqualTo(spec.$3));
+          expect(btnSize.height, greaterThanOrEqualTo(spec.$3));
+        }
+      },
+    );
+
+    testWidgets(
+      'LibraryPage keeps items visible during Riverpod 3 refresh without empty-state flash or spurious page-2 fetch',
+      (tester) async {
+        final core = _V055FakeCore()
+          ..libraryItems = [
+            for (var i = 1; i <= 205; i++)
+              _sampleMedia(id: i, title: 'Refresh Film $i'),
+          ];
+        late WidgetRef capturedRef;
+        await tester.pumpWidget(
+          _wrapTestApp(
+            Consumer(
+              builder: (ctx, ref, _) {
+                capturedRef = ref;
+                return LibraryPage(onOpenSources: () {});
+              },
+            ),
+            overrides: [firaCoreProvider.overrideWithValue(core)],
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('library_sliver_scroll_view')), findsOneWidget);
+        expect(core.page2Requests, 0);
+
+        // Hold the next page-0 fetch open so filteredLibraryMediaProvider enters
+        // Riverpod 3 AsyncLoading(isRefreshing: true) with previous value intact.
+        final refreshGate = Completer<void>();
+        core.page0RefreshGate = refreshGate;
+        capturedRef.invalidate(filteredLibraryMediaProvider);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 30));
+
+        // Must NOT flash empty state and must NOT fire spurious page-2 fetches.
+        expect(find.byKey(const Key('library_sliver_scroll_view')), findsOneWidget);
+        expect(find.byKey(const Key('library_filter_loading_more')), findsNothing);
+        expect(core.page2Requests, 0);
+
+        refreshGate.complete();
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
       },
     );
   });

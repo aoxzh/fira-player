@@ -409,7 +409,9 @@ class _MediaDetailEpisodeCardState extends State<MediaDetailEpisodeCard> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                        crossAxisAlignment: widget.maxTitleLines == 1
+                            ? CrossAxisAlignment.center
+                            : CrossAxisAlignment.start,
                         children: [
                           Expanded(
                             child: Text(
@@ -461,9 +463,7 @@ class _MediaDetailEpisodeCardState extends State<MediaDetailEpisodeCard> {
                                     : 36,
                               ),
                               padding: EdgeInsets.zero,
-                              visualDensity: isMobile
-                                  ? VisualDensity.standard
-                                  : VisualDensity.compact,
+                              visualDensity: VisualDensity.standard,
                               style: IconButton.styleFrom(
                                 tapTargetSize: isMobile
                                     ? MaterialTapTargetSize.padded
