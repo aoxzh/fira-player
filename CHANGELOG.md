@@ -2,6 +2,26 @@
 
 All notable changes to **Fira Player (焰狮影院)** are documented in this file.
 
+## [0.5.8] - 2026-12-29
+
+### Linux & macOS Desktop Feature Parity
+- **Cross-Platform System Tray & Close-to-Tray**: Extended System Tray & Close-to-Tray support across Windows, macOS, and Linux with startup preference hydration, unified `960x620` desktop minimum window size, and native macOS Dock icon reopen handling.
+- **Native macOS & Linux Playback Wakelock**: Added native macOS IOKit (`IOPMAssertionCreateWithName`) and Linux GDBus (`org.freedesktop.ScreenSaver` / `org.gnome.SessionManager`) playback wakelock implementations so screens stay awake reliably during playback.
+- **macOS `WKWebView` Integration & Offscreen Kazumi Sniffer**: Enabled `webview_flutter_wkwebview` on macOS for Online Anime / NSFW Cloudflare verification and SurfSave browsing, paired with a native macOS offscreen `WKWebView` Kazumi stream sniffer.
+- **Linux X11 XRandR AFR & `fira://` Deep Links**: Implemented Linux X11 XRandR Automatic Frame Rate (AFR) switching with clean Wayland fallback, added Linux `fira://` deep-link MethodChannel delivery and `.desktop` `MimeType=x-scheme-handler/fira;`, and added CI Linux/macOS native build verification jobs.
+
+### Windows Automatic System HDR Activation
+- **Win32 CCD DisplayConfig Per-Monitor Auto-HDR**: Implemented opt-in (`autoWindowsHdr`) automatic Windows HDR activation via Win32 CCD `DisplayConfig` per-monitor query, toggle, and guaranteed exit/teardown restore — supporting Win11 24H2 `DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2` / `SET_HDR_STATE` (separating HDR from Automatic Color Management) with automatic Windows 10 fallback.
+- **Subtitle Luminance & SDR Colorspace Safety**: Added `SDR_WHITE_LEVEL`-aware subtitle luminance scaling during HDR playback and enforced a safe `target-colorspace-hint=no` guard for SDR playback so SDR titles never trigger unintended HDR output.
+
+### High-Speed Multi-Source Scraping, Artwork Coverage & Privacy/ACL
+- **6-Slot Artwork Pipeline & Single-Round-Trip TMDB Scraper**: Expanded `ArtworkKind` to 6 slots with lossy JPEG Q84 photographic caching and lossless alpha `ClearLogo` preservation; consolidated TMDB detail fetching into a single round trip with Bayesian slot-specific language ranking, China domain failover (`api.tmdb.org` / `media.themoviedb.org`), pooled HTTP clients, and an actor avatar proxy fix.
+- **Multi-Provider Enrichment & Explicit Filename ID Tags**: Added optional BYOK providers for Fanart.tv v3, TheTVDB v4, and OMDb alongside a zero-key Wikidata provider, and added explicit filename ID tag recognition (`{tmdb-...}`, `{imdb-...}`, `{tvdb-...}`, `{bgm-...}`) plus a library `recognition_status` filter and `0.5x..1.5x` aspect-safe poster rendering.
+- **Profile Source ACL, Kids Mode Persistence & NSFW Zero-Leakage**: Added SQLite Migration 18 per-profile `blocked_source_ids` Source ACL, persisted TMDB `adult` and `content_rating` fields for Kids Mode enforcement, and guaranteed NSFW playback zero-leakage across Windows SMTC, macOS Now Playing, Linux MPRIS2, Android MediaSession, and external scrobblers.
+
+### Player Stability
+- **Explicit Backend Handoff Auto-Play Resolution**: Retained explicit `resolveBackendSwitchAutoPlay` call in native backend handoff (`f4f984e`) for predictable play/pause continuity across dual-kernel switches.
+
 ## [0.5.7] - 2026-12-29
 
 ### Rust Core, Subtitles, Family Profiles, Blu-ray & LAN Sync
