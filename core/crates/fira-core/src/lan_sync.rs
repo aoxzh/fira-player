@@ -705,8 +705,9 @@ impl LanSyncManager {
                     match UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await {
                         Ok(s) => {
                             let _ = s.set_broadcast(true);
+                            let fallback_port = s.local_addr().map(|a| a.port()).unwrap_or(0);
                             self.set_udp_warning(Some(format!(
-                                "UDP discovery port {} busy ({err}); bound fallback ephemeral port so incoming discovery beacons may not be received",
+                                "UDP discovery port {} busy ({err}); using fallback port {fallback_port} — outbound discovery beacons still announce this device, but incoming LAN discovery broadcasts may not be received",
                                 opts.udp_port
                             )));
                             Some(s)
@@ -1644,6 +1645,16 @@ fn bind_udp_reuse(bind_addr: SocketAddr) -> std::io::Result<UdpSocket> {
     };
     let sock = socket2::Socket::new(domain, socket2::Type::DGRAM, Some(socket2::Protocol::UDP))?;
     sock.set_reuse_address(true)?;
+    #[cfg(all(unix, not(target_os = "solaris"), not(target_os = "illumos")))]
+    {
+        if let Err(err) = sock.set_reuse_port(true) {
+            tracing::debug!(
+                target: "fira_lan_sync",
+                error = %err,
+                "SO_REUSEPORT unavailable on this host, continuing with SO_REUSEADDR"
+            );
+        }
+    }
     sock.set_broadcast(true)?;
     sock.set_nonblocking(true)?;
     sock.bind(&socket2::SockAddr::from(bind_addr))?;
@@ -3041,11 +3052,48 @@ mod tests {
     async fn udp_reuse_bind_allows_port_sharing_and_status_surfaces_warning() {
         let s1 = bind_udp_reuse(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0))).unwrap();
         let port = s1.local_addr().unwrap().port();
-        // Second SO_REUSEADDR bind on the same port must succeed.
+        // Second SO_REUSEADDR + SO_REUSEPORT bind on the same port must succeed on macOS, Linux, and Windows.
         let s2 = bind_udp_reuse(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))).unwrap();
         assert_eq!(s2.local_addr().unwrap().port(), port);
         drop(s2);
         drop(s1);
+
+        // Verify that a fallback ephemeral UDP socket can still announce discovery beacons
+        // to a peer listening on the primary UDP discovery port.
+        let (peer_core, peer_dir) = temp_core("udp_fallback_peer").await;
+        let (sender_core, sender_dir) = temp_core("udp_fallback_sender").await;
+        let listener = bind_udp_reuse(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).unwrap();
+        let primary_port = listener.local_addr().unwrap().port();
+        let fallback_sock = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        assert_ne!(fallback_sock.local_addr().unwrap().port(), primary_port);
+
+        send_udp_beacon(
+            &fallback_sock,
+            &sender_core.lan_sync,
+            51234,
+            SocketAddr::from((Ipv4Addr::LOCALHOST, primary_port)),
+        )
+        .await;
+        let mut buf = [0u8; MAX_BEACON_BYTES];
+        let (len, src) = tokio::time::timeout(Duration::from_secs(2), listener.recv_from(&mut buf))
+            .await
+            .expect("peer should receive beacon from ephemeral fallback port")
+            .unwrap();
+        let pkt: LanBeaconPacket = serde_json::from_slice(&buf[..len]).unwrap();
+        assert_eq!(pkt.magic, BEACON_MAGIC);
+        assert_eq!(pkt.http_port, 51234);
+        peer_core.lan_sync.upsert_peer(LanSyncPeerEndpoint {
+            device_id: &pkt.device_id,
+            name: &pkt.name,
+            platform: &pkt.platform,
+            host: src.ip(),
+            http_port: pkt.http_port,
+            allow_loopback: true,
+            pinned: false,
+        });
+        assert_eq!(peer_core.lan_sync_status().await.unwrap().peer_count, 1);
+        let _ = std::fs::remove_dir_all(&peer_dir);
+        let _ = std::fs::remove_dir_all(&sender_dir);
 
         let (core, dir) = temp_core("udp_warning").await;
         core.lan_sync

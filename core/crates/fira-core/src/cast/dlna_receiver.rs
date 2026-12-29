@@ -727,6 +727,10 @@ fn bind_ssdp_socket() -> std::io::Result<UdpSocket> {
         Some(socket2::Protocol::UDP),
     )?;
     socket.set_reuse_address(true)?;
+    #[cfg(all(unix, not(target_os = "solaris"), not(target_os = "illumos")))]
+    {
+        let _ = socket.set_reuse_port(true);
+    }
     let addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, SSDP_PORT));
     socket.bind(&addr.into())?;
     let sock: UdpSocket = socket.into();

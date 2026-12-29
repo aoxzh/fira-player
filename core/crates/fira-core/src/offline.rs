@@ -801,9 +801,8 @@ impl FiraCore {
         Option<SourceId>,
         Option<String>,
     )> {
-        let detail = self.library.get_media_detail(item_id).await?;
+        let detail = self.get_media_detail(item_id).await?;
         let versions = self
-            .library
             .list_item_versions(detail.summary.id)
             .await
             .unwrap_or_default();

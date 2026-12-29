@@ -2797,3 +2797,338 @@ async fn proxied_remote_stream_and_transcode_release_loopback_proxy_tokens() {
     dav_server.abort();
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn proxied_stream_falls_back_to_video_mime_when_upstream_omits_or_sends_octet_stream() {
+    use axum::routing::get as axum_get;
+    use fira_types::{SourceConfig, SourceKind};
+
+    let root = temp_workspace("proxy_mime_fallback");
+    let cfg = test_config(root.join("data"), vec![], None);
+    let (state, router) = init_app_with_mode(cfg, true).await.unwrap();
+
+    // Upstream omits Content-Type completely on /clip.mkv and sends generic application/octet-stream
+    // on /stream_without_ext (whose DB container is "m2ts") and /clip.mp4.
+    let payload: &'static [u8] = b"0123456789ABCDEF";
+    let dav_router = axum::Router::new()
+        .route(
+            "/clip.mkv",
+            axum_get(move || async move {
+                axum::response::Response::builder()
+                    .status(StatusCode::PARTIAL_CONTENT)
+                    .header(header::ACCEPT_RANGES, "bytes")
+                    .header(header::CONTENT_RANGE, "bytes 0-7/16")
+                    .header(header::CONTENT_LENGTH, "8")
+                    .body(Body::from(&payload[..8]))
+                    .unwrap()
+            }),
+        )
+        .route(
+            "/clip.mp4",
+            axum_get(move || async move {
+                axum::response::Response::builder()
+                    .status(StatusCode::OK)
+                    .header(header::CONTENT_TYPE, "application/octet-stream")
+                    .header(header::ACCEPT_RANGES, "bytes")
+                    .header(header::CONTENT_LENGTH, "16")
+                    .body(Body::from(payload))
+                    .unwrap()
+            }),
+        )
+        .route(
+            "/blob",
+            axum_get(move || async move {
+                axum::response::Response::builder()
+                    .status(StatusCode::OK)
+                    .header(header::ACCEPT_RANGES, "bytes")
+                    .header(header::CONTENT_LENGTH, "16")
+                    .body(Body::from(payload))
+                    .unwrap()
+            }),
+        );
+    let dav_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dav_addr = dav_listener.local_addr().unwrap();
+    let dav_server = tokio::spawn(async move {
+        let _ = axum::serve(dav_listener, dav_router).await;
+    });
+
+    let mut options = std::collections::BTreeMap::new();
+    options.insert("allow_loopback".into(), "true".into());
+    let src_id = state
+        .core
+        .library()
+        .add_source(SourceConfig {
+            id: None,
+            kind: SourceKind::WebDav,
+            name: "No-CT DAV".into(),
+            addresses: vec![format!("http://{dav_addr}")],
+            root_path: String::new(),
+            credential_ref: None,
+            options,
+            enabled: true,
+            allow_insecure_tls: false,
+        })
+        .await
+        .unwrap();
+
+    let make_video = |path: &str, title: &str, container: &str| fira_scanner::ScannedVideo {
+        path: fira_vfs::VfsPath::parse(path).unwrap(),
+        size: 16,
+        mtime_ms: 1000,
+        parsed: fira_scanner::filename::parse_video_filename(title, None),
+        nfo: None,
+        series_nfo: None,
+        probe: Some(fira_types::VideoProbeInfo {
+            container: container.to_string(),
+            duration_ms: 60_000,
+            video_codec: None,
+            width: None,
+            height: None,
+            hdr: fira_types::HdrFormat::Sdr,
+            bitrate_bps: None,
+            streams: vec![],
+            chapters: vec![],
+        }),
+        external_subtitles: vec![],
+        sidecar_poster: None,
+        sidecar_backdrop: None,
+        sidecar_episode_thumb: None,
+        season_nfo: None,
+        sidecar_clearlogo: None,
+        sidecar_season_poster: None,
+    };
+
+    state
+        .core
+        .library()
+        .ingest_scanned_videos(
+            src_id,
+            vec![
+                make_video("/clip.mkv", "Alpha.2024.mkv", "mkv"),
+                make_video("/clip.mp4", "Beta.2024.mp4", "mp4"),
+                make_video("/blob", "Gamma.2024.m2ts", "m2ts"),
+            ],
+        )
+        .await
+        .unwrap();
+
+    let items = state.core.library().list_media(None, 20, 0).await.unwrap();
+    let id_for = |needle: &str| {
+        items
+            .iter()
+            .find(|i| i.title.to_ascii_lowercase().contains(needle))
+            .expect("item exists")
+            .id
+            .0
+    };
+
+    for (needle, expected_ct) in [
+        ("alpha", "video/x-matroska"),
+        ("beta", "video/mp4"),
+        ("gamma", "video/mp2t"),
+    ] {
+        let resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(format!("/api/v1/items/{}/stream", id_for(needle)))
+                    .header(header::RANGE, "bytes=0-7")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(
+            resp.status() == StatusCode::PARTIAL_CONTENT || resp.status() == StatusCode::OK,
+            "unexpected status for {needle}: {}",
+            resp.status()
+        );
+        let actual_ct = resp
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert_eq!(
+            actual_ct, expected_ct,
+            "expected MIME fallback {expected_ct} for {needle}, got {actual_ct}"
+        );
+        let _ = resp.into_body().collect().await.unwrap();
+    }
+
+    dav_server.abort();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn person_detail_and_item_versions_enforce_family_profile_header_consistently() {
+    use fira_library::{CreateProfileInput, CreditInput, CreditRole};
+
+    let root = temp_workspace("profile_person_versions");
+    let media_dir = root.join("media");
+    std::fs::create_dir_all(&media_dir).unwrap();
+    std::fs::write(media_dir.join("Family Adventure (2024).mkv"), b"pg").unwrap();
+    std::fs::write(media_dir.join("Mature Thriller (2024).mkv"), b"r").unwrap();
+
+    let cfg = test_config(root.join("data"), vec![media_dir], None);
+    let (state, router) = init_app_with_mode(cfg, true).await.unwrap();
+
+    let scan_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/scan")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"probe_headers":false,"enrich":false}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(scan_resp.status(), StatusCode::OK);
+
+    let items = state.core.library().list_media(None, 20, 0).await.unwrap();
+    let pg_item = items
+        .iter()
+        .find(|i| i.title.contains("Family Adventure"))
+        .expect("pg item")
+        .clone();
+    let r_item = items
+        .iter()
+        .find(|i| i.title.contains("Mature Thriller"))
+        .expect("r item")
+        .clone();
+
+    state
+        .core
+        .set_manual_metadata_override(
+            pg_item.id,
+            fira_library::ManualMetadataOverride {
+                overlay_json: Some(json!({ "content_rating": "PG" })),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    state
+        .core
+        .set_manual_metadata_override(
+            r_item.id,
+            fira_library::ManualMetadataOverride {
+                overlay_json: Some(json!({ "content_rating": "R" })),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    // Link the same director to both the PG movie and the R-rated movie.
+    for id in [pg_item.id, r_item.id] {
+        state
+            .core
+            .library()
+            .upsert_item_credits(
+                id,
+                vec![CreditInput {
+                    name: "Christopher Nolan".to_string(),
+                    original_name: None,
+                    tmdb_id: Some(525),
+                    role: CreditRole::Director,
+                    character_name: None,
+                    position: 0,
+                    profile_image_path: None,
+                    biography: None,
+                }],
+            )
+            .await
+            .unwrap();
+    }
+    let person_id = state
+        .core
+        .library()
+        .find_person_by_name("Christopher Nolan")
+        .await
+        .unwrap()
+        .expect("person id");
+
+    let kids = state
+        .core
+        .library()
+        .create_profile(CreateProfileInput {
+            name: "Kids".to_string(),
+            avatar_color: None,
+            is_kids: true,
+            max_rating: Some("PG".to_string()),
+            pin: None,
+        })
+        .await
+        .unwrap();
+
+    // 1. Unfiltered / owner sees both movies on person detail.
+    let owner_person_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/v1/people/{person_id}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(owner_person_resp.status(), StatusCode::OK);
+    let owner_person = read_json(owner_person_resp).await;
+    assert_eq!(owner_person["credits"].as_array().unwrap().len(), 2);
+
+    // 2. Kids profile sees ONLY the PG movie on person detail (R-rated title hidden).
+    let kids_person_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/v1/people/{person_id}"))
+                .header("X-Fira-Profile", kids.uid.as_str())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(kids_person_resp.status(), StatusCode::OK);
+    let kids_person = read_json(kids_person_resp).await;
+    let kids_credits = kids_person["credits"].as_array().unwrap();
+    assert_eq!(kids_credits.len(), 1);
+    assert_eq!(kids_credits[0]["item"]["id"].as_i64(), Some(pg_item.id.0));
+
+    // 3. Kids profile is denied versions of the R-rated movie, but allowed versions of the PG movie.
+    let r_versions_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/v1/items/{}/versions", r_item.id.0))
+                .header("X-Fira-Profile", kids.uid.as_str())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r_versions_resp.status(), StatusCode::FORBIDDEN);
+
+    let pg_versions_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/v1/items/{}/versions", pg_item.id.0))
+                .header("X-Fira-Profile", kids.uid.as_str())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pg_versions_resp.status(), StatusCode::OK);
+    let pg_versions = read_json(pg_versions_resp).await;
+    assert_eq!(pg_versions["count"].as_u64(), Some(1));
+
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -780,20 +780,63 @@ async fn save_profile_progress(
     Ok(Json(saved))
 }
 
-fn content_type_for_video_path(path: &Path) -> &'static str {
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase());
-    match ext.as_deref() {
-        Some("mp4" | "m4v") => "video/mp4",
-        Some("webm") => "video/webm",
-        Some("mkv") => "video/x-matroska",
-        Some("mov") => "video/quicktime",
-        Some("ts" | "m2ts") => "video/mp2t",
-        Some("ogv") => "video/ogg",
-        _ => "application/octet-stream",
+fn content_type_for_video_ext(raw: &str) -> &'static str {
+    let trimmed = raw.trim().trim_start_matches('.');
+    if trimmed.is_empty() {
+        return "application/octet-stream";
     }
+    let lower = trimmed.to_ascii_lowercase();
+    for token in lower.split(',').map(str::trim) {
+        let ct = match token {
+            "mp4" | "m4v" => Some("video/mp4"),
+            "webm" => Some("video/webm"),
+            "mkv" | "matroska" => Some("video/x-matroska"),
+            "mov" | "qt" => Some("video/quicktime"),
+            "ts" | "m2ts" | "mts" | "mpegts" => Some("video/mp2t"),
+            "ogv" | "ogg" => Some("video/ogg"),
+            "avi" => Some("video/x-msvideo"),
+            "flv" => Some("video/x-flv"),
+            "wmv" | "asf" => Some("video/x-ms-wmv"),
+            "mpg" | "mpeg" | "vob" => Some("video/mpeg"),
+            "3gp" => Some("video/3gpp"),
+            _ => None,
+        };
+        if let Some(found) = ct {
+            return found;
+        }
+    }
+    "application/octet-stream"
+}
+
+fn content_type_for_video_path(path: &Path) -> &'static str {
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        let ct = content_type_for_video_ext(ext);
+        if ct != "application/octet-stream" {
+            return ct;
+        }
+    }
+    // Also support bare container strings such as "mkv", "mp4", or "m2ts" passed via Path::new(&container).
+    if let Some(raw) = path.to_str() {
+        if !raw.contains('/') && !raw.contains('\\') {
+            return content_type_for_video_ext(raw);
+        }
+    }
+    "application/octet-stream"
+}
+
+fn content_type_for_playback_target(container: &str, uri: &str) -> &'static str {
+    let by_container = content_type_for_video_ext(container);
+    if by_container != "application/octet-stream" {
+        return by_container;
+    }
+    let path_only = uri.split(['?', '#']).next().unwrap_or("");
+    if !path_only.is_empty() {
+        let by_uri = content_type_for_video_path(Path::new(path_only));
+        if by_uri != "application/octet-stream" {
+            return by_uri;
+        }
+    }
+    "application/octet-stream"
 }
 
 fn parse_byte_range(header_val: &str, total: u64) -> Option<(u64, u64)> {
@@ -1009,13 +1052,14 @@ async fn proxy_loopback_http_stream(
     let mut builder = Response::builder()
         .status(status_code)
         .header(header::CACHE_CONTROL, "private, no-store");
-    let mut has_content_type = false;
+    let mut upstream_content_type: Option<String> = None;
     for line in lines {
         if let Some((name, val)) = line.split_once(':') {
             let trimmed_val = val.trim();
             if name.eq_ignore_ascii_case("content-type") {
-                has_content_type = true;
-                builder = builder.header(header::CONTENT_TYPE, trimmed_val);
+                if !trimmed_val.is_empty() {
+                    upstream_content_type = Some(trimmed_val.to_string());
+                }
             } else if name.eq_ignore_ascii_case("content-length") {
                 builder = builder.header(header::CONTENT_LENGTH, trimmed_val);
             } else if name.eq_ignore_ascii_case("content-range") {
@@ -1025,9 +1069,21 @@ async fn proxy_loopback_http_stream(
             }
         }
     }
-    if !has_content_type {
-        builder = builder.header(header::CONTENT_TYPE, fallback_content_type);
-    }
+    let effective_content_type = match upstream_content_type.as_deref() {
+        Some(ct)
+            if !ct
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .eq_ignore_ascii_case("application/octet-stream") =>
+        {
+            ct
+        }
+        Some(ct) if fallback_content_type == "application/octet-stream" => ct,
+        _ => fallback_content_type,
+    };
+    builder = builder.header(header::CONTENT_TYPE, effective_content_type);
 
     let leftover = Bytes::copy_from_slice(&head_buf[header_end + 4..]);
     guard.armed = false;
@@ -1150,7 +1206,7 @@ async fn stream_item_direct(
 
     if target.via_proxy {
         let proxy_urls = collect_proxy_urls(&target);
-        let fallback_ct = content_type_for_video_path(Path::new(&target.container));
+        let fallback_ct = content_type_for_playback_target(&target.container, &target.uri);
         return proxy_loopback_http_stream(
             &state.core,
             &target.uri,
@@ -1337,54 +1393,51 @@ fn collect_local_subtitles_sync(
         }
     }
 
-    // Discover sidecar subtitles in the video's directory matching `<video_stem>*.{srt,vtt,ass,ssa,sup,sub,idx}`.
+    // Discover sidecar subtitles in the video's directory using the unified strict matcher
+    // shared with fira-scanner and fira-core (delimiter boundaries + sibling longest-stem ownership).
     if let (Some(parent), Some(stem)) = (
         video_path.and_then(Path::parent),
         video_path
             .and_then(Path::file_stem)
             .and_then(|s| s.to_str()),
     ) {
-        let stem_lower = stem.to_ascii_lowercase();
         if let Ok(entries) = std::fs::read_dir(parent) {
             let mut candidates: Vec<PathBuf> = entries
                 .filter_map(|e| e.ok().map(|entry| entry.path()))
                 .filter(|p| p.is_file())
                 .collect();
             candidates.sort();
+            let sibling_video_stems: Vec<String> = candidates
+                .iter()
+                .filter_map(|p| {
+                    let fname = p.file_name().and_then(|n| n.to_str())?;
+                    if fira_scanner::is_video_file(fname) {
+                        p.file_stem().and_then(|s| s.to_str()).map(str::to_string)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
             for cand in candidates {
                 let ext = cand
                     .extension()
                     .and_then(|e| e.to_str())
                     .map(|s| s.to_ascii_lowercase())
                     .unwrap_or_default();
-                if !matches!(
-                    ext.as_str(),
-                    "srt" | "vtt" | "ass" | "ssa" | "sup" | "sub" | "idx"
-                ) {
-                    continue;
-                }
                 let fname = cand
                     .file_name()
                     .and_then(|n| n.to_str())
                     .unwrap_or_default();
-                let fname_lower = fname.to_ascii_lowercase();
-                let stem_match = fname_lower == format!("{stem_lower}.{ext}")
-                    || fname_lower.starts_with(&format!("{stem_lower}."));
-                if !stem_match {
+                if !fira_scanner::sidecar_subtitle_matches_video(
+                    fname,
+                    stem,
+                    sibling_video_stems.iter().map(String::as_str),
+                ) {
                     continue;
                 }
                 if let Some(canon) = validate_path_in_allowed_roots(&cand, allowed_roots) {
                     if seen_paths.insert(canon.clone()) {
-                        let rest = fname
-                            .get(stem.len()..)
-                            .unwrap_or("")
-                            .trim_start_matches('.')
-                            .trim_end_matches(&format!(".{ext}"));
-                        let language = if rest.is_empty() {
-                            None
-                        } else {
-                            Some(rest.to_string())
-                        };
+                        let language = fira_scanner::detect_subtitle_language(fname, stem);
                         results.push(ResolvedLocalSubtitle {
                             title: fname.to_string(),
                             language,
@@ -1739,8 +1792,14 @@ async fn list_genres(
 async fn get_person_detail(
     State(state): State<AppState>,
     AxumPath(person_id): AxumPath<i64>,
+    headers: HeaderMap,
 ) -> Result<Json<PersonDetail>, ApiError> {
-    let detail = state.core.library().get_person_detail(person_id).await?;
+    let profile = resolve_optional_profile(&state, &headers).await?;
+    let detail = state
+        .core
+        .library()
+        .get_person_detail_for_profile(person_id, profile.map(|p| p.id))
+        .await?;
     Ok(Json(detail))
 }
 
@@ -1756,10 +1815,14 @@ async fn list_item_versions(
     AxumPath(item_id): AxumPath<i64>,
     headers: HeaderMap,
 ) -> Result<Json<ItemVersionsResponse>, ApiError> {
-    let id = MediaItemId(item_id);
-    // Validate that the item exists and passes active profile/parental checks.
-    let _ = load_item_detail_guarded(&state, item_id, &headers).await?;
-    let versions = state.core.library().list_item_versions(id).await?;
+    // Validate that the item exists and passes active profile/parental checks,
+    // then query versions through the same profile-aware entrypoint.
+    let (detail, profile_id) = load_item_detail_guarded(&state, item_id, &headers).await?;
+    let versions = state
+        .core
+        .library()
+        .list_item_versions_for_profile(detail.summary.id, profile_id)
+        .await?;
     let count = versions.len();
     Ok(Json(ItemVersionsResponse {
         item_id,
@@ -2118,4 +2181,51 @@ async fn syncplay_ws_upgrade(
     Ok(ws.on_upgrade(move |socket| async move {
         hub.handle_socket(socket, normalized, client_id, name).await;
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn video_content_type_handles_paths_bare_containers_and_uri_fallback() {
+        assert_eq!(
+            content_type_for_video_path(Path::new("mkv")),
+            "video/x-matroska"
+        );
+        assert_eq!(content_type_for_video_path(Path::new("mp4")), "video/mp4");
+        assert_eq!(content_type_for_video_path(Path::new("m2ts")), "video/mp2t");
+        assert_eq!(
+            content_type_for_video_path(Path::new(".webm")),
+            "video/webm"
+        );
+        assert_eq!(
+            content_type_for_video_path(Path::new("/media/Dune.2024.MKV")),
+            "video/x-matroska"
+        );
+        assert_eq!(
+            content_type_for_video_ext("matroska,webm"),
+            "video/x-matroska"
+        );
+        assert_eq!(
+            content_type_for_playback_target("mkv", "http://127.0.0.1:40000/stream/abc"),
+            "video/x-matroska"
+        );
+        assert_eq!(
+            content_type_for_playback_target("mp4", "http://127.0.0.1:40000/stream/abc"),
+            "video/mp4"
+        );
+        assert_eq!(
+            content_type_for_playback_target("m2ts", "http://127.0.0.1:40000/bluray/00001"),
+            "video/mp2t"
+        );
+        assert_eq!(
+            content_type_for_playback_target("", "http://127.0.0.1:40000/stream/movie.mp4?token=1"),
+            "video/mp4"
+        );
+        assert_eq!(
+            content_type_for_playback_target("", "http://127.0.0.1:40000/stream/opaque"),
+            "application/octet-stream"
+        );
+    }
 }

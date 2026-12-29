@@ -174,6 +174,43 @@ class _LanSyncCardState extends ConsumerState<LanSyncCard> {
                 ),
               ],
             ),
+            if (status.warning != null && status.warning!.trim().isNotEmpty) ...[
+              const SizedBox(height: FiraSpacing.sm),
+              Container(
+                key: const Key('lan_sync_warning'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: FiraSpacing.md,
+                  vertical: FiraSpacing.sm,
+                ),
+                decoration: BoxDecoration(
+                  color: colors.warning.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(FiraRadius.md),
+                  border: Border.all(
+                    color: colors.warning.withValues(alpha: 0.36),
+                    width: 0.85,
+                  ),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.warning_amber_rounded,
+                      size: 16,
+                      color: colors.warning,
+                    ),
+                    const SizedBox(width: FiraSpacing.sm),
+                    Expanded(
+                      child: Text(
+                        status.warning!,
+                        style: textTheme.bodySmall?.copyWith(
+                          color: colors.warning,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             if (status.peers.isNotEmpty) ...[
               const SizedBox(height: FiraSpacing.sm),
               Wrap(

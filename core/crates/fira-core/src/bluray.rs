@@ -13,10 +13,12 @@
 //!   携带自定义请求头的远端流自动经回环代理注入 `User-Agent` / `Referer` 等请求头。
 
 use crate::FiraCore;
+use fira_library::{MediaItemDetail, SourceRecord};
 use fira_scanner::bdmv::{inspect_bdmv_disc, BdmvChapter, BdmvDiscMenu, BdmvPlaylist};
 use fira_scanner::strm::parse_strm_bytes;
 use fira_types::{
-    ExternalSubtitleTarget, FiraError, MediaItemId, PlaybackTarget, Result, SourceId, SourceKind,
+    ExternalSubtitleTarget, FiraError, MediaItemId, MediaStreamInfo, PlaybackTarget, Result,
+    SourceId, SourceKind,
 };
 use fira_vfs::{EntryKind, IsoFilesystemKind, IsoVfs, LocalVfs, Vfs, VfsPath};
 use serde::{Deserialize, Serialize};
@@ -518,13 +520,29 @@ impl FiraCore {
     }
 
     /// 为片库中的蓝光原盘条目切换并解析指定播放列表（`playlist_id` 为空时选择主正片），
+    /// 自动遵守当前激活家庭档案门禁并读取该档案的独立续播进度，
     /// 返回可直接交给 `libmpv` 播放的 [`PlaybackTarget`]（支持跨多 `.m2ts` 片段无缝拼接）。
     pub async fn resolve_playback_for_bluray_title(
         &self,
         item_id: MediaItemId,
         playlist_id: Option<u32>,
     ) -> Result<PlaybackTarget> {
-        let detail = self.get_media_detail(item_id).await?;
+        let active = self.get_active_profile().await?;
+        self.resolve_playback_for_bluray_title_for_profile(item_id, playlist_id, active.id)
+            .await
+    }
+
+    /// 按指定家庭档案为片库中的蓝光原盘条目切换并解析指定播放列表（`playlist_id` 为空时选择主正片）。
+    pub async fn resolve_playback_for_bluray_title_for_profile(
+        &self,
+        item_id: MediaItemId,
+        playlist_id: Option<u32>,
+        profile_id: i64,
+    ) -> Result<PlaybackTarget> {
+        let detail = self
+            .library
+            .get_media_detail_for_profile(item_id, profile_id)
+            .await?;
         let source_id = detail
             .source_id
             .ok_or_else(|| FiraError::not_found("media item has no linked source file"))?;
@@ -532,7 +550,33 @@ impl FiraCore {
             .file_path
             .clone()
             .ok_or_else(|| FiraError::not_found("media item has no file path"))?;
-        let source = self.library.get_source(source_id).await?;
+        let streams = detail.streams.clone();
+        self.resolve_bluray_playback_with_detail(
+            detail,
+            source_id,
+            None,
+            rel_path,
+            streams,
+            playlist_id,
+        )
+        .await
+    }
+
+    /// 使用已完成家庭档案校验与文件版本选定的 [`MediaItemDetail`] 解析蓝光播放目标，
+    /// 避免二次无档案查询丢失家庭档案上下文或覆盖指定版本文件。
+    pub(crate) async fn resolve_bluray_playback_with_detail(
+        &self,
+        detail: MediaItemDetail,
+        source_id: SourceId,
+        preloaded_source: Option<SourceRecord>,
+        rel_path: String,
+        streams: Vec<MediaStreamInfo>,
+        playlist_id: Option<u32>,
+    ) -> Result<PlaybackTarget> {
+        let source = match preloaded_source {
+            Some(rec) => rec,
+            None => self.library.get_source(source_id).await?,
+        };
 
         let plan = self
             .resolve_bluray_playlist_source(source_id, &rel_path, playlist_id)
@@ -543,7 +587,7 @@ impl FiraCore {
         let mut remote_vfs = None;
         if source.config.kind == SourceKind::Local {
             if let Some(base) = source.config.addresses.first() {
-                for s in detail.streams.iter().filter(|s| s.is_external) {
+                for s in streams.iter().filter(|s| s.is_external) {
                     if let Some(ref sp) = s.external_path {
                         seen_sub_paths.insert(sp.replace('\\', "/").to_ascii_lowercase());
                         external_subtitles.push(ExternalSubtitleTarget {
@@ -556,7 +600,7 @@ impl FiraCore {
                 }
             }
         } else if let Ok(vfs) = self.vfs_for_source(&source.config) {
-            for s in detail.streams.iter().filter(|s| s.is_external) {
+            for s in streams.iter().filter(|s| s.is_external) {
                 if let Some(ref sp) = s.external_path {
                     seen_sub_paths.insert(sp.replace('\\', "/").to_ascii_lowercase());
                     if let Some(sub_vpath) = VfsPath::parse(sp) {
@@ -1784,6 +1828,144 @@ mod tests {
             .unwrap();
         assert_eq!(ranged.status(), StatusCode::PARTIAL_CONTENT);
         assert_eq!(ranged.bytes().await.unwrap().as_ref(), b"REAMDVD-V");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn bluray_playback_resolution_preserves_family_profile_access_and_resume_progress() {
+        use fira_library::{CreateProfileInput, SaveProfileProgressInput};
+        use fira_types::{ErrorCode, SourceConfig};
+
+        let dir = temp_bdmv_dir("bluray_profile_ctx");
+        let media_root = dir.join("media");
+        let disc_root = media_root.join("Blade Runner 2049 (2017)");
+        let bdmv_dir = disc_root.join("BDMV");
+        std::fs::create_dir_all(bdmv_dir.join("PLAYLIST")).unwrap();
+        std::fs::create_dir_all(bdmv_dir.join("STREAM")).unwrap();
+        std::fs::write(bdmv_dir.join("index.bdmv"), b"INDX0200").unwrap();
+        std::fs::write(
+            bdmv_dir.join("PLAYLIST/00001.mpls"),
+            build_synthetic_mpls(&[("00001", 0, 600 * 45_000)], &[(0, 0)]),
+        )
+        .unwrap();
+        std::fs::write(bdmv_dir.join("STREAM/00001.m2ts"), vec![0x47u8; 4096]).unwrap();
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let src_id = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Local BD".to_string(),
+                addresses: vec![media_root.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: Default::default(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.scan_source(src_id, false).await.unwrap();
+        let items = core.library().list_media(None, 20, 0).await.unwrap();
+        assert_eq!(items.len(), 1);
+        let disc_item = &items[0];
+
+        // Create two profiles: an adult member ("Alex") and a Kids profile ("Kids").
+        let owner = core.library().resolve_profile("owner").await.unwrap();
+        let alex = core
+            .library()
+            .create_profile(CreateProfileInput {
+                name: "Alex".to_string(),
+                avatar_color: None,
+                is_kids: false,
+                max_rating: None,
+                pin: None,
+            })
+            .await
+            .unwrap();
+        let kids = core
+            .library()
+            .create_profile(CreateProfileInput {
+                name: "Kids".to_string(),
+                avatar_color: None,
+                is_kids: true,
+                max_rating: Some("PG".to_string()),
+                pin: None,
+            })
+            .await
+            .unwrap();
+
+        // Save distinct resume positions for owner vs Alex.
+        core.library()
+            .save_profile_progress(
+                owner.id,
+                SaveProfileProgressInput {
+                    media_uid: disc_item.uid.0.clone(),
+                    position_ms: 120_000,
+                    duration_ms: 600_000,
+                    is_watched: Some(false),
+                    last_played_at: None,
+                },
+            )
+            .await
+            .unwrap();
+        core.library()
+            .save_profile_progress(
+                alex.id,
+                SaveProfileProgressInput {
+                    media_uid: disc_item.uid.0.clone(),
+                    position_ms: 345_000,
+                    duration_ms: 600_000,
+                    is_watched: Some(false),
+                    last_played_at: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        // Resolving via resolve_playback_for_profile AND resolve_playback_for_bluray_title_for_profile
+        // must both keep Alex's profile progress (345_000ms), NOT owner's (120_000ms).
+        let alex_main = core
+            .resolve_playback_for_profile(disc_item.id, alex.id)
+            .await
+            .unwrap();
+        assert_eq!(alex_main.resume_position_ms, 345_000);
+
+        let alex_title = core
+            .resolve_playback_for_bluray_title_for_profile(disc_item.id, Some(1), alex.id)
+            .await
+            .unwrap();
+        assert_eq!(alex_title.resume_position_ms, 345_000);
+
+        // Mark disc as R-rated: Kids profile must be denied across ALL Blu-ray playback entrypoints.
+        core.set_manual_metadata_override(
+            disc_item.id,
+            fira_library::ManualMetadataOverride {
+                overlay_json: Some(serde_json::json!({ "content_rating": "R" })),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let denied_main = core
+            .resolve_playback_for_profile(disc_item.id, kids.id)
+            .await
+            .unwrap_err();
+        assert_eq!(denied_main.code, ErrorCode::PermissionDenied);
+
+        let denied_title = core
+            .resolve_playback_for_bluray_title_for_profile(disc_item.id, Some(1), kids.id)
+            .await
+            .unwrap_err();
+        assert_eq!(denied_title.code, ErrorCode::PermissionDenied);
+
+        core.set_active_profile(kids.id).await.unwrap();
+        let denied_active = core
+            .resolve_playback_for_bluray_title(disc_item.id, Some(1))
+            .await
+            .unwrap_err();
+        assert_eq!(denied_active.code, ErrorCode::PermissionDenied);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

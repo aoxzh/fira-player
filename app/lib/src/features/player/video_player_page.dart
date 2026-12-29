@@ -162,6 +162,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   bool _switchingKernel = false;
   bool _checkingDv5Fix = false;
   SubtitleTrack? _pendingPostSwitchSubtitle;
+  AudioTrack? _pendingPostSwitchAudio;
   final TvDoubleBackGuard _tvBackGuard = TvDoubleBackGuard();
   final List<StreamSubscription<dynamic>> _media3Subs = [];
   late final PlayerTeardownCoordinator _teardown;
@@ -398,12 +399,18 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
         unawaited(_maybeApplyAndroidDolbyVisionProfile5Fix());
       }
       if (hasRealMediaTracks(v)) {
+        final pendingAudio = _pendingPostSwitchAudio;
+        if (pendingAudio != null) {
+          _pendingPostSwitchAudio = null;
+          final matchedAudio = matchAudioTrackAfterKernelSwitch(v.audio, pendingAudio);
+          if (matchedAudio != null) unawaited(_backendSelectAudioTrack(matchedAudio));
+        }
         final pendingSub = _pendingPostSwitchSubtitle;
         if (pendingSub != null) {
           _pendingPostSwitchSubtitle = null;
           final matched = matchSubtitleTrackAfterKernelSwitch(v.subtitle, pendingSub);
           if (matched != null) {
-            unawaited(_selectSubtitleTrack(matched));
+            unawaited(_selectSubtitleTrack(matched, persistPref: false));
           }
         }
       }
@@ -452,7 +459,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   }
 
   void _onPositionUpdate(Duration pos) {
-    if (_teardown.isDisposed) return;
+    if (_teardown.isDisposed || _switchingKernel || _switchingEpisode || _handingOffToReplacement) return;
     if (!_isMedia3Active && _errorSelfHeal.onPositionTick(position: pos, isPlaying: _playing, isBuffering: _bufferingVN.value, hasVideoFrame: (_videoWidth ?? 0) > 0, playbackSpeed: _speed)) { _playbackErrorVN.value = null; }
     if (_abRepeat.shouldLoop(pos)) {
       final now = DateTime.now();

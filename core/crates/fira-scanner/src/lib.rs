@@ -293,31 +293,95 @@ pub fn is_ignored_dir(name: &str) -> bool {
     )
 }
 
-/// 从外挂字幕文件名后缀提取语言标签（如 `ep01.chs.ass` -> `zh-Hans`）。
+/// 判断外挂字幕文件名是否与指定视频主干（不含扩展名）严格匹配。
+///
+/// 匹配规则（大小写不敏感）：
+/// - 忽略隐藏点文件（以 `.` 开头）或空视频主干；
+/// - 必须为受支持的外挂字幕扩展名（[`SUBTITLE_EXTENSIONS`]）；
+/// - 字幕主干必须与 `video_stem` 完全一致（如 `Movie.srt`），或紧跟标准分隔符
+///   `.`、`_`、`-`、空格、`(`、`[`（如 `Movie.zh-CN.srt`、`Movie forced.srt`、`Movie.zh-Hans.forced.srt`），
+///   避免将 `Movie2.srt` / `MovieExtra.srt` 误匹配给 `Movie.mkv`。
+pub fn sidecar_subtitle_matches_stem(sub_file_name: &str, video_stem: &str) -> bool {
+    if sub_file_name.starts_with('.') || !is_subtitle_file(sub_file_name) {
+        return false;
+    }
+    let video_stem_lower = video_stem.trim().to_lowercase();
+    if video_stem_lower.is_empty() {
+        return false;
+    }
+    let sub_stem_lower = stem_of(sub_file_name).to_lowercase();
+    let Some(rest) = sub_stem_lower.strip_prefix(&video_stem_lower) else {
+        return false;
+    };
+    rest.is_empty() || matches!(rest.chars().next(), Some('.' | '_' | '-' | ' ' | '(' | '['))
+}
+
+/// 判断外挂字幕文件名是否归属于指定视频主干（并在同目录存在更具体的相似片名时做最长主干消歧）。
+///
+/// 例如同目录同时存在 `Movie.mkv` 与 `Movie.2024.mkv`（或 `Dune.mkv` 与 `Dune.Part.Two.mkv`）时：
+/// - `Movie.2024.zh.srt` 只会匹配 `Movie.2024.mkv`，不会错误关联到 `Movie.mkv`；
+/// - 若同目录存在同主干多版本（如 `Movie.mkv` 与 `Movie.mp4`），二者主干长度相同，均可共享 `Movie.zh.srt`。
+pub fn sidecar_subtitle_matches_video<I, S>(
+    sub_file_name: &str,
+    video_stem: &str,
+    sibling_video_stems: I,
+) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    if !sidecar_subtitle_matches_stem(sub_file_name, video_stem) {
+        return false;
+    }
+    let target_len = video_stem.trim().to_lowercase().len();
+    for sibling in sibling_video_stems {
+        let sib = sibling.as_ref().trim();
+        let sib_lower = sib.to_lowercase();
+        if sib_lower.len() > target_len && sidecar_subtitle_matches_stem(sub_file_name, sib) {
+            return false;
+        }
+    }
+    true
+}
+
+/// 从外挂字幕文件名后缀提取语言标签（如 `ep01.chs.ass` -> `zh-Hans`，`Movie.zh-Hans.forced.srt` -> `zh-Hans`）。
 pub fn detect_subtitle_language(sub_file_name: &str, video_stem: &str) -> Option<String> {
-    let sub_stem = stem_of(sub_file_name);
-    let suffix = sub_stem
-        .strip_prefix(video_stem)
-        .unwrap_or(sub_stem)
-        .trim_start_matches(['.', '_', '-', ' '])
-        .to_ascii_lowercase();
+    let sub_stem_lower = stem_of(sub_file_name).to_lowercase();
+    let video_stem_lower = video_stem.trim().to_lowercase();
+    let suffix = if !video_stem_lower.is_empty() {
+        sub_stem_lower
+            .strip_prefix(&video_stem_lower)
+            .unwrap_or(&sub_stem_lower)
+    } else {
+        &sub_stem_lower
+    }
+    .trim_start_matches(['.', '_', '-', ' ', '(', '[']);
     if suffix.is_empty() {
         return None;
     }
-    for token in suffix.split(['.', '_', '-', ' ']) {
-        match token {
-            "chs" | "sc" | "gb" | "zh-cn" | "zh-hans" | "hans" => {
+    let tokens: Vec<&str> = suffix
+        .split(['.', '_', '-', ' ', '(', ')', '[', ']'])
+        .filter(|t| !t.is_empty())
+        .collect();
+    for (idx, &token) in tokens.iter().enumerate() {
+        let next = tokens.get(idx + 1).copied();
+        match (token, next) {
+            ("zh" | "chi" | "zho", Some("cn" | "hans" | "sg" | "chs" | "sc" | "gb")) => {
                 return Some("zh-Hans".to_string());
             }
-            "cht" | "tc" | "big5" | "zh-tw" | "zh-hant" | "hant" => {
+            ("zh" | "chi" | "zho", Some("tw" | "hant" | "hk" | "mo" | "cht" | "tc" | "big5")) => {
                 return Some("zh-Hant".to_string());
             }
-            "zh" | "chi" | "zho" | "cn" => return Some("zh".to_string()),
-            "en" | "eng" => return Some("en".to_string()),
-            "ja" | "jp" | "jpn" => return Some("ja".to_string()),
-            "ko" | "kor" => return Some("ko".to_string()),
-            "jpsc" | "jpchs" => return Some("zh-Hans".to_string()),
-            "jptc" | "jpcht" => return Some("zh-Hant".to_string()),
+            ("chs" | "sc" | "gb" | "hans" | "jpsc" | "jpchs", _) => {
+                return Some("zh-Hans".to_string());
+            }
+            ("cht" | "tc" | "big5" | "hant" | "jptc" | "jpcht", _) => {
+                return Some("zh-Hant".to_string());
+            }
+            ("zh" | "chi" | "zho" | "cn", _) => return Some("zh".to_string()),
+            ("en" | "eng", _) => return Some("en".to_string()),
+            ("ja" | "jp" | "jpn", _) => return Some("ja".to_string()),
+            ("ko" | "kor", _) => return Some("ko".to_string()),
             _ => {}
         }
     }
@@ -1018,6 +1082,8 @@ where
                 .iter()
                 .map(|v| v.path.file_name().unwrap_or_default().to_string())
                 .collect();
+            let dir_video_stems: Vec<String> =
+                video_names.iter().map(|n| stem_of(n).to_string()).collect();
             let video_name_refs: Vec<&str> = video_names.iter().map(String::as_str).collect();
             let dir_sibling_hint = smart_parser::analyze_dir_siblings(&video_name_refs);
 
@@ -1191,6 +1257,7 @@ where
             let season_all_poster_ref = &season_all_poster;
             let cached_map_ref = &cached_map;
             let shard_probe_map_ref = &shard_probe_map;
+            let dir_video_stems_ref = &dir_video_stems;
 
             let processed_dir: Vec<(ShardEntry, ScannedVideo, bool)> =
             stream::iter(eligible_videos.into_iter().map(
@@ -1198,12 +1265,16 @@ where
                     let v_stem = stem_of(&file_name);
                     let v_stem_lower = v_stem.to_ascii_lowercase();
 
-                    // 匹配外挂字幕（直接来自已列出的目录项，无额外网络 IO）
+                    // 匹配外挂字幕（直接来自已列出的目录项，无额外网络 IO；
+                    // 严格分隔符边界 + 同目录相似片名最长主干消歧，与实时播放侧车发现保持统一）
                     let mut ext_subs = Vec::new();
                     for (idx, sub_path) in subtitles_ref.iter().enumerate() {
                         let sub_name = sub_path.file_name().unwrap_or_default();
-                        let sub_lower = sub_name.to_ascii_lowercase();
-                        if sub_lower.starts_with(&v_stem_lower) {
+                        if sidecar_subtitle_matches_video(
+                            sub_name,
+                            v_stem,
+                            dir_video_stems_ref.iter().map(String::as_str),
+                        ) {
                             let format = ext_lower(sub_name).unwrap_or_else(|| "srt".to_string());
                             let lang = detect_subtitle_language(sub_name, v_stem);
                             ext_subs.push(MediaStreamInfo {
@@ -2463,6 +2534,7 @@ pub async fn probe_single_file_sidecars(
     let v_stem = stem_of(file_name);
     let v_stem_lower = v_stem.to_ascii_lowercase();
 
+    let mut sibling_video_stems = Vec::new();
     let mut subtitles = Vec::new();
     let mut nfo_paths = Vec::new();
     let mut image_files = Vec::new();
@@ -2477,7 +2549,10 @@ pub async fn probe_single_file_sidecars(
         }
         let lower = name.to_ascii_lowercase();
         if entry.meta.kind == EntryKind::Dir {
-            if matches!(lower.as_str(), "metadata" | "extrafanart" | "backdrops") {
+            if matches!(
+                lower.as_str(),
+                "metadata" | "extrafanart" | "backdrops" | "subs" | "subtitles"
+            ) {
                 aux_dirs.push((lower, entry.path));
             }
             continue;
@@ -2485,7 +2560,9 @@ pub async fn probe_single_file_sidecars(
         if entry.meta.kind != EntryKind::File {
             continue;
         }
-        if is_subtitle_file(&lower) {
+        if is_video_file(&lower) {
+            sibling_video_stems.push(stem_of(name).to_string());
+        } else if is_subtitle_file(&lower) {
             subtitles.push(entry.path);
         } else if lower.ends_with(".nfo")
             || matches!(lower.as_str(), "movie.xml" | "series.xml" | "season.xml")
@@ -2513,6 +2590,10 @@ pub async fn probe_single_file_sidecars(
                     } else if is_image_file(&alower) {
                         emby_metadata_images.push(ae.path);
                     }
+                } else if matches!(lower.as_str(), "subs" | "subtitles") {
+                    if is_subtitle_file(&alower) {
+                        subtitles.push(ae.path);
+                    }
                 } else if is_image_file(&alower) {
                     emby_extrafanart_images.push(ae.path);
                 }
@@ -2522,8 +2603,11 @@ pub async fn probe_single_file_sidecars(
 
     for (idx, sub_path) in subtitles.iter().enumerate() {
         let sub_name = sub_path.file_name().unwrap_or_default();
-        let sub_lower = sub_name.to_ascii_lowercase();
-        if sub_lower.starts_with(&v_stem_lower) {
+        if sidecar_subtitle_matches_video(
+            sub_name,
+            v_stem,
+            sibling_video_stems.iter().map(String::as_str),
+        ) {
             let format = ext_lower(sub_name).unwrap_or_else(|| "srt".to_string());
             let lang = detect_subtitle_language(sub_name, v_stem);
             out.external_subtitles.push(MediaStreamInfo {
@@ -4915,6 +4999,195 @@ mod tests {
         .expect_err("mid-scan cancellation must abort remaining dirs");
         assert_eq!(err.code, ErrorCode::Cancelled);
         assert_eq!(batches.load(Ordering::SeqCst), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sidecar_subtitle_matching_enforces_delimiters_case_and_language_tags() {
+        // 1. Movie.mkv vs Movie2.srt / MovieExtra.srt must NOT match
+        assert!(!sidecar_subtitle_matches_stem("Movie2.srt", "Movie"));
+        assert!(!sidecar_subtitle_matches_stem("MovieExtra.srt", "Movie"));
+        assert!(!sidecar_subtitle_matches_stem(".Movie.srt", "Movie"));
+
+        // 2. Movie.2024.mkv vs Movie.2024.zh.srt
+        assert!(sidecar_subtitle_matches_stem(
+            "Movie.2024.zh.srt",
+            "Movie.2024"
+        ));
+        assert!(!sidecar_subtitle_matches_stem(
+            "Movie.202401.zh.srt",
+            "Movie.2024"
+        ));
+        assert_eq!(
+            detect_subtitle_language("Movie.2024.zh.srt", "Movie.2024").as_deref(),
+            Some("zh")
+        );
+
+        // 3. Movie.mkv vs Movie.zh-Hans.forced.srt / zh-CN / chs / forced
+        assert!(sidecar_subtitle_matches_stem("Movie.srt", "Movie"));
+        assert!(sidecar_subtitle_matches_stem("Movie.zh-CN.srt", "Movie"));
+        assert!(sidecar_subtitle_matches_stem("Movie.chs.ass", "Movie"));
+        assert!(sidecar_subtitle_matches_stem(
+            "Movie.zh-Hans.forced.srt",
+            "Movie"
+        ));
+        assert_eq!(
+            detect_subtitle_language("Movie.zh-Hans.forced.srt", "Movie").as_deref(),
+            Some("zh-Hans")
+        );
+        assert_eq!(
+            detect_subtitle_language("Movie.zh-CN.srt", "Movie").as_deref(),
+            Some("zh-Hans")
+        );
+        assert_eq!(
+            detect_subtitle_language("Movie.zh-Hant.srt", "Movie").as_deref(),
+            Some("zh-Hant")
+        );
+
+        // 4. Case differences
+        assert!(sidecar_subtitle_matches_stem("MOVIE.SRT", "movie"));
+        assert!(sidecar_subtitle_matches_stem(
+            "movie.zh-Hans.forced.SRT",
+            "MOVIE"
+        ));
+        assert_eq!(
+            detect_subtitle_language("movie.zh-Hans.forced.SRT", "MOVIE").as_deref(),
+            Some("zh-Hans")
+        );
+
+        // 5. Space, underscore, and hyphen delimiters
+        assert!(sidecar_subtitle_matches_stem("Movie forced.srt", "Movie"));
+        assert!(sidecar_subtitle_matches_stem("Movie_en.srt", "Movie"));
+        assert!(sidecar_subtitle_matches_stem("Movie-ja.vtt", "Movie"));
+        assert_eq!(
+            detect_subtitle_language("Movie_en.srt", "Movie").as_deref(),
+            Some("en")
+        );
+        assert_eq!(
+            detect_subtitle_language("Movie-ja.vtt", "Movie").as_deref(),
+            Some("ja")
+        );
+
+        // 6. Multiple similar titles in the same directory: longest matching stem owns subtitle
+        let siblings = ["Movie", "Movie.2024", "Movie 2", "Movie2"];
+        assert!(sidecar_subtitle_matches_video(
+            "Movie.zh-Hans.forced.srt",
+            "Movie",
+            siblings
+        ));
+        assert!(!sidecar_subtitle_matches_video(
+            "Movie.2024.zh.srt",
+            "Movie",
+            siblings
+        ));
+        assert!(sidecar_subtitle_matches_video(
+            "Movie.2024.zh.srt",
+            "Movie.2024",
+            siblings
+        ));
+        assert!(!sidecar_subtitle_matches_video(
+            "Movie 2.en.srt",
+            "Movie",
+            siblings
+        ));
+        assert!(sidecar_subtitle_matches_video(
+            "Movie 2.en.srt",
+            "Movie 2",
+            siblings
+        ));
+        assert!(!sidecar_subtitle_matches_video(
+            "Movie2.srt",
+            "Movie",
+            siblings
+        ));
+        assert!(sidecar_subtitle_matches_video(
+            "Movie2.srt",
+            "Movie2",
+            siblings
+        ));
+    }
+
+    #[tokio::test]
+    async fn scan_directory_and_single_file_sidecar_prevent_similar_title_subtitle_bleed() {
+        let dir = std::env::temp_dir().join(format!(
+            "fira-scanner-sidecar-strict-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in [
+            "Movie.mkv",
+            "Movie.srt",
+            "Movie.zh-Hans.forced.srt",
+            "Movie forced.srt",
+            "Movie_en.srt",
+            "Movie-ja.vtt",
+            "Movie2.mkv",
+            "Movie2.srt",
+            "MovieExtra.srt",
+            "Movie.2024.mkv",
+            "Movie.2024.zh.srt",
+        ] {
+            std::fs::write(dir.join(name), b"test").unwrap();
+        }
+
+        let vfs = fira_vfs::LocalVfs::new(&dir).unwrap();
+        let scanned = scan_directory(
+            &vfs,
+            &VfsPath::root(),
+            &ScanOptions {
+                probe_headers: false,
+                use_shared_index: false,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let subs_for = |video_name: &str| -> Vec<String> {
+            let mut list: Vec<String> = scanned
+                .iter()
+                .find(|v| v.path.file_name() == Some(video_name))
+                .expect("video found")
+                .external_subtitles
+                .iter()
+                .filter_map(|s| s.title.clone())
+                .collect();
+            list.sort();
+            list
+        };
+
+        assert_eq!(
+            subs_for("Movie.mkv"),
+            vec![
+                "Movie forced.srt",
+                "Movie-ja.vtt",
+                "Movie.srt",
+                "Movie.zh-Hans.forced.srt",
+                "Movie_en.srt",
+            ]
+        );
+        assert_eq!(subs_for("Movie2.mkv"), vec!["Movie2.srt"]);
+        assert_eq!(subs_for("Movie.2024.mkv"), vec!["Movie.2024.zh.srt"]);
+
+        // Single-file sidecar probing must produce the exact same strict result.
+        let single_movie = probe_single_file_sidecars(
+            &vfs,
+            &VfsPath::parse("/Movie.mkv").unwrap(),
+            &parse_video_filename("Movie.mkv", None),
+            false,
+        )
+        .await;
+        let mut single_names: Vec<String> = single_movie
+            .external_subtitles
+            .into_iter()
+            .filter_map(|s| s.title)
+            .collect();
+        single_names.sort();
+        assert_eq!(single_names, subs_for("Movie.mkv"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

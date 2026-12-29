@@ -5,8 +5,9 @@
 //! 同片多版本聚合与智能源版本选择（SRC-09）。
 
 use crate::db::{DbResultExt, Library};
-use fira_types::{HdrFormat, MediaItemId, Result, SourceId, SourceKind};
-use rusqlite::{params, Row};
+use crate::profiles;
+use fira_types::{ErrorCode, FiraError, HdrFormat, MediaItemId, Result, SourceId, SourceKind};
+use rusqlite::{params, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 /// 同一影视条目下的单个媒体文件版本（跨本机、NAS 与媒体服务器）。
@@ -320,8 +321,61 @@ pub(crate) fn list_item_versions_in_db(
 impl Library {
     /// 列出指定影视条目关联的全部已启用媒体文件版本（按画质与文件大小降序）。
     pub async fn list_item_versions(&self, item_id: MediaItemId) -> Result<Vec<MediaVersionEntry>> {
-        self.read(move |conn| list_item_versions_in_db(conn, item_id))
-            .await
+        self.list_item_versions_for_profile(item_id, None).await
+    }
+
+    /// 按家庭档案列出指定影视条目的全部已启用媒体文件版本（执行儿童模式、内容分级与 NSFW 门禁）。
+    pub async fn list_item_versions_for_profile(
+        &self,
+        item_id: MediaItemId,
+        profile_id: Option<i64>,
+    ) -> Result<Vec<MediaVersionEntry>> {
+        self.read(move |conn| {
+            if let Some(pid) = profile_id {
+                let profile = profiles::load_profile_by_id(conn, pid)?;
+                let item_row: Option<(Option<i64>, String, i64)> = conn
+                    .query_row(
+                        "SELECT parent_id, COALESCE(overlay_json, ''), COALESCE(is_nsfw, 0)
+                         FROM media_item
+                         WHERE id = ?1",
+                        params![item_id.0],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()
+                    .db()?;
+                let Some((parent_id, overlay_json, is_nsfw)) = item_row else {
+                    return Err(FiraError::not_found(format!(
+                        "media item {item_id} not found"
+                    )));
+                };
+                let nsfw_blocked = is_nsfw != 0
+                    && (profile.is_kids
+                        || profile
+                            .max_rating
+                            .as_deref()
+                            .and_then(profiles::ContentRatingTier::parse)
+                            .is_some_and(|t| t < profiles::ContentRatingTier::AdultsOnly));
+                if nsfw_blocked
+                    || !profiles::item_allowed_for_profile_in_db(
+                        conn,
+                        &profile,
+                        item_id.0,
+                        parent_id,
+                        &overlay_json,
+                    )?
+                {
+                    return Err(FiraError::new(
+                        ErrorCode::PermissionDenied,
+                        format!(
+                            "media item {item_id} is restricted for profile '{}'",
+                            profile.name
+                        ),
+                    ));
+                }
+            }
+            list_item_versions_in_db(conn, item_id)
+        })
+        .await
     }
 
     /// 为指定影视条目智能选出最佳播放版本（`prefer_local` 控制优先本机/局域网直连或画质优先）。
@@ -330,7 +384,20 @@ impl Library {
         item_id: MediaItemId,
         prefer_local: bool,
     ) -> Result<Option<MediaVersionEntry>> {
-        let versions = self.list_item_versions(item_id).await?;
+        self.select_best_version_for_profile(item_id, None, prefer_local)
+            .await
+    }
+
+    /// 按家庭档案为指定影视条目智能选出最佳播放版本（遵守档案访问门禁）。
+    pub async fn select_best_version_for_profile(
+        &self,
+        item_id: MediaItemId,
+        profile_id: Option<i64>,
+        prefer_local: bool,
+    ) -> Result<Option<MediaVersionEntry>> {
+        let versions = self
+            .list_item_versions_for_profile(item_id, profile_id)
+            .await?;
         Ok(pick_best_version(&versions, prefer_local).cloned())
     }
 }
@@ -567,6 +634,39 @@ mod tests {
             .expect("enabled versions");
         assert_eq!(enabled_only.len(), 2);
         assert!(enabled_only.iter().all(|v| v.source_id != jellyfin_sid));
+
+        // 4) 家庭档案内容分级限制：R 级影片对儿童档案禁止读取多版本列表
+        lib.set_manual_metadata_override(
+            dune_id,
+            crate::ManualMetadataOverride {
+                overlay_json: Some(serde_json::json!({ "content_rating": "R" })),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("set R rating");
+        let kids = lib
+            .create_profile(crate::CreateProfileInput {
+                name: "Kids".to_string(),
+                avatar_color: None,
+                is_kids: true,
+                max_rating: Some("PG".to_string()),
+                pin: None,
+            })
+            .await
+            .expect("create kids profile");
+        let denied = lib
+            .list_item_versions_for_profile(dune_id, Some(kids.id))
+            .await
+            .expect_err("kids profile must be denied R-rated versions");
+        assert_eq!(denied.code, ErrorCode::PermissionDenied);
+
+        let owner = lib.resolve_profile("owner").await.expect("owner profile");
+        let owner_versions = lib
+            .list_item_versions_for_profile(dune_id, Some(owner.id))
+            .await
+            .expect("owner versions");
+        assert_eq!(owner_versions.len(), 2);
 
         let _ = std::fs::remove_file(&db_path);
     }

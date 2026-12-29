@@ -540,10 +540,12 @@ bool shouldAutoExitDiscMenu({
 
 /// Resolves the best matching libmpv [SubtitleTrack] after switching live from
 /// Media3 (whose track IDs are `"s_N"`) to libmpv (numeric IDs `"1"`, `"2"`, ...).
+/// Preserves explicit [SubtitleTrack.no()] when subtitles were disabled before switch.
 SubtitleTrack? matchSubtitleTrackAfterKernelSwitch(
   List<SubtitleTrack> candidates,
   SubtitleTrack requested,
 ) {
+  if (requested.id == 'no') return SubtitleTrack.no();
   final real = candidates
       .where((t) => t.id != 'auto' && t.id != 'no')
       .toList();
@@ -589,4 +591,62 @@ SubtitleTrack? matchSubtitleTrackAfterKernelSwitch(
     return real.where(isAss).firstOrNull ?? real.first;
   }
   return real.first;
+}
+
+/// Resolves the best matching libmpv [AudioTrack] after switching live from
+/// Media3 (IDs `"a_N"`) to libmpv (numeric IDs `"1"`, `"2"`, ...).
+AudioTrack? matchAudioTrackAfterKernelSwitch(
+  List<AudioTrack> candidates,
+  AudioTrack requested,
+) {
+  if (requested.id.isEmpty || requested.id == 'auto' || requested.id == 'no') {
+    return null;
+  }
+  final real = candidates
+      .where((t) => t.id.isNotEmpty && t.id != 'auto' && t.id != 'no')
+      .toList();
+  if (real.isEmpty) return null;
+
+  final reqTitle = (requested.title ?? '').trim().toLowerCase();
+  final reqLang = (requested.language ?? '').trim().toLowerCase();
+  final reqCh = requested.channelscount;
+
+  AudioTrack? best;
+  var bestScore = -1;
+  for (final cand in real) {
+    var score = 0;
+    final candTitle = (cand.title ?? '').trim().toLowerCase();
+    final candLang = (cand.language ?? '').trim().toLowerCase();
+    if (reqTitle.isNotEmpty && candTitle == reqTitle) {
+      score += 50;
+    } else if (reqTitle.isNotEmpty &&
+        candTitle.isNotEmpty &&
+        (candTitle.contains(reqTitle) || reqTitle.contains(candTitle))) {
+      score += 25;
+    }
+    if (reqLang.isNotEmpty && candLang == reqLang) {
+      score += 35;
+    } else if (reqLang.isNotEmpty &&
+        candLang.isNotEmpty &&
+        (candLang.startsWith(reqLang) || reqLang.startsWith(candLang))) {
+      score += 15;
+    }
+    if (reqCh != null && cand.channelscount == reqCh) {
+      score += 10;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = cand;
+    }
+  }
+  if (bestScore > 0) return best;
+  // Fall back to matching 0-based numeric track index if Media3 used "a_<idx>".
+  final idxMatch = RegExp(r'^a_(\d+)$').firstMatch(requested.id);
+  if (idxMatch != null) {
+    final idx = int.tryParse(idxMatch.group(1)!);
+    if (idx != null && idx >= 0 && idx < real.length) {
+      return real[idx];
+    }
+  }
+  return null;
 }

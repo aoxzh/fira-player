@@ -7,8 +7,10 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show immutable, kIsWeb, visibleForTesting;
 import 'package:flutter/services.dart' show MethodChannel, MissingPluginException;
+import 'package:media_kit/media_kit.dart' show AudioTrack, SubtitleTrack, Track, Tracks;
 
 import '../../bridge/fira_core_service.dart';
+import 'android_media3_engine.dart' show resolveBackendSwitchAutoPlay;
 import 'disc_menu_interactive_layer.dart';
 import 'player_engine_types.dart';
 
@@ -562,6 +564,134 @@ class FiraPlaybackBackendResolver {
       colorMatrix: colorMatrix,
       activeSubtitleIsAss: activeSubtitleIsAss,
       androidCapabilities: caps,
+    );
+  }
+}
+
+/// Captures play/pause intent, active audio track, and subtitle state (including
+/// explicit "Subtitles Off" and external URI tracks) before a live kernel handoff
+/// (`libmpv` ↔ `Android Media3`) so track selection never resets on switch or fallback.
+@immutable
+class FiraKernelHandoffPlan {
+  const FiraKernelHandoffPlan({
+    required this.shouldAutoPlay,
+    this.subtitleExplicitlyOff = false,
+    this.preservedSubtitleTrack,
+    this.preservedAudioTrack,
+    this.media3InitialAudioIndex,
+    this.media3InitialSubtitleIndex,
+    this.media3ExternalSubUri,
+  });
+
+  final bool shouldAutoPlay;
+  final bool subtitleExplicitlyOff;
+  final SubtitleTrack? preservedSubtitleTrack;
+  final AudioTrack? preservedAudioTrack;
+  final int? media3InitialAudioIndex;
+  final int? media3InitialSubtitleIndex;
+  final String? media3ExternalSubUri;
+
+  /// True when post-switch track state should supersede auto track preference restoration.
+  bool get overridesAutoTrackPreferences =>
+      subtitleExplicitlyOff ||
+      preservedSubtitleTrack != null ||
+      preservedAudioTrack != null;
+
+  factory FiraKernelHandoffPlan.capture({
+    required bool isPlaying,
+    required bool isBuffering,
+    required bool desiredPlaying,
+    required Track activeTrack,
+    required Tracks availableTracks,
+    required bool userChangedAudio,
+    required bool userChangedSubtitle,
+    SubtitleTrack? explicitPendingSubtitle,
+    int? fallbackInitialAudioIndex,
+    int? fallbackInitialSubtitleIndex,
+  }) {
+    final shouldAutoPlay = resolveBackendSwitchAutoPlay(
+      isPlaying: isPlaying,
+      isBuffering: isBuffering,
+      desiredPlaying: desiredPlaying,
+    );
+
+    final activeSub = activeTrack.subtitle;
+    final activeAudio = activeTrack.audio;
+
+    final subtitleExplicitlyOff =
+        explicitPendingSubtitle?.id == 'no' ||
+        (explicitPendingSubtitle == null &&
+            activeSub.id == 'no' &&
+            (userChangedSubtitle || fallbackInitialSubtitleIndex == -1));
+
+    SubtitleTrack? preservedSubtitle;
+    if (explicitPendingSubtitle != null) {
+      preservedSubtitle = explicitPendingSubtitle;
+    } else if (subtitleExplicitlyOff) {
+      preservedSubtitle = SubtitleTrack.no();
+    } else if (activeSub.id.isNotEmpty &&
+        activeSub.id != 'auto' &&
+        activeSub.id != 'no') {
+      preservedSubtitle = activeSub;
+    }
+
+    final preservedAudio =
+        (activeAudio.id.isNotEmpty &&
+            activeAudio.id != 'auto' &&
+            activeAudio.id != 'no')
+        ? activeAudio
+        : null;
+
+    final selectableAudio = availableTracks.audio
+        .where((t) => t.id.isNotEmpty && t.id != 'auto' && t.id != 'no')
+        .toList(growable: false);
+    final selectableEmbeddedSubs = availableTracks.subtitle
+        .where(
+          (t) =>
+              t.id.isNotEmpty &&
+              t.id != 'auto' &&
+              t.id != 'no' &&
+              !t.uri,
+        )
+        .toList(growable: false);
+
+    int? media3AudioIndex;
+    if (preservedAudio != null) {
+      final idx = selectableAudio.indexWhere((t) => t.id == preservedAudio.id);
+      if (idx >= 0) {
+        media3AudioIndex = idx;
+      }
+    } else if (!userChangedAudio) {
+      media3AudioIndex = fallbackInitialAudioIndex;
+    }
+
+    int? media3SubIndex;
+    String? media3ExtUri;
+    if (subtitleExplicitlyOff) {
+      media3SubIndex = -1;
+    } else if (preservedSubtitle != null) {
+      if (preservedSubtitle.uri) {
+        media3ExtUri = preservedSubtitle.id;
+      } else {
+        final idx = selectableEmbeddedSubs.indexWhere(
+          (t) => t.id == preservedSubtitle!.id,
+        );
+        if (idx >= 0) {
+          media3SubIndex = idx;
+        }
+      }
+    } else if (!userChangedSubtitle) {
+      media3SubIndex = fallbackInitialSubtitleIndex;
+    }
+
+    return FiraKernelHandoffPlan(
+      shouldAutoPlay: shouldAutoPlay,
+      subtitleExplicitlyOff: subtitleExplicitlyOff,
+      preservedSubtitleTrack: preservedSubtitle,
+      preservedAudioTrack: preservedAudio,
+      media3InitialAudioIndex: media3AudioIndex,
+      media3InitialSubtitleIndex: media3SubIndex,
+      media3ExternalSubUri: media3ExtUri,
     );
   }
 }

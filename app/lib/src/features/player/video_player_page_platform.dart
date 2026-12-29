@@ -451,7 +451,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
   }
 
   void _maybeReportDirectLiveProgress({bool force = false}) {
-    if (_teardown.isDisposed || _directMediaRef == null) return;
+    if (_teardown.isDisposed || _directMediaRef == null || _switchingKernel || _switchingEpisode || _handingOffToReplacement) return;
     final posMs = _positionVN.value.inMilliseconds;
     if (posMs <= 0 && !force) return;
     final now = DateTime.now();

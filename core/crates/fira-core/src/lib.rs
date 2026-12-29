@@ -1640,19 +1640,34 @@ impl FiraCore {
             .await
     }
 
-    /// 列出同一影片跨本机 / NAS / 媒体服务器聚合的全部可用媒体版本（`SRC-09`）。
+    /// 列出同一影片跨本机 / NAS / 媒体服务器聚合的全部可用媒体版本（按当前激活家庭档案过滤，`SRC-09`）。
     pub async fn list_item_versions(&self, item_id: MediaItemId) -> Result<Vec<MediaVersionEntry>> {
-        self.library.list_item_versions(item_id).await
+        let active = self.get_active_profile().await?;
+        self.library
+            .list_item_versions_for_profile(item_id, Some(active.id))
+            .await
     }
 
-    /// 按本地/局域网优先或画质优先策略为多版本影片智能选择最佳播放版本（`SRC-09`）。
+    /// 按指定家庭档案列出同一影片的全部可用媒体版本（遵守档案内容分级门禁，`SRC-09`）。
+    pub async fn list_item_versions_for_profile(
+        &self,
+        item_id: MediaItemId,
+        profile_id: i64,
+    ) -> Result<Vec<MediaVersionEntry>> {
+        self.library
+            .list_item_versions_for_profile(item_id, Some(profile_id))
+            .await
+    }
+
+    /// 按本地/局域网优先或画质优先策略为多版本影片智能选择最佳播放版本（按当前激活家庭档案过滤，`SRC-09`）。
     pub async fn select_best_version(
         &self,
         item_id: MediaItemId,
         prefer_local: bool,
     ) -> Result<Option<MediaVersionEntry>> {
+        let active = self.get_active_profile().await?;
         self.library
-            .select_best_version(item_id, prefer_local)
+            .select_best_version_for_profile(item_id, Some(active.id), prefer_local)
             .await
     }
 
@@ -4079,7 +4094,10 @@ impl FiraCore {
             .library
             .get_media_detail_for_profile(item_id, profile_id)
             .await?;
-        let versions = self.library.list_item_versions(detail.summary.id).await?;
+        let versions = self
+            .library
+            .list_item_versions_for_profile(detail.summary.id, Some(profile_id))
+            .await?;
         let chosen = versions
             .into_iter()
             .find(|v| v.file_id == file_id)
@@ -4230,7 +4248,14 @@ impl FiraCore {
             if bluray::is_bdmv_descriptor_path(&rel_path) {
                 let playlist_id = bluray::parse_mpls_playlist_id(&rel_path);
                 return self
-                    .resolve_playback_for_bluray_title(detail.summary.id, playlist_id)
+                    .resolve_bluray_playback_with_detail(
+                        detail,
+                        source_id,
+                        Some(source),
+                        rel_path,
+                        streams,
+                        playlist_id,
+                    )
                     .await;
             }
         }
@@ -4982,26 +5007,23 @@ impl FiraCore {
                 .to_string();
             (dir_rel, stem)
         };
-        let match_stem_lower = match_stem.to_ascii_lowercase();
-
-        let matches_video_sub = |sub_name: &str| -> Option<String> {
+        let matches_video_sub = |sub_name: &str, sibling_stems: &[String]| -> Option<String> {
             if sub_name.starts_with('.') {
                 return None;
             }
             let lower = sub_name.to_ascii_lowercase();
-            let (sub_stem, ext) = lower.rsplit_once('.')?;
+            let (_, ext) = lower.rsplit_once('.')?;
             if !PLAYABLE_SUB_EXTS.contains(&ext) {
                 return None;
             }
             if is_disc {
                 return Some(ext.to_string());
             }
-            if sub_stem == match_stem_lower
-                || sub_stem.starts_with(&format!("{match_stem_lower}."))
-                || sub_stem.starts_with(&format!("{match_stem_lower}_"))
-                || sub_stem.starts_with(&format!("{match_stem_lower}-"))
-                || sub_stem.starts_with(&format!("{match_stem_lower} "))
-            {
+            if fira_scanner::sidecar_subtitle_matches_video(
+                sub_name,
+                &match_stem,
+                sibling_stems.iter().map(String::as_str),
+            ) {
                 return Some(ext.to_string());
             }
             None
@@ -5026,33 +5048,35 @@ impl FiraCore {
             } else {
                 PathBuf::from(join_local_path(&base, &search_dir_rel))
             };
+            let match_stem_for_scan = match_stem.clone();
             let scan_res = tokio::task::spawn_blocking(move || {
                 let mut sub_dirs: Vec<(String, PathBuf)> = Vec::new();
+                let mut root_files: Vec<String> = Vec::new();
+                let mut sibling_video_stems: Vec<String> = Vec::new();
                 let mut discovered: Vec<(String, String, String)> = Vec::new();
-                let check_sub = |sub_name: &str| -> Option<String> {
+                let check_sub = |sub_name: &str, sibling_stems: &[String]| -> Option<String> {
                     if sub_name.starts_with('.') {
                         return None;
                     }
                     let lower = sub_name.to_ascii_lowercase();
-                    let (sub_stem, ext) = lower.rsplit_once('.')?;
+                    let (_, ext) = lower.rsplit_once('.')?;
                     if !PLAYABLE_SUB_EXTS.contains(&ext) {
                         return None;
                     }
                     if is_disc {
                         return Some(ext.to_string());
                     }
-                    if sub_stem == match_stem_lower
-                        || sub_stem.starts_with(&format!("{match_stem_lower}."))
-                        || sub_stem.starts_with(&format!("{match_stem_lower}_"))
-                        || sub_stem.starts_with(&format!("{match_stem_lower}-"))
-                        || sub_stem.starts_with(&format!("{match_stem_lower} "))
-                    {
+                    if fira_scanner::sidecar_subtitle_matches_video(
+                        sub_name,
+                        &match_stem_for_scan,
+                        sibling_stems.iter().map(String::as_str),
+                    ) {
                         return Some(ext.to_string());
                     }
                     None
                 };
 
-                // 单次遍历主目录，同时采集同级外挂字幕与 `subs`/`subtitles` 子目录（避免重复 `read_dir`）。
+                // 单次遍历主目录，先采集兄弟视频主干以支持同目录相似片名消歧，同时记录 `subs`/`subtitles` 子目录。
                 if let Ok(rd) = std::fs::read_dir(&dir_fs) {
                     for entry in rd.flatten() {
                         let Ok(ft) = entry.file_type() else {
@@ -5072,17 +5096,24 @@ impl FiraCore {
                                 sub_dirs.push((sub_rel, entry.path()));
                             }
                         } else if ft.is_file() {
-                            if let Some(ext) = check_sub(&name) {
-                                let rel = if search_dir_rel.is_empty() {
-                                    name.clone()
-                                } else {
-                                    format!("{search_dir_rel}/{name}")
-                                };
-                                let norm_key = rel.trim_start_matches('/').to_ascii_lowercase();
-                                if seen.insert(norm_key) {
-                                    discovered.push((rel, name, ext));
-                                }
+                            if !is_disc && fira_scanner::is_video_file(&name) {
+                                let stem = name.rsplit_once('.').map(|(s, _)| s).unwrap_or(&name);
+                                sibling_video_stems.push(stem.to_string());
                             }
+                            root_files.push(name);
+                        }
+                    }
+                }
+                for name in root_files {
+                    if let Some(ext) = check_sub(&name, &sibling_video_stems) {
+                        let rel = if search_dir_rel.is_empty() {
+                            name.clone()
+                        } else {
+                            format!("{search_dir_rel}/{name}")
+                        };
+                        let norm_key = rel.trim_start_matches('/').to_ascii_lowercase();
+                        if seen.insert(norm_key) {
+                            discovered.push((rel, name, ext));
                         }
                     }
                 }
@@ -5097,7 +5128,7 @@ impl FiraCore {
                         let Some(fname) = entry.file_name().to_str().map(str::to_string) else {
                             continue;
                         };
-                        let Some(ext) = check_sub(&fname) else {
+                        let Some(ext) = check_sub(&fname, &sibling_video_stems) else {
                             continue;
                         };
                         let rel = if rel_prefix.is_empty() {
@@ -5146,6 +5177,8 @@ impl FiraCore {
             };
 
         let mut sub_dirs = Vec::new();
+        let mut root_files: Vec<(String, String)> = Vec::new();
+        let mut sibling_video_stems: Vec<String> = Vec::new();
         for entry in entries {
             let Some(fname) = entry.path.file_name().map(str::to_string) else {
                 continue;
@@ -5158,15 +5191,21 @@ impl FiraCore {
                     }
                 }
                 fira_vfs::EntryKind::File => {
-                    if let Some(ext) = matches_video_sub(&fname) {
-                        let rel = entry.path.as_str().to_string();
-                        let norm_key = rel.trim_start_matches('/').to_ascii_lowercase();
-                        if seen.insert(norm_key) {
-                            discovered.push((rel, fname, ext));
-                        }
+                    if !is_disc && fira_scanner::is_video_file(&fname) {
+                        let stem = fname.rsplit_once('.').map(|(s, _)| s).unwrap_or(&fname);
+                        sibling_video_stems.push(stem.to_string());
                     }
+                    root_files.push((entry.path.as_str().to_string(), fname));
                 }
                 fira_vfs::EntryKind::Other => {}
+            }
+        }
+        for (rel, fname) in root_files {
+            if let Some(ext) = matches_video_sub(&fname, &sibling_video_stems) {
+                let norm_key = rel.trim_start_matches('/').to_ascii_lowercase();
+                if seen.insert(norm_key) {
+                    discovered.push((rel, fname, ext));
+                }
             }
         }
         for sd in sub_dirs {
@@ -5180,7 +5219,7 @@ impl FiraCore {
                     let Some(fname) = entry.path.file_name().map(str::to_string) else {
                         continue;
                     };
-                    if let Some(ext) = matches_video_sub(&fname) {
+                    if let Some(ext) = matches_video_sub(&fname, &sibling_video_stems) {
                         let rel = entry.path.as_str().to_string();
                         let norm_key = rel.trim_start_matches('/').to_ascii_lowercase();
                         if seen.insert(norm_key) {
@@ -10580,6 +10619,129 @@ mod tests {
 
         jf_server.abort();
         plex_server.abort();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn scan_and_live_sidecar_subtitles_and_profile_versions_stay_consistent() {
+        let base = std::env::temp_dir().join(format!(
+            "fira_v057_sidecar_and_profile_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let media_dir = base.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        for name in [
+            "Movie.mkv",
+            "Movie.zh-Hans.forced.srt",
+            "Movie2.mkv",
+            "Movie2.srt",
+            "MovieExtra.srt",
+            "Movie.2024.mkv",
+            "Movie.2024.zh.srt",
+        ] {
+            std::fs::write(media_dir.join(name), b"payload").unwrap();
+        }
+
+        let core = FiraCore::open(base.join("data"), None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Local".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+
+        let movies = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 20, 0)
+            .await
+            .unwrap();
+        let movie = movies
+            .iter()
+            .find(|m| m.title.eq_ignore_ascii_case("Movie") && m.year.is_none())
+            .expect("Movie.mkv item");
+
+        // Drop a brand-new sibling subtitle AFTER scan to verify live sidecar discovery uses
+        // the exact same strict matcher & sibling video disambiguation.
+        std::fs::write(media_dir.join("Movie forced.srt"), b"live").unwrap();
+        std::fs::write(media_dir.join("Movie.2024.en.srt"), b"other-movie").unwrap();
+
+        let target = core.resolve_playback(movie.id).await.unwrap();
+        let mut sub_titles: Vec<String> = target
+            .external_subtitles
+            .iter()
+            .map(|s| s.title.clone())
+            .collect();
+        sub_titles.sort();
+        assert_eq!(
+            sub_titles,
+            vec!["Movie forced.srt", "Movie.zh-Hans.forced.srt"]
+        );
+
+        // Profile filtering consistency across list_item_versions / select_best_version / resolve_playback_for_file_and_profile
+        let versions = core.list_item_versions(movie.id).await.unwrap();
+        assert_eq!(versions.len(), 1);
+        let file_id = versions[0].file_id;
+
+        core.set_manual_metadata_override(
+            movie.id,
+            ManualMetadataOverride {
+                overlay_json: Some(serde_json::json!({ "content_rating": "R" })),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let kids = core
+            .library()
+            .create_profile(fira_library::CreateProfileInput {
+                name: "Kids".to_string(),
+                avatar_color: None,
+                is_kids: true,
+                max_rating: Some("PG".to_string()),
+                pin: None,
+            })
+            .await
+            .unwrap();
+
+        let err_ver = core
+            .list_item_versions_for_profile(movie.id, kids.id)
+            .await
+            .unwrap_err();
+        assert_eq!(err_ver.code, ErrorCode::PermissionDenied);
+
+        let err_play = core
+            .resolve_playback_for_file_and_profile(movie.id, file_id, kids.id)
+            .await
+            .unwrap_err();
+        assert_eq!(err_play.code, ErrorCode::PermissionDenied);
+
+        core.set_active_profile(kids.id).await.unwrap();
+        assert_eq!(
+            core.list_item_versions(movie.id).await.unwrap_err().code,
+            ErrorCode::PermissionDenied
+        );
+        assert_eq!(
+            core.select_best_version(movie.id, true)
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::PermissionDenied
+        );
+
         let _ = std::fs::remove_dir_all(&base);
     }
 }

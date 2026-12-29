@@ -74,6 +74,7 @@ class LanSyncStatus {
     this.peers = const [],
     this.lastSyncMs,
     this.lastMerged = 0,
+    this.warning,
   });
 
   final bool enabled;
@@ -82,6 +83,7 @@ class LanSyncStatus {
   final List<LanSyncPeer> peers;
   final int? lastSyncMs;
   final int lastMerged;
+  final String? warning;
 
   factory LanSyncStatus.fromJson(Map<String, dynamic> json) {
     final rawPeers = json['peers'];
@@ -95,6 +97,7 @@ class LanSyncStatus {
         }
       }
     }
+    final rawWarning = json['warning']?.toString().trim();
     return LanSyncStatus(
       enabled: json['enabled'] == true,
       running: json['running'] == true,
@@ -102,6 +105,7 @@ class LanSyncStatus {
       peers: List.unmodifiable(peers),
       lastSyncMs: _asInt(json['last_sync_ms']),
       lastMerged: _asInt(json['last_merged']) ?? 0,
+      warning: (rawWarning == null || rawWarning.isEmpty) ? null : rawWarning,
     );
   }
 }
