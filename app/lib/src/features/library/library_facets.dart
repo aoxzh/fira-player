@@ -127,6 +127,28 @@ enum LibraryMatchStatusFilter {
   };
 }
 
+/// Backend-backed recognition status filter matching `library:items_filtered`.
+enum LibraryRecognitionStatusFilter {
+  all('all'),
+  unmatched('unmatched'),
+  onlineMatched('online_matched'),
+  nfoMatched('nfo_matched'),
+  locked('locked');
+
+  const LibraryRecognitionStatusFilter(this.id);
+  final String id;
+
+  static LibraryRecognitionStatusFilter fromId(String? raw) => switch (raw
+      ?.trim()
+      .toLowerCase()) {
+    'unmatched' => LibraryRecognitionStatusFilter.unmatched,
+    'online_matched' => LibraryRecognitionStatusFilter.onlineMatched,
+    'nfo_matched' => LibraryRecognitionStatusFilter.nfoMatched,
+    'locked' => LibraryRecognitionStatusFilter.locked,
+    _ => LibraryRecognitionStatusFilter.all,
+  };
+}
+
 /// Watch status filter (`all` / `unwatched` / `in_progress` / `watched`).
 enum LibraryWatchStatusFilter {
   all('all'),
@@ -303,6 +325,7 @@ class LibraryFacetFilter {
     this.audioSpecs = const <LibraryAudioSpec>{},
     this.videoCodecs = const <LibraryVideoCodec>{},
     this.matchStatus = LibraryMatchStatusFilter.all,
+    this.recognitionStatus = LibraryRecognitionStatusFilter.all,
     this.watchStatus = LibraryWatchStatusFilter.all,
     this.minRating,
   });
@@ -312,6 +335,7 @@ class LibraryFacetFilter {
   final Set<LibraryAudioSpec> audioSpecs;
   final Set<LibraryVideoCodec> videoCodecs;
   final LibraryMatchStatusFilter matchStatus;
+  final LibraryRecognitionStatusFilter recognitionStatus;
   final LibraryWatchStatusFilter watchStatus;
   final double? minRating;
 
@@ -321,6 +345,7 @@ class LibraryFacetFilter {
       audioSpecs.isEmpty &&
       videoCodecs.isEmpty &&
       matchStatus == LibraryMatchStatusFilter.all &&
+      recognitionStatus == LibraryRecognitionStatusFilter.all &&
       watchStatus == LibraryWatchStatusFilter.all &&
       minRating == null;
 
@@ -330,6 +355,7 @@ class LibraryFacetFilter {
       audioSpecs.length +
       videoCodecs.length +
       (matchStatus != LibraryMatchStatusFilter.all ? 1 : 0) +
+      (recognitionStatus != LibraryRecognitionStatusFilter.all ? 1 : 0) +
       (watchStatus != LibraryWatchStatusFilter.all ? 1 : 0) +
       (minRating != null ? 1 : 0);
 
@@ -339,6 +365,7 @@ class LibraryFacetFilter {
     Set<LibraryAudioSpec>? audioSpecs,
     Set<LibraryVideoCodec>? videoCodecs,
     LibraryMatchStatusFilter? matchStatus,
+    LibraryRecognitionStatusFilter? recognitionStatus,
     LibraryWatchStatusFilter? watchStatus,
     Object? minRating = _facetSentinel,
   }) => LibraryFacetFilter(
@@ -347,6 +374,7 @@ class LibraryFacetFilter {
     audioSpecs: audioSpecs ?? this.audioSpecs,
     videoCodecs: videoCodecs ?? this.videoCodecs,
     matchStatus: matchStatus ?? this.matchStatus,
+    recognitionStatus: recognitionStatus ?? this.recognitionStatus,
     watchStatus: watchStatus ?? this.watchStatus,
     minRating: identical(minRating, _facetSentinel)
         ? this.minRating
@@ -357,7 +385,9 @@ class LibraryFacetFilter {
   bool matchesItem(
     FiraMediaItem item, {
     Set<int>? knownUnmatchedIds,
+    Map<int, Set<LibraryAudioSpec>>? audioSpecsByItemId,
     Set<LibraryAudioSpec>? itemAudioSpecs,
+    Map<int, String>? recognitionStatusByItemId,
   }) {
     if (resolutions.isNotEmpty) {
       final tier = classifyResolutionTier(item.resolutionBadge);
@@ -372,9 +402,21 @@ class LibraryFacetFilter {
       if (codec == null || !videoCodecs.contains(codec)) return false;
     }
     if (audioSpecs.isNotEmpty) {
-      if (itemAudioSpecs == null ||
-          !audioSpecs.any(itemAudioSpecs.contains)) {
+      final resolvedAudio = itemAudioSpecs ?? audioSpecsByItemId?[item.id];
+      if (resolvedAudio == null ||
+          !audioSpecs.any(resolvedAudio.contains)) {
         return false;
+      }
+    }
+    if (recognitionStatus != LibraryRecognitionStatusFilter.all) {
+      final knownStatus = recognitionStatusByItemId?[item.id]?.trim().toLowerCase();
+      if (knownStatus != null && knownStatus.isNotEmpty) {
+        if (knownStatus != recognitionStatus.id) return false;
+      } else if (recognitionStatus == LibraryRecognitionStatusFilter.unmatched &&
+          recognitionStatusByItemId == null) {
+        if (isMediaItemMatched(item, knownUnmatchedIds: knownUnmatchedIds)) {
+          return false;
+        }
       }
     }
     if (matchStatus != LibraryMatchStatusFilter.all) {
@@ -430,6 +472,7 @@ class LibraryFacetFilter {
     'audioSpecs': [for (final a in audioSpecs) a.id],
     'videoCodecs': [for (final v in videoCodecs) v.id],
     'matchStatus': matchStatus.id,
+    'recognitionStatus': recognitionStatus.id,
     'watchStatus': watchStatus.id,
     if (minRating != null) 'minRating': minRating,
   };
@@ -457,6 +500,10 @@ class LibraryFacetFilter {
       matchStatus: LibraryMatchStatusFilter.fromId(
         json['matchStatus']?.toString(),
       ),
+      recognitionStatus: LibraryRecognitionStatusFilter.fromId(
+        json['recognitionStatus']?.toString() ??
+            json['recognition_status']?.toString(),
+      ),
       watchStatus: LibraryWatchStatusFilter.fromId(
         json['watchStatus']?.toString(),
       ),
@@ -470,12 +517,12 @@ class LibraryFacetFilter {
     final au = audioSpecs.map((e) => e.id).toList()..sort();
     final vc = videoCodecs.map((e) => e.id).toList()..sort();
     return '${res.join(',')}|${dr.join(',')}|${au.join(',')}|${vc.join(',')}|'
-        '${matchStatus.id}|${watchStatus.id}|${minRating ?? ''}';
+        '${matchStatus.id}|${recognitionStatus.id}|${watchStatus.id}|${minRating ?? ''}';
   }
 
   /// Builds a backend [FiraLibraryFilter] pushing all SQL-queryable facets
-  /// (`videoCodecs`, `resolutions`, `dynamicRanges`, `watchStatus`, `minRating`)
-  /// before pagination (`LIMIT`/`OFFSET`).
+  /// (`videoCodecs`, `resolutions`, `dynamicRanges`, `watchStatus`, `minRating`,
+  /// `recognitionStatus`) before pagination (`LIMIT`/`OFFSET`).
   FiraLibraryFilter toLibraryFilter(
     LibraryPreferencesState prefs, {
     String? genre,
@@ -491,6 +538,9 @@ class LibraryFacetFilter {
     watchedStateOverride:
         watchStatus == LibraryWatchStatusFilter.all ? null : watchStatus.id,
     minRating: minRating,
+    recognitionStatus: recognitionStatus == LibraryRecognitionStatusFilter.all
+        ? null
+        : recognitionStatus.id,
     limit: limit,
     offset: offset,
   );
@@ -509,7 +559,7 @@ class LibraryFacetFilter {
     return '${activeCustomId ?? 0}|${prefs.kind ?? 'all'}|${genre ?? ''}|'
         '${yearRange.name}|${prefs.uhdOnly}|${prefs.hdrOnly}|'
         '${prefs.hideWatched}|${prefs.favoritesOnly}|${prefs.sortBy}|'
-        '$codecs|$res|$dr|${watchStatus.id}|$rating';
+        '$codecs|$res|$dr|${recognitionStatus.id}|${watchStatus.id}|$rating';
   }
 
   @override
@@ -521,6 +571,7 @@ class LibraryFacetFilter {
           setEquals(audioSpecs, other.audioSpecs) &&
           setEquals(videoCodecs, other.videoCodecs) &&
           matchStatus == other.matchStatus &&
+          recognitionStatus == other.recognitionStatus &&
           watchStatus == other.watchStatus &&
           minRating == other.minRating;
 
@@ -531,6 +582,7 @@ class LibraryFacetFilter {
     Object.hashAllUnordered(audioSpecs),
     Object.hashAllUnordered(videoCodecs),
     matchStatus,
+    recognitionStatus,
     watchStatus,
     minRating,
   );

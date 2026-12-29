@@ -25,6 +25,7 @@ import 'family_profiles_card.dart';
 import 'lan_sync_card.dart';
 import 'media_integrations_card.dart';
 import 'playback_engine_card.dart';
+import 'scraper_providers_section.dart';
 import 'scrobbler_settings_card.dart';
 import 'settings_backup_card.dart';
 import 'settings_card_primitives.dart';
@@ -698,6 +699,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               ),
                           ],
                         ),
+                        const ScraperProvidersSection(),
                         const SizedBox(height: FiraSpacing.lg),
                         SettingsGroupContainer(
                           children: [

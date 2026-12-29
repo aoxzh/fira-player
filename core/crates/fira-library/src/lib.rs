@@ -58,10 +58,10 @@ pub use nsfw::{
 };
 pub use offline::{OfflineDownloadRecord, OfflineStatus};
 pub use profiles::{
-    hash_profile_pin, item_allowed_for_profile, normalize_avatar_color, normalize_rating_ceiling,
-    verify_profile_pin_hash, ContentRatingTier, CreateProfileInput, ProfileWatchProgress,
-    SaveProfileProgressInput, UpdateProfileInput, UserProfile, DEFAULT_AVATAR_COLOR,
-    DEFAULT_OWNER_PROFILE_UID,
+    hash_profile_pin, item_allowed_for_profile, normalize_avatar_color,
+    normalize_blocked_source_ids, normalize_rating_ceiling, verify_profile_pin_hash,
+    ContentRatingTier, CreateProfileInput, ProfileWatchProgress, SaveProfileProgressInput,
+    UpdateProfileInput, UserProfile, DEFAULT_AVATAR_COLOR, DEFAULT_OWNER_PROFILE_UID,
 };
 pub use server_ingest::ServerMediaEntry;
 pub use stats::{
@@ -472,7 +472,7 @@ fn load_media_detail_for_profile_in_db(
     let mut ep_stmt = conn.prepare_cached(ep_sql).db()?;
     let ep_candidates =
         profiles::collect_profile_candidates(&mut ep_stmt, params![id.0, profile_id])?;
-    let needs_filter = profile.is_kids || profile.max_rating.is_some();
+    let needs_filter = profile.has_item_restrictions();
     let mut episodes = Vec::with_capacity(ep_candidates.len());
     for ep_cand in ep_candidates {
         if needs_filter
@@ -678,8 +678,34 @@ impl Library {
             } else {
                 None
             };
-            let versions =
+            let mut versions =
                 versions::list_item_versions_in_db(conn, detail.summary.id).unwrap_or_default();
+            let blocked_sources = profile.effective_blocked_source_ids();
+            if !blocked_sources.is_empty() {
+                versions.retain(|v| !blocked_sources.contains(&v.source_id.0));
+                if detail
+                    .source_id
+                    .is_some_and(|sid| blocked_sources.contains(&sid.0))
+                {
+                    if let Some(first_allowed) = versions.first() {
+                        detail.source_id = Some(first_allowed.source_id);
+                        detail.file_path = Some(first_allowed.path.clone());
+                        detail.file_size = first_allowed.size_bytes;
+                        detail.container = first_allowed.container.clone();
+                        detail.streams = load_file_streams_in_db(conn, first_allowed.file_id)
+                            .unwrap_or_default();
+                        primary_file_id = Some(first_allowed.file_id);
+                    } else {
+                        return Err(FiraError::new(
+                            ErrorCode::PermissionDenied,
+                            format!(
+                                "media item {item_id} is restricted for profile '{}'",
+                                profile.name
+                            ),
+                        ));
+                    }
+                }
+            }
             let mut sources: HashMap<SourceId, SourceRecord> = HashMap::new();
             for v in &versions {
                 if let std::collections::hash_map::Entry::Vacant(slot) = sources.entry(v.source_id)

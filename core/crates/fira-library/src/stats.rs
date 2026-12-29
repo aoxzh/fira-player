@@ -258,7 +258,7 @@ fn load_profile_progress_rows(
         )
     };
 
-    let needs_rating = profile.is_some_and(|p| p.is_kids || p.max_rating.is_some());
+    let needs_rating = profile.is_some_and(UserProfile::has_item_restrictions);
     let mut stmt = conn.prepare(sql).db()?;
     let rows = stmt
         .query_map(rusqlite::params_from_iter(vals.iter()), |r| {
@@ -320,7 +320,7 @@ fn compute_viewing_stats_in_conn(
     recent_limit: u32,
 ) -> Result<ComputedStatsBundle> {
     let limit = recent_limit.clamp(1, 50) as usize;
-    let needs_rating = profile.is_some_and(|p| p.is_kids || p.max_rating.is_some());
+    let needs_rating = profile.is_some_and(UserProfile::has_item_restrictions);
 
     // Scan non-NSFW catalog rows once so counts, 4K/HDR, decades, codecs, and genre breakdowns stay 100% consistent under Kids/rating filters.
     let mut total_movies = 0u64;

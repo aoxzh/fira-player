@@ -379,6 +379,32 @@ class _PlaybackEngineSettingsCardState
               settings.copyWith(enableDoviP5ShaderFallback: v),
             ),
           ),
+          if (!kIsWeb && Platform.isWindows)
+            SwitchListTile(
+              key: const Key('settings_auto_windows_hdr_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                _pickQualityLocale(
+                  locale,
+                  en: 'Auto-Enable Windows System HDR (Restore on Exit)',
+                  zhHans: '播放 HDR 时自动开启 Windows 系统 HDR（退出恢复）',
+                  zhHant: '播放 HDR 時自動開啟 Windows 系統 HDR（結束恢復）',
+                  ja: 'HDR 再生時に Windows システム HDR を自動有効化（終了時に復元）',
+                ),
+              ),
+              subtitle: Text(
+                _pickQualityLocale(
+                  locale,
+                  en: 'Switches only the active monitor to HDR on Win10/Win11 24H2+ without touching ACM, and restores it when playback stops.',
+                  zhHans: '仅在播放 HDR/杜比视界内容时切换当前显示器，兼容 Win11 24H2 ACM，退出或切换内核时自动恢复。',
+                  zhHant: '僅在播放 HDR/杜比視界內容時切換目前顯示器，相容 Win11 24H2 ACM，結束或切換核心時自動恢復。',
+                  ja: 'Win10/Win11 24H2+ で ACM に触れず現在のモニターのみ HDR に切り替え、終了時や切替時に元へ戻します。',
+                ),
+              ),
+              value: settings.autoWindowsHdr,
+              onChanged: (v) =>
+                  notifier.update(settings.copyWith(autoWindowsHdr: v)),
+            ),
           const SizedBox(height: FiraSpacing.md),
 
           LayoutBuilder(

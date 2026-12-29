@@ -62,6 +62,7 @@ class PlayerEngineSettings {
     this.diskCacheEnabled = false,
     this.diskCacheMaxGb = 2,
     this.enableDoviP5ShaderFallback = true,
+    this.autoWindowsHdr = false,
   });
 
   final FiraHwdecMode hwdecMode;
@@ -108,6 +109,10 @@ class PlayerEngineSettings {
   /// Whether to attach the clean-room portable Dolby Vision Profile 5
   /// IPT-PQ-c2 -> BT.709 GLSL fallback shader when `vo=gpu-next` is unavailable.
   final bool enableDoviP5ShaderFallback;
+
+  /// Opt-in Windows automatic per-monitor HDR activation during HDR playback,
+  /// restoring the original display HDR state on teardown / backend switch.
+  final bool autoWindowsHdr;
 
   /// Shared setting keys synchronized with `StorageCacheCard`.
   static const String playbackCacheEnabledSettingKey = 'playback.cache_enabled';
@@ -174,6 +179,7 @@ class PlayerEngineSettings {
     bool? diskCacheEnabled,
     int? diskCacheMaxGb,
     bool? enableDoviP5ShaderFallback,
+    bool? autoWindowsHdr,
   }) {
     final nextMode =
         audioPassthroughMode ??
@@ -233,6 +239,7 @@ class PlayerEngineSettings {
       diskCacheMaxGb: (diskCacheMaxGb ?? this.diskCacheMaxGb).clamp(1, 10),
       enableDoviP5ShaderFallback:
           enableDoviP5ShaderFallback ?? this.enableDoviP5ShaderFallback,
+      autoWindowsHdr: autoWindowsHdr ?? this.autoWindowsHdr,
     );
   }
 
@@ -319,6 +326,7 @@ class PlayerEngineSettings {
         'diskCacheEnabled': diskCacheEnabled,
         'diskCacheMaxGb': diskCacheMaxGb,
         'enableDoviP5ShaderFallback': enableDoviP5ShaderFallback,
+        'autoWindowsHdr': autoWindowsHdr,
       };
 
   factory PlayerEngineSettings.fromJson(Map<String, dynamic> json) {
@@ -476,6 +484,9 @@ class PlayerEngineSettings {
       enableDoviP5ShaderFallback: json['enableDoviP5ShaderFallback'] is bool
           ? json['enableDoviP5ShaderFallback'] as bool
           : true,
+      autoWindowsHdr: json['autoWindowsHdr'] is bool
+          ? json['autoWindowsHdr'] as bool
+          : false,
     );
   }
 
@@ -818,7 +829,8 @@ class PlayerEngineSettings {
       other.afrAllowNonSeamless == afrAllowNonSeamless &&
       other.diskCacheEnabled == diskCacheEnabled &&
       other.diskCacheMaxGb == diskCacheMaxGb &&
-      other.enableDoviP5ShaderFallback == enableDoviP5ShaderFallback;
+      other.enableDoviP5ShaderFallback == enableDoviP5ShaderFallback &&
+      other.autoWindowsHdr == autoWindowsHdr;
 
   @override
   int get hashCode => Object.hashAll([
@@ -858,6 +870,7 @@ class PlayerEngineSettings {
         diskCacheEnabled,
         diskCacheMaxGb,
         enableDoviP5ShaderFallback,
+        autoWindowsHdr,
       ]);
 }
 

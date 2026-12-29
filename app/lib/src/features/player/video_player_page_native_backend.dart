@@ -220,6 +220,14 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       externalSubtitles: _mergedExternalSubtitles,
     );
     if (_teardown.isDisposed || !mounted) return false;
+    final isWinAutoHdr = !kIsWeb && Platform.isWindows && engineSettings.autoWindowsHdr;
+    if (isWinAutoHdr &&
+        FiraPlaybackBackendResolver.targetLooksHdrOrDolbyVision(
+          title: widget.target.title, uri: widget.target.uri, container: widget.target.container,
+        )) {
+      await _triggerWinAutoHdr(engineSettings, trigger: 'hint');
+      if (_teardown.isDisposed || !mounted) return false;
+    }
     if (desired == FiraActivePlaybackKernel.androidMedia3) {
       final resumeStart = widget.startFromBeginning
           ? Duration.zero
@@ -248,6 +256,9 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       }
     } else {
       _ensureTextureVideoController(engineSettings);
+    }
+    if (isWinAutoHdr && !(_pcNativeHdr?.enabledWindowsHdr ?? false)) {
+      unawaited(_triggerWinAutoHdr(engineSettings, trigger: 'probed', probe: true));
     }
     return false;
   }
@@ -331,14 +342,33 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       return false;
     }
     _update(() => _activeKernel = FiraActivePlaybackKernel.pcNativeHdrMpv);
+    if (!kIsWeb && Platform.isWindows && settings.autoWindowsHdr && att.hdrDisplayActive && att.sdrWhiteNits > 0) {
+      unawaited(PcNativeHdrSurfaceController.applySubtitleLuminanceToPlayer(
+        player: _player, sdrWhiteNits: att.sdrWhiteNits,
+        baseLuminance: ref.read(subtitleStyleConfigProvider).luminance,
+        formatMpvSubColor: (l) => formatMpvColor(ref.read(subtitleStyleConfigProvider).colorPreset.color, luminance: l),
+      ));
+    }
     unawaited(
       AppDiagnosticLog.instance.info(
         'Player',
-        'PC Native HDR vo=gpu-next attached (${att.backend}, hdrActive=${att.hdrDisplayActive}, maxNits=${att.maxLuminanceNits.toStringAsFixed(0)})',
+        'PC Native HDR vo=gpu-next attached (${att.backend}, hdrActive=${att.hdrDisplayActive}, maxNits=${att.maxLuminanceNits.toStringAsFixed(0)}, sdrWhite=${att.sdrWhiteNits.toStringAsFixed(0)})',
       ),
     );
     return true;
   }
+
+  Future<bool> _triggerWinAutoHdr(PlayerEngineSettings s, {required String trigger, bool probe = false}) =>
+      (_pcNativeHdr ??= PcNativeHdrSurfaceController()).runWindowsAutoHdr(
+        trigger: trigger, probe: probe, autoWindowsHdr: s.autoWindowsHdr, player: _player,
+        isActive: () => !_teardown.isDisposed && mounted,
+        updateColorspaceHint: () => _isPcNativeHdrActive,
+        gammaHint: () => _videoParams.gamma, colorMatrixHint: () => _videoParams.colormatrix,
+        baseSubtitleLuminance: () => ref.read(subtitleStyleConfigProvider).luminance,
+        formatMpvSubColor: (l) => formatMpvColor(ref.read(subtitleStyleConfigProvider).colorPreset.color, luminance: l),
+        onLog: (lv, m) => unawaited(lv == 'warn' ? AppDiagnosticLog.instance.warn('Player', m) : AppDiagnosticLog.instance.info('Player', m)),
+        onChanged: () => _showTransient(const FiraTransientFeedback(icon: Icons.hdr_on_rounded, label: 'Windows HDR · Auto', accentColor: FiraPalette.darkFlameGold)),
+      );
 
   /// Starts playback on Android's native Media3 / ExoPlayer (`SurfaceView` hardware
   /// `video/dolby-vision` + 10-bit HDR10/HLG). Returns `false` if unavailable so caller
@@ -720,6 +750,12 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       }
 
       if (nextKernel == FiraActivePlaybackKernel.pcNativeHdrMpv) {
+        if (!kIsWeb && Platform.isWindows && engineSettings.autoWindowsHdr &&
+            (FiraPlaybackBackendResolver.targetLooksHdrOrDolbyVision(title: widget.target.title, uri: widget.target.uri, container: widget.target.container) ||
+                (await PcNativeHdrSurfaceController.probeVideoHdrSignal(_player, gammaHint: _videoParams.gamma, colorMatrixHint: _videoParams.colormatrix) ?? false))) {
+          await _triggerWinAutoHdr(engineSettings, trigger: 'switch');
+          if (_teardown.isDisposed || !mounted) return;
+        }
         final ok = await _tryStartPcNativeHdrSurface(engineSettings);
         if (ok) {
           unawaited(_onV042MediaOpened(isMedia3: false));

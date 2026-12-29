@@ -331,8 +331,12 @@ impl Library {
         profile_id: Option<i64>,
     ) -> Result<Vec<MediaVersionEntry>> {
         self.read(move |conn| {
-            if let Some(pid) = profile_id {
-                let profile = profiles::load_profile_by_id(conn, pid)?;
+            let mut blocked_ids: &[i64] = &[];
+            let profile = match profile_id {
+                Some(pid) => Some(profiles::load_profile_by_id(conn, pid)?),
+                None => None,
+            };
+            if let Some(ref prof) = profile {
                 let item_row: Option<(Option<i64>, String, i64)> = conn
                     .query_row(
                         "SELECT parent_id, COALESCE(overlay_json, ''), COALESCE(is_nsfw, 0)
@@ -349,8 +353,8 @@ impl Library {
                     )));
                 };
                 let nsfw_blocked = is_nsfw != 0
-                    && (profile.is_kids
-                        || profile
+                    && (prof.is_kids
+                        || prof
                             .max_rating
                             .as_deref()
                             .and_then(profiles::ContentRatingTier::parse)
@@ -358,7 +362,7 @@ impl Library {
                 if nsfw_blocked
                     || !profiles::item_allowed_for_profile_in_db(
                         conn,
-                        &profile,
+                        prof,
                         item_id.0,
                         parent_id,
                         &overlay_json,
@@ -368,12 +372,20 @@ impl Library {
                         ErrorCode::PermissionDenied,
                         format!(
                             "media item {item_id} is restricted for profile '{}'",
-                            profile.name
+                            prof.name
                         ),
                     ));
                 }
+                blocked_ids = prof.effective_blocked_source_ids();
             }
-            list_item_versions_in_db(conn, item_id)
+            let versions = list_item_versions_in_db(conn, item_id)?;
+            if blocked_ids.is_empty() {
+                return Ok(versions);
+            }
+            Ok(versions
+                .into_iter()
+                .filter(|v| !blocked_ids.contains(&v.source_id.0))
+                .collect())
         })
         .await
     }

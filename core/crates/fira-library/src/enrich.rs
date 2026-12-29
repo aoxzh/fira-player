@@ -867,6 +867,34 @@ impl Library {
         .await
     }
 
+    /// 读取指定条目的 `overlay_json` 与数据库级 `is_nsfw` 标记（供播放器隐私门禁与 Zero-FRB 查询复用）。
+    pub async fn get_item_overlay_and_nsfw(
+        &self,
+        item_id: MediaItemId,
+    ) -> Result<(JsonValue, bool)> {
+        self.read(move |conn| {
+            let row: Option<(String, i32)> = conn
+                .query_row(
+                    "SELECT COALESCE(overlay_json, '{}'), COALESCE(is_nsfw, 0)
+                     FROM media_item WHERE id = ?1",
+                    params![item_id.0],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .db()?;
+            let Some((raw, is_nsfw)) = row else {
+                return Err(FiraError::not_found(format!(
+                    "media item {item_id} not found"
+                )));
+            };
+            let val: JsonValue = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
+            let adult_flag = val.get("adult").and_then(JsonValue::as_bool) == Some(true)
+                || val.get("is_nsfw").and_then(JsonValue::as_bool) == Some(true);
+            Ok((val, is_nsfw != 0 || adult_flag))
+        })
+        .await
+    }
+
     /// 写入手动元数据覆盖与外部数据库 ID 绑定（`overlay_json` / `tmdb_id` / `bangumi_id` / `imdb_id`），
     /// 刷新 FTS5 搜索索引，并追加 [`EntityKind::MediaOverlay`] 跨设备同步操作。
     pub async fn set_manual_metadata_override(

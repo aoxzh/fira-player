@@ -204,6 +204,7 @@ class DesktopPlatformBridge {
 
   // Media session throttling state (macOS Now Playing / Linux MPRIS2)
   bool _mediaSessionActive = false;
+  bool _redactActiveSession = false;
   DateTime? _lastStatePushAt;
   bool? _lastIsPlaying;
   Duration _lastPosition = Duration.zero;
@@ -390,22 +391,29 @@ class DesktopPlatformBridge {
     double speed = 1.0,
     bool canSkipNext = false,
     bool canSkipPrev = false,
+    bool isSensitive = false,
+    bool redactMetadata = false,
   }) async {
     if (_disposed || !isDesktopMediaSessionSupported) return false;
     _ensureAttached();
 
-    final cleanTitle = title.trim().isEmpty ? 'Fira Player' : title.trim();
+    final shouldRedact = isSensitive || redactMetadata;
+    _redactActiveSession = shouldRedact;
+    final cleanTitle = shouldRedact
+        ? FiraMediaSessionBridge.redactedTitle
+        : (title.trim().isEmpty ? 'Fira Player' : title.trim());
+    final cleanSubtitle = shouldRedact ? '' : (subtitle?.trim() ?? '');
     final safeDurMs = duration.inMilliseconds < 0 ? 0 : duration.inMilliseconds;
     final safePosMs = position.inMilliseconds < 0 ? 0 : position.inMilliseconds;
     final safeSpeed = (speed.isFinite && speed > 0) ? speed : 1.0;
-    final cleanArt = artworkUrl?.trim();
+    final cleanArt = shouldRedact ? null : artworkUrl?.trim();
 
     try {
       final ok = await _channel.invokeMethod<bool>(
         'startMediaSession',
         <String, Object>{
           'title': cleanTitle,
-          'subtitle': subtitle?.trim() ?? '',
+          'subtitle': cleanSubtitle,
           if (cleanArt != null && cleanArt.isNotEmpty) 'artworkUrl': cleanArt,
           'durationMs': safeDurMs,
           'isPlaying': isPlaying,
@@ -446,18 +454,25 @@ class DesktopPlatformBridge {
     String? subtitle,
     String? artworkUrl,
     bool force = false,
+    bool isSensitive = false,
+    bool redactMetadata = false,
   }) async {
     if (_disposed || !isDesktopMediaSessionSupported) return false;
     _ensureAttached();
 
+    final shouldRedact = isSensitive || redactMetadata || _redactActiveSession;
+    if (isSensitive || redactMetadata) {
+      _redactActiveSession = true;
+    }
     final now = _clock();
     final safeSpeed = (speed.isFinite && speed > 0) ? speed : 1.0;
-    final cleanArt = artworkUrl?.trim();
+    final cleanArt = shouldRedact ? null : artworkUrl?.trim();
     final stateChanged = _lastIsPlaying != isPlaying ||
         (_lastSpeed - safeSpeed).abs() > 0.01 ||
         _lastCanSkipNext != canSkipNext ||
         _lastCanSkipPrev != canSkipPrev ||
         (duration != null && duration != _lastDuration) ||
+        shouldRedact ||
         title != null ||
         subtitle != null ||
         (cleanArt != null && cleanArt.isNotEmpty);
@@ -496,8 +511,14 @@ class DesktopPlatformBridge {
           if (duration != null)
             'durationMs':
                 duration.inMilliseconds < 0 ? 0 : duration.inMilliseconds,
-          if (title != null) 'title': title.trim(),
-          if (subtitle != null) 'subtitle': subtitle.trim(),
+          if (shouldRedact)
+            'title': FiraMediaSessionBridge.redactedTitle
+          else if (title != null)
+            'title': title.trim(),
+          if (shouldRedact)
+            'subtitle': ''
+          else if (subtitle != null)
+            'subtitle': subtitle.trim(),
           if (cleanArt != null && cleanArt.isNotEmpty) 'artworkUrl': cleanArt,
         },
       );
@@ -514,6 +535,7 @@ class DesktopPlatformBridge {
   /// Clears macOS Now Playing / Linux MPRIS2 playback session cleanly.
   Future<bool> stopMediaSession() async {
     _mediaSessionActive = false;
+    _redactActiveSession = false;
     if (_disposed || !isDesktopMediaSessionSupported) return false;
     try {
       final ok = await _channel.invokeMethod<bool>('stopMediaSession');

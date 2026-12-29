@@ -219,7 +219,7 @@ fn query_smart_items(
         _ => "mi.added_at DESC",
     };
     let limit = rules.limit.clamp(1, 500) as usize;
-    let needs_rating_filter = profile.is_some_and(|p| p.is_kids || p.max_rating.is_some());
+    let needs_rating_filter = profile.is_some_and(UserProfile::has_item_restrictions);
     sql.push_str(&format!(" ORDER BY {order}"));
     if !needs_rating_filter {
         values.push(Value::Integer(limit as i64));
@@ -279,7 +279,7 @@ fn query_manual_items(
            AND COALESCE(mi.is_nsfw, 0) = 0
          ORDER BY ci.position ASC, ci.added_at DESC"
     );
-    let needs_rating_filter = profile.is_some_and(|p| p.is_kids || p.max_rating.is_some());
+    let needs_rating_filter = profile.is_some_and(UserProfile::has_item_restrictions);
     let mut stmt = conn.prepare(&sql).db()?;
     let rows = stmt
         .query_map(rusqlite::params_from_iter(values), |r| {

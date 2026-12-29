@@ -29,6 +29,7 @@ import '../player/player_video_dsp.dart';
 import '../player/subtitle_style_sheet.dart';
 import 'app_updater.dart';
 import 'auto_sync_controller.dart';
+import 'scraper_providers_section.dart';
 import 'storage_cache_card.dart';
 
 /// Current JSON backup schema version.
@@ -86,11 +87,20 @@ const List<String> _kDeniedSecretFragments = <String>[
   'trakt',
   'simkl',
   'anilist',
+  'fanart_api_key',
+  'tvdb_api_key',
+  'tvdb_pin',
+  'omdb_api_key',
   'opensubtitles',
   'dandanplay',
   'ai_translator',
   '__fira_cmd__',
 ];
+
+/// Exact secret keys explicitly denied from plaintext backup export/import.
+const Set<String> _kDeniedExactKeys = <String>{
+  ...ScraperProviderSettingKeys.allSecretKeys,
+};
 
 /// Exact keys permitted by the strict non-secret allowlist.
 const Set<String> _kAllowedExactKeys = <String>{
@@ -179,6 +189,7 @@ const List<String> kSettingsBackupKnownCoreKeys = <String>[
 bool isSecretSettingsKey(String key) {
   final normalized = key.trim().toLowerCase();
   if (normalized.isEmpty) return true;
+  if (_kDeniedExactKeys.contains(normalized)) return true;
   for (final frag in _kDeniedSecretFragments) {
     if (normalized.contains(frag)) return true;
   }

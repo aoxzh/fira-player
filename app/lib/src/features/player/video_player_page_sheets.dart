@@ -554,6 +554,9 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
 
   void _maybeTriggerScrobble(Duration pos) {
     _maybePrefetchNextEpisode(pos);
+    if (_isSensitivePlayback || isSensitivePlaybackTarget(widget.target)) {
+      return;
+    }
     final durMs = _durationVN.value.inMilliseconds > 0
         ? _durationVN.value.inMilliseconds : widget.target.durationMs;
     if (durMs <= 0 || widget.target.itemId <= 0) return;

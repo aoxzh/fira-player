@@ -15,6 +15,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../../bridge/app_diagnostic_log.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
+import '../../bridge/fira_media_extra_metadata.dart';
 import '../../bridge/fira_official_plugins_provider.dart';
 import '../../bridge/fira_player_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
@@ -113,6 +114,7 @@ class VideoPlayerPage extends ConsumerStatefulWidget {
     this.cellularGuard,
     this.androidDeviceBridge,
     this.artworkUrl,
+    this.isSensitive = false,
   });
 
   final FiraPlaybackTarget target;
@@ -144,6 +146,10 @@ class VideoPlayerPage extends ConsumerStatefulWidget {
   final PlayerCellularGuard? cellularGuard;
   final AndroidPlayerDeviceBridge? androidDeviceBridge;
   final String? artworkUrl;
+
+  /// Marks this playback session as sensitive (NSFW / Vault) so OS media
+  /// sessions redact title/subtitle/artwork and external scrobbling is skipped.
+  final bool isSensitive;
 
   @override
   ConsumerState<VideoPlayerPage> createState() => _VideoPlayerPageState();
@@ -188,6 +194,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   bool _usesAndroidHardwareVolume = false;
   double _lastAppliedSoftwareVolume = 100.0;
   String? _resolvedArtworkUrl;
+  bool _isSensitivePlayback = false;
   Timer? _batteryPollTimer;
   late final DesktopPlatformBridge _desktopPlatform;
   StreamSubscription<FiraMediaSessionAction>? _desktopMediaSub;
@@ -295,7 +302,11 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     _desktopPlatform.isPipActiveVN.addListener(_onDesktopPipChanged);
     _cellularGuard = widget.cellularGuard ?? PlayerCellularGuard();
     _directMediaRef = parseDirectModeItemUid(widget.target.itemUid);
-    _resolvedArtworkUrl = _resolveInitialArtworkUrl();
+    _isSensitivePlayback =
+        widget.isSensitive || isSensitivePlaybackTarget(widget.target);
+    _resolvedArtworkUrl = _isSensitivePlayback
+        ? null
+        : _resolveInitialArtworkUrl();
     _initAndroidPip(); _initAndroidBrightness(); _initMobileSystemControls();
     _sleepTimer = PlayerSleepTimerController(
       onTriggerPause: () {
@@ -542,7 +553,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
       unawaited(PlayerGesturePrefs.applyToPlayer(_player, gesturePrefs));
       if (isOptical) unawaited(_attachDiscMenuActiveObserver());
       unawaited(_reapplyLibmpvPlaybackStateAfterOpen(engineSettings));
-      _startPlatformMediaSession(engineSettings);
+      unawaited(_startPlatformMediaSession(engineSettings));
       unawaited(_loadSeriesSkipPreferences());
       unawaited(_loadPersistedIntros());
       unawaited(_loadChaptersDelayed());

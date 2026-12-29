@@ -383,6 +383,13 @@ CREATE INDEX IF NOT EXISTS idx_media_item_sfw_top_rating_v2
     WHERE is_nsfw = 0 AND parent_id IS NULL;
 "#;
 
+const MIGRATION_0018_PROFILE_BLOCKED_SOURCES: &str = r#"
+-- Fira Player（焰狮影院）分档案媒体源访问控制列表（Migration 0018）
+
+ALTER TABLE user_profile
+    ADD COLUMN blocked_source_ids_json TEXT NOT NULL DEFAULT '[]';
+"#;
+
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_initial.sql")),
     (2, include_str!("../migrations/0002_enrich.sql")),
@@ -401,6 +408,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (15, MIGRATION_0015_OFFLINE_RELIABILITY),
     (16, MIGRATION_0016_VIDEO_BOOKMARKS),
     (17, MIGRATION_0017_HOT_SORT_INDEXES),
+    (18, MIGRATION_0018_PROFILE_BLOCKED_SOURCES),
 ];
 
 /// 执行所有未应用的 SQL 迁移，返回是否发生了结构变更。
@@ -783,5 +791,23 @@ mod tests {
                 .expect("check migration 17 index");
             assert_eq!(exists, 1, "missing index {idx}");
         }
+
+        // 验证 Migration 18 的分档案媒体源 ACL 列已创建且默认为 '[]'
+        let acl_col: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('user_profile') WHERE name = 'blocked_source_ids_json'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("check migration 18 blocked_source_ids_json column");
+        assert_eq!(acl_col, 1, "missing blocked_source_ids_json column");
+        let owner_acl: String = conn
+            .query_row(
+                "SELECT blocked_source_ids_json FROM user_profile WHERE uid = 'owner'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("query owner blocked_source_ids_json");
+        assert_eq!(owner_acl, "[]");
     }
 }

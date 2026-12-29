@@ -18,6 +18,7 @@ import '../features/library/library_state.dart';
 import '../layout/tv_focus.dart';
 import '../theme/theme.dart';
 import '../widgets/fira_adaptive_sheet.dart';
+export 'profile_blocked_sources_dialog.dart';
 
 /// Parses `#RRGGBB` avatar hex strings safely, falling back to Fira Flame Orange.
 Color parseProfileAvatarColor(String hex) {

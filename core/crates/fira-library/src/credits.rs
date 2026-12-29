@@ -238,6 +238,9 @@ pub struct LibraryFilter {
     /// 仅收藏影片。
     #[serde(default)]
     pub favorites_only: bool,
+    /// 可选元数据识别状态筛选：`all` / `unmatched` / `online_matched` / `nfo_matched` / `locked`。
+    #[serde(default)]
+    pub recognition_status: Option<String>,
     /// 排序方式。
     #[serde(default)]
     pub sort_by: LibrarySortBy,
@@ -268,6 +271,7 @@ impl Default for LibraryFilter {
             min_rating: None,
             watched_state: WatchedStateFilter::All,
             favorites_only: false,
+            recognition_status: None,
             sort_by: LibrarySortBy::AddedDesc,
             limit: default_filter_limit(),
             offset: 0,
@@ -492,6 +496,53 @@ pub(crate) fn append_extended_library_filters_sql(
             " AND mi.rating IS NOT NULL AND mi.rating >= ?{}",
             values.len()
         ));
+    }
+
+    // 5. Recognition status (zero SQL added when None / "" / "all" to preserve Migration 17 fast-path)
+    if let Some(raw_status) = filter.recognition_status.as_deref() {
+        let status = raw_status.trim().to_ascii_lowercase();
+        let ov = "CASE WHEN json_valid(mi.overlay_json) THEN mi.overlay_json ELSE '{}' END";
+        let has_nfo_sql = format!(
+            "(COALESCE(json_extract({ov}, '$.local_nfo'), 0) = 1 \
+              OR COALESCE(json_extract({ov}, '$.has_local_nfo'), 0) = 1 \
+              OR LOWER(COALESCE(json_extract({ov}, '$.source'), '')) = 'nfo' \
+              OR COALESCE(json_extract({ov}, '$.nfo_fingerprint'), '') != '')"
+        );
+        match status.as_str() {
+            "" | "all" => {}
+            "unmatched" => {
+                sql.push_str(&format!(
+                    " AND (LOWER(COALESCE(json_extract({ov}, '$.recognition_status'), '')) = 'unmatched' \
+                       OR (mi.uid LIKE 'h:%' \
+                           AND COALESCE(json_extract({ov}, '$.recognition_status'), '') = '' \
+                           AND NOT {has_nfo_sql}))"
+                ));
+            }
+            "nfo_matched" => {
+                sql.push_str(&format!(
+                    " AND (LOWER(COALESCE(json_extract({ov}, '$.recognition_status'), '')) = 'nfo_matched' \
+                       OR (COALESCE(json_extract({ov}, '$.recognition_status'), '') = '' \
+                           AND {has_nfo_sql}))"
+                ));
+            }
+            "online_matched" => {
+                sql.push_str(&format!(
+                    " AND (LOWER(COALESCE(json_extract({ov}, '$.recognition_status'), '')) = 'online_matched' \
+                       OR (COALESCE(json_extract({ov}, '$.recognition_status'), '') = '' \
+                           AND NOT {has_nfo_sql} \
+                           AND (mi.uid LIKE 'tmdb:%' OR mi.uid LIKE 'imdb:%' OR mi.uid LIKE 'bangumi:%' \
+                                OR mi.uid LIKE 'tvdb:%' OR mi.uid LIKE 'anilist:%' OR mi.uid LIKE 'itunes:%' \
+                                OR mi.uid LIKE 'tvmaze:%')))"
+                ));
+            }
+            "locked" => {
+                sql.push_str(&format!(
+                    " AND (COALESCE(json_extract({ov}, '$.lock_data'), 0) = 1 \
+                       OR COALESCE(json_extract({ov}, '$.lockdata'), 0) = 1)"
+                ));
+            }
+            _ => {}
+        }
     }
 }
 
@@ -946,8 +997,7 @@ impl Library {
                 })
                 .db()?;
 
-            let needs_rating_filter =
-                profile.as_ref().is_some_and(|p| p.is_kids || p.max_rating.is_some());
+            let needs_rating_filter = profile.as_ref().is_some_and(UserProfile::has_item_restrictions);
             let mut credits = Vec::new();
             let mut roles = Vec::new();
             let mut seen_roles = HashSet::new();
@@ -1095,7 +1145,7 @@ impl Library {
             };
             let needs_filter = profile
                 .as_ref()
-                .is_some_and(|p| p.is_kids || p.max_rating.is_some());
+                .is_some_and(UserProfile::has_item_restrictions);
             if !needs_filter {
                 let mut stmt = conn
                     .prepare_cached(
@@ -1211,8 +1261,11 @@ impl Library {
                 None => None,
             };
             let needs_rating_filter =
-                profile.as_ref().is_some_and(|p| p.is_kids || p.max_rating.is_some());
-            let overlay_col = if needs_rating_filter {
+                profile.as_ref().is_some_and(UserProfile::has_item_restrictions);
+            let overlay_col = if profile
+                .as_ref()
+                .is_some_and(|p| p.is_kids || p.max_rating.is_some())
+            {
                 "COALESCE(mi.overlay_json, '')"
             } else {
                 "''"
@@ -2033,6 +2086,162 @@ mod tests {
                 "query `{name}` did not use Migration 17 partial index: {joined}"
             );
         }
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[tokio::test]
+    async fn recognition_status_filter_covers_unmatched_online_nfo_locked_and_all() {
+        let db_path = temp_db("recognition_status");
+        let lib = Library::open(&db_path).expect("open db");
+        let sid = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Local".into(),
+                addresses: vec!["/media".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .expect("add source");
+
+        let mk = |path: &str, nfo: Option<ParsedNfo>| ScannedVideo {
+            path: VfsPath::parse(path).expect("path"),
+            size: 1024,
+            mtime_ms: 1000,
+            parsed: parse_video_filename(path, None),
+            nfo,
+            series_nfo: None,
+            probe: None,
+            external_subtitles: vec![],
+            sidecar_poster: None,
+            sidecar_backdrop: None,
+            sidecar_episode_thumb: None,
+            season_nfo: None,
+            sidecar_clearlogo: None,
+            sidecar_season_poster: None,
+        };
+
+        lib.ingest_scanned_videos(
+            sid,
+            vec![
+                mk("Unmatched Raw (2020).mkv", None),
+                mk("Online Matched (2021).mkv", None),
+                mk(
+                    "Nfo Matched (2022).mkv",
+                    Some(ParsedNfo {
+                        kind: Some(NfoKind::Movie),
+                        title: Some("Nfo Matched".into()),
+                        year: Some(2022),
+                        tmdb_id: Some(22222),
+                        ..Default::default()
+                    }),
+                ),
+                mk("Locked Movie (2023).mkv", None),
+                mk("Explicit Unmatched (2024).mkv", None),
+            ],
+        )
+        .await
+        .expect("ingest");
+
+        let all = lib
+            .list_items_filtered(LibraryFilter::default())
+            .await
+            .expect("all default");
+        assert_eq!(all.len(), 5);
+
+        let by_title = |name: &str| all.iter().find(|m| m.title == name).expect(name).id;
+        let unmatched_id = by_title("Unmatched Raw");
+        let online_id = by_title("Online Matched");
+        let nfo_id = by_title("Nfo Matched");
+        let locked_id = by_title("Locked Movie");
+        let explicit_unmatched_id = by_title("Explicit Unmatched");
+
+        // Promote online_id to tmdb: uid without NFO flag, lock locked_id, and tag explicit_unmatched_id.
+        lib.write(move |conn| {
+            conn.execute(
+                "UPDATE media_item SET uid = 'tmdb:movie:11111', overlay_json = '{}' WHERE id = ?1",
+                params![online_id.0],
+            )
+            .db()?;
+            conn.execute(
+                "UPDATE media_item SET uid = 'tmdb:movie:33333', overlay_json = '{\"lock_data\":true,\"recognition_status\":\"online_matched\"}' WHERE id = ?1",
+                params![locked_id.0],
+            )
+            .db()?;
+            conn.execute(
+                "UPDATE media_item SET uid = 'tmdb:movie:44444', overlay_json = '{\"recognition_status\":\"unmatched\"}' WHERE id = ?1",
+                params![explicit_unmatched_id.0],
+            )
+            .db()?;
+            conn.execute(
+                "UPDATE media_item SET overlay_json = '{\"local_nfo\":true}' WHERE id = ?1",
+                params![nfo_id.0],
+            )
+            .db()?;
+            Ok(())
+        })
+        .await
+        .expect("seed overlays");
+
+        let all_explicit = lib
+            .list_items_filtered(LibraryFilter {
+                recognition_status: Some("all".into()),
+                ..LibraryFilter::default()
+            })
+            .await
+            .expect("all explicit");
+        assert_eq!(all_explicit.len(), 5);
+
+        let unmatched = lib
+            .list_items_filtered(LibraryFilter {
+                recognition_status: Some("unmatched".into()),
+                ..LibraryFilter::default()
+            })
+            .await
+            .expect("unmatched");
+        let mut unmatched_ids: Vec<i64> = unmatched.iter().map(|m| m.id.0).collect();
+        unmatched_ids.sort_unstable();
+        let mut expected_unmatched = vec![unmatched_id.0, explicit_unmatched_id.0];
+        expected_unmatched.sort_unstable();
+        assert_eq!(unmatched_ids, expected_unmatched);
+
+        let online = lib
+            .list_items_filtered(LibraryFilter {
+                recognition_status: Some("online_matched".into()),
+                ..LibraryFilter::default()
+            })
+            .await
+            .expect("online");
+        let mut online_ids: Vec<i64> = online.iter().map(|m| m.id.0).collect();
+        online_ids.sort_unstable();
+        let mut expected_online = vec![online_id.0, locked_id.0];
+        expected_online.sort_unstable();
+        assert_eq!(online_ids, expected_online);
+
+        let nfo = lib
+            .list_items_filtered(LibraryFilter {
+                recognition_status: Some("nfo_matched".into()),
+                ..LibraryFilter::default()
+            })
+            .await
+            .expect("nfo");
+        assert_eq!(nfo.len(), 1);
+        assert_eq!(nfo[0].id, nfo_id);
+
+        let locked = lib
+            .list_items_filtered(LibraryFilter {
+                recognition_status: Some("locked".into()),
+                ..LibraryFilter::default()
+            })
+            .await
+            .expect("locked");
+        assert_eq!(locked.len(), 1);
+        assert_eq!(locked[0].id, locked_id);
 
         let _ = std::fs::remove_file(&db_path);
     }

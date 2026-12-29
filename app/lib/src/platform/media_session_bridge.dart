@@ -184,6 +184,10 @@ class FiraMediaSessionBridge {
   /// Native -> Dart callback method name.
   static const String onMediaActionMethod = 'onMediaAction';
 
+  /// Placeholder title sent to OS media sessions when metadata is redacted for
+  /// sensitive (NSFW / Vault) playback so zero real title/artwork leaks.
+  static const String redactedTitle = 'Private Playback';
+
   /// Global singleton instance for production code.
   static final FiraMediaSessionBridge instance = FiraMediaSessionBridge._();
 
@@ -203,6 +207,7 @@ class FiraMediaSessionBridge {
   bool _attached = false;
   bool _disposed = false;
   bool _sessionActive = false;
+  bool _redactActiveSession = false;
 
   /// Whether the current host platform implements `dev.fira.player/media_session`.
   bool get isSupported =>
@@ -235,20 +240,28 @@ class FiraMediaSessionBridge {
     double speed = 1.0,
     bool canSkipNext = false,
     bool canSkipPrev = false,
+    bool isSensitive = false,
+    bool redactMetadata = false,
   }) async {
     if (_disposed || !isSupported) return false;
     _ensureAttached();
 
-    final cleanTitle = title.trim().isEmpty ? 'Fira Player' : title.trim();
+    final shouldRedact = isSensitive || redactMetadata;
+    _redactActiveSession = shouldRedact;
+    final cleanTitle = shouldRedact
+        ? redactedTitle
+        : (title.trim().isEmpty ? 'Fira Player' : title.trim());
+    final cleanSubtitle = shouldRedact ? '' : (subtitle?.trim() ?? '');
+    final safeArtwork = shouldRedact ? null : artworkPath?.trim();
     final safeDurationMs = duration.inMilliseconds < 0 ? 0 : duration.inMilliseconds;
     final safePositionMs = position.inMilliseconds < 0 ? 0 : position.inMilliseconds;
     final safeSpeed = (speed.isFinite && speed > 0) ? speed : 1.0;
 
     final args = <String, Object?>{
       'title': cleanTitle,
-      'subtitle': subtitle?.trim() ?? '',
+      'subtitle': cleanSubtitle,
       'durationMs': safeDurationMs,
-      'artworkPath': artworkPath?.trim(),
+      'artworkPath': safeArtwork,
       'backgroundAudioEnabled': backgroundAudioEnabled,
       'isPlaying': isPlaying,
       'positionMs': safePositionMs,
@@ -284,10 +297,16 @@ class FiraMediaSessionBridge {
     String? subtitle,
     String? artworkPath,
     bool? backgroundAudioEnabled,
+    bool isSensitive = false,
+    bool redactMetadata = false,
   }) async {
     if (_disposed || !isSupported) return false;
     _ensureAttached();
 
+    final shouldRedact = isSensitive || redactMetadata || _redactActiveSession;
+    if (isSensitive || redactMetadata) {
+      _redactActiveSession = true;
+    }
     final safePositionMs = position.inMilliseconds < 0 ? 0 : position.inMilliseconds;
     final safeSpeed = (speed.isFinite && speed > 0) ? speed : 1.0;
 
@@ -299,9 +318,9 @@ class FiraMediaSessionBridge {
       'canSkipPrev': canSkipPrev,
       if (duration != null)
         'durationMs': duration.inMilliseconds < 0 ? 0 : duration.inMilliseconds,
-      if (title != null) 'title': title.trim(),
-      if (subtitle != null) 'subtitle': subtitle.trim(),
-      if (artworkPath != null) 'artworkPath': artworkPath.trim(),
+      if (shouldRedact) 'title': redactedTitle else if (title != null) 'title': title.trim(),
+      if (shouldRedact) 'subtitle': '' else if (subtitle != null) 'subtitle': subtitle.trim(),
+      if (!shouldRedact && artworkPath != null) 'artworkPath': artworkPath.trim(),
       'backgroundAudioEnabled': ?backgroundAudioEnabled,
     };
 
@@ -339,6 +358,7 @@ class FiraMediaSessionBridge {
   /// flyout, and abandons audio focus cleanly.
   Future<bool> stopSession() async {
     _sessionActive = false;
+    _redactActiveSession = false;
     if (_disposed || !isSupported) return false;
     try {
       final ok = await _channel.invokeMethod<bool>('stopSession');

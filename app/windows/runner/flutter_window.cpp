@@ -296,11 +296,66 @@ void FlutterWindow::SetupNativeHdrSurfaceChannel() {
               flutter::EncodableValue(std::string("d3d11"));
           out[flutter::EncodableValue("hdrDisplayActive")] =
               flutter::EncodableValue(res.hdr_display_active);
+          out[flutter::EncodableValue("hdrSupported")] =
+              flutter::EncodableValue(res.hdr_supported);
+          out[flutter::EncodableValue("acmActive")] =
+              flutter::EncodableValue(res.acm_active);
+          out[flutter::EncodableValue("sdrWhiteNits")] =
+              flutter::EncodableValue(res.sdr_white_nits);
           out[flutter::EncodableValue("maxLuminanceNits")] =
               flutter::EncodableValue(res.max_luminance_nits);
           out[flutter::EncodableValue("isQualcommAdreno")] =
               flutter::EncodableValue(res.is_qualcomm_adreno);
           result->Success(flutter::EncodableValue(std::move(out)));
+          return;
+        }
+        if (method == "queryHdrCapability") {
+          HWND target_hwnd = flutter_controller_ && flutter_controller_->view()
+                                 ? flutter_controller_->view()->GetNativeWindow()
+                                 : GetHandle();
+          auto cap =
+              hdr_surface_controller_.QueryWindowsHdrCapability(target_hwnd);
+          flutter::EncodableMap out;
+          out[flutter::EncodableValue("supported")] =
+              flutter::EncodableValue(cap.supported);
+          out[flutter::EncodableValue("active")] =
+              flutter::EncodableValue(cap.active);
+          out[flutter::EncodableValue("acmActive")] =
+              flutter::EncodableValue(cap.acm_active);
+          out[flutter::EncodableValue("sdrWhiteNits")] =
+              flutter::EncodableValue(cap.sdr_white_nits);
+          out[flutter::EncodableValue("maxLuminanceNits")] =
+              flutter::EncodableValue(cap.max_luminance_nits);
+          result->Success(flutter::EncodableValue(std::move(out)));
+          return;
+        }
+        if (method == "setWindowsHdr") {
+          bool enable = false;
+          if (const auto* map =
+                  std::get_if<flutter::EncodableMap>(call.arguments())) {
+            enable = GetBoolArg(*map, "enable").value_or(false);
+          }
+          HWND target_hwnd = flutter_controller_ && flutter_controller_->view()
+                                 ? flutter_controller_->view()->GetNativeWindow()
+                                 : GetHandle();
+          auto res =
+              hdr_surface_controller_.SetWindowsHdr(target_hwnd, enable);
+          flutter::EncodableMap out;
+          out[flutter::EncodableValue("ok")] = flutter::EncodableValue(res.ok);
+          out[flutter::EncodableValue("active")] =
+              flutter::EncodableValue(res.active);
+          out[flutter::EncodableValue("changed")] =
+              flutter::EncodableValue(res.changed);
+          out[flutter::EncodableValue("strategy")] =
+              flutter::EncodableValue(res.strategy);
+          out[flutter::EncodableValue("sdrWhiteNits")] =
+              flutter::EncodableValue(res.sdr_white_nits);
+          result->Success(flutter::EncodableValue(std::move(out)));
+          return;
+        }
+        if (method == "restoreWindowsHdr") {
+          result->Success(flutter::EncodableValue(
+              hdr_surface_controller_.RestoreWindowsHdr()));
           return;
         }
         if (method == "setRect") {
@@ -416,6 +471,7 @@ void FlutterWindow::OnDestroy() {
     desktop_platform_channel_->SetMethodCallHandler(nullptr);
     desktop_platform_channel_ = nullptr;
   }
+  hdr_surface_controller_.RestoreWindowsHdr();
   hdr_surface_controller_.Detach();
   if (hdr_surface_channel_) {
     hdr_surface_channel_->SetMethodCallHandler(nullptr);

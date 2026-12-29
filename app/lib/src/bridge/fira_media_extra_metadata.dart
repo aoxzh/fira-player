@@ -71,6 +71,11 @@ class FiraMediaExtraMetadata {
     this.tags = const <String>[],
     this.setName,
     this.collectionId,
+    this.isNsfw = false,
+    this.recognitionStatus,
+    this.contentRating,
+    this.posterWidth,
+    this.posterHeight,
   });
 
   static const FiraMediaExtraMetadata empty = FiraMediaExtraMetadata();
@@ -87,6 +92,11 @@ class FiraMediaExtraMetadata {
   final List<String> tags;
   final String? setName;
   final String? collectionId;
+  final bool isNsfw;
+  final String? recognitionStatus;
+  final String? contentRating;
+  final int? posterWidth;
+  final int? posterHeight;
 
   bool get hasClearlogo =>
       localClearlogo != null && localClearlogo!.trim().isNotEmpty;
@@ -194,7 +204,9 @@ class FiraMediaExtraMetadata {
     return FiraMediaExtraMetadata(
       localNfo: json['local_nfo'] == true,
       lockData: json['lock_data'] == true,
-      localClearlogo: _cleanString(json['local_clearlogo']),
+      localClearlogo:
+          _cleanString(json['local_clearlogo']) ??
+          _cleanString(json['clearlogo_url']),
       seasonPosters: Map<int, String>.unmodifiable(seasonPosters),
       seasons: Map<int, FiraSeasonExtraMetadata>.unmodifiable(seasons),
       tagline: _cleanString(json['tagline']),
@@ -204,6 +216,11 @@ class FiraMediaExtraMetadata {
       tags: _cleanStringList(json['tags']),
       setName: _cleanString(json['set_name']),
       collectionId: _cleanString(json['collection_id']),
+      isNsfw: json['is_nsfw'] == true || json['adult'] == true,
+      recognitionStatus: _cleanString(json['recognition_status']),
+      contentRating: _cleanString(json['content_rating']),
+      posterWidth: _parseInt(json['poster_width']),
+      posterHeight: _parseInt(json['poster_height']),
     );
   }
 }

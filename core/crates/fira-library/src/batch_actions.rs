@@ -246,7 +246,7 @@ impl Library {
             };
             let needs_rating = profile
                 .as_ref()
-                .is_some_and(|p| p.is_kids || p.max_rating.is_some());
+                .is_some_and(UserProfile::has_item_restrictions);
             let mut seen = HashSet::new();
             let mut allowed = Vec::new();
             for id in item_ids {
@@ -335,7 +335,7 @@ impl Library {
                 None => None,
             };
             let needs_rating =
-                profile.as_ref().is_some_and(|p| p.is_kids || p.max_rating.is_some());
+                profile.as_ref().is_some_and(UserProfile::has_item_restrictions);
             let is_member = profile
                 .as_ref()
                 .is_some_and(|p| p.uid != DEFAULT_OWNER_PROFILE_UID);

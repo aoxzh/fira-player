@@ -373,6 +373,32 @@ class FamilyProfilesSettingsCard extends ConsumerWidget {
                             ),
                           ),
                         ),
+                      if (!p.isOwner && active.isOwner)
+                        IconButton(
+                          key: Key('settings_profile_acl_${p.id}'),
+                          tooltip: _familyLocaleText(
+                            locale,
+                            en: 'Source Access Control',
+                            zhHans: '媒体源访问权限',
+                            zhHant: '媒體來源存取權限',
+                            ja: 'ソースアクセス制御',
+                          ),
+                          onPressed: () async {
+                            final ok = await _ensureParentAuthorized(
+                              context,
+                              ref,
+                              active,
+                              profiles,
+                              targetProfile: p,
+                            );
+                            if (!ok || !context.mounted) return;
+                            await showProfileBlockedSourcesDialog(
+                              context,
+                              profile: p,
+                            );
+                          },
+                          icon: const Icon(Icons.folder_off_outlined, size: 18),
+                        ),
                       IconButton(
                         key: Key('settings_profile_edit_${p.id}'),
                         tooltip: _familyLocaleText(

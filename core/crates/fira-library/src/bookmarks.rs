@@ -371,7 +371,7 @@ impl Library {
             for row in rows {
                 let raw = row.db()?;
                 if let Some(ref prof) = profile {
-                    if prof.is_kids || prof.max_rating.is_some() {
+                    if prof.has_item_restrictions() {
                         if let Some(mid) = raw.entry.item_id {
                             if !item_allowed_for_profile_in_db(
                                 conn,

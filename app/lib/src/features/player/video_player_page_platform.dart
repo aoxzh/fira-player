@@ -202,7 +202,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     } catch (_) {}
   }
 
-  void _startPlatformMediaSession(PlayerEngineSettings settings) {
+  Future<void> _startPlatformMediaSession(PlayerEngineSettings settings) async {
     if (_teardown.isDisposed) return;
     final dur = _durationVN.value > Duration.zero
         ? _durationVN.value
@@ -223,11 +223,21 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     void handlePrev() { if (!_teardown.isDisposed) _zapPrevious(); }
     void handleStop() { if (!_teardown.isDisposed && mounted) unawaited(_exitPlayer()); }
 
+    if (!_isSensitivePlayback && widget.target.itemId > 0) {
+      try {
+        final extra = await _core.getMediaExtraMetadata(widget.target.itemId);
+        if (extra.isNsfw) {
+          _isSensitivePlayback = true;
+          _resolvedArtworkUrl = null;
+        }
+      } catch (_) {}
+    }
     unawaited(_platformSession.startMediaSession(
       target: widget.target, backgroundAudioEnabled: settings.backgroundAudioPlayback,
       isPlaying: _playing, position: _positionVN.value, duration: dur, speed: _speed,
       canSkipNext: _hasSkipNext, canSkipPrev: _hasSkipPrev,
-      artworkUrl: _resolvedArtworkUrl,
+      artworkUrl: _isSensitivePlayback ? null : _resolvedArtworkUrl,
+      isSensitive: _isSensitivePlayback,
       onPlay: handlePlay, onPause: handlePause, onTogglePlayPause: handleToggle,
       onSeekTo: handleSeekTo, onSeekRelative: handleSeekRel,
       onNext: handleNext, onPrevious: handlePrev, onStop: handleStop,
@@ -244,13 +254,20 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
         onNext: handleNext, onPrevious: handlePrev, onStop: handleStop,
       );
       unawaited(_desktopPlatform.startMediaSession(
-        title: widget.target.title, subtitle: widget.target.subtitle,
-        artworkUrl: _resolvedArtworkUrl, duration: dur,
+        title: _isSensitivePlayback
+            ? FiraMediaSessionBridge.redactedTitle
+            : widget.target.title,
+        subtitle: _isSensitivePlayback ? '' : widget.target.subtitle,
+        artworkUrl: _isSensitivePlayback ? null : _resolvedArtworkUrl,
+        duration: dur,
         isPlaying: _playing, position: _positionVN.value, speed: _speed,
         canSkipNext: _hasSkipNext, canSkipPrev: _hasSkipPrev,
+        isSensitive: _isSensitivePlayback,
       ));
     }
-    unawaited(_fetchMediaSessionArtworkIfNeeded());
+    if (!_isSensitivePlayback) {
+      unawaited(_fetchMediaSessionArtworkIfNeeded());
+    }
   }
 
   void _syncPlatformMediaSession({
@@ -262,17 +279,20 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
   }) {
     if (_teardown.isDisposed) return;
     final pos = overridePosition ?? _positionVN.value;
+    final safeArtwork = _isSensitivePlayback ? null : artworkUrl;
     unawaited(_platformSession.syncPlaybackState(
       isPlaying: _playing, position: pos, speed: _speed,
       canSkipNext: _hasSkipNext, canSkipPrev: _hasSkipPrev,
-      duration: duration, artworkUrl: artworkUrl,
+      duration: duration, artworkUrl: safeArtwork,
       backgroundAudioEnabled: backgroundAudioEnabled, force: force,
+      isSensitive: _isSensitivePlayback,
     ));
     if (_desktopPlatform.isDesktopMediaSessionSupported) {
       unawaited(_desktopPlatform.updateMediaSession(
         isPlaying: _playing, position: pos, speed: _speed,
         canSkipNext: _hasSkipNext, canSkipPrev: _hasSkipPrev,
-        duration: duration, artworkUrl: artworkUrl, force: force,
+        duration: duration, artworkUrl: safeArtwork, force: force,
+        isSensitive: _isSensitivePlayback,
       ));
     }
   }
@@ -950,43 +970,5 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
         ),
       ),
     );
-  }
-
-  void _cycleSubtitleTrack() {
-    final list = <SubtitleTrack>[
-      ..._tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no'),
-      SubtitleTrack.no(),
-    ];
-    if (list.isEmpty) return;
-    final curIdx = list.indexWhere((t) => t.id == _activeTrack.subtitle.id);
-    final next = list[(curIdx + 1) % list.length];
-    unawaited(_selectSubtitleTrack(next));
-    final l10n = AppLocalizations.of(context);
-    _showTransient(FiraTransientFeedback(
-      icon: Icons.subtitles_rounded,
-      label: next.id == 'no'
-          ? l10n.playerSubtitlesOff
-          : (next.title ?? next.language ?? 'Sub #${next.id}'),
-      accentColor: FiraPalette.darkFlameGold,
-    ));
-  }
-
-  void _applyQuickShaderSlot(int slot) {
-    final target = switch (slot) {
-      1 => FiraShaderPreset.anime4kFast,
-      2 => FiraShaderPreset.anime4kBalanced,
-      3 => FiraShaderPreset.cinemaSharpen,
-      _ => FiraShaderPreset.off,
-    };
-    final next = (slot > 0 && _shaderPreset == target) ? FiraShaderPreset.off : target;
-    _update(() => _shaderPreset = next);
-    _persistEngineSettings((s) => s.copyWith(shaderPreset: next));
-    unawaited(_applyShaderPreset());
-    final isZhLocale = Localizations.localeOf(context).languageCode == 'zh';
-    _showTransient(FiraTransientFeedback(
-      icon: Icons.auto_awesome_rounded,
-      label: shaderPresetLabel(next, isZhLocale),
-      accentColor: FiraPalette.darkFlameGold,
-    ));
   }
 }

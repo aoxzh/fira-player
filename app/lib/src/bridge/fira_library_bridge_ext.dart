@@ -40,9 +40,57 @@ class FiraGenreCount {
 }
 
 /// Zero-FRB JSON RPC query prefix for standard filtered library items with
-/// extended SQL-pushed facets (`video_codecs`, `resolutions`, `dynamic_ranges`, `min_rating`).
+/// extended SQL-pushed facets (`video_codecs`, `resolutions`, `dynamic_ranges`,
+/// `min_rating`, `recognition_status`).
 const String kFiraQueryLibraryItemsFilteredPrefix =
     '__fira_query__:library:items_filtered:';
+
+/// Zero-FRB query prefix for a profile's blocked (hidden) source IDs.
+const String kFiraQueryProfileBlockedSourcesPrefix =
+    '__fira_query__:profile:blocked_sources:';
+
+/// Zero-FRB command prefix for updating a profile's blocked source IDs.
+const String kFiraCmdProfileSetBlockedSourcesPrefix =
+    '__fira_cmd__:profile:set_blocked_sources:';
+
+/// Encodes the JSON payload for `__fira_cmd__:profile:set_blocked_sources:<json>`.
+String encodeProfileBlockedSourcesPayload({
+  required int profileId,
+  required Iterable<int> blockedSourceIds,
+}) {
+  final ids = blockedSourceIds.where((id) => id > 0).toSet().toList()..sort();
+  return jsonEncode(<String, Object>{
+    'profile_id': profileId,
+    'blocked_source_ids': ids,
+  });
+}
+
+/// Parses the JSON array (e.g. `[1, 2]`) returned by
+/// `__fira_query__:profile:blocked_sources:<profile_id>`.
+Set<int> parseBlockedSourceIdsJson(String? raw) {
+  final trimmed = raw?.trim() ?? '';
+  if (trimmed.isEmpty) return const <int>{};
+  try {
+    final decoded = jsonDecode(trimmed);
+    final Iterable<Object?>? list = switch (decoded) {
+      final List<dynamic> l => l,
+      final Map<dynamic, dynamic> m when m['blocked_source_ids'] is List =>
+        m['blocked_source_ids'] as List<dynamic>,
+      _ => null,
+    };
+    if (list == null) return const <int>{};
+    final out = <int>{};
+    for (final entry in list) {
+      final parsed = entry is int
+          ? entry
+          : (entry is num ? entry.toInt() : int.tryParse('$entry'));
+      if (parsed != null && parsed > 0) out.add(parsed);
+    }
+    return Set<int>.unmodifiable(out);
+  } catch (_) {
+    return const <int>{};
+  }
+}
 
 /// Multi-dimensional library filter query (LIB-06).
 @immutable
@@ -58,6 +106,7 @@ class FiraLibraryFilter {
     this.resolutions = const <String>[],
     this.dynamicRanges = const <String>[],
     this.minRating,
+    this.recognitionStatus,
     this.watchedState = 'all',
     this.favoritesOnly = false,
     this.sortBy = 'added_desc',
@@ -77,6 +126,10 @@ class FiraLibraryFilter {
   final List<String> dynamicRanges;
   final double? minRating;
 
+  /// Optional recognition status filter:
+  /// `"all"` | `"unmatched"` | `"online_matched"` | `"nfo_matched"` | `"locked"`.
+  final String? recognitionStatus;
+
   /// `"all"` | `"unwatched"` | `"in_progress"` | `"watched"`.
   final String watchedState;
   final bool favoritesOnly;
@@ -91,7 +144,10 @@ class FiraLibraryFilter {
       videoCodecs.isNotEmpty ||
       resolutions.isNotEmpty ||
       dynamicRanges.isNotEmpty ||
-      minRating != null;
+      minRating != null ||
+      (recognitionStatus != null &&
+          recognitionStatus!.trim().isNotEmpty &&
+          recognitionStatus != 'all');
 
   Map<String, dynamic> toRpcJson() => <String, dynamic>{
     'kind': kind,
@@ -104,6 +160,10 @@ class FiraLibraryFilter {
     if (resolutions.isNotEmpty) 'resolutions': resolutions,
     if (dynamicRanges.isNotEmpty) 'dynamic_ranges': dynamicRanges,
     if (minRating != null) 'min_rating': minRating,
+    if (recognitionStatus != null &&
+        recognitionStatus!.trim().isNotEmpty &&
+        recognitionStatus != 'all')
+      'recognition_status': recognitionStatus!.trim(),
     'watched_state': watchedState,
     'favorites_only': favoritesOnly,
     'sort_by': sortBy,
@@ -139,6 +199,7 @@ class FiraLibraryFilter {
           listEquals(resolutions, other.resolutions) &&
           listEquals(dynamicRanges, other.dynamicRanges) &&
           minRating == other.minRating &&
+          recognitionStatus == other.recognitionStatus &&
           watchedState == other.watchedState &&
           favoritesOnly == other.favoritesOnly &&
           sortBy == other.sortBy &&
@@ -157,6 +218,7 @@ class FiraLibraryFilter {
     Object.hashAll(resolutions),
     Object.hashAll(dynamicRanges),
     minRating,
+    recognitionStatus,
     watchedState,
     favoritesOnly,
     sortBy,
@@ -2262,6 +2324,35 @@ extension FiraLibraryBridgeExt on FiraCoreService {
     if (hooked != null) return hooked;
     await _ensureRustBridge();
     return rust_api.verifyProfilePin(profileId: profileId, pin: pin);
+  }
+
+  /// Fetches the set of media source IDs hidden from [profileId].
+  Future<Set<int>> getProfileBlockedSources(int profileId) async {
+    if (profileId <= 0) return const <int>{};
+    try {
+      final raw = await getSetting(
+        '$kFiraQueryProfileBlockedSourcesPrefix$profileId',
+      );
+      return parseBlockedSourceIdsJson(raw);
+    } catch (_) {
+      return const <int>{};
+    }
+  }
+
+  /// Replaces the set of media source IDs hidden from [profileId].
+  Future<void> setProfileBlockedSources({
+    required int profileId,
+    required Iterable<int> blockedSourceIds,
+  }) async {
+    if (profileId <= 0) return;
+    final payload = encodeProfileBlockedSourcesPayload(
+      profileId: profileId,
+      blockedSourceIds: blockedSourceIds,
+    );
+    await setSetting(
+      '$kFiraCmdProfileSetBlockedSourcesPrefix$payload',
+      payload,
+    );
   }
 
   /// Lists library items scoped to [profileId] with parental/Kids filtering.

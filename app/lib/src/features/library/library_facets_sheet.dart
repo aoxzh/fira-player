@@ -52,6 +52,47 @@ String matchStatusLabel(Locale locale, LibraryMatchStatusFilter s) =>
       ),
     };
 
+String recognitionStatusLabel(
+  Locale locale,
+  LibraryRecognitionStatusFilter s,
+) => switch (s) {
+  LibraryRecognitionStatusFilter.all => facetL10n(
+    locale,
+    en: 'All',
+    zhHans: '全部',
+    zhHant: '全部',
+    ja: 'すべて',
+  ),
+  LibraryRecognitionStatusFilter.unmatched => facetL10n(
+    locale,
+    en: 'Unmatched',
+    zhHans: '未匹配',
+    zhHant: '未匹配',
+    ja: '未一致',
+  ),
+  LibraryRecognitionStatusFilter.onlineMatched => facetL10n(
+    locale,
+    en: 'Online Matched',
+    zhHans: '在线刮削',
+    zhHant: '線上刮削',
+    ja: 'オンライン一致',
+  ),
+  LibraryRecognitionStatusFilter.nfoMatched => facetL10n(
+    locale,
+    en: 'NFO Matched',
+    zhHans: 'NFO 匹配',
+    zhHant: 'NFO 匹配',
+    ja: 'NFO 一致',
+  ),
+  LibraryRecognitionStatusFilter.locked => facetL10n(
+    locale,
+    en: 'Locked',
+    zhHans: '已锁定',
+    zhHant: '已鎖定',
+    ja: 'ロック済み',
+  ),
+};
+
 String watchStatusLabel(Locale locale, LibraryWatchStatusFilter s) =>
     switch (s) {
       LibraryWatchStatusFilter.all => facetL10n(
@@ -364,6 +405,33 @@ Future<void> showLibraryFiltersSheet({
                     FiraSectionHeader(
                       title: facetL10n(
                         locale,
+                        en: 'Recognition Status',
+                        zhHans: '识别状态',
+                        zhHant: '識別狀態',
+                        ja: '認識状態',
+                      ),
+                    ),
+                    const SizedBox(height: FiraSpacing.xs),
+                    Wrap(
+                      spacing: FiraSpacing.xs,
+                      runSpacing: FiraSpacing.xs,
+                      children: [
+                        for (final rs in LibraryRecognitionStatusFilter.values)
+                          ChoiceChip(
+                            key: Key('library_facet_recognition_${rs.id}'),
+                            label: Text(recognitionStatusLabel(locale, rs)),
+                            selected: localFacets.recognitionStatus == rs,
+                            onSelected: (_) => updateFacets(
+                              localFacets.copyWith(recognitionStatus: rs),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: FiraSpacing.md),
+
+                    FiraSectionHeader(
+                      title: facetL10n(
+                        locale,
                         en: 'Watch Status',
                         zhHans: '观看状态',
                         zhHant: '觀看狀態',
@@ -591,6 +659,20 @@ class LibraryActiveFacetChipsStrip extends StatelessWidget {
           label: Text(matchStatusLabel(locale, facets.matchStatus)),
           onDeleted: () => onUpdateFacets(
             facets.copyWith(matchStatus: LibraryMatchStatusFilter.all),
+          ),
+        ),
+      if (facets.recognitionStatus != LibraryRecognitionStatusFilter.all)
+        InputChip(
+          key: Key(
+            'active_facet_chip_recognition_${facets.recognitionStatus.id}',
+          ),
+          visualDensity: VisualDensity.compact,
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          label: Text(recognitionStatusLabel(locale, facets.recognitionStatus)),
+          onDeleted: () => onUpdateFacets(
+            facets.copyWith(
+              recognitionStatus: LibraryRecognitionStatusFilter.all,
+            ),
           ),
         ),
       if (facets.watchStatus != LibraryWatchStatusFilter.all)

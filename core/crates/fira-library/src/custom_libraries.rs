@@ -242,11 +242,12 @@ struct ProfileFilterCtx {
     is_owner: bool,
     is_kids: bool,
     max_rating: Option<String>,
+    blocked_source_ids: Vec<i64>,
 }
 
 impl ProfileFilterCtx {
     fn has_item_restriction(&self) -> bool {
-        self.is_kids || self.max_rating.is_some()
+        self.is_kids || self.max_rating.is_some() || !self.blocked_source_ids.is_empty()
     }
 }
 
@@ -258,15 +259,24 @@ fn load_profile_ctx(
         return Ok(None);
     };
     conn.query_row(
-        "SELECT id, uid, is_kids, max_rating FROM user_profile WHERE id = ?1",
+        "SELECT id, uid, is_kids, max_rating, COALESCE(blocked_source_ids_json, '[]')
+         FROM user_profile WHERE id = ?1",
         params![pid],
         |r| {
             let uid: String = r.get(1)?;
+            let is_owner = uid == crate::profiles::DEFAULT_OWNER_PROFILE_UID;
+            let blocked_raw: String = r.get(4)?;
+            let blocked_source_ids = if is_owner {
+                Vec::new()
+            } else {
+                crate::profiles::parse_blocked_source_ids(&blocked_raw)
+            };
             Ok(ProfileFilterCtx {
                 id: r.get(0)?,
-                is_owner: uid == crate::profiles::DEFAULT_OWNER_PROFILE_UID,
+                is_owner,
                 is_kids: r.get::<_, i32>(2)? != 0,
                 max_rating: r.get(3)?,
+                blocked_source_ids,
             })
         },
     )
@@ -576,6 +586,13 @@ fn compute_library_stats_and_posters(
     let mut posters = Vec::new();
     for (id, overlay_json, cover) in raw_items {
         let genres = genres_map.get(&id).map(Vec::as_slice).unwrap_or(&[]);
+        if !crate::profiles::item_source_allowed_for_blocked_ids(
+            conn,
+            id,
+            &prof.blocked_source_ids,
+        )? {
+            continue;
+        }
         if item_allowed_for_profile(
             prof.is_kids,
             prof.max_rating.as_deref(),
@@ -1297,6 +1314,16 @@ impl Library {
                 let genres_map = load_item_genres_map(conn, &ids)?;
                 raw.into_iter()
                     .filter(|(s, overlay)| {
+                        if !prof.blocked_source_ids.is_empty()
+                            && !crate::profiles::item_source_allowed_for_blocked_ids(
+                                conn,
+                                s.id.0,
+                                &prof.blocked_source_ids,
+                            )
+                            .unwrap_or(true)
+                        {
+                            return false;
+                        }
                         let genres = genres_map.get(&s.id.0).map(Vec::as_slice).unwrap_or(&[]);
                         item_allowed_for_profile(
                             prof.is_kids,

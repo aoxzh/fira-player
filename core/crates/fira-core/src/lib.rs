@@ -243,6 +243,11 @@ pub const QUERY_PLAYBACK_RENEGOTIATE_PREFIX: &str = "__fira_query__:playback:ren
 pub const QUERY_MEDIA_OVERLAY_PREFIX: &str = "__fira_query__:media:overlay:";
 /// 经 `get_setting` 路由的单条影视外部 ID 只读查询前缀（返回 `{"tmdb_id", "imdb_id", "bangumi_id", "tvdb_id"}`，受当前家庭档案分级门禁保护）。
 pub const QUERY_MEDIA_EXTERNAL_IDS_PREFIX: &str = "__fira_query__:media:external_ids:";
+/// 经 `get_setting` 路由的家庭档案屏蔽媒体源查询前缀（返回 JSON 数组 `[<i64>, ...]`）。
+pub const QUERY_PROFILE_BLOCKED_SOURCES_PREFIX: &str = "__fira_query__:profile:blocked_sources:";
+/// 经 `set_setting` 路由的家庭档案屏蔽媒体源更新命令前缀（载荷 `{"profile_id": <i64>, "blocked_source_ids": [<i64>, ...]}`，支持键后缀或 value）。
+pub const CMD_PROFILE_SET_BLOCKED_SOURCES_PREFIX: &str =
+    "__fira_cmd__:profile:set_blocked_sources:";
 
 /// 播放流运行时元数据与转码能力信息（供播放器画质抽屉与播放信息面板展示）。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -856,14 +861,26 @@ impl FiraCore {
             })?;
             // 强制按当前激活家庭档案执行儿童/分级访问校验，避免绕过详情页门禁读取受限条目的 overlay_json。
             let _ = self.get_media_detail(MediaItemId(item_id)).await?;
-            let val = self
+            let (val, is_nsfw) = self
                 .library
-                .get_item_overlay_json(MediaItemId(item_id))
+                .get_item_overlay_and_nsfw(MediaItemId(item_id))
                 .await?;
-            let encoded = match val {
-                serde_json::Value::Object(map) => serde_json::Value::Object(map).to_string(),
-                _ => "{}".to_string(),
+            let mut map = match val {
+                serde_json::Value::Object(m) => m,
+                _ => serde_json::Map::new(),
             };
+            map.insert("is_nsfw".to_string(), serde_json::Value::Bool(is_nsfw));
+            return Ok(Some(serde_json::Value::Object(map).to_string()));
+        }
+        if let Some(raw_pid) = key.strip_prefix(QUERY_PROFILE_BLOCKED_SOURCES_PREFIX) {
+            let profile_id = raw_pid.trim().parse::<i64>().map_err(|_| {
+                FiraError::invalid(format!(
+                    "invalid profile blocked_sources profile_id: {raw_pid}"
+                ))
+            })?;
+            let blocked = self.library.get_profile_blocked_sources(profile_id).await?;
+            let encoded = serde_json::to_string(&blocked)
+                .map_err(|e| FiraError::internal(format!("encode blocked_sources: {e}")))?;
             return Ok(Some(encoded));
         }
         if key.starts_with("__fira_query__:playback:") {
@@ -1268,6 +1285,34 @@ impl FiraCore {
         }
         if key.starts_with("__fira_cmd__:stats:") {
             return self.handle_stats_cmd(&key, &value).await;
+        }
+        if let Some(suffix) = key.strip_prefix(CMD_PROFILE_SET_BLOCKED_SOURCES_PREFIX) {
+            let payload_raw = if !suffix.trim().is_empty() {
+                suffix.trim()
+            } else {
+                value.trim()
+            };
+            let parsed: serde_json::Value = serde_json::from_str(payload_raw).map_err(|e| {
+                FiraError::invalid(format!(
+                    "invalid profile:set_blocked_sources payload json: {e}"
+                ))
+            })?;
+            let profile_id = parsed
+                .get("profile_id")
+                .and_then(|v| v.as_i64())
+                .ok_or_else(|| {
+                    FiraError::invalid("profile:set_blocked_sources requires integer profile_id")
+                })?;
+            let blocked_source_ids: Vec<i64> = parsed
+                .get("blocked_source_ids")
+                .and_then(|v| v.as_array())
+                .map(|arr| arr.iter().filter_map(|v| v.as_i64()).collect())
+                .unwrap_or_default();
+            let _ = self
+                .library
+                .set_profile_blocked_sources(profile_id, blocked_source_ids)
+                .await?;
+            return Ok(());
         }
         if key == stats_rpc::CMD_SETTING_DELETE {
             return self.handle_setting_delete_cmd(&value).await;
@@ -6482,7 +6527,7 @@ mod tests {
         assert_eq!(target.container, "mkv");
         assert_eq!(target.size_bytes, 16);
 
-        // 7. Remote sidecar caching helper converts VFS PNG into local WebP cache
+        // 7. Remote sidecar caching helper converts VFS PNG into local JPEG cache
         let vfs = LocalVfs::new(&media_dir).expect("local vfs");
         let cache = ArtworkCache::new(data_dir.join("artwork")).expect("artwork cache");
         let cached = cache_remote_sidecar(
@@ -6492,8 +6537,8 @@ mod tests {
             &VfsPath::parse("Dune/poster.png").expect("path"),
         )
         .await
-        .expect("cached webp path");
-        assert!(cached.ends_with(".webp"));
+        .expect("cached jpeg path");
+        assert!(cached.ends_with(".jpg"));
         assert!(Path::new(&cached).is_file());
 
         let _ = std::fs::remove_dir_all(&base_tmp);
@@ -10076,13 +10121,151 @@ mod tests {
             .get(".actors/Jane_Doe.jpg")
             .expect("remote actor thumb must be cached");
         assert!(
-            cached_jane.ends_with(".webp") && Path::new(cached_jane).is_file(),
-            "remote actor thumb should be transcoded to cached WebP: {cached_jane}"
+            cached_jane.ends_with(".jpg") && Path::new(cached_jane).is_file(),
+            "remote actor thumb should be transcoded to cached JPEG: {cached_jane}"
         );
         let cached_john = remote_resolved
             .get("__actor_thumb__:john smith")
             .expect("remote .actors fallback thumb must be cached");
-        assert!(cached_john.ends_with(".webp") && Path::new(cached_john).is_file());
+        assert!(cached_john.ends_with(".jpg") && Path::new(cached_john).is_file());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn profile_blocked_sources_rpc_and_overlay_is_nsfw_flag() {
+        let base = std::env::temp_dir().join(format!(
+            "fira_profile_acl_rpc_{}_{}",
+            std::process::id(),
+            current_unix_ms()
+        ));
+        let data_dir = base.join("data");
+        let media_dir = base.join("media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        std::fs::write(media_dir.join("Movie (2023).mkv"), b"fake").unwrap();
+
+        let core = FiraCore::open(&data_dir, None).await.unwrap();
+        let owner = core
+            .library()
+            .resolve_profile(DEFAULT_OWNER_PROFILE_UID)
+            .await
+            .unwrap();
+        let kids = core
+            .create_profile(CreateProfileInput {
+                name: "Kids".into(),
+                avatar_color: None,
+                is_kids: false,
+                max_rating: None,
+                pin: None,
+            })
+            .await
+            .unwrap();
+
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Restricted".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.scan_source(sid, false).await.unwrap();
+        let items = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 10, 0)
+            .await
+            .unwrap();
+        let movie = &items[0];
+
+        // 1. Owner overlay exposes is_nsfw: false by default, and true when adult flag is set.
+        let overlay_raw = core
+            .get_setting(format!("{QUERY_MEDIA_OVERLAY_PREFIX}{}", movie.id.0))
+            .await
+            .unwrap()
+            .unwrap();
+        let overlay_val: serde_json::Value = serde_json::from_str(&overlay_raw).unwrap();
+        assert_eq!(overlay_val["is_nsfw"], serde_json::json!(false));
+
+        core.library()
+            .set_manual_metadata_override(
+                movie.id,
+                fira_library::ManualMetadataOverride {
+                    overlay_json: Some(serde_json::json!({"adult": true})),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        let overlay_adult_raw = core
+            .get_setting(format!("{QUERY_MEDIA_OVERLAY_PREFIX}{}", movie.id.0))
+            .await
+            .unwrap()
+            .unwrap();
+        let overlay_adult: serde_json::Value = serde_json::from_str(&overlay_adult_raw).unwrap();
+        assert_eq!(overlay_adult["is_nsfw"], serde_json::json!(true));
+
+        // 2. Zero-FRB set/query blocked sources via key suffix and value payload.
+        let payload = serde_json::json!({
+            "profile_id": kids.id,
+            "blocked_source_ids": [sid.0, sid.0, -5],
+        })
+        .to_string();
+        core.set_setting(
+            format!("{CMD_PROFILE_SET_BLOCKED_SOURCES_PREFIX}{payload}"),
+            String::new(),
+        )
+        .await
+        .unwrap();
+        let queried_raw = core
+            .get_setting(format!("{QUERY_PROFILE_BLOCKED_SOURCES_PREFIX}{}", kids.id))
+            .await
+            .unwrap()
+            .unwrap();
+        let queried: Vec<i64> = serde_json::from_str(&queried_raw).unwrap();
+        assert_eq!(queried, vec![sid.0]);
+
+        // Owner rejects non-empty blocked sources.
+        let owner_err = core
+            .set_setting(
+                CMD_PROFILE_SET_BLOCKED_SOURCES_PREFIX.to_string(),
+                serde_json::json!({
+                    "profile_id": owner.id,
+                    "blocked_source_ids": [sid.0],
+                })
+                .to_string(),
+            )
+            .await;
+        assert!(owner_err.is_err());
+
+        // 3. Playback resolution cleanly denies blocked-source item for Kids profile.
+        core.set_active_profile(kids.id).await.unwrap();
+        assert!(core.resolve_playback(movie.id).await.is_err());
+        core.set_active_profile(owner.id).await.unwrap();
+        assert!(core.resolve_playback(movie.id).await.is_ok());
+
+        // 4. Value-only clear resets ACL to empty array.
+        core.set_setting(
+            CMD_PROFILE_SET_BLOCKED_SOURCES_PREFIX.to_string(),
+            serde_json::json!({
+                "profile_id": kids.id,
+                "blocked_source_ids": [],
+            })
+            .to_string(),
+        )
+        .await
+        .unwrap();
+        let cleared_raw = core
+            .get_setting(format!("{QUERY_PROFILE_BLOCKED_SOURCES_PREFIX}{}", kids.id))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(cleared_raw, "[]");
 
         let _ = std::fs::remove_dir_all(&base);
     }

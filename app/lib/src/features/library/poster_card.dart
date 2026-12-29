@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../theme/theme.dart';
+import 'poster_aspect_helper.dart';
 
 bool _isCardActivateKey(LogicalKeyboardKey key) =>
     key == LogicalKeyboardKey.enter ||
@@ -43,6 +44,8 @@ class PosterCard extends StatefulWidget {
     this.selectionMode = false,
     this.isSelected = false,
     this.onSelectionToggle,
+    this.posterWidth,
+    this.posterHeight,
   });
 
   final FiraMediaItem item;
@@ -56,6 +59,10 @@ class PosterCard extends StatefulWidget {
   final bool selectionMode;
   final bool isSelected;
   final VoidCallback? onSelectionToggle;
+
+  /// Optional intrinsic poster dimensions used to pick `BoxFit.cover` vs `BoxFit.contain`.
+  final int? posterWidth;
+  final int? posterHeight;
 
   @override
   State<PosterCard> createState() => _PosterCardState();
@@ -91,7 +98,11 @@ class _PosterCardState extends State<PosterCard> {
     final effectiveUnwatchedCount =
         widget.unwatchedCount ?? (isEpisodic ? item.childCount : 0);
 
-    Widget artwork = _PosterArtwork(item: item);
+    Widget artwork = _PosterArtwork(
+      item: item,
+      posterWidth: widget.posterWidth,
+      posterHeight: widget.posterHeight,
+    );
     if (widget.heroTag != null) {
       artwork = Hero(tag: widget.heroTag!, child: artwork);
     }
@@ -678,50 +689,165 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
   }
 }
 
-class _PosterArtwork extends StatelessWidget {
-  const _PosterArtwork({required this.item, this.preferBackdrop = false});
+class _PosterArtwork extends StatefulWidget {
+  const _PosterArtwork({
+    required this.item,
+    this.preferBackdrop = false,
+    this.posterWidth,
+    this.posterHeight,
+  });
 
   final FiraMediaItem item;
   final bool preferBackdrop;
+  final int? posterWidth;
+  final int? posterHeight;
+
+  @override
+  State<_PosterArtwork> createState() => _PosterArtworkState();
+}
+
+class _PosterArtworkState extends State<_PosterArtwork> {
+  int? _decodedWidth;
+  int? _decodedHeight;
+  ImageStream? _imageStream;
+  ImageStreamListener? _imageListener;
+  String _resolvedPath = '';
+
+  String _effectivePath() {
+    final path = widget.preferBackdrop
+        ? (widget.item.backdropPath ?? widget.item.posterPath)
+        : (widget.item.posterPath ?? widget.item.backdropPath);
+    return path?.trim() ?? '';
+  }
+
+  void _detachListener() {
+    if (_imageStream != null && _imageListener != null) {
+      _imageStream!.removeListener(_imageListener!);
+    }
+    _imageStream = null;
+    _imageListener = null;
+  }
+
+  void _maybeListenImageDimensions(ImageProvider provider, String path) {
+    if (widget.preferBackdrop ||
+        (widget.posterWidth != null &&
+            widget.posterHeight != null &&
+            widget.posterWidth! > 0 &&
+            widget.posterHeight! > 0)) {
+      _detachListener();
+      return;
+    }
+    if (_resolvedPath == path && _imageStream != null) return;
+    _detachListener();
+    _resolvedPath = path;
+    _decodedWidth = null;
+    _decodedHeight = null;
+    final stream = provider.resolve(ImageConfiguration.empty);
+    final listener = ImageStreamListener(
+      (ImageInfo info, bool _) {
+        final w = info.image.width;
+        final h = info.image.height;
+        if (!mounted || (_decodedWidth == w && _decodedHeight == h)) return;
+        setState(() {
+          _decodedWidth = w;
+          _decodedHeight = h;
+        });
+      },
+      onError: (_, _) {},
+    );
+    _imageStream = stream;
+    _imageListener = listener;
+    stream.addListener(listener);
+  }
+
+  @override
+  void didUpdateWidget(covariant _PosterArtwork oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final nextPath = _effectivePath();
+    if (nextPath != _resolvedPath ||
+        oldWidget.preferBackdrop != widget.preferBackdrop ||
+        oldWidget.posterWidth != widget.posterWidth ||
+        oldWidget.posterHeight != widget.posterHeight) {
+      _detachListener();
+      _resolvedPath = '';
+      _decodedWidth = null;
+      _decodedHeight = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _detachListener();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final path = preferBackdrop
-        ? (item.backdropPath ?? item.posterPath)
-        : (item.posterPath ?? item.backdropPath);
-    final trimmed = path?.trim() ?? '';
+    final trimmed = _effectivePath();
     final platform = Theme.of(context).platform;
     final isMobile =
         platform == TargetPlatform.android || platform == TargetPlatform.iOS;
-    final cacheW = preferBackdrop
+    final cacheW = widget.preferBackdrop
         ? (isMobile ? 480 : 600)
         : (isMobile ? 320 : 360);
     // Use FilterQuality.low on dense poster cards to skip mipmap GPU allocations.
     const quality = FilterQuality.low;
+
+    final BoxFit fit = widget.preferBackdrop
+        ? BoxFit.cover
+        : choosePosterBoxFit(
+            width: widget.posterWidth ?? _decodedWidth,
+            height: widget.posterHeight ?? _decodedHeight,
+          );
+
+    Widget wrapWithBackdrop(Widget image) {
+      if (fit != BoxFit.contain) return image;
+      return ColoredBox(
+        color: context.firaColors.surfaceElevated,
+        child: image,
+      );
+    }
+
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-      return Image.network(
-        trimmed,
-        fit: BoxFit.cover,
-        cacheWidth: cacheW,
-        gaplessPlayback: true,
-        filterQuality: quality,
-        errorBuilder: (_, _, _) => _buildPlaceholder(),
+      final provider = ResizeImage.resizeIfNeeded(
+        cacheW,
+        null,
+        NetworkImage(trimmed),
+      );
+      _maybeListenImageDimensions(provider, trimmed);
+      return wrapWithBackdrop(
+        Image(
+          image: provider,
+          fit: fit,
+          gaplessPlayback: true,
+          filterQuality: quality,
+          errorBuilder: (_, _, _) => _buildPlaceholder(),
+        ),
       );
     }
     if (trimmed.isNotEmpty) {
-      return Image.file(
-        File(trimmed),
-        fit: BoxFit.cover,
-        cacheWidth: cacheW,
-        gaplessPlayback: true,
-        filterQuality: quality,
-        errorBuilder: (_, _, _) => _buildPlaceholder(),
+      final provider = ResizeImage.resizeIfNeeded(
+        cacheW,
+        null,
+        FileImage(File(trimmed)),
+      );
+      _maybeListenImageDimensions(provider, trimmed);
+      return wrapWithBackdrop(
+        Image(
+          image: provider,
+          fit: fit,
+          gaplessPlayback: true,
+          filterQuality: quality,
+          errorBuilder: (_, _, _) => _buildPlaceholder(),
+        ),
       );
     }
+    _detachListener();
     return _buildPlaceholder();
   }
 
   Widget _buildPlaceholder() {
+    final item = widget.item;
     final hash = item.title.hashCode.abs();
     final hueShift = (hash % 36) - 18;
     final top = HSLColor.fromAHSL(
@@ -745,7 +871,7 @@ class _PosterArtwork extends StatelessWidget {
           colors: [top, bottom],
         ),
       ),
-      child: preferBackdrop
+      child: widget.preferBackdrop
           ? const SizedBox.expand()
           : Center(
               child: Padding(

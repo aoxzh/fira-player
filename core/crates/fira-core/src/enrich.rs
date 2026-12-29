@@ -7,7 +7,8 @@
 use crate::{EnrichProgressSnapshot, FiraCore};
 use fira_enrich::{
     ArtworkCache, BangumiClient, EnrichCandidate, EnrichMatch, EnrichOutcome, EnrichQuery,
-    EnrichService, TmdbClient, DEFAULT_BANGUMI_API_BASE, DEFAULT_TMDB_API_BASE,
+    EnrichService, FanartClient, OmdbClient, TmdbClient, TvdbClient, WikidataClient,
+    DEFAULT_BANGUMI_API_BASE,
 };
 use fira_library::{
     CreditInput, CreditRole, EnrichApplyPayload, EnrichCandidateInput, EnrichCandidateRecord,
@@ -15,6 +16,7 @@ use fira_library::{
 };
 use fira_types::*;
 use serde_json::json;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 /// TMDB API Key / v4 Read Access Token 在系统钥匙串中的引用键名（永不回传 Dart）。
@@ -22,6 +24,38 @@ pub const CRED_TMDB_API_KEY: &str = "enrich.tmdb_api_key";
 
 /// Bangumi Access Token（可选）在系统钥匙串中的引用键名。
 pub const CRED_BANGUMI_TOKEN: &str = "enrich.bangumi_token";
+
+/// Fanart.tv v3 API Key（可选）键名。
+pub const CRED_FANART_API_KEY: &str = "enrich.fanart_api_key";
+
+/// TheTVDB v4 API Key（可选）键名。
+pub const CRED_TVDB_API_KEY: &str = "enrich.tvdb_api_key";
+
+/// TheTVDB v4 订阅者 PIN（可选）键名。
+pub const CRED_TVDB_PIN: &str = "enrich.tvdb_pin";
+
+/// OMDb API Key（可选 BYOK）键名。
+pub const CRED_OMDB_API_KEY: &str = "enrich.omdb_api_key";
+
+/// 批量刮削元数据 API 默认并发度。
+const METADATA_CONCURRENCY: usize = 5;
+
+/// 批量刮削艺术图下载与转码默认并发度（与元数据 API 解耦，提升片库吞吐）。
+const ARTWORK_CONCURRENCY: usize = 8;
+
+/// 跨请求复用的共享 HTTP 客户端（消除逐条 `reqwest::Client::new()` 建连开销）。
+fn shared_enrich_http_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .user_agent(fira_enrich::BANGUMI_USER_AGENT)
+            .timeout(Duration::from_secs(10))
+            .connect_timeout(Duration::from_secs(5))
+            .pool_max_idle_per_host(8)
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
+}
 
 /// 内部 RPC 命令键：为下一次手动刮削/候选匹配显式开启本地 NFO 与本地海报覆写权限（默认关闭，一次性消费）。
 pub const CMD_ENRICH_SET_MANUAL_OVERWRITE_NEXT: &str =
@@ -844,13 +878,30 @@ impl FiraCore {
             .map(|i| i.id)
             .collect();
 
-        let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
+        let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(METADATA_CONCURRENCY));
+        let art_sem = std::sync::Arc::new(tokio::sync::Semaphore::new(ARTWORK_CONCURRENCY));
         let mut set = tokio::task::JoinSet::new();
         for item in pending_online {
             let item_title = item.title.clone();
+            let prot = self.inspect_local_protection(item.id).await;
+            let existing_detail =
+                if prot.has_local_poster || prot.has_local_backdrop || prot.has_local_nfo {
+                    self.library.get_media_detail(item.id).await.ok()
+                } else {
+                    None
+                };
+            let skip_poster = (prot.has_local_poster || prot.has_local_nfo)
+                && existing_detail
+                    .as_ref()
+                    .is_some_and(|d| is_local_art_path(d.summary.poster_path.as_deref()));
+            let skip_backdrop = (prot.has_local_backdrop || prot.has_local_nfo)
+                && existing_detail
+                    .as_ref()
+                    .is_some_and(|d| is_local_art_path(d.summary.backdrop_path.as_deref()));
             let query = build_smart_enrich_query_from_row(&item);
             let svc = service.clone();
             let permit_sem = sem.clone();
+            let artwork_sem = art_sem.clone();
             let cancel_flag = self.enrich_cancel.clone();
             set.spawn(async move {
                 let _permit = permit_sem.acquire_owned().await;
@@ -870,7 +921,28 @@ impl FiraCore {
                         EnrichOutcome::NoMatch
                     }
                 };
-                Some((item_id, item_title, outcome))
+                drop(_permit);
+                let prefetched_art = if let EnrichOutcome::AutoApplied(ref cand) = outcome {
+                    if !cancel_flag.load(std::sync::atomic::Ordering::Acquire) {
+                        let _art_permit = artwork_sem.acquire_owned().await;
+                        Some(
+                            svc.download_artwork(
+                                (!skip_poster)
+                                    .then_some(cand.poster_url.as_deref())
+                                    .flatten(),
+                                (!skip_backdrop)
+                                    .then_some(cand.backdrop_url.as_deref())
+                                    .flatten(),
+                            )
+                            .await,
+                        )
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                Some((item_id, item_title, outcome, prefetched_art))
             });
         }
 
@@ -879,11 +951,18 @@ impl FiraCore {
                 set.abort_all();
                 break;
             }
-            if let Ok(Some((item_id, item_title, outcome))) = joined {
+            if let Ok(Some((item_id, item_title, outcome, prefetched_art))) = joined {
                 let prev_applied = stats.auto_applied;
                 stats.processed += 1;
                 let _ = self
-                    .apply_outcome(service, item_id, outcome, false, &mut stats)
+                    .apply_outcome_with_art(
+                        service,
+                        item_id,
+                        outcome,
+                        false,
+                        prefetched_art,
+                        &mut stats,
+                    )
                     .await;
                 self.publish_enrich_progress(EnrichProgressSnapshot {
                     active: true,
@@ -977,6 +1056,7 @@ impl FiraCore {
             self.reset_stale_metadata_for_rematch(cand.media_item_id, is_series)
                 .await?;
         }
+        let poster_dims = art.poster_width.zip(art.poster_height);
         let payload = EnrichApplyPayload {
             title: Some(cand.title),
             original_title: cand.original_title,
@@ -999,10 +1079,12 @@ impl FiraCore {
             .await?;
         let _ = self
             .sync_provider_genres_and_credits_with_options(
+                &service,
                 cand.media_item_id,
                 cand.media_kind,
                 &provider_clone,
                 &provider_id_clone,
+                poster_dims,
                 allow_overwrite,
             )
             .await;
@@ -1335,6 +1417,19 @@ impl FiraCore {
         overwrite_local: bool,
         stats: &mut EnrichRunStats,
     ) -> Result<()> {
+        self.apply_outcome_with_art(service, item_id, outcome, overwrite_local, None, stats)
+            .await
+    }
+
+    async fn apply_outcome_with_art(
+        &self,
+        service: &EnrichService,
+        item_id: MediaItemId,
+        outcome: EnrichOutcome,
+        overwrite_local: bool,
+        prefetched_art: Option<fira_enrich::DownloadedArtwork>,
+        stats: &mut EnrichRunStats,
+    ) -> Result<()> {
         match outcome {
             EnrichOutcome::AutoApplied(cand) => {
                 let provider = cand.provider.clone();
@@ -1351,26 +1446,44 @@ impl FiraCore {
                     && existing_detail
                         .as_ref()
                         .is_some_and(|d| is_local_art_path(d.summary.backdrop_path.as_deref()));
-                let art = service
-                    .download_artwork(
-                        (!skip_poster)
-                            .then_some(cand.poster_url.as_deref())
-                            .flatten(),
-                        (!skip_backdrop)
-                            .then_some(cand.backdrop_url.as_deref())
-                            .flatten(),
-                    )
-                    .await;
+                let art = match prefetched_art {
+                    Some(mut pre) => {
+                        if skip_poster {
+                            pre.poster_path = None;
+                            pre.poster_width = None;
+                            pre.poster_height = None;
+                        }
+                        if skip_backdrop {
+                            pre.backdrop_path = None;
+                        }
+                        pre
+                    }
+                    None => {
+                        service
+                            .download_artwork(
+                                (!skip_poster)
+                                    .then_some(cand.poster_url.as_deref())
+                                    .flatten(),
+                                (!skip_backdrop)
+                                    .then_some(cand.backdrop_url.as_deref())
+                                    .flatten(),
+                            )
+                            .await
+                    }
+                };
+                let poster_dims = art.poster_width.zip(art.poster_height);
                 let mut payload = payload_from_candidate(cand, art);
                 payload.overwrite_local = overwrite_local;
                 self.library.apply_enrich_metadata(item_id, payload).await?;
                 if let Ok(detail) = self.library.get_media_detail(item_id).await {
                     let _ = self
                         .sync_provider_genres_and_credits_with_options(
+                            service,
                             item_id,
                             detail.summary.kind,
                             &provider,
                             &provider_id,
+                            poster_dims,
                             overwrite_local,
                         )
                         .await;
@@ -1715,6 +1828,7 @@ impl FiraCore {
             .await?;
         }
 
+        let poster_dims = art.poster_width.zip(art.poster_height);
         let payload = EnrichApplyPayload {
             title: Some(matched.title),
             original_title: matched.original_title,
@@ -1738,6 +1852,7 @@ impl FiraCore {
         manual_overlay.insert("manual_match".to_string(), json!(true));
         manual_overlay.insert("manual_provider".to_string(), json!(prov));
         manual_overlay.insert("manual_external_id".to_string(), json!(pid));
+        manual_overlay.insert("recognition_status".to_string(), json!("online_matched"));
         if force_overwrite_local {
             manual_overlay.insert("manual_overwrite".to_string(), json!(true));
         }
@@ -1757,13 +1872,15 @@ impl FiraCore {
             )
             .await;
 
-        // 4. 同步类型标签与演职员
+        // 4. 同步类型标签、演职员与标准化 overlay_json（单次 TMDB 往返 + 可选增强源补全）
         let _ = self
             .sync_provider_genres_and_credits_with_options(
+                service,
                 effective_item_id,
                 effective_kind,
                 &matched_provider,
                 &matched_provider_id,
+                poster_dims,
                 allow_overwrite,
             )
             .await;
@@ -1981,13 +2098,30 @@ impl FiraCore {
             return Ok(summary);
         }
 
-        let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
+        let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(METADATA_CONCURRENCY));
+        let art_sem = std::sync::Arc::new(tokio::sync::Semaphore::new(ARTWORK_CONCURRENCY));
         let mut set = tokio::task::JoinSet::new();
         for item in pending_online {
             let item_title = item.title.clone();
+            let prot = self.inspect_local_protection(item.id).await;
+            let existing_detail =
+                if prot.has_local_poster || prot.has_local_backdrop || prot.has_local_nfo {
+                    self.library.get_media_detail(item.id).await.ok()
+                } else {
+                    None
+                };
+            let skip_poster = (prot.has_local_poster || prot.has_local_nfo)
+                && existing_detail
+                    .as_ref()
+                    .is_some_and(|d| is_local_art_path(d.summary.poster_path.as_deref()));
+            let skip_backdrop = (prot.has_local_backdrop || prot.has_local_nfo)
+                && existing_detail
+                    .as_ref()
+                    .is_some_and(|d| is_local_art_path(d.summary.backdrop_path.as_deref()));
             let query = build_smart_enrich_query_from_row(&item);
             let svc = service.clone();
             let permit_sem = sem.clone();
+            let artwork_sem = art_sem.clone();
             let cancel_flag = self.enrich_cancel.clone();
             set.spawn(async move {
                 let _permit = permit_sem.acquire_owned().await;
@@ -2007,7 +2141,28 @@ impl FiraCore {
                         EnrichOutcome::NoMatch
                     }
                 };
-                Some((item_id, item_title, outcome))
+                drop(_permit);
+                let prefetched_art = if let EnrichOutcome::AutoApplied(ref cand) = outcome {
+                    if !cancel_flag.load(std::sync::atomic::Ordering::Acquire) {
+                        let _art_permit = artwork_sem.acquire_owned().await;
+                        Some(
+                            svc.download_artwork(
+                                (!skip_poster)
+                                    .then_some(cand.poster_url.as_deref())
+                                    .flatten(),
+                                (!skip_backdrop)
+                                    .then_some(cand.backdrop_url.as_deref())
+                                    .flatten(),
+                            )
+                            .await,
+                        )
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                Some((item_id, item_title, outcome, prefetched_art))
             });
         }
 
@@ -2016,12 +2171,19 @@ impl FiraCore {
                 set.abort_all();
                 break;
             }
-            if let Ok(Some((item_id, item_title, outcome))) = joined {
+            if let Ok(Some((item_id, item_title, outcome, prefetched_art))) = joined {
                 summary.processed += 1;
                 let was_auto = matches!(outcome, EnrichOutcome::AutoApplied(_));
                 let mut inner_stats = EnrichRunStats::default();
                 if self
-                    .apply_outcome(service, item_id, outcome, false, &mut inner_stats)
+                    .apply_outcome_with_art(
+                        service,
+                        item_id,
+                        outcome,
+                        false,
+                        prefetched_art,
+                        &mut inner_stats,
+                    )
                     .await
                     .is_ok()
                 {
@@ -2110,40 +2272,89 @@ impl FiraCore {
         Ok(())
     }
 
+    async fn optional_provider_key(&self, key: &str) -> Option<String> {
+        if let Some(secret) = self
+            .credentials
+            .as_ref()
+            .and_then(|s| s.get(key))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+        {
+            return Some(secret);
+        }
+        self.library
+            .get_setting(key.to_string())
+            .await
+            .ok()
+            .flatten()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn sync_provider_genres_and_credits_with_options(
         &self,
+        service: &EnrichService,
         item_id: MediaItemId,
         kind: MediaKind,
         provider: &str,
         provider_id: &str,
+        poster_dims: Option<(u32, u32)>,
         overwrite_local: bool,
     ) -> Result<()> {
         let mut genres = Vec::new();
         let mut credits = Vec::new();
+        let mut overlay = serde_json::Map::new();
+        let mut external_ids = serde_json::Map::new();
+        let mut resolved_imdb_id: Option<String> = None;
+        let mut resolved_tvdb_id: Option<i64> = None;
+        let mut resolved_clearlogo: Option<String> = None;
+        let mut resolved_content_rating: Option<String> = None;
+        let mut resolved_season_posters = serde_json::Map::new();
+        let mut item_title_for_wiki: Option<String> = None;
+
+        let existing_prot = self.inspect_local_protection(item_id).await;
+        let recognition_status = if !overwrite_local && existing_prot.has_local_nfo {
+            "nfo_matched"
+        } else {
+            "online_matched"
+        };
+        overlay.insert("recognition_status".to_string(), json!(recognition_status));
+        if let Some((w, h)) = poster_dims {
+            overlay.insert("poster_width".to_string(), json!(w));
+            overlay.insert("poster_height".to_string(), json!(h));
+        }
 
         match provider {
             "tmdb" => {
-                if let Some(key) = self
-                    .credentials
-                    .as_ref()
-                    .and_then(|s| s.get(CRED_TMDB_API_KEY))
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                {
-                    if let Ok((g, c)) = fetch_tmdb_genres_and_credits(
-                        DEFAULT_TMDB_API_BASE,
-                        &key,
-                        kind,
-                        provider_id,
-                    )
-                    .await
-                    {
-                        genres = g;
-                        credits = c;
+                if let Ok(tmdb_num) = provider_id.parse::<i64>() {
+                    external_ids.insert("tmdb_id".to_string(), json!(tmdb_num));
+                    if service.tmdb().is_configured() {
+                        if let Ok(Some(detail)) = service.tmdb().fetch_detail(kind, tmdb_num).await
+                        {
+                            let (g, c) = parse_tmdb_detail_genres_and_credits_with_image_base(
+                                &detail.raw_json,
+                                service.tmdb().image_base(),
+                            );
+                            genres = if g.is_empty() { detail.genres } else { g };
+                            credits = c;
+                            overlay.insert("adult".to_string(), json!(detail.adult));
+                            resolved_content_rating = detail.content_rating;
+                            resolved_clearlogo = detail.clearlogo_url;
+                            resolved_imdb_id = detail.external_ids.imdb_id;
+                            resolved_tvdb_id = detail.external_ids.tvdb_id;
+                            for (season_no, url) in detail.season_posters {
+                                resolved_season_posters.insert(season_no.to_string(), json!(url));
+                            }
+                            item_title_for_wiki = Some(detail.base.title);
+                        }
                     }
                 }
             }
             "bangumi" => {
+                if let Ok(bgm_num) = provider_id.parse::<i64>() {
+                    external_ids.insert("bangumi_id".to_string(), json!(bgm_num));
+                }
                 let token = self
                     .credentials
                     .as_ref()
@@ -2151,6 +2362,7 @@ impl FiraCore {
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty());
                 if let Ok((g, c)) = fetch_bangumi_genres_and_credits(
+                    shared_enrich_http_client(),
                     DEFAULT_BANGUMI_API_BASE,
                     token.as_deref(),
                     provider_id,
@@ -2167,8 +2379,193 @@ impl FiraCore {
             "anilist" => {
                 genres.push("Animation".to_string());
             }
+            "imdb" => {
+                let norm = provider_id.trim().to_ascii_lowercase();
+                if norm.starts_with("tt") {
+                    resolved_imdb_id = Some(norm);
+                }
+            }
+            "tvdb" => {
+                if let Ok(tid) = provider_id.parse::<i64>() {
+                    resolved_tvdb_id = Some(tid);
+                }
+            }
             _ => {}
         }
+
+        // 可选第三方增强源补全（Fanart.tv / TVDB v4 / OMDb / 零密钥 Wikidata）
+        let is_tv = matches!(
+            kind,
+            MediaKind::Series | MediaKind::Season | MediaKind::Episode
+        );
+        let fanart_key = self.optional_provider_key(CRED_FANART_API_KEY).await;
+        if let Some(key) = fanart_key {
+            if resolved_clearlogo.is_none() || (is_tv && resolved_season_posters.is_empty()) {
+                if let Ok(fanart) = FanartClient::with_endpoint(
+                    fira_enrich::DEFAULT_FANART_API_BASE,
+                    Some(key),
+                    shared_enrich_http_client().clone(),
+                ) {
+                    let fetched = if is_tv {
+                        if let Some(tid) = resolved_tvdb_id {
+                            fanart.fetch_tv(&tid.to_string()).await.ok().flatten()
+                        } else {
+                            None
+                        }
+                    } else {
+                        let lookup = resolved_imdb_id
+                            .as_deref()
+                            .or_else(|| (provider == "tmdb").then_some(provider_id));
+                        if let Some(id) = lookup {
+                            fanart.fetch_movie(id).await.ok().flatten()
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(fa) = fetched {
+                        if resolved_clearlogo.is_none() {
+                            resolved_clearlogo = fa.clearlogo_url;
+                        }
+                        if resolved_season_posters.is_empty() {
+                            for (s, url) in fa.season_posters {
+                                resolved_season_posters.insert(s.to_string(), json!(url));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if is_tv {
+            if let (Some(tvdb_id), Some(key)) = (
+                resolved_tvdb_id,
+                self.optional_provider_key(CRED_TVDB_API_KEY).await,
+            ) {
+                if resolved_clearlogo.is_none() || resolved_season_posters.is_empty() {
+                    let pin = self.optional_provider_key(CRED_TVDB_PIN).await;
+                    if let Ok(tvdb) = TvdbClient::with_endpoint(
+                        fira_enrich::DEFAULT_TVDB_API_BASE,
+                        Some(key),
+                        pin,
+                        shared_enrich_http_client().clone(),
+                    ) {
+                        if let Ok(Some(det)) = tvdb.fetch_series_extended(tvdb_id).await {
+                            if resolved_clearlogo.is_none() {
+                                resolved_clearlogo = det.clearlogo_url;
+                            }
+                            for (s, url) in det.season_posters {
+                                resolved_season_posters
+                                    .entry(s.to_string())
+                                    .or_insert_with(|| json!(url));
+                            }
+                            if resolved_imdb_id.is_none() {
+                                resolved_imdb_id = det.imdb_id;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if let (Some(imdb_id), Some(key)) = (
+            resolved_imdb_id.as_deref(),
+            self.optional_provider_key(CRED_OMDB_API_KEY).await,
+        ) {
+            if let Ok(omdb) = OmdbClient::with_endpoint(
+                fira_enrich::DEFAULT_OMDB_API_BASE,
+                Some(key),
+                shared_enrich_http_client().clone(),
+            ) {
+                if let Ok(Some(meta)) = omdb.fetch_by_imdb_id(imdb_id).await {
+                    if resolved_content_rating.is_none() {
+                        resolved_content_rating = meta.rated;
+                    }
+                    let mut ratings = serde_json::Map::new();
+                    if let Some(v) = meta.imdb_rating {
+                        ratings.insert("imdb".to_string(), json!(v));
+                    }
+                    if let Some(v) = meta.rotten_tomatoes_score {
+                        ratings.insert("rotten_tomatoes".to_string(), json!(v));
+                    }
+                    if let Some(v) = meta.metacritic_score {
+                        ratings.insert("metacritic".to_string(), json!(v));
+                    }
+                    if !ratings.is_empty() {
+                        overlay.insert(
+                            "omdb_ratings".to_string(),
+                            serde_json::Value::Object(ratings),
+                        );
+                    }
+                }
+            }
+        }
+
+        // 零密钥 Wikidata 兜底：当主标题缺少中文时，按 IMDb ID 补全中文别名与跨库 ID
+        let missing_cjk = item_title_for_wiki
+            .as_deref()
+            .is_some_and(|t| !t.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)));
+        if missing_cjk {
+            if let Some(imdb_id) = resolved_imdb_id.as_deref() {
+                if let Ok(wiki) = WikidataClient::with_endpoints(
+                    fira_enrich::DEFAULT_WIKIDATA_API_BASE,
+                    fira_enrich::DEFAULT_WIKIDATA_SPARQL_ENDPOINT,
+                    shared_enrich_http_client().clone(),
+                ) {
+                    if let Ok(Some(ent)) = wiki.lookup_by_imdb_id(imdb_id).await {
+                        if let Some(zh) = ent.zh_hans_title.or(ent.zh_hant_title) {
+                            overlay.insert("zh_title_alias".to_string(), json!(zh));
+                        }
+                        if !external_ids.contains_key("tmdb_id") {
+                            if let Some(tid) = ent.tmdb_movie_id.or(ent.tmdb_tv_id) {
+                                external_ids.insert("tmdb_id".to_string(), json!(tid));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(ref iid) = resolved_imdb_id {
+            external_ids.insert("imdb_id".to_string(), json!(iid));
+        }
+        if let Some(tid) = resolved_tvdb_id {
+            external_ids.insert("tvdb_id".to_string(), json!(tid));
+        }
+        if let Some(rating) = resolved_content_rating {
+            overlay.insert("content_rating".to_string(), json!(rating));
+        }
+        if let Some(logo) = resolved_clearlogo {
+            overlay.insert("clearlogo_url".to_string(), json!(logo));
+        }
+        if !resolved_season_posters.is_empty() {
+            overlay.insert(
+                "season_posters".to_string(),
+                serde_json::Value::Object(resolved_season_posters),
+            );
+        }
+        if !external_ids.is_empty() {
+            overlay.insert(
+                "external_ids".to_string(),
+                serde_json::Value::Object(external_ids),
+            );
+        }
+
+        let imdb_update = if overwrite_local {
+            resolved_imdb_id.map(Some)
+        } else {
+            None
+        };
+        let _ = self
+            .library
+            .set_manual_metadata_override(
+                item_id,
+                ManualMetadataOverride {
+                    imdb_id: imdb_update,
+                    overlay_json: Some(serde_json::Value::Object(overlay)),
+                    ..Default::default()
+                },
+            )
+            .await;
 
         self.apply_enriched_genres_and_credits_with_options(
             item_id,
@@ -2238,10 +2635,23 @@ fn is_complete_local_item(
 }
 
 /// 从 TMDB `/movie/{id}?append_to_response=credits` 或 `/tv/{id}?append_to_response=credits`
-/// 响应 JSON 中提取类型标签与核心演职员列表。
+/// 响应 JSON 中提取类型标签与核心演职员列表（使用默认 TMDB 图片基地址）。
 pub fn parse_tmdb_detail_genres_and_credits(
     payload: &serde_json::Value,
 ) -> (Vec<String>, Vec<CreditInput>) {
+    parse_tmdb_detail_genres_and_credits_with_image_base(
+        payload,
+        fira_enrich::DEFAULT_TMDB_IMAGE_BASE,
+    )
+}
+
+/// 从 TMDB 详情 JSON 中提取类型标签与核心演职员列表，演员头像 URL 严格使用传入的 `image_base`
+/// （修复自定义图片代理域名下演职员头像仍硬编码 `image.tmdb.org` 的问题）。
+pub fn parse_tmdb_detail_genres_and_credits_with_image_base(
+    payload: &serde_json::Value,
+    image_base: &str,
+) -> (Vec<String>, Vec<CreditInput>) {
+    let base = image_base.trim().trim_end_matches('/');
     let mut genres = Vec::new();
     if let Some(arr) = payload.get("genres").and_then(|v| v.as_array()) {
         for g in arr {
@@ -2286,7 +2696,10 @@ pub fn parse_tmdb_detail_genres_and_credits(
                     .and_then(|v| v.as_str())
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .map(|p| format!("{}/w185{p}", fira_enrich::DEFAULT_TMDB_IMAGE_BASE)),
+                    .map(|p| {
+                        let slash = if p.starts_with('/') { "" } else { "/" };
+                        format!("{base}/w185{slash}{p}")
+                    }),
                 role: CreditRole::Actor,
                 character_name: member
                     .get("character")
@@ -2416,67 +2829,12 @@ pub fn parse_bangumi_subject_genres_and_credits(
     (genres, credits)
 }
 
-async fn fetch_tmdb_genres_and_credits(
-    api_base: &str,
-    api_key: &str,
-    kind: MediaKind,
-    tmdb_id: &str,
-) -> Result<(Vec<String>, Vec<CreditInput>)> {
-    let seg = if kind == MediaKind::Series {
-        "tv"
-    } else {
-        "movie"
-    };
-    let client = reqwest::Client::builder()
-        .user_agent(fira_enrich::BANGUMI_USER_AGENT)
-        .timeout(Duration::from_secs(6))
-        .build()
-        .map_err(|e| FiraError::internal(format!("tmdb detail client: {e}")))?;
-
-    let is_bearer = api_key.starts_with("eyJ") || api_key.len() > 64;
-    let url = if is_bearer {
-        format!(
-            "{}/{seg}/{tmdb_id}?language=zh-CN&append_to_response=credits",
-            api_base.trim_end_matches('/')
-        )
-    } else {
-        format!(
-            "{}/{seg}/{tmdb_id}?language=zh-CN&append_to_response=credits&api_key={api_key}",
-            api_base.trim_end_matches('/')
-        )
-    };
-    let mut req = client.get(&url);
-    if is_bearer {
-        req = req.bearer_auth(api_key);
-    }
-    let resp = req
-        .send()
-        .await
-        .map_err(|e| FiraError::new(ErrorCode::Network, e.without_url().to_string()))?;
-    if !resp.status().is_success() {
-        return Err(FiraError::new(
-            ErrorCode::Network,
-            format!("tmdb detail HTTP {}", resp.status().as_u16()),
-        ));
-    }
-    let val: serde_json::Value = resp
-        .json()
-        .await
-        .map_err(|e| FiraError::new(ErrorCode::Decode, e.without_url().to_string()))?;
-    Ok(parse_tmdb_detail_genres_and_credits(&val))
-}
-
 async fn fetch_bangumi_genres_and_credits(
+    client: &reqwest::Client,
     api_base: &str,
     token: Option<&str>,
     subject_id: &str,
 ) -> Result<(Vec<String>, Vec<CreditInput>)> {
-    let client = reqwest::Client::builder()
-        .user_agent(fira_enrich::BANGUMI_USER_AGENT)
-        .timeout(Duration::from_secs(6))
-        .build()
-        .map_err(|e| FiraError::internal(format!("bangumi detail client: {e}")))?;
-
     let subj_url = format!(
         "{}/v0/subjects/{subject_id}",
         api_base.trim_end_matches('/')
@@ -2876,8 +3234,8 @@ mod tests {
                     }))
                 }),
             )
-            .route("/img/w500/ep1_still.png", get(|| async { TINY_PNG }))
-            .route("/img/w500/ep2_still.png", get(|| async { TINY_PNG }));
+            .route("/img/w780/ep1_still.png", get(|| async { TINY_PNG }))
+            .route("/img/w780/ep2_still.png", get(|| async { TINY_PNG }));
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -2934,7 +3292,7 @@ mod tests {
             Some("芙莉莲带着菲伦踏上新旅程。")
         );
         let cached_still = ep2_after.poster_path.as_deref().expect("ep2 poster_path");
-        assert!(cached_still.ends_with(".webp"));
+        assert!(cached_still.ends_with(".jpg"));
         assert!(Path::new(cached_still).is_file());
         assert_eq!(ep2_after.backdrop_path.as_deref(), Some(cached_still));
 
@@ -3065,7 +3423,7 @@ mod tests {
         assert_eq!(ep1.title, "冒险的终点");
         assert_eq!(ep1.overview.as_deref(), Some("魔王被讨伐后的告别。"));
         let still = ep1.poster_path.as_deref().expect("tvmaze still cached");
-        assert!(still.ends_with(".webp"));
+        assert!(still.ends_with(".jpg"));
         assert!(Path::new(still).is_file());
         assert_eq!(ep1.backdrop_path.as_deref(), Some(still));
 
@@ -3776,11 +4134,11 @@ mod tests {
             )
             .route("/img/w500/poster_a.png", get(|| async { TINY_PNG }))
             .route("/img/w1280/backdrop_a.png", get(|| async { TINY_PNG }))
-            .route("/img/w500/still_a1.png", get(|| async { TINY_PNG }))
-            .route("/img/w500/still_a2.png", get(|| async { TINY_PNG }))
+            .route("/img/w780/still_a1.png", get(|| async { TINY_PNG }))
+            .route("/img/w780/still_a2.png", get(|| async { TINY_PNG }))
             .route("/img/w500/poster_b.png", get(|| async { TINY_PNG }))
             .route("/img/w1280/backdrop_b.png", get(|| async { TINY_PNG }))
-            .route("/img/w500/still_b1.png", get(|| async { TINY_PNG }));
+            .route("/img/w780/still_b1.png", get(|| async { TINY_PNG }));
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();

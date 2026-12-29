@@ -13,19 +13,25 @@ pub mod artwork;
 pub mod bangumi;
 pub mod circuit;
 pub mod danmaku;
+pub mod fanart;
 pub mod imdb;
 pub mod itunes;
+pub mod omdb;
 pub mod scrobbler;
 pub mod subtitle_search;
 pub mod subtitle_translate;
 pub mod tmdb;
+pub mod tvdb;
 pub mod tvmaze;
+pub mod wikidata;
 
 pub use anilist::{AniListClient, DEFAULT_ANILIST_API_BASE};
 pub use artwork::{
-    crop_right_half_to_webp, sha256_hex, transcode_to_webp, ArtworkCache, ArtworkKind,
-    BACKDROP_MAX_WIDTH, DEFAULT_RIGHT_CROP_RATIO, LANDSCAPE_CROP_MIN_ASPECT, MAX_IMAGE_BYTES,
-    POSTER_MAX_WIDTH,
+    crop_right_half_to_webp, read_image_dimensions, sha256_hex, transcode_for_kind,
+    transcode_to_jpeg_sized, transcode_to_webp, transcode_to_webp_rgba, ArtworkCache, ArtworkKind,
+    CachedArtwork, ACTOR_AVATAR_MAX_WIDTH, BACKDROP_MAX_WIDTH, CLEARLOGO_MAX_WIDTH,
+    DEFAULT_JPEG_QUALITY, DEFAULT_RIGHT_CROP_RATIO, EPISODE_STILL_MAX_WIDTH,
+    LANDSCAPE_CROP_MIN_ASPECT, MAX_IMAGE_BYTES, POSTER_MAX_WIDTH, SEASON_POSTER_MAX_WIDTH,
 };
 pub use bangumi::{BangumiClient, BangumiEpisode, BANGUMI_USER_AGENT, DEFAULT_BANGUMI_API_BASE};
 pub use circuit::{CircuitBreaker, CircuitState, DEFAULT_COOLDOWN, DEFAULT_FAILURE_THRESHOLD};
@@ -37,8 +43,12 @@ pub use danmaku::{
     DanmakuEpisodeMatch, DanmakuMatchQuery, DanmakuMode, DanmakuProvider,
     DANDANPLAY_HASH_WINDOW_BYTES, DEFAULT_DANDANPLAY_API_BASE,
 };
+pub use fanart::{
+    parse_movie_fanart, parse_tv_fanart, FanartArtwork, FanartClient, DEFAULT_FANART_API_BASE,
+};
 pub use imdb::{ImdbSuggestClient, DEFAULT_IMDB_API_BASE};
 pub use itunes::{ItunesClient, DEFAULT_ITUNES_API_BASE};
+pub use omdb::{parse_omdb_json, OmdbClient, OmdbMetadata, DEFAULT_OMDB_API_BASE};
 pub use scrobbler::{
     BangumiScrobblerClient, BangumiWatchingAnime, ScrobbleAction, ScrobbleMediaIds,
     ScrobbleOutcome, ScrobblerProvider, SimklClient, TraktClient, TraktDeviceCode,
@@ -62,10 +72,20 @@ pub use subtitle_translate::{
     DEFAULT_TRANSLATE_CONCURRENCY,
 };
 pub use tmdb::{
-    TmdbClient, TmdbDiscoverItem, TmdbR18ProbeResult, TmdbVideoItem, DEFAULT_TMDB_API_BASE,
-    DEFAULT_TMDB_IMAGE_BASE,
+    bayesian_image_score, extract_content_rating, parse_tmdb_detail_response, select_best_backdrop,
+    select_best_clearlogo, select_best_poster, TmdbClient, TmdbDetail, TmdbDiscoverItem,
+    TmdbExternalIds, TmdbImageCandidate, TmdbR18ProbeResult, TmdbVideoItem, DEFAULT_TMDB_API_BASE,
+    DEFAULT_TMDB_IMAGE_BASE, FALLBACK_TMDB_API_BASE, FALLBACK_TMDB_IMAGE_BASE,
+};
+pub use tvdb::{
+    parse_tvdb_search, parse_tvdb_series_extended, TvdbClient, TvdbSeriesDetail,
+    DEFAULT_TVDB_API_BASE,
 };
 pub use tvmaze::{TvMazeClient, DEFAULT_TVMAZE_API_BASE};
+pub use wikidata::{
+    parse_sparql_qid, parse_wikidata_entity, WikidataClient, WikidataEntity,
+    DEFAULT_WIKIDATA_API_BASE, DEFAULT_WIKIDATA_SPARQL_ENDPOINT,
+};
 
 use ferrous_opencc::config::BuiltinConfig;
 use ferrous_opencc::OpenCC;
@@ -253,12 +273,18 @@ pub struct EpisodeMatch {
     pub duration_ms: Option<u64>,
 }
 
-/// 本地 WebP 海报与剧照下载缓存结果。
+/// 本地艺术图下载缓存结果（含真实像素宽高，供客户端自适应裁剪）。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DownloadedArtwork {
-    /// 已缓存的本地 WebP 海报路径。
+    /// 已缓存的本地海报路径。
     pub poster_path: Option<PathBuf>,
-    /// 已缓存的本地 WebP 横幅剧照路径。
+    /// 已缓存海报宽度（像素）。
+    #[serde(default)]
+    pub poster_width: Option<u32>,
+    /// 已缓存海报高度（像素）。
+    #[serde(default)]
+    pub poster_height: Option<u32>,
+    /// 已缓存的本地横幅剧照路径。
     pub backdrop_path: Option<PathBuf>,
 }
 
@@ -1165,7 +1191,7 @@ impl EnrichService {
         by_key.into_values().collect()
     }
 
-    /// 并发下载单张剧照并缓存到本地 WebP（供分集 16:9 剧照使用）。
+    /// 并发下载单张剧照并缓存到本地（JPEG Q84，宽度上限 780px，供分集 16:9 剧照使用）。
     pub async fn download_episode_still(&self, still_url: &str) -> Option<PathBuf> {
         let trimmed = still_url.trim();
         if trimmed.is_empty() {
@@ -1173,12 +1199,25 @@ impl EnrichService {
         }
         self.inner
             .artwork
-            .fetch_and_cache(ArtworkKind::Backdrop, trimmed)
+            .fetch_and_cache(ArtworkKind::EpisodeStill, trimmed)
             .await
             .ok()
     }
 
-    /// 并发下载海报与横幅剧照并转码写入本地 WebP 缓存。
+    /// 下载并缓存透明台标 ClearLogo（无损 RGBA WebP，保留 Alpha 通道，宽度上限 500px）。
+    pub async fn download_clearlogo(&self, logo_url: &str) -> Option<PathBuf> {
+        let trimmed = logo_url.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        self.inner
+            .artwork
+            .fetch_and_cache(ArtworkKind::ClearLogo, trimmed)
+            .await
+            .ok()
+    }
+
+    /// 并发下载海报与横幅剧照并按类型转码写入本地缓存（同时返回海报真实像素尺寸）。
     pub async fn download_artwork(
         &self,
         poster_url: Option<&str>,
@@ -1192,10 +1231,10 @@ impl EnrichService {
             match self
                 .inner
                 .artwork
-                .fetch_and_cache(ArtworkKind::Poster, url)
+                .fetch_and_cache_with_dimensions(ArtworkKind::Poster, url)
                 .await
             {
-                Ok(path) => Some(path),
+                Ok(cached) => Some(cached),
                 Err(err) => {
                     tracing::warn!(
                         target: "fira_enrich::artwork",
@@ -1230,9 +1269,11 @@ impl EnrichService {
             }
         };
 
-        let (poster_path, backdrop_path) = tokio::join!(poster_fut, backdrop_fut);
+        let (poster, backdrop_path) = tokio::join!(poster_fut, backdrop_fut);
         DownloadedArtwork {
-            poster_path,
+            poster_path: poster.as_ref().map(|c| c.path.clone()),
+            poster_width: poster.as_ref().map(|c| c.width).filter(|&w| w > 0),
+            poster_height: poster.as_ref().map(|c| c.height).filter(|&h| h > 0),
             backdrop_path,
         }
     }
@@ -3136,8 +3177,8 @@ mod tests {
 
         let poster_path = first.poster_path.expect("poster cached");
         let backdrop_path = first.backdrop_path.expect("backdrop cached");
-        assert!(poster_path.to_string_lossy().ends_with(".webp"));
-        assert!(backdrop_path.to_string_lossy().ends_with(".webp"));
+        assert!(poster_path.to_string_lossy().ends_with(".jpg"));
+        assert!(backdrop_path.to_string_lossy().ends_with(".jpg"));
 
         let poster_img = image::open(&poster_path).expect("open cached poster");
         assert_eq!(poster_img.width(), 600);

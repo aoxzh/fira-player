@@ -2070,6 +2070,24 @@ mod tests {
         assert_eq!(p4.season, Some(1));
         assert_eq!(p4.episode, Some(1));
         assert_eq!(p4.embedded_bangumi_id, Some(400602));
+
+        let p5 = parse_path_smart(
+            &VfsPath::parse("Breaking.Bad {tvdb-81189}/Season 1/S01E01.mkv").unwrap(),
+            None,
+        );
+        assert_eq!(p5.kind, MediaKind::Episode);
+        assert_eq!(p5.title, "Breaking Bad");
+        assert_eq!(p5.embedded_tvdb_id, Some(81189));
+
+        let p6 = parse_path_smart(
+            &VfsPath::parse("The Matrix {imdb-tt0133093} [tmdbid=603] (1999).mkv").unwrap(),
+            None,
+        );
+        assert_eq!(p6.kind, MediaKind::Movie);
+        assert_eq!(p6.title, "The Matrix");
+        assert_eq!(p6.year, Some(1999));
+        assert_eq!(p6.embedded_imdb_id.as_deref(), Some("tt0133093"));
+        assert_eq!(p6.embedded_tmdb_id, Some(603));
     }
 
     #[test]

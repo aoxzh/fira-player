@@ -81,7 +81,7 @@ impl Library {
                 .as_ref()
                 .is_some_and(|p| p.uid != DEFAULT_OWNER_PROFILE_UID);
             let needs_rating_filter =
-                profile.as_ref().is_some_and(|p| p.is_kids || p.max_rating.is_some());
+                profile.as_ref().is_some_and(UserProfile::has_item_restrictions);
 
             let (sql, query_values): (String, Vec<Value>) = if is_member {
                 let pid = profile.as_ref().map(|p| p.id).unwrap_or(0);
@@ -345,7 +345,7 @@ impl Library {
                 None => None,
             };
             let needs_rating_filter =
-                profile.as_ref().is_some_and(|p| p.is_kids || p.max_rating.is_some());
+                profile.as_ref().is_some_and(UserProfile::has_item_restrictions);
             // 若传入的是单集，自动归并到其父剧集进行相似度匹配
             let target_meta: Option<(i64, String, Option<i64>, Option<i32>)> = conn
                 .query_row(
@@ -628,7 +628,7 @@ impl Library {
             let tx = conn.transaction().db()?;
 
             if let Some(ref prof) = profile {
-                if prof.is_kids || prof.max_rating.is_some() {
+                if prof.has_item_restrictions() {
                     if let Some((parent_id, overlay)) = tx
                         .query_row(
                             "SELECT parent_id, COALESCE(overlay_json, '') FROM media_item WHERE id = ?1",

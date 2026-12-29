@@ -38,10 +38,29 @@ pub struct UserProfile {
     pub max_rating: Option<String>,
     /// 是否已配置访问 PIN（绝不返回哈希密文）。
     pub has_pin: bool,
+    /// 该档案被禁止访问的媒体源 ID 列表（默认主档案永为空，仅非主档案生效）。
+    #[serde(default)]
+    pub blocked_source_ids: Vec<i64>,
     /// 创建时间（Unix 毫秒）。
     pub created_at: i64,
     /// 更新时间（Unix 毫秒）。
     pub updated_at: i64,
+}
+
+impl UserProfile {
+    /// 判断该档案是否启用了任何条目级访问限制（儿童模式、分级上限或禁用媒体源）。
+    pub fn has_item_restrictions(&self) -> bool {
+        self.is_kids || self.max_rating.is_some() || !self.effective_blocked_source_ids().is_empty()
+    }
+
+    /// 该档案实际生效的禁用媒体源 ID 列表（默认 Owner 主档案永远为空，防止锁死）。
+    pub fn effective_blocked_source_ids(&self) -> &[i64] {
+        if self.uid == DEFAULT_OWNER_PROFILE_UID {
+            &[]
+        } else {
+            &self.blocked_source_ids
+        }
+    }
 }
 
 /// 新建用户档案输入。
@@ -308,16 +327,79 @@ fn is_mature_genre(norm: &str) -> bool {
     )
 }
 
+/// 规范化禁用媒体源 ID 列表：过滤非正数、排序并去重。
+pub fn normalize_blocked_source_ids(ids: &[i64]) -> Vec<i64> {
+    let mut out: Vec<i64> = ids.iter().copied().filter(|&id| id > 0).collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+pub(crate) fn parse_blocked_source_ids(raw: &str) -> Vec<i64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "[]" {
+        return Vec::new();
+    }
+    serde_json::from_str::<Vec<i64>>(trimmed)
+        .map(|ids| normalize_blocked_source_ids(&ids))
+        .unwrap_or_default()
+}
+
+/// 判断条目关联的媒体源是否至少存在一个未被屏蔽的源（多版本条目仅当全部文件都属于被屏蔽源时拒绝；无文件条目不因源 ACL 误伤）。
+pub(crate) fn item_source_allowed_for_blocked_ids(
+    conn: &Connection,
+    item_id: i64,
+    blocked_source_ids: &[i64],
+) -> Result<bool> {
+    if blocked_source_ids.is_empty() {
+        return Ok(true);
+    }
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT DISTINCT mf.source_id
+             FROM media_item_file mif
+             INNER JOIN media_file mf ON mf.id = mif.file_id
+             WHERE mif.item_id = ?1
+             UNION
+             SELECT DISTINCT mf.source_id
+             FROM media_item ep
+             INNER JOIN media_item_file mif ON mif.item_id = ep.id
+             INNER JOIN media_file mf ON mf.id = mif.file_id
+             WHERE ep.parent_id = ?1",
+        )
+        .db()?;
+    let rows = stmt
+        .query_map(params![item_id], |r| r.get::<_, i64>(0))
+        .db()?;
+    let mut has_any = false;
+    for row in rows {
+        let sid = row.db()?;
+        has_any = true;
+        if !blocked_source_ids.contains(&sid) {
+            return Ok(true);
+        }
+    }
+    Ok(!has_any)
+}
+
 fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<UserProfile> {
     let pin_hash: Option<String> = row.get(6)?;
+    let uid: String = row.get(1)?;
+    let blocked_raw: String = row.get(9).unwrap_or_else(|_| "[]".to_string());
+    let blocked_source_ids = if uid == DEFAULT_OWNER_PROFILE_UID {
+        Vec::new()
+    } else {
+        parse_blocked_source_ids(&blocked_raw)
+    };
     Ok(UserProfile {
         id: row.get(0)?,
-        uid: row.get(1)?,
+        uid,
         name: row.get(2)?,
         avatar_color: row.get(3)?,
         is_kids: row.get::<_, i32>(4)? != 0,
         max_rating: row.get(5)?,
         has_pin: pin_hash.as_deref().is_some_and(|s| !s.is_empty()),
+        blocked_source_ids,
         created_at: row.get(7)?,
         updated_at: row.get(8)?,
     })
@@ -325,7 +407,8 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<UserProfile> {
 
 pub(crate) fn load_profile_by_id(conn: &Connection, id: i64) -> Result<UserProfile> {
     conn.query_row(
-        "SELECT id, uid, name, avatar_color, is_kids, max_rating, pin_hash, created_at, updated_at
+        "SELECT id, uid, name, avatar_color, is_kids, max_rating, pin_hash, created_at, updated_at,
+                COALESCE(blocked_source_ids_json, '[]')
          FROM user_profile WHERE id = ?1",
         params![id],
         row_to_profile,
@@ -354,7 +437,7 @@ pub(crate) fn load_item_genres(conn: &Connection, item_id: i64) -> Result<Vec<St
     Ok(out)
 }
 
-/// 结合数据库内标签与所属剧集父级分级，判断条目是否允许指定家庭档案访问。
+/// 结合数据库内标签、所属剧集父级分级与档案禁用媒体源 ACL，判断条目是否允许指定家庭档案访问。
 pub(crate) fn item_allowed_for_profile_in_db(
     conn: &Connection,
     profile: &UserProfile,
@@ -362,6 +445,10 @@ pub(crate) fn item_allowed_for_profile_in_db(
     parent_id: Option<i64>,
     overlay_json: &str,
 ) -> Result<bool> {
+    let blocked = profile.effective_blocked_source_ids();
+    if !blocked.is_empty() && !item_source_allowed_for_blocked_ids(conn, item_id, blocked)? {
+        return Ok(false);
+    }
     if !profile.is_kids && profile.max_rating.is_none() {
         return Ok(true);
     }
@@ -454,7 +541,8 @@ pub(crate) fn resolve_profile_in_db(
     if let Ok(id) = trimmed.parse::<i64>() {
         let mut stmt = conn
             .prepare_cached(
-                "SELECT id, uid, name, avatar_color, is_kids, max_rating, pin_hash, created_at, updated_at
+                "SELECT id, uid, name, avatar_color, is_kids, max_rating, pin_hash, created_at, updated_at,
+                        COALESCE(blocked_source_ids_json, '[]')
                  FROM user_profile WHERE id = ?1",
             )
             .db()?;
@@ -468,7 +556,8 @@ pub(crate) fn resolve_profile_in_db(
     }
     let mut stmt = conn
         .prepare_cached(
-            "SELECT id, uid, name, avatar_color, is_kids, max_rating, pin_hash, created_at, updated_at
+            "SELECT id, uid, name, avatar_color, is_kids, max_rating, pin_hash, created_at, updated_at,
+                    COALESCE(blocked_source_ids_json, '[]')
              FROM user_profile WHERE uid = ?1",
         )
         .db()?;
@@ -503,7 +592,8 @@ impl Library {
         self.read(|conn| {
             let mut stmt = conn
                 .prepare_cached(
-                    "SELECT id, uid, name, avatar_color, is_kids, max_rating, pin_hash, created_at, updated_at
+                    "SELECT id, uid, name, avatar_color, is_kids, max_rating, pin_hash, created_at, updated_at,
+                            COALESCE(blocked_source_ids_json, '[]')
                      FROM user_profile
                      ORDER BY CASE WHEN uid = 'owner' THEN 0 ELSE 1 END ASC, id ASC",
                 )
@@ -695,6 +785,44 @@ impl Library {
                 return Ok(true);
             };
             Ok(verify_profile_pin_hash(&pin, &hash))
+        })
+        .await
+    }
+
+    /// 读取指定家庭档案被屏蔽的媒体源 ID 列表（默认 Owner 主档案始终返回空列表）。
+    pub async fn get_profile_blocked_sources(&self, profile_id: i64) -> Result<Vec<i64>> {
+        self.read(move |conn| {
+            let profile = load_profile_by_id(conn, profile_id)?;
+            Ok(profile.effective_blocked_source_ids().to_vec())
+        })
+        .await
+    }
+
+    /// 设置指定家庭档案被屏蔽的媒体源 ID 列表（拒绝在默认 Owner 主档案上屏蔽媒体源）。
+    pub async fn set_profile_blocked_sources(
+        &self,
+        profile_id: i64,
+        blocked_source_ids: Vec<i64>,
+    ) -> Result<Vec<i64>> {
+        let normalized = normalize_blocked_source_ids(&blocked_source_ids);
+        self.write(move |conn| {
+            let profile = load_profile_by_id(conn, profile_id)?;
+            if profile.uid == DEFAULT_OWNER_PROFILE_UID {
+                if normalized.is_empty() {
+                    return Ok(Vec::new());
+                }
+                return Err(FiraError::invalid(
+                    "cannot block sources on default Owner profile",
+                ));
+            }
+            let encoded = serde_json::to_string(&normalized)
+                .map_err(|e| FiraError::internal(format!("encode blocked_source_ids: {e}")))?;
+            conn.execute(
+                "UPDATE user_profile SET blocked_source_ids_json = ?1, updated_at = ?2 WHERE id = ?3",
+                params![encoded, now_ms(), profile_id],
+            )
+            .db()?;
+            Ok(normalized)
         })
         .await
     }
@@ -1186,8 +1314,8 @@ impl Library {
         self.read(move |conn| {
             let profile = load_profile_by_id(conn, profile_id)?;
             let is_owner = profile.uid == DEFAULT_OWNER_PROFILE_UID;
-            let needs_filter = profile.is_kids || profile.max_rating.is_some();
-            let overlay_col = if needs_filter {
+            let needs_filter = profile.has_item_restrictions();
+            let overlay_col = if profile.is_kids || profile.max_rating.is_some() {
                 "COALESCE(m.overlay_json, '')"
             } else {
                 "''"
@@ -1372,8 +1500,8 @@ impl Library {
         self.read(move |conn| {
             let profile = load_profile_by_id(conn, profile_id)?;
             let is_owner = profile.uid == DEFAULT_OWNER_PROFILE_UID;
-            let needs_filter = profile.is_kids || profile.max_rating.is_some();
-            let overlay_col = if needs_filter {
+            let needs_filter = profile.has_item_restrictions();
+            let overlay_col = if profile.is_kids || profile.max_rating.is_some() {
                 "COALESCE(m.overlay_json, '')"
             } else {
                 "''"
@@ -1840,6 +1968,420 @@ mod tests {
         assert_eq!(owner_hits.len(), 2);
         assert!(lib
             .get_media_detail_for_profile(r_movie.id, owner.id)
+            .await
+            .is_ok());
+
+        let _ = std::fs::remove_file(&db);
+        let _ = std::fs::remove_file(db.with_extension("sqlite-wal"));
+        let _ = std::fs::remove_file(db.with_extension("sqlite-shm"));
+    }
+
+    #[test]
+    fn adult_flag_and_content_rating_strict_isolation() {
+        // TMDB adult == true must be blocked under Kids, PG, PG-13, and R ceilings.
+        assert!(!item_allowed_for_profile(
+            true,
+            None,
+            r#"{"adult":true}"#,
+            &[]
+        ));
+        assert!(!item_allowed_for_profile(
+            false,
+            Some("PG"),
+            r#"{"adult":true}"#,
+            &[]
+        ));
+        assert!(!item_allowed_for_profile(
+            false,
+            Some("PG-13"),
+            r#"{"adult":true}"#,
+            &[]
+        ));
+        assert!(!item_allowed_for_profile(
+            false,
+            Some("R"),
+            r#"{"adult":true}"#,
+            &[]
+        ));
+        // Allowed only for AdultsOnly ceiling or unrestricted adult profile.
+        assert!(item_allowed_for_profile(
+            false,
+            Some("NC-17"),
+            r#"{"adult":true}"#,
+            &[]
+        ));
+        assert!(item_allowed_for_profile(
+            false,
+            None,
+            r#"{"adult":true}"#,
+            &[]
+        ));
+        // R and TV-MA rejected under Kids Mode & PG-13, allowed under R.
+        for rating in ["R", "TV-MA"] {
+            let ov = format!(r#"{{"content_rating":"{rating}"}}"#);
+            assert!(!item_allowed_for_profile(true, None, &ov, &[]));
+            assert!(!item_allowed_for_profile(false, Some("PG-13"), &ov, &[]));
+            assert!(item_allowed_for_profile(false, Some("R"), &ov, &[]));
+        }
+    }
+
+    #[tokio::test]
+    async fn blocked_source_ids_acl_enforced_across_library_surfaces() {
+        use crate::credits::{CreditInput, CreditRole, LibraryFilter};
+
+        let db = temp_db("source_acl");
+        let lib = Library::open(&db).expect("open db");
+        let owner = lib
+            .resolve_profile(DEFAULT_OWNER_PROFILE_UID)
+            .await
+            .expect("owner");
+        let kids = lib
+            .create_profile(CreateProfileInput {
+                name: "Kids".into(),
+                avatar_color: Some("#2EC4B6".into()),
+                is_kids: false,
+                max_rating: None,
+                pin: None,
+            })
+            .await
+            .expect("create kids");
+
+        // Owner profile rejects blocking non-empty source lists, allows empty no-op.
+        assert!(lib
+            .set_profile_blocked_sources(owner.id, vec![1])
+            .await
+            .is_err());
+        assert_eq!(
+            lib.set_profile_blocked_sources(owner.id, vec![])
+                .await
+                .expect("owner empty acl"),
+            Vec::<i64>::new()
+        );
+
+        let src_a = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Family".into(),
+                addresses: vec!["/family".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .expect("src a");
+        let src_b = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Adult".into(),
+                addresses: vec!["/adult".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .expect("src b");
+
+        // Normalization: dedup, sort, drop <= 0.
+        let saved = lib
+            .set_profile_blocked_sources(kids.id, vec![src_b.0, -1, 0, src_b.0])
+            .await
+            .expect("set blocked");
+        assert_eq!(saved, vec![src_b.0]);
+        assert_eq!(
+            lib.get_profile_blocked_sources(kids.id)
+                .await
+                .expect("get blocked"),
+            vec![src_b.0]
+        );
+        assert_eq!(
+            lib.get_profile_blocked_sources(owner.id)
+                .await
+                .expect("owner blocked"),
+            Vec::<i64>::new()
+        );
+
+        let mk = |path: &str, height: u32| ScannedVideo {
+            path: VfsPath::parse(path).expect("path"),
+            size: 1024 * i64::from(height) as u64,
+            mtime_ms: 1000,
+            parsed: parse_video_filename(path, None),
+            nfo: None,
+            series_nfo: None,
+            probe: Some(fira_types::VideoProbeInfo {
+                container: "mkv".into(),
+                duration_ms: 1_800_000,
+                video_codec: Some("hevc".into()),
+                width: Some(height * 16 / 9),
+                height: Some(height),
+                ..Default::default()
+            }),
+            external_subtitles: Vec::new(),
+            sidecar_poster: None,
+            sidecar_backdrop: None,
+            sidecar_episode_thumb: None,
+            season_nfo: None,
+            sidecar_clearlogo: None,
+            sidecar_season_poster: None,
+        };
+
+        let mk_ep = |path: &str, filename: &str, folder: &str, height: u32| ScannedVideo {
+            path: VfsPath::parse(path).expect("path"),
+            size: 1024 * i64::from(height) as u64,
+            mtime_ms: 1000,
+            parsed: parse_video_filename(filename, Some(folder)),
+            nfo: None,
+            series_nfo: None,
+            probe: Some(fira_types::VideoProbeInfo {
+                container: "mkv".into(),
+                duration_ms: 1_800_000,
+                video_codec: Some("hevc".into()),
+                width: Some(height * 16 / 9),
+                height: Some(height),
+                ..Default::default()
+            }),
+            external_subtitles: Vec::new(),
+            sidecar_poster: None,
+            sidecar_backdrop: None,
+            sidecar_episode_thumb: None,
+            season_nfo: None,
+            sidecar_clearlogo: None,
+            sidecar_season_poster: None,
+        };
+
+        lib.ingest_scanned_videos(
+            src_a,
+            vec![
+                mk("Alpha Family (2020) 1080p.mkv", 1080),
+                mk("Shared Hybrid (2021) 1080p.mkv", 1080),
+            ],
+        )
+        .await
+        .expect("ingest a");
+        lib.ingest_scanned_videos(
+            src_b,
+            vec![
+                mk("Beta Secret (2022) 2160p.mkv", 2160),
+                mk("Shared Hybrid (2021) 2160p.mkv", 2160),
+                mk_ep(
+                    "SecretShow/SecretShow S01E01.mkv",
+                    "SecretShow S01E01.mkv",
+                    "SecretShow",
+                    1080,
+                ),
+                mk_ep(
+                    "SecretShow/SecretShow S01E02.mkv",
+                    "SecretShow S01E02.mkv",
+                    "SecretShow",
+                    1080,
+                ),
+            ],
+        )
+        .await
+        .expect("ingest b");
+
+        let all = lib.list_media(None, 20, 0).await.expect("all");
+        let movie_a = all
+            .iter()
+            .find(|m| m.title == "Alpha Family")
+            .expect("alpha");
+        let movie_b = all.iter().find(|m| m.title == "Beta Secret").expect("beta");
+        let movie_ab = all
+            .iter()
+            .find(|m| m.title == "Shared Hybrid")
+            .expect("shared");
+        let series_b = all
+            .iter()
+            .find(|m| m.title == "SecretShow")
+            .expect("secret show");
+
+        // Genres & credits spanning allowed and blocked sources.
+        lib.upsert_item_genres(movie_a.id, vec!["Family".into()])
+            .await
+            .expect("g a");
+        lib.upsert_item_genres(movie_b.id, vec!["SecretOnly".into()])
+            .await
+            .expect("g b");
+        let credit = CreditInput {
+            name: "Shared Director".into(),
+            original_name: None,
+            tmdb_id: Some(9001),
+            biography: None,
+            profile_image_path: None,
+            role: CreditRole::Director,
+            character_name: None,
+            position: 0,
+        };
+        lib.upsert_item_credits(movie_a.id, vec![credit.clone()])
+            .await
+            .expect("c a");
+        lib.upsert_item_credits(movie_b.id, vec![credit])
+            .await
+            .expect("c b");
+
+        // Save continue-watching & bookmark on blocked items for Kids profile.
+        let series_detail = lib
+            .get_media_detail_for_profile(series_b.id, owner.id)
+            .await
+            .expect("owner series detail");
+        let ep1 = &series_detail.episodes[0];
+        for uid in [&movie_a.uid.0, &movie_b.uid.0, &ep1.uid.0] {
+            lib.save_profile_progress(
+                kids.id,
+                SaveProfileProgressInput {
+                    media_uid: uid.clone(),
+                    position_ms: 300_000,
+                    duration_ms: 1_800_000,
+                    is_watched: Some(uid == &ep1.uid.0),
+                    last_played_at: Some(2_000),
+                },
+            )
+            .await
+            .expect("save prog");
+        }
+        lib.upsert_video_bookmark(None, &movie_b.uid.0, kids.id, 120_000, "SecretBM", "")
+            .await
+            .expect("bm b");
+        lib.upsert_video_bookmark(None, &movie_a.uid.0, kids.id, 60_000, "SafeBM", "")
+            .await
+            .expect("bm a");
+
+        // Catalog filter hides Source B-only items, keeps Movie A and multi-version Movie AB.
+        let kids_cat = lib
+            .list_items_filtered_for_profile(LibraryFilter::default(), Some(kids.id))
+            .await
+            .expect("kids cat");
+        let kids_ids: Vec<i64> = kids_cat.iter().map(|m| m.id.0).collect();
+        assert!(kids_ids.contains(&movie_a.id.0));
+        assert!(kids_ids.contains(&movie_ab.id.0));
+        assert!(!kids_ids.contains(&movie_b.id.0));
+        assert!(!kids_ids.contains(&series_b.id.0));
+
+        // Search hides Source B-only items.
+        assert!(lib
+            .search_media_for_profile(kids.id, "Beta Secret", 10)
+            .await
+            .expect("search b")
+            .is_empty());
+        assert_eq!(
+            lib.search_media_for_profile(kids.id, "Shared Hybrid", 10)
+                .await
+                .expect("search ab")
+                .len(),
+            1
+        );
+
+        // Continue watching & Next Up exclude blocked-source items.
+        let kids_cw = lib
+            .list_continue_watching_for_profile(kids.id, 10)
+            .await
+            .expect("kids cw");
+        assert_eq!(kids_cw.len(), 1);
+        assert_eq!(kids_cw[0].id, movie_a.id);
+
+        let kids_next_up = lib
+            .list_next_up_episodes_for_profile(Some(kids.id), 10)
+            .await
+            .expect("kids next up");
+        assert!(kids_next_up.is_empty());
+
+        // Genres exclude SecretOnly.
+        let kids_genres = lib
+            .list_genres_for_profile(Some(kids.id))
+            .await
+            .expect("kids genres");
+        assert!(kids_genres.iter().any(|g| g.name == "Family"));
+        assert!(!kids_genres.iter().any(|g| g.name == "SecretOnly"));
+
+        // Person detail excludes Movie B for Kids, keeps Movie A.
+        let owner_genres = lib
+            .list_genres_for_profile(Some(owner.id))
+            .await
+            .expect("owner genres");
+        assert!(owner_genres.iter().any(|g| g.name == "SecretOnly"));
+        let movie_a_credits = lib
+            .list_item_credits(movie_a.id)
+            .await
+            .expect("item credits");
+        let person_id = movie_a_credits[0].person_id;
+        let kids_person = lib
+            .get_person_detail_for_profile(person_id, Some(kids.id))
+            .await
+            .expect("kids person");
+        assert_eq!(kids_person.credits.len(), 1);
+        assert_eq!(kids_person.credits[0].item.id, movie_a.id);
+        let owner_person = lib
+            .get_person_detail_for_profile(person_id, Some(owner.id))
+            .await
+            .expect("owner person");
+        assert_eq!(owner_person.credits.len(), 2);
+
+        // Detail & versions & playback bundle enforce source ACL.
+        assert!(lib
+            .get_media_detail_for_profile(movie_b.id, kids.id)
+            .await
+            .is_err());
+        assert!(lib
+            .get_media_detail_for_profile(series_b.id, kids.id)
+            .await
+            .is_err());
+        assert!(lib
+            .list_item_versions_for_profile(movie_b.id, Some(kids.id))
+            .await
+            .is_err());
+        let kids_ab_versions = lib
+            .list_item_versions_for_profile(movie_ab.id, Some(kids.id))
+            .await
+            .expect("kids ab versions");
+        assert_eq!(kids_ab_versions.len(), 1);
+        assert_eq!(kids_ab_versions[0].source_id, src_a);
+        let kids_best = lib
+            .select_best_version_for_profile(movie_ab.id, Some(kids.id), false)
+            .await
+            .expect("kids best")
+            .expect("has best");
+        assert_eq!(kids_best.source_id, src_a);
+
+        // Playback resolution bundle denies Movie B and picks Source A for multi-version Movie AB.
+        assert!(lib
+            .load_playback_resolution_bundle(movie_b.id, Some(kids.id), "active_profile", false)
+            .await
+            .is_err());
+        let ab_bundle = lib
+            .load_playback_resolution_bundle(movie_ab.id, Some(kids.id), "active_profile", false)
+            .await
+            .expect("ab bundle");
+        assert_eq!(ab_bundle.detail.source_id, Some(src_a));
+        assert!(ab_bundle.versions.iter().all(|v| v.source_id == src_a));
+
+        // Bookmarks hide blocked-source Movie B bookmark.
+        let kids_bms = lib
+            .list_all_video_bookmarks(kids.id, None, None, 20, false)
+            .await
+            .expect("kids bms");
+        assert_eq!(kids_bms.len(), 1);
+        assert_eq!(kids_bms[0].label, "SafeBM");
+
+        // Owner still sees everything.
+        let owner_cat = lib
+            .list_items_filtered_for_profile(LibraryFilter::default(), Some(owner.id))
+            .await
+            .expect("owner cat");
+        assert_eq!(owner_cat.len(), 4);
+        assert_eq!(
+            lib.list_item_versions_for_profile(movie_ab.id, Some(owner.id))
+                .await
+                .expect("owner ab versions")
+                .len(),
+            2
+        );
+        assert!(lib
+            .get_media_detail_for_profile(movie_b.id, owner.id)
             .await
             .is_ok());
 

@@ -204,6 +204,7 @@ extension _VideoPlayerMobileSystem on _VideoPlayerPageState {
   }
 
   String? _resolveInitialArtworkUrl() {
+    if (_isSensitivePlayback) return null;
     final direct = widget.artworkUrl?.trim();
     if (direct != null && direct.isNotEmpty) return direct;
     final cur = _queue?.currentItem;
@@ -216,6 +217,7 @@ extension _VideoPlayerMobileSystem on _VideoPlayerPageState {
 
   Future<void> _fetchMediaSessionArtworkIfNeeded() async {
     if (_teardown.isDisposed ||
+        _isSensitivePlayback ||
         (_resolvedArtworkUrl?.isNotEmpty ?? false) ||
         widget.target.itemId <= 0) {
       return;
@@ -382,5 +384,43 @@ extension _VideoPlayerMobileSystem on _VideoPlayerPageState {
       customBindings: ref.read(playerHotkeyBindingsProvider),
       seekStep: ref.read(playerGesturePrefsProvider).doubleTapSeekDuration,
     );
+  }
+
+  void _cycleSubtitleTrack() {
+    final list = <SubtitleTrack>[
+      ..._tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no'),
+      SubtitleTrack.no(),
+    ];
+    if (list.isEmpty) return;
+    final curIdx = list.indexWhere((t) => t.id == _activeTrack.subtitle.id);
+    final next = list[(curIdx + 1) % list.length];
+    unawaited(_selectSubtitleTrack(next));
+    final l10n = AppLocalizations.of(context);
+    _showTransient(FiraTransientFeedback(
+      icon: Icons.subtitles_rounded,
+      label: next.id == 'no'
+          ? l10n.playerSubtitlesOff
+          : (next.title ?? next.language ?? 'Sub #${next.id}'),
+      accentColor: FiraPalette.darkFlameGold,
+    ));
+  }
+
+  void _applyQuickShaderSlot(int slot) {
+    final target = switch (slot) {
+      1 => FiraShaderPreset.anime4kFast,
+      2 => FiraShaderPreset.anime4kBalanced,
+      3 => FiraShaderPreset.cinemaSharpen,
+      _ => FiraShaderPreset.off,
+    };
+    final next = (slot > 0 && _shaderPreset == target) ? FiraShaderPreset.off : target;
+    _update(() => _shaderPreset = next);
+    _persistEngineSettings((s) => s.copyWith(shaderPreset: next));
+    unawaited(_applyShaderPreset());
+    final isZhLocale = Localizations.localeOf(context).languageCode == 'zh';
+    _showTransient(FiraTransientFeedback(
+      icon: Icons.auto_awesome_rounded,
+      label: shaderPresetLabel(next, isZhLocale),
+      accentColor: FiraPalette.darkFlameGold,
+    ));
   }
 }

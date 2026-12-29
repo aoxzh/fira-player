@@ -95,6 +95,18 @@ bool isIsolatedNsfwItemUid(String itemUid) {
   return false;
 }
 
+/// Returns `true` when playback metadata MUST be redacted from OS media sessions
+/// and excluded from external scrobbling (NSFW / Vault / SurfSave targets).
+bool isSensitivePlaybackTarget(
+  FiraPlaybackTarget target, {
+  bool overlayIsNsfw = false,
+}) {
+  if (overlayIsNsfw) return true;
+  final lowerUid = target.itemUid.trim().toLowerCase();
+  if (isIsolatedNsfwItemUid(lowerUid)) return true;
+  return lowerUid.startsWith('vault:') || lowerUid.startsWith('nsfw:');
+}
+
 /// Watched-completion threshold percentage matching Rust `fira-library` (`WATCHED_THRESHOLD_PERCENT = 92`).
 const int kPlayerWatchedThresholdPercent = 92;
 
@@ -265,6 +277,7 @@ class PlayerPlatformSessionController {
   StreamSubscription<FiraMediaSessionAction>? _actionSub;
   bool _disposed = false;
   bool _sessionStarted = false;
+  bool _sessionSensitive = false;
   bool _afrApplied = false;
   double? _lastAfrFps;
   bool? _lastAfrAllowNonSeamless;
@@ -296,6 +309,7 @@ class PlayerPlatformSessionController {
     required bool canSkipPrev,
     String? artworkPath,
     String? artworkUrl,
+    bool isSensitive = false,
     required VoidCallback onPlay,
     required VoidCallback onPause,
     required VoidCallback onTogglePlayPause,
@@ -308,6 +322,8 @@ class PlayerPlatformSessionController {
     required ValueChanged<double> onSetVolume,
   }) async {
     if (_disposed || !_mediaSession.isSupported) return false;
+    final sensitive = isSensitive || isSensitivePlaybackTarget(target);
+    _sessionSensitive = sensitive;
 
     await _actionSub?.cancel();
     _actionSub = _mediaSession.actions.listen((action) {
@@ -346,13 +362,14 @@ class PlayerPlatformSessionController {
       }
     });
 
-    final resolvedArtwork =
-        (artworkUrl?.trim().isNotEmpty ?? false)
-            ? artworkUrl!.trim()
-            : artworkPath?.trim();
+    final resolvedArtwork = sensitive
+        ? null
+        : ((artworkUrl?.trim().isNotEmpty ?? false)
+              ? artworkUrl!.trim()
+              : artworkPath?.trim());
     final ok = await _mediaSession.startSession(
-      title: target.title,
-      subtitle: target.subtitle,
+      title: sensitive ? FiraMediaSessionBridge.redactedTitle : target.title,
+      subtitle: sensitive ? '' : target.subtitle,
       duration: duration,
       artworkPath: resolvedArtwork,
       backgroundAudioEnabled: backgroundAudioEnabled,
@@ -361,6 +378,7 @@ class PlayerPlatformSessionController {
       speed: speed,
       canSkipNext: canSkipNext,
       canSkipPrev: canSkipPrev,
+      isSensitive: sensitive,
     );
     _sessionStarted = ok;
     _lastStatePushAt = _clock();
@@ -384,15 +402,19 @@ class PlayerPlatformSessionController {
     String? artworkUrl,
     bool? backgroundAudioEnabled,
     bool force = false,
+    bool isSensitive = false,
   }) async {
     if (_disposed || !_mediaSession.isSupported) return false;
+    final sensitive = isSensitive || _sessionSensitive;
+    if (isSensitive) _sessionSensitive = true;
+    final safeArtwork = sensitive ? null : artworkUrl;
     final now = _clock();
     final stateChanged = _lastIsPlaying != isPlaying ||
         (_lastSpeed - speed).abs() > 0.01 ||
         _lastCanSkipNext != canSkipNext ||
         _lastCanSkipPrev != canSkipPrev ||
         (duration != null && duration != _lastDuration) ||
-        (artworkUrl != null && artworkUrl.trim().isNotEmpty) ||
+        (safeArtwork != null && safeArtwork.trim().isNotEmpty) ||
         backgroundAudioEnabled != null;
     final elapsed = _lastStatePushAt == null
         ? positionSyncInterval
@@ -423,8 +445,9 @@ class PlayerPlatformSessionController {
       canSkipNext: canSkipNext,
       canSkipPrev: canSkipPrev,
       duration: duration,
-      artworkPath: artworkUrl,
+      artworkPath: safeArtwork,
       backgroundAudioEnabled: backgroundAudioEnabled,
+      isSensitive: sensitive,
     );
   }
 

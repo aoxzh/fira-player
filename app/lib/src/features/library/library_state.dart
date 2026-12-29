@@ -258,6 +258,7 @@ class LibraryPreferencesState {
     List<String> dynamicRanges = const <String>[],
     String? watchedStateOverride,
     double? minRating,
+    String? recognitionStatus,
     int limit = kLibraryPageSize,
     int offset = 0,
   }) {
@@ -285,6 +286,7 @@ class LibraryPreferencesState {
       resolutions: sortedResolutions,
       dynamicRanges: sortedDynamicRanges,
       minRating: minRating,
+      recognitionStatus: recognitionStatus,
       watchedState: effectiveWatched,
       favoritesOnly: favoritesOnly,
       sortBy: LibrarySortField.toBackendSortBy(sortBy),
