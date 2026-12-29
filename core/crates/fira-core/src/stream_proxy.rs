@@ -1356,7 +1356,8 @@ fn try_serve_cached_range(
         return Some(block.slice(slice_start..slice_start + take));
     }
 
-    let num_blocks = usize::try_from(last_block.saturating_sub(first_block).saturating_add(1)).ok()?;
+    let num_blocks =
+        usize::try_from(last_block.saturating_sub(first_block).saturating_add(1)).ok()?;
     let mut hits: Vec<Bytes> = Vec::with_capacity(num_blocks);
     for b in first_block..=last_block {
         let block = block_cache.get(&(token.to_string(), b))?;
@@ -5042,7 +5043,10 @@ mod tests {
         let total = 60u64 * 1024 * 1024 * 1024;
         let mut iter = plan_vfs_chunks(0, total - 1, total);
         let first = iter.next().expect("first chunk");
-        assert!(matches!(first, VfsPlanItem::CachedBlock { block_idx: 0, .. }));
+        assert!(matches!(
+            first,
+            VfsPlanItem::CachedBlock { block_idx: 0, .. }
+        ));
 
         // Malicious non-http(s) URIs inside HLS manifests are never proxied.
         let sub_urls = Arc::new(Mutex::new(HlsSubUrlTable::default()));
@@ -5050,14 +5054,8 @@ mod tests {
         let sub_key = [7u8; 16];
         let base = reqwest::Url::parse("https://cdn.example.invalid/live/index.m3u8").unwrap();
         let manifest = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"file:///etc/passwd\"\n#EXTINF:4.0,\nftp://evil.invalid/seg.ts\n#EXTINF:4.0,\nseg01.ts\n#EXT-X-ENDLIST\n";
-        let rewritten = rewrite_hls_manifest(
-            manifest,
-            &base,
-            "tok1",
-            &sub_urls,
-            &next_sub_id,
-            &sub_key,
-        );
+        let rewritten =
+            rewrite_hls_manifest(manifest, &base, "tok1", &sub_urls, &next_sub_id, &sub_key);
         assert!(rewritten.contains("URI=\"file:///etc/passwd\""));
         assert!(rewritten.contains("ftp://evil.invalid/seg.ts"));
         assert!(rewritten.contains("/hls/tok1/"));

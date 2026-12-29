@@ -459,7 +459,10 @@ fn sanitize_soap_action_name(action: &str) -> &str {
     let trimmed = action.trim();
     if !trimmed.is_empty()
         && trimmed.len() <= 64
-        && trimmed.bytes().next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        && trimmed
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
         && trimmed
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
@@ -713,7 +716,10 @@ mod tests {
         // Overflowing timestamps and injected SOAPAction values must not panic or inject XML.
         assert_eq!(parse_hms_ms("99999999999999999:00:00"), None);
         assert_eq!(parse_hms_ms("00:00:NaN"), None);
-        assert_eq!(sanitize_soap_action_name("SetAVTransportURI"), "SetAVTransportURI");
+        assert_eq!(
+            sanitize_soap_action_name("SetAVTransportURI"),
+            "SetAVTransportURI"
+        );
         assert_eq!(sanitize_soap_action_name("Play><evil/>"), "Action");
         assert_eq!(sanitize_soap_action_name(""), "Action");
     }

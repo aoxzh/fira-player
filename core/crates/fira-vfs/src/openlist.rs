@@ -620,7 +620,9 @@ impl OpenListVfs {
         } else {
             0
         };
-        read_openlist_body_capped(resp, want, skip).await.map_err(|e| (status, e))
+        read_openlist_body_capped(resp, want, skip)
+            .await
+            .map_err(|e| (status, e))
     }
 
     fn remote_path(&self, path: &VfsPath) -> String {
@@ -713,10 +715,7 @@ impl Vfs for OpenListVfs {
         let link = self.get_or_resolve_direct_link(path).await?;
         match self.fetch_range_once(&link, &range).await {
             Ok(bytes) => Ok(bytes),
-            Err((
-                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::GONE,
-                _,
-            )) => {
+            Err((StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::GONE, _)) => {
                 // 直链签名过期：清除缓存、重新调用 `/api/fs/get` 刷新直链并重试一次
                 self.evict_direct_link(path.as_str()).await;
                 let fresh = self.resolve_direct_stream(path).await?;
@@ -741,11 +740,7 @@ impl Vfs for OpenListVfs {
     }
 }
 
-async fn read_openlist_body_capped(
-    resp: reqwest::Response,
-    want: u64,
-    skip: u64,
-) -> Result<Bytes> {
+async fn read_openlist_body_capped(resp: reqwest::Response, want: u64, skip: u64) -> Result<Bytes> {
     let cap = usize::try_from(want)
         .map_err(|_| FiraError::invalid("openlist: requested range exceeds memory limit"))?;
     let mut out = BytesMut::with_capacity(cap.min(2 * 1024 * 1024));
@@ -1189,8 +1184,8 @@ mod tests {
             }
         });
 
-        let vfs = OpenListVfs::new(OpenListConfig::new(format!("http://{addr}")))
-            .expect("openlist vfs");
+        let vfs =
+            OpenListVfs::new(OpenListConfig::new(format!("http://{addr}"))).expect("openlist vfs");
         let entries = vfs.list_dir(&VfsPath::root()).await.expect("list_dir");
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].path.as_str(), "safe.mkv");

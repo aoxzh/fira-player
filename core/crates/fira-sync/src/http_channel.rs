@@ -59,7 +59,14 @@ impl std::fmt::Debug for HttpSyncChannel {
         f.debug_struct("HttpSyncChannel")
             .field("channel_name", &self.channel_name)
             .field("base_url", &self.base_url)
-            .field("token", &if self.token.is_empty() { "" } else { "[REDACTED]" })
+            .field(
+                "token",
+                &if self.token.is_empty() {
+                    ""
+                } else {
+                    "[REDACTED]"
+                },
+            )
             .field("device_id", &self.device_id)
             .finish_non_exhaustive()
     }
@@ -130,15 +137,12 @@ impl SyncChannel for HttpSyncChannel {
         if !self.token.is_empty() {
             req = req.bearer_auth(&self.token);
         }
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| {
-                FiraError::new(
-                    ErrorCode::Network,
-                    format!("sync push error: {}", e.without_url()),
-                )
-            })?;
+        let resp = req.send().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Network,
+                format!("sync push error: {}", e.without_url()),
+            )
+        })?;
         if !resp.status().is_success() {
             return Err(Self::map_status(resp.status(), "push"));
         }
@@ -155,27 +159,21 @@ impl SyncChannel for HttpSyncChannel {
         if !self.token.is_empty() {
             req = req.bearer_auth(&self.token);
         }
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| {
-                FiraError::new(
-                    ErrorCode::Network,
-                    format!("sync pull error: {}", e.without_url()),
-                )
-            })?;
+        let resp = req.send().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Network,
+                format!("sync pull error: {}", e.without_url()),
+            )
+        })?;
         if !resp.status().is_success() {
             return Err(Self::map_status(resp.status(), "pull"));
         }
-        let payload: HttpPullResponse = resp
-            .json()
-            .await
-            .map_err(|e| {
-                FiraError::new(
-                    ErrorCode::Decode,
-                    format!("sync pull decode: {}", e.without_url()),
-                )
-            })?;
+        let payload: HttpPullResponse = resp.json().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Decode,
+                format!("sync pull decode: {}", e.without_url()),
+            )
+        })?;
         Ok(payload.ops)
     }
 }

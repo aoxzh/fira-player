@@ -897,7 +897,10 @@ async fn create_transcode_session(
             target.uri
         }
         (None, Some(path_str)) => {
-            if profile.as_ref().is_some_and(|p| p.is_kids || p.max_rating.is_some()) {
+            if profile
+                .as_ref()
+                .is_some_and(|p| p.is_kids || p.max_rating.is_some())
+            {
                 return Err(ApiError::new(
                     StatusCode::FORBIDDEN,
                     "permission_denied",

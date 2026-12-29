@@ -209,7 +209,8 @@ impl Vfs for LocalVfs {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("file");
-        let tmp = target.with_file_name(format!("{base_name}.{}.{seq}.fira-tmp", std::process::id()));
+        let tmp =
+            target.with_file_name(format!("{base_name}.{}.{seq}.fira-tmp", std::process::id()));
         if let Err(err) = tokio::fs::write(&tmp, &data).await {
             let _ = tokio::fs::remove_file(&tmp).await;
             return Err(err.into());
@@ -302,10 +303,7 @@ mod tests {
 
     #[tokio::test]
     async fn write_atomic_handles_concurrent_same_stem_files_and_ignores_tmp() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!(
-            "fira-vfs-atomic-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("fira-vfs-atomic-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir)?;
         let vfs = LocalVfs::new(&dir)?;

@@ -678,8 +678,8 @@ impl Library {
             } else {
                 None
             };
-            let versions = versions::list_item_versions_in_db(conn, detail.summary.id)
-                .unwrap_or_default();
+            let versions =
+                versions::list_item_versions_in_db(conn, detail.summary.id).unwrap_or_default();
             let mut sources: HashMap<SourceId, SourceRecord> = HashMap::new();
             for v in &versions {
                 if let std::collections::hash_map::Entry::Vacant(slot) = sources.entry(v.source_id)
