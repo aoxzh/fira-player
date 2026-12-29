@@ -80,6 +80,7 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
   bool _probing = false;
   String? _probeError;
   int _probeClearCounter = 0;
+  int _refreshGen = 0;
   bool? _manualProbeExpandedOverride;
   String? _busyDeviceId;
   String? _busyFiraId;
@@ -129,6 +130,7 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
   }
 
   Future<void> _refresh() async {
+    final gen = ++_refreshGen;
     if (mounted) {
       setState(() {
         _loading = true;
@@ -141,7 +143,7 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
         core.castDiscover(),
         core.castStatus(),
       ]);
-      if (!mounted) return;
+      if (!mounted || gen != _refreshGen) return;
       final nextStatus = results[1] as FiraCastPlaybackState?;
       setState(() {
         _devices = results[0] as List<FiraCastDevice>;
@@ -150,7 +152,7 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || gen != _refreshGen) return;
       setState(() {
         _loading = false;
         _error = _cleanError(e);
@@ -307,7 +309,9 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
   Future<void> _seekMs(int ms) async {
     try {
       await ref.read(firaCoreProvider).castSeek(ms);
-      if (mounted) setState(() => _status = _copyStatus(positionMs: ms));
+      if (mounted && _status != null) {
+        setState(() => _status = _copyStatus(positionMs: ms));
+      }
     } catch (_) {}
   }
 
@@ -315,7 +319,9 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
     final v = volume.clamp(0.0, 1.0);
     try {
       await ref.read(firaCoreProvider).castSetVolume(v);
-      if (mounted) setState(() => _status = _copyStatus(volume: v));
+      if (mounted && _status != null) {
+        setState(() => _status = _copyStatus(volume: v));
+      }
     } catch (_) {}
   }
 

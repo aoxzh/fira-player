@@ -248,7 +248,7 @@ class PlaybackDrawerTab extends StatelessWidget {
             IconButton(
               key: const Key('drawer_speed_minus_btn'),
               tooltip: '-0.1×',
-              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
               onPressed: () => onSelectSpeed(
                 (((speed - 0.1) * 10).round() / 10.0).clamp(0.2, 4.0),
               ),
@@ -270,7 +270,7 @@ class PlaybackDrawerTab extends StatelessWidget {
             IconButton(
               key: const Key('drawer_speed_plus_btn'),
               tooltip: '+0.1×',
-              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
               onPressed: () => onSelectSpeed(
                 (((speed + 0.1) * 10).round() / 10.0).clamp(0.2, 4.0),
               ),

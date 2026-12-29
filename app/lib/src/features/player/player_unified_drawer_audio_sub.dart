@@ -187,7 +187,7 @@ class AudioDrawerTab extends StatelessWidget {
             IconButton(
               key: const Key('drawer_audio_delay_minus'),
               tooltip: '-50 ms',
-              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
               onPressed: () => onAudioDelayChanged(
                 (clampedDelaySec - 0.05).clamp(-2.0, 2.0),
               ),
@@ -207,7 +207,7 @@ class AudioDrawerTab extends StatelessWidget {
             IconButton(
               key: const Key('drawer_audio_delay_plus'),
               tooltip: '+50 ms',
-              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
               onPressed: () => onAudioDelayChanged(
                 (clampedDelaySec + 0.05).clamp(-2.0, 2.0),
               ),
@@ -539,7 +539,10 @@ class SubtitlesDrawerTab extends StatelessWidget {
                             tooltip: locale.languageCode.startsWith('zh')
                                 ? '删除已下载字幕'
                                 : 'Delete downloaded subtitle',
-                            visualDensity: VisualDensity.compact,
+                            constraints: const BoxConstraints(
+                              minWidth: 44,
+                              minHeight: 44,
+                            ),
                             icon: const Icon(
                               Icons.delete_outline_rounded,
                               size: 18,
@@ -630,7 +633,7 @@ class SubtitlesDrawerTab extends StatelessWidget {
             IconButton(
               key: const Key('drawer_sub_delay_minus'),
               tooltip: '-100 ms',
-              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
               onPressed: () =>
                   onSubDelayChanged((clampedDelaySec - 0.1).clamp(-5.0, 5.0)),
               icon: const Icon(Icons.remove_circle_outline_rounded, size: 20),
@@ -649,7 +652,7 @@ class SubtitlesDrawerTab extends StatelessWidget {
             IconButton(
               key: const Key('drawer_sub_delay_plus'),
               tooltip: '+100 ms',
-              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
               onPressed: () =>
                   onSubDelayChanged((clampedDelaySec + 0.1).clamp(-5.0, 5.0)),
               icon: const Icon(Icons.add_circle_outline_rounded, size: 20),

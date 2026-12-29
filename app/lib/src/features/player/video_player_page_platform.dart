@@ -559,27 +559,34 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
           Positioned(
             top: MediaQuery.paddingOf(context).top + 56,
             left: FiraSpacing.md,
-            child: AnimatedBuilder(
-              animation: Listenable.merge([
-                _telemetryVN,
-                _platformSession.afrStatusVN,
-              ]),
-              builder: (_, _) => VideoPlayerStatsHud(
-                viaProxy: widget.target.viaProxy,
-                container: widget.target.container,
-                fileSizeBytes: widget.target.sizeBytes,
-                videoWidth: _videoWidth,
-                videoHeight: _videoHeight,
-                videoParams: _videoParams,
-                activeTrack: _activeTrack,
-                telemetry: _telemetryVN.value, afrStatus: _platformSession.afrStatusVN.value,
-                streamInfo: _playbackStreamInfo, versionLabel: widget.target.title, qualityPreset: _qualityPreset,
-                speed: _speedBoostActive ? _boostRate : _speed,
-                volume: _volumeVN.value,
-                position: _positionVN.value,
-                duration: _durationVN.value,
-                buffer: _bufferVN.value,
-                onClose: _toggleStatsHud,
+            child: RepaintBoundary(
+              child: AnimatedBuilder(
+                animation: Listenable.merge([
+                  _telemetryVN,
+                  _platformSession.afrStatusVN,
+                  _v042.proxyDiagnosticsVN,
+                ]),
+                builder: (_, _) => VideoPlayerStatsHud(
+                  viaProxy: widget.target.viaProxy,
+                  container: widget.target.container,
+                  fileSizeBytes: widget.target.sizeBytes,
+                  videoWidth: _videoWidth,
+                  videoHeight: _videoHeight,
+                  videoParams: _videoParams,
+                  activeTrack: _activeTrack,
+                  telemetry: _telemetryVN.value,
+                  afrStatus: _platformSession.afrStatusVN.value,
+                  proxyDiagnostics: _v042.proxyDiagnosticsVN.value,
+                  streamInfo: _playbackStreamInfo,
+                  versionLabel: widget.target.title,
+                  qualityPreset: _qualityPreset,
+                  speed: _speedBoostActive ? _boostRate : _speed,
+                  volume: _volumeVN.value,
+                  position: _positionVN.value,
+                  duration: _durationVN.value,
+                  buffer: _bufferVN.value,
+                  onClose: _toggleStatsHud,
+                ),
               ),
             ),
           ),
@@ -721,7 +728,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     final curIdx = list.indexWhere((t) => t.id == _activeTrack.audio.id);
     final next = list[(curIdx + 1) % list.length];
     _userChangedAudioTrack = true; _media3InitialTrackApplier?.markUserAudioChanged();
-    _activeTrack = _activeTrack.copyWith(audio: next);
+    _update(() => _activeTrack = _activeTrack.copyWith(audio: next));
     _saveTrackPreferences();
     unawaited(
       _backendSelectAudioTrack(next).then(

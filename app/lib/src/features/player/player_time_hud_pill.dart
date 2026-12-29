@@ -216,7 +216,7 @@ class PlayerTimeHudFlashPill extends StatelessWidget {
                         ),
                       ),
                       child: Text(
-                        '$speed×',
+                        '${(speed - speed.roundToDouble()).abs() < 0.01 ? speed.toStringAsFixed(1) : speed.toStringAsFixed(2).replaceFirst(RegExp(r'0$'), '')}×',
                         style: const TextStyle(
                           color: FiraPalette.darkAccent,
                           fontSize: 10.5,
@@ -341,7 +341,8 @@ class PlayerTimeHudFlashOverlay extends StatelessWidget {
           left: FiraSpacing.lg,
           right: FiraSpacing.lg,
           child: Center(
-            child: AnimatedSwitcher(
+            child: RepaintBoundary(
+              child: AnimatedSwitcher(
               duration: disableAnimations ? Duration.zero : FiraDurations.fast,
               switchInCurve: FiraSprings.fastSpatialCurve,
               switchOutCurve: FiraSprings.fastEffectsCurve,
@@ -361,6 +362,7 @@ class PlayerTimeHudFlashOverlay extends StatelessWidget {
                       ),
                     )
                   : const SizedBox.shrink(key: ValueKey('time_hud_hidden')),
+              ),
             ),
           ),
         );

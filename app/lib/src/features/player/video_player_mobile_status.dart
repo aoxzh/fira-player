@@ -260,38 +260,47 @@ class OsdDesktopVolumeRow extends StatelessWidget {
   final VoidCallback onToggleMute;
   final ValueChanged<double>? onVolumeChanged;
 
-  Widget _buildRow(BuildContext context, double vol) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      IconButton(
-        onPressed: onToggleMute,
-        icon: Icon(
-          vol <= 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-          color: Colors.white,
-        ),
-      ),
-      if (onVolumeChanged != null)
-        SizedBox(
-          width: 84,
-          child: SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: 3,
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-              overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+  Widget _buildRow(BuildContext context, double vol) {
+    final icon = vol <= 0
+        ? Icons.volume_off_rounded
+        : (vol < 50 ? Icons.volume_down_rounded : Icons.volume_up_rounded);
+    final iconColor = vol > 100.5 ? FiraPalette.darkFlameGold : Colors.white;
+    return RepaintBoundary(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            constraints: const BoxConstraints(
+              minWidth: FiraSizes.touchTargetMin,
+              minHeight: FiraSizes.touchTargetMin,
             ),
-            child: Slider(
-              key: const Key('osd_desktop_volume_slider'),
-              value: vol.clamp(0.0, 100.0),
-              min: 0,
-              max: 100,
-              activeColor: Colors.white,
-              inactiveColor: Colors.white24,
-              onChanged: onVolumeChanged,
-            ),
+            onPressed: onToggleMute,
+            icon: Icon(icon, color: iconColor),
           ),
-        ),
-    ],
-  );
+          if (onVolumeChanged != null)
+            SizedBox(
+              width: 84,
+              child: SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  trackHeight: 3,
+                  thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                  overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+                ),
+                child: Slider(
+                  key: const Key('osd_desktop_volume_slider'),
+                  value: vol.clamp(0.0, 100.0),
+                  min: 0,
+                  max: 100,
+                  activeColor: iconColor,
+                  inactiveColor: Colors.white24,
+                  onChanged: onVolumeChanged,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {

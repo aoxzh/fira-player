@@ -6,6 +6,7 @@
 // 3. CustomPainter 零 Widget 重建渲染，支持滚动/顶部/底部防重叠轨道分配、透明度、字号、速度、
 //    显示区域比例（顶部 25%/50%/75%/全屏）与关键词屏蔽。
 
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -295,8 +296,80 @@ double computeDanmakuRollingProgress({
   return (nowSec - itemTimeSec) / effectiveDur;
 }
 
-/// 独立 Canvas 弹幕图层（直接监听 `positionVN`，不触发外层播放器 Widget rebuild）。
-class DanmakuOverlay extends StatelessWidget {
+/// Bounded LRU cache of laid-out [TextPainter]s for 60fps Danmaku rendering.
+/// Eliminates per-frame HarfBuzz/Skia text re-layout and disposes native
+/// Paragraph handles deterministically on eviction or overlay teardown.
+class DanmakuTextPainterCache {
+  DanmakuTextPainterCache({this.maxEntries = 160});
+
+  final int maxEntries;
+  final LinkedHashMap<String, TextPainter> _entries =
+      LinkedHashMap<String, TextPainter>();
+  int _layoutCount = 0;
+
+  @visibleForTesting
+  int get length => _entries.length;
+
+  @visibleForTesting
+  int get layoutCount => _layoutCount;
+
+  TextPainter acquire({
+    required String text,
+    required Color color,
+    required double fontSize,
+    required double opacity,
+  }) {
+    final safeOpacity = opacity.clamp(0.15, 1.0);
+    final key =
+        '$text|${color.toARGB32()}|${fontSize.toStringAsFixed(1)}|${safeOpacity.toStringAsFixed(2)}';
+    final existing = _entries.remove(key);
+    if (existing != null) {
+      _entries[key] = existing;
+      return existing;
+    }
+
+    final tp = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+          color: color.withValues(alpha: safeOpacity),
+          fontSize: fontSize,
+          fontWeight: FontWeight.w600,
+          shadows: [
+            Shadow(
+              color: Colors.black.withValues(alpha: opacity.clamp(0.2, 0.95)),
+              blurRadius: 3,
+              offset: const Offset(1, 1),
+            ),
+          ],
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    _layoutCount++;
+    _entries[key] = tp;
+
+    while (_entries.length > maxEntries) {
+      final oldestKey = _entries.keys.first;
+      final evicted = _entries.remove(oldestKey);
+      evicted?.dispose();
+    }
+    return tp;
+  }
+
+  void clear() {
+    for (final tp in _entries.values) {
+      tp.dispose();
+    }
+    _entries.clear();
+  }
+
+  void dispose() => clear();
+}
+
+/// 独立 Canvas 弹幕图层（直接监听 `positionVN`，复用 LRU `TextPainter` 缓存，60fps 零 Widget 重建）。
+class DanmakuOverlay extends StatefulWidget {
   const DanmakuOverlay({
     super.key,
     required this.items,
@@ -311,18 +384,44 @@ class DanmakuOverlay extends StatelessWidget {
   final double playbackSpeed;
 
   @override
+  State<DanmakuOverlay> createState() => _DanmakuOverlayState();
+}
+
+class _DanmakuOverlayState extends State<DanmakuOverlay> {
+  final DanmakuTextPainterCache _painterCache = DanmakuTextPainterCache();
+
+  @override
+  void didUpdateWidget(covariant DanmakuOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.config.enabled ||
+        widget.items.isEmpty ||
+        oldWidget.config.fontScale != widget.config.fontScale ||
+        oldWidget.config.opacity != widget.config.opacity ||
+        !identical(oldWidget.items, widget.items)) {
+      _painterCache.clear();
+    }
+  }
+
+  @override
+  void dispose() {
+    _painterCache.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (!config.enabled || items.isEmpty) {
+    if (!widget.config.enabled || widget.items.isEmpty) {
       return const SizedBox.shrink();
     }
     return IgnorePointer(
       child: RepaintBoundary(
         child: CustomPaint(
           painter: _DanmakuPainter(
-            items: items,
-            positionListenable: positionListenable,
-            config: config,
-            playbackSpeed: playbackSpeed,
+            items: widget.items,
+            positionListenable: widget.positionListenable,
+            config: widget.config,
+            playbackSpeed: widget.playbackSpeed,
+            painterCache: _painterCache,
           ),
           size: Size.infinite,
         ),
@@ -336,13 +435,20 @@ class _DanmakuPainter extends CustomPainter {
     required this.items,
     required this.positionListenable,
     required this.config,
+    required this.painterCache,
     this.playbackSpeed = 1.0,
-  }) : super(repaint: positionListenable);
+  }) : _normalizedBlocked = [
+         for (final kw in config.blockedKeywords)
+           if (kw.trim().isNotEmpty) kw.trim().toLowerCase(),
+       ],
+       super(repaint: positionListenable);
 
   final List<DanmakuItem> items;
   final ValueListenable<Duration> positionListenable;
   final DanmakuConfig config;
+  final DanmakuTextPainterCache painterCache;
   final double playbackSpeed;
+  final List<String> _normalizedBlocked;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -390,25 +496,12 @@ class _DanmakuPainter extends CustomPainter {
       if (_isBlocked(item.text)) continue;
 
       final fontSize = (item.fontSize * config.fontScale).clamp(13.0, 38.0);
-      final tp = TextPainter(
-        text: TextSpan(
-          text: item.text,
-          style: TextStyle(
-            color: item.color.withValues(alpha: config.opacity.clamp(0.15, 1.0)),
-            fontSize: fontSize,
-            fontWeight: FontWeight.w600,
-            shadows: [
-              Shadow(
-                color: Colors.black.withValues(alpha: config.opacity.clamp(0.2, 0.95)),
-                blurRadius: 3,
-                offset: const Offset(1, 1),
-              ),
-            ],
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-        maxLines: 1,
-      )..layout();
+      final tp = painterCache.acquire(
+        text: item.text,
+        color: item.color,
+        fontSize: fontSize,
+        opacity: config.opacity,
+      );
 
       double dx;
       double dy;
@@ -434,11 +527,10 @@ class _DanmakuPainter extends CustomPainter {
   }
 
   bool _isBlocked(String text) {
-    if (config.blockedKeywords.isEmpty) return false;
+    if (_normalizedBlocked.isEmpty) return false;
     final lower = text.toLowerCase();
-    for (final kw in config.blockedKeywords) {
-      final k = kw.trim().toLowerCase();
-      if (k.isNotEmpty && lower.contains(k)) return true;
+    for (final k in _normalizedBlocked) {
+      if (lower.contains(k)) return true;
     }
     return false;
   }
@@ -447,6 +539,7 @@ class _DanmakuPainter extends CustomPainter {
   bool shouldRepaint(covariant _DanmakuPainter oldDelegate) =>
       oldDelegate.items != items ||
       oldDelegate.config != config ||
+      oldDelegate.painterCache != painterCache ||
       (oldDelegate.playbackSpeed - playbackSpeed).abs() > 0.001;
 }
 

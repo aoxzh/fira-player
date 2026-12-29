@@ -79,32 +79,35 @@ class SkipSegmentCapsule extends StatelessWidget {
             child: InkWell(
               borderRadius: BorderRadius.circular(FiraRadius.pill),
               onTap: isOutroNext ? onNextEpisode : onSkip,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: FiraSpacing.md + 2,
-                  vertical: FiraSpacing.sm + 1,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      isOutroNext
-                          ? Icons.skip_next_rounded
-                          : Icons.fast_forward_rounded,
-                      color: FiraPalette.darkAccent,
-                      size: 19,
-                    ),
-                    const SizedBox(width: FiraSpacing.xs + 2),
-                    Text(
-                      label,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        fontFeatures: [FontFeature.tabularFigures()],
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 44),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: FiraSpacing.md + 2,
+                    vertical: FiraSpacing.sm + 1,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        isOutroNext
+                            ? Icons.skip_next_rounded
+                            : Icons.fast_forward_rounded,
+                        color: FiraPalette.darkAccent,
+                        size: 19,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: FiraSpacing.xs + 2),
+                      Text(
+                        label,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -121,7 +124,8 @@ class SkipSegmentCapsule extends StatelessWidget {
             opacity: FiraGlassTokens.osdOpacity,
             child: IconButton(
               tooltip: l10n.serverCancel,
-              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              padding: EdgeInsets.zero,
               onPressed: onCancelAutoSkip,
               icon: const Icon(
                 Icons.close_rounded,
@@ -343,29 +347,32 @@ class _IntroSkipOverlayState extends State<IntroSkipOverlay> {
           child: InkWell(
             borderRadius: BorderRadius.circular(FiraRadius.pill),
             onTap: widget.onMarkIntroHere,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: FiraSpacing.md,
-                vertical: FiraSpacing.xs + 3,
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(
-                    Icons.flag_outlined,
-                    size: 15,
-                    color: FiraPalette.darkFlameGold,
-                  ),
-                  const SizedBox(width: FiraSpacing.xs + 2),
-                  Text(
-                    l10n.skipIntroMarkCurrent,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: FiraSpacing.md,
+                  vertical: FiraSpacing.xs + 3,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.flag_outlined,
+                      size: 15,
+                      color: FiraPalette.darkFlameGold,
                     ),
-                  ),
-                ],
+                    const SizedBox(width: FiraSpacing.xs + 2),
+                    Text(
+                      l10n.skipIntroMarkCurrent,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

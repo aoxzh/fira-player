@@ -18,6 +18,9 @@ class _V042PlayerState {
   late DesktopAlwaysOnTopController alwaysOnTop;
   final ValueNotifier<FiraProxyDiagnostics?> proxyDiagnosticsVN =
       ValueNotifier<FiraProxyDiagnostics?>(null);
+  final ValueNotifier<double> zoomVN = ValueNotifier<double>(1.0);
+  final ValueNotifier<bool> pointerOverOsdVN = ValueNotifier<bool>(false);
+  VoidCallback? osdVisibilityCleanupListener;
 
   FiraSubtitleEncoding subtitleEncoding = FiraSubtitleEncoding.auto;
   FiraSecondarySubAssOverride secondarySubAssOverride =
@@ -55,6 +58,13 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
   void _initV042Session() {
     _v042.alwaysOnTop =
         widget.alwaysOnTopController ?? DesktopAlwaysOnTopController();
+    _v042.osdVisibilityCleanupListener = () {
+      if (!_osdVisibleVN.value) {
+        _pointerOverOsd = false;
+        _v042.pointerOverOsdVN.value = false;
+      }
+    };
+    _osdVisibleVN.addListener(_v042.osdVisibilityCleanupListener!);
     _v042.bookmarkRepo = FiraBookmarkRepository(core: _core);
     unawaited(_loadPersistedVideoEqV042());
     unawaited(_loadPersistedSubtitleEncodingV042());
@@ -133,6 +143,11 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
     _v042.stallCheckTimer = null;
     _v042.doviGpuNextVerifyTimer?.cancel();
     _v042.doviGpuNextVerifyTimer = null;
+    final osdListener = _v042.osdVisibilityCleanupListener;
+    _v042.osdVisibilityCleanupListener = null;
+    if (osdListener != null) {
+      _osdVisibleVN.removeListener(osdListener);
+    }
     _v042.customShaderChainSub?.close();
     _v042.customShaderChainSub = null;
     _v042.shaderStudioEnabledSub?.close();
@@ -149,6 +164,8 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
     }
     _v042.streamRecorder.dispose();
     _v042.proxyDiagnosticsVN.dispose();
+    _v042.zoomVN.dispose();
+    _v042.pointerOverOsdVN.dispose();
     if (!handoff) {
       unawaited(_v042.alwaysOnTop.restoreIfNeeded());
       if (widget.target.viaProxy &&
@@ -498,8 +515,12 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
     }
   }
 
-  void _applyVideoPanV042(FiraVideoPanState next) {
-    _update(() => _v042.videoPan = next);
+  void _applyVideoPanV042(FiraVideoPanState next, {bool notifyPage = true}) {
+    if (notifyPage) {
+      _update(() => _v042.videoPan = next);
+    } else {
+      _v042.videoPan = next;
+    }
     if (_isMedia3Active) {
       unawaited(
         _androidMedia3?.setVideoPan(panX: next.panX, panY: next.panY) ??
@@ -517,7 +538,7 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
       viewportSize: viewportSize,
       zoom: _videoZoom,
     );
-    _applyVideoPanV042(next);
+    _applyVideoPanV042(next, notifyPage: false);
   }
 
   void _handlePanStepHotkeyV042(Offset dir) {
@@ -744,6 +765,8 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
       showPlayerUnifiedDrawer(
         context,
         player: _player,
+        extraTracksStream: _androidMedia3?.tracksStream,
+        extraActiveTrackStream: _androidMedia3?.activeTrackStream,
         initialTab: initialTab,
         getSpeed: () => _speed,
         speedSteps: _VideoPlayerPageState._speedSteps,
@@ -818,7 +841,7 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
             widget.routes.isNotEmpty && widget.onResolveRouteEpisode != null,
         hasChapters: _chapters.isNotEmpty,
         hasQueue: _queue != null && _queue!.items.isNotEmpty,
-        onSelectSpeed: (s) => _setPlaybackSpeed(s, showFeedback: true),
+        onSelectSpeed: (s) => _setPlaybackSpeed(s, showFeedback: false),
         onSetPointA: _setAbPointAV042,
         onSetPointB: _setAbPointBV042,
         onClearAb: _clearAbLoopV042,

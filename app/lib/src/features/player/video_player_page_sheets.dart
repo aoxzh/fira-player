@@ -63,11 +63,9 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   }
 
   void _onPinchZoomChanged(double nextZoom) {
-    final prevPct = (_videoZoom * 100).round();
-    final nextPct = (nextZoom * 100).round();
     _videoZoom = nextZoom;
+    _v042.zoomVN.value = nextZoom;
     unawaited(_backendSetZoom(nextZoom));
-    if (nextPct != prevPct) _update(() {});
   }
 
   void _onPinchZoomEnd(double finalZoom) {
@@ -75,11 +73,14 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       unawaited(HapticFeedback.lightImpact());
       _resetVideoZoom();
     } else {
-      _update(() => _videoZoom = finalZoom);
+      _videoZoom = finalZoom;
+      _v042.zoomVN.value = finalZoom;
+      _update(() {});
     }
   }
 
   void _resetVideoZoom() {
+    _v042.zoomVN.value = 1.0;
     _update(() {
       _videoZoom = 1.0;
       _v042.videoPan = const FiraVideoPanState();
@@ -96,6 +97,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     final nextFit = _videoFit == FiraVideoFit.cover
         ? FiraVideoFit.contain
         : FiraVideoFit.cover;
+    _v042.zoomVN.value = 1.0;
     _update(() {
       _videoFit = nextFit;
       _videoZoom = 1.0;
@@ -383,7 +385,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     final currentIdx = realTracks.indexWhere((t) => t.id == _activeTrack.audio.id);
     final next = realTracks[(currentIdx + 1) % realTracks.length];
     _userChangedAudioTrack = true; _media3InitialTrackApplier?.markUserAudioChanged();
-    _activeTrack = _activeTrack.copyWith(audio: next);
+    _update(() => _activeTrack = _activeTrack.copyWith(audio: next));
     _saveTrackPreferences();
     unawaited(_backendSelectAudioTrack(next));
     _showTransient(FiraTransientFeedback(

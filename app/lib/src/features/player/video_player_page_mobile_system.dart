@@ -317,7 +317,13 @@ extension _VideoPlayerMobileSystem on _VideoPlayerPageState {
       onExit: () => unawaited(_handleExit()),
       onRevealLockHint: _revealLockHint,
       onPlayOrPause: () {
+        final willPlay = !_playing;
         unawaited(_backendPlayOrPause());
+        if (willPlay) {
+          _syncPlay.sendPlay(_positionVN.value);
+        } else {
+          _syncPlay.sendPause(_positionVN.value);
+        }
         _revealOsd();
       },
       onSeekRelative: (d) {
@@ -335,7 +341,7 @@ extension _VideoPlayerMobileSystem on _VideoPlayerPageState {
         final seg =
             _skipSegments.where((s) => s.contains(_positionVN.value)).firstOrNull;
         if (seg != null) {
-          unawaited(_backendSeek(seg.end));
+          _commitUserSeek(seg.end);
         } else {
           unawaited(_captureScreenshot());
         }

@@ -194,6 +194,7 @@ class SyncPlayController extends ChangeNotifier {
 
   StreamSubscription<String>? _wsSub;
   Timer? _heartbeatTimer;
+  bool _disposed = false;
 
   SyncPlayConnectionStatus get status => _status;
   String get serverUrl => _serverUrl;
@@ -203,28 +204,40 @@ class SyncPlayController extends ChangeNotifier {
   String? get error => _error;
   bool get isConnected => _status == SyncPlayConnectionStatus.connected;
 
+  void _safeNotify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  void _stopHeartbeat() {
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = null;
+  }
+
   Future<String?> createAndJoinRoom({
     required String serverBaseUrl,
     required String mediaId,
     required String title,
   }) async {
+    if (_disposed) return null;
     _serverUrl = serverBaseUrl.trim();
     _error = null;
     _status = SyncPlayConnectionStatus.connecting;
-    notifyListeners();
+    _safeNotify();
     try {
       final code = await _transport.createRoom(
         serverBaseUrl: _serverUrl,
         mediaId: mediaId,
         title: title,
       );
+      if (_disposed) return null;
       _isHost = true;
       await joinRoom(serverBaseUrl: _serverUrl, roomCode: code);
-      return code;
+      return _disposed ? null : code;
     } catch (e) {
+      if (_disposed) return null;
       _error = '$e';
       _status = SyncPlayConnectionStatus.disconnected;
-      notifyListeners();
+      _safeNotify();
       return null;
     }
   }
@@ -233,55 +246,73 @@ class SyncPlayController extends ChangeNotifier {
     required String serverBaseUrl,
     required String roomCode,
   }) async {
+    if (_disposed) return false;
     final cleanCode = roomCode.trim().toUpperCase();
     if (!RegExp(r'^[A-Z0-9]{4,12}$').hasMatch(cleanCode)) {
       _error = 'Invalid room code';
-      notifyListeners();
+      _safeNotify();
       return false;
     }
 
     await leaveRoom(silent: true);
+    if (_disposed) return false;
     _serverUrl = serverBaseUrl.trim();
     _roomCode = cleanCode;
     _error = null;
     _status = SyncPlayConnectionStatus.connecting;
-    notifyListeners();
+    _safeNotify();
 
     try {
       final stream = await _transport.connectWebSocket(
         serverBaseUrl: _serverUrl,
         roomCode: cleanCode,
       );
+      if (_disposed) {
+        await _transport.close();
+        return false;
+      }
       _status = SyncPlayConnectionStatus.connected;
       _participants = _participants > 0 ? _participants : 1;
-      notifyListeners();
+      _safeNotify();
 
       _wsSub = stream.listen(
         _handleIncomingMessage,
         onError: (Object err) {
+          _stopHeartbeat();
+          if (_disposed) return;
           _error = '$err';
           _status = SyncPlayConnectionStatus.disconnected;
-          notifyListeners();
+          _safeNotify();
         },
         onDone: () {
+          _stopHeartbeat();
+          if (_disposed) return;
           if (_status == SyncPlayConnectionStatus.connected) {
             _status = SyncPlayConnectionStatus.disconnected;
-            notifyListeners();
+            _safeNotify();
           }
         },
       );
 
       _sendEvent(const SyncPlayEvent(type: 'Join'));
+      _stopHeartbeat();
       _heartbeatTimer = Timer.periodic(
         const Duration(seconds: 15),
-        (_) => _sendEvent(const SyncPlayEvent(type: 'Heartbeat')),
+        (_) {
+          if (_disposed || !isConnected) {
+            _stopHeartbeat();
+            return;
+          }
+          _sendEvent(const SyncPlayEvent(type: 'Heartbeat'));
+        },
       );
       return true;
     } catch (e) {
+      if (_disposed) return false;
       _error = '$e';
       _status = SyncPlayConnectionStatus.disconnected;
       _roomCode = null;
-      notifyListeners();
+      _safeNotify();
       return false;
     }
   }
@@ -329,6 +360,7 @@ class SyncPlayController extends ChangeNotifier {
   }
 
   void _handleIncomingMessage(String raw) {
+    if (_disposed) return;
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return;
@@ -364,13 +396,12 @@ class SyncPlayController extends ChangeNotifier {
       } finally {
         _applyingRemote = false;
       }
-      notifyListeners();
+      _safeNotify();
     } catch (_) {}
   }
 
   Future<void> leaveRoom({bool silent = false}) async {
-    _heartbeatTimer?.cancel();
-    _heartbeatTimer = null;
+    _stopHeartbeat();
     if (isConnected) _sendEvent(const SyncPlayEvent(type: 'Leave'));
     final sub = _wsSub;
     _wsSub = null;
@@ -378,13 +409,14 @@ class SyncPlayController extends ChangeNotifier {
     _roomCode = null;
     _participants = 0;
     _isHost = false;
-    if (!silent) notifyListeners();
+    if (!silent) _safeNotify();
     await sub?.cancel();
     await _transport.close();
   }
 
   @override
   void dispose() {
+    _disposed = true;
     unawaited(leaveRoom(silent: true));
     super.dispose();
   }

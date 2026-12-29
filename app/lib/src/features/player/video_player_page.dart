@@ -77,6 +77,7 @@ import 'video_player_osd.dart';
 part 'video_player_page_sheets.dart';
 part 'video_player_page_platform.dart';
 part 'video_player_page_native_backend.dart';
+part 'video_player_page_backend_sync.dart';
 part 'video_player_page_ergonomics.dart';
 part 'video_player_page_mobile_system.dart';
 part 'video_player_page_v042.dart';
@@ -361,12 +362,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
       if (_chapters.isNotEmpty ||
           _persistedIntros.isNotEmpty ||
           _seriesSkipPref.hasCustomWindow) {
-        final nextSegs = _computeSkipSegments(v);
-        if (mounted) {
-          setState(() => _skipSegments = nextSegs);
-        } else {
-          _skipSegments = nextSegs;
-        }
+        _syncSkipSegmentsIfChanged(v);
       }
     }));
     _subs.add(_player.stream.buffer.listen((v) { if (!_teardown.isDisposed && !_isMedia3Active) _bufferVN.value = v; }));
@@ -541,19 +537,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     );
     if (mounted && !_teardown.isDisposed) {
       unawaited(PlayerGesturePrefs.applyToPlayer(_player, gesturePrefs));
-      if ((_speed - 1.0).abs() > 0.01) unawaited(_player.setRate(_speed));
-      if (_shaderPreset != FiraShaderPreset.off || _hasActiveCustomShaderChainV042) unawaited(_applyShaderPreset());
-      if (_audioEnhance.hasFilters || _audioEnhance.clampedGain > 100.5) {
-        unawaited(MpvProControls.applyAudioEnhance(
-          _player,
-          _audioEnhance,
-          includeLoudnorm: engineSettings.audioLoudnorm,
-          channelMode: engineSettings.audioChannelMode,
-        ));
-      }
       if (isOptical) unawaited(_attachDiscMenuActiveObserver());
-      unawaited(_attachHwdecCurrentObserver());
-      unawaited(_preRegisterExternalSubtitlesOnMpv());
+      unawaited(_reapplyLibmpvPlaybackStateAfterOpen(engineSettings));
       _startPlatformMediaSession(engineSettings);
       unawaited(_loadSeriesSkipPreferences());
       unawaited(_loadPersistedIntros());
@@ -734,8 +719,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
           desktopPipActiveListenable: _desktopPlatform.isPipActiveVN,
           locked: _locked, discMenuInteractive: _discMenuInteractive,
           isPointerOverOsd: () => _pointerOverOsd,
+          pointerOverOsdListenable: _v042.pointerOverOsdVN,
           onHover: (_) { if (!_discMenuInteractive) _revealOsd(fromHover: true); },
-          onExit: (_) { _pointerOverOsd = false; if (_osdVisibleVN.value) _scheduleHideOsdAfter(const Duration(milliseconds: 250)); },
+          onExit: (_) { _onOsdChromeHoverChanged(false); if (_osdVisibleVN.value) _scheduleHideOsdAfter(const Duration(milliseconds: 250)); },
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -753,7 +739,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                 onTapToggleOsd: () { _osdVisibleVN.value = !_osdVisibleVN.value; if (_osdVisibleVN.value) _scheduleHideOsd(); },
                 onRevealLockHint: _revealLockHint, onSeekRelative: _seekRelative,
                 onCumulativeDoubleTapSeek: (step, _) => _seekRelative(step, showCenterFeedback: false),
-                onSeekCommit: (pos) => unawaited(_backendSeek(pos)),
+                onSeekCommit: _commitUserSeek,
                 onDoubleTapPlayPause: _handleDoubleTapPlayPause,
                 onMouseWheelVolumeDelta: (delta) => _setVolumeLevel(_volume + delta),
                 onToggleMute: _toggleMute, onTakeScreenshot: () => unawaited(_captureScreenshot()),
@@ -896,8 +882,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                           onSliderChange: (v) => _sliderDragMsVN.value = v,
                           onSliderEnd: (v) {
                             _sliderDragMsVN.value = null;
-                            final targetPos = Duration(milliseconds: v.round());
-                            unawaited(_backendSeek(targetPos)); _syncPlay.sendSeek(targetPos, playing: _playing); _scheduleHideOsd();
+                            _commitUserSeek(Duration(milliseconds: v.round()), rescheduleOsd: true);
                           },
                           onSeekRelative: _seekRelative,
                           onPlayOrPause: () {
@@ -942,7 +927,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                 seekOrigin: _seekOrigin, scrubPreviewPos: _scrubPreviewPosVN.value,
                 scrubPreviewPosListenable: _scrubPreviewPosVN,
                 volumeListenable: _volumeVN, brightnessListenable: _brightnessVN,
-                zoomScale: _videoZoom,
+                zoomScale: _videoZoom, zoomScaleListenable: _v042.zoomVN,
                 osdVisibleListenable: _osdVisibleVN,
                 transientFeedback: null,
                 transientFeedbackListenable: _transientFeedbackVN, showOsd: _osdVisibleVN.value,

@@ -534,6 +534,8 @@ class _DrawerTabSegment extends StatelessWidget {
 Future<void> showPlayerUnifiedDrawer(
   BuildContext context, {
   required Player player,
+  Stream<Tracks>? extraTracksStream,
+  Stream<Track>? extraActiveTrackStream,
   PlayerDrawerTab initialTab = PlayerDrawerTab.playback,
   required double Function() getSpeed,
   required List<double> speedSteps,
@@ -627,6 +629,8 @@ Future<void> showPlayerUnifiedDrawer(
     isScrollControlled: true,
     builder: (sheetCtx) => LivePlayerDrawerStreamHost(
       player: player,
+      extraTracksStream: extraTracksStream,
+      extraActiveTrackStream: extraActiveTrackStream,
       builder: (ctx, triggerSheetRefresh) => Consumer(
         builder: (ctx, sheetRef, _) {
           final settings = sheetRef.watch(playerEngineSettingsProvider);
@@ -845,23 +849,25 @@ Future<void> showPlayerUnifiedDrawer(
                       .read(playerEngineSettingsProvider.notifier)
                       .update(next),
                 );
-                unawaited(
-                  MpvEngineConfigurator.applySettings(
-                    player,
-                    next,
-                    subtitleStyle: subStyle,
-                  ),
-                );
-                unawaited(
-                  MpvEngineConfigurator.applyAudioOutput(
-                    player,
-                    passthroughMode: next.effectiveAudioPassthroughMode,
-                    channelMode: next.audioChannelMode,
-                    enhance: getAudioEnhance(),
-                    loudnorm: next.audioLoudnorm,
-                    audioPitchCorrection: next.audioPitchCorrection,
-                  ),
-                );
+                if (!(getIsMedia3Active?.call() ?? false)) {
+                  unawaited(
+                    MpvEngineConfigurator.applySettings(
+                      player,
+                      next,
+                      subtitleStyle: subStyle,
+                    ),
+                  );
+                  unawaited(
+                    MpvEngineConfigurator.applyAudioOutput(
+                      player,
+                      passthroughMode: next.effectiveAudioPassthroughMode,
+                      channelMode: next.audioChannelMode,
+                      enhance: getAudioEnhance(),
+                      loudnorm: next.audioLoudnorm,
+                      audioPitchCorrection: next.audioPitchCorrection,
+                    ),
+                  );
+                }
                 onEngineApplied();
                 setSheetState(() {});
               },

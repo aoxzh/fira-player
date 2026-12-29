@@ -257,6 +257,7 @@ class StartupFormatBadgeOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     return ValueListenableBuilder<bool>(
       valueListenable: visibleListenable,
       builder: (_, visible, _) {
@@ -269,19 +270,24 @@ class StartupFormatBadgeOverlay extends StatelessWidget {
               left: FiraSpacing.lg,
               right: FiraSpacing.lg,
               child: IgnorePointer(
-                child: Align(
-                  alignment: Alignment.topRight,
-                  child: AnimatedOpacity(
-                    key: const Key('startup_format_badges_overlay'),
-                    opacity: visible ? 1.0 : 0.0,
-                    duration: FiraDurations.normal,
-                    child: Wrap(
-                      spacing: FiraSpacing.xs,
-                      runSpacing: FiraSpacing.xxs,
-                      alignment: WrapAlignment.end,
-                      children: [
-                        for (final b in badges) _CinemaFormatPill(badge: b),
-                      ],
+                child: RepaintBoundary(
+                  child: Align(
+                    alignment: Alignment.topRight,
+                    child: AnimatedOpacity(
+                      key: const Key('startup_format_badges_overlay'),
+                      opacity: visible ? 1.0 : 0.0,
+                      duration: disableAnimations
+                          ? Duration.zero
+                          : FiraDurations.normal,
+                      curve: FiraSprings.fastEffectsCurve,
+                      child: Wrap(
+                        spacing: FiraSpacing.xs,
+                        runSpacing: FiraSpacing.xxs,
+                        alignment: WrapAlignment.end,
+                        children: [
+                          for (final b in badges) _CinemaFormatPill(badge: b),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -636,6 +642,9 @@ class PlayerErrorRecoveryOverlay extends StatelessWidget {
         if (error == null) return const SizedBox.shrink();
         final category = classifyPlaybackError(error);
         final (icon, categoryTitle) = categoryMeta(category);
+        final accent = category == PlaybackErrorCategory.decoder
+            ? FiraPalette.darkCinemaCyan
+            : FiraPalette.darkAccent;
         return Positioned(
           left: FiraSpacing.lg,
           right: FiraSpacing.lg,
@@ -643,80 +652,107 @@ class PlayerErrorRecoveryOverlay extends StatelessWidget {
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 560),
-              child: FocusTraversalGroup(
-                child: Material(
-                  key: const Key('player_error_banner'),
-                  color: FiraPalette.darkSurfaceElevated.withValues(alpha: 0.96),
-                  borderRadius: BorderRadius.circular(FiraRadius.md),
-                  child: Padding(
+              child: RepaintBoundary(
+                child: FocusTraversalGroup(
+                  child: FiraGlassSurface(
+                    key: const Key('player_error_banner'),
+                    tier: FiraGlassTier.panel,
+                    enableDesktopBlur: true,
+                    showSpecularRim: true,
+                    showShadow: true,
+                    tintColor: FiraPalette.darkSurfaceElevated,
+                    opacity: 0.92,
+                    borderRadius: BorderRadius.circular(FiraRadius.card),
                     padding: const EdgeInsets.all(FiraSpacing.md),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(icon, color: FiraPalette.darkAccent, size: 22),
-                            const SizedBox(width: FiraSpacing.sm),
-                            Expanded(
-                              child: Text(
-                                categoryTitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  color: accent.withValues(alpha: 0.16),
+                                  borderRadius: BorderRadius.circular(
+                                    FiraRadius.control,
+                                  ),
+                                  border: Border.all(
+                                    color: accent.withValues(alpha: 0.32),
+                                    width: 0.8,
+                                  ),
+                                ),
+                                child: Icon(icon, color: accent, size: 19),
+                              ),
+                              const SizedBox(width: FiraSpacing.sm),
+                              Expanded(
+                                child: Text(
+                                  categoryTitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
-                            ),
-                            IconButton(
-                              key: const Key('player_error_dismiss_btn'),
-                              onPressed: onDismiss,
-                              icon: const Icon(
-                                Icons.close_rounded,
-                                color: Colors.white70,
-                                size: 18,
+                              IconButton(
+                                key: const Key('player_error_dismiss_btn'),
+                                constraints: const BoxConstraints(
+                                  minWidth: FiraSizes.touchTargetMin,
+                                  minHeight: FiraSizes.touchTargetMin,
+                                ),
+                                onPressed: onDismiss,
+                                icon: const Icon(
+                                  Icons.close_rounded,
+                                  color: Colors.white70,
+                                  size: 19,
+                                ),
                               ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: FiraSpacing.xxs),
-                        Text(
-                          l10n.playerPlaybackError(error),
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 12.5,
+                            ],
                           ),
-                        ),
-                        const SizedBox(height: FiraSpacing.sm),
-                        Wrap(
-                          spacing: FiraSpacing.xs,
-                          runSpacing: FiraSpacing.xs,
-                          children: [
-                            FilledButton.tonalIcon(
-                              key: const Key('player_error_retry_btn'),
-                              autofocus: true,
-                              onPressed: onRetry,
-                              icon: const Icon(Icons.refresh_rounded, size: 16),
-                              label: Text(retryLabel),
+                          const SizedBox(height: FiraSpacing.xs),
+                          Text(
+                            l10n.playerPlaybackError(error),
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 12.5,
+                              height: 1.38,
                             ),
-                            OutlinedButton.icon(
-                              key: const Key('player_error_sw_decode_btn'),
-                              onPressed: onSwitchSwDecode,
-                              icon: const Icon(Icons.memory_rounded, size: 16),
-                              label: Text(swLabel),
-                            ),
-                            TextButton(
-                              key: const Key('player_error_exit_btn'),
-                              onPressed: onExit,
-                              child: Text(l10n.playerErrorExit),
-                            ),
-                          ],
-                        ),
-                      ],
+                          ),
+                          const SizedBox(height: FiraSpacing.md),
+                          Wrap(
+                            spacing: FiraSpacing.xs + 2,
+                            runSpacing: FiraSpacing.xs + 2,
+                            children: [
+                              FilledButton.tonalIcon(
+                                key: const Key('player_error_retry_btn'),
+                                autofocus: true,
+                                onPressed: onRetry,
+                                icon: const Icon(Icons.refresh_rounded, size: 16),
+                                label: Text(retryLabel),
+                              ),
+                              OutlinedButton.icon(
+                                key: const Key('player_error_sw_decode_btn'),
+                                onPressed: onSwitchSwDecode,
+                                icon: const Icon(Icons.memory_rounded, size: 16),
+                                label: Text(swLabel),
+                              ),
+                              TextButton(
+                                key: const Key('player_error_exit_btn'),
+                                onPressed: onExit,
+                                child: Text(l10n.playerErrorExit),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -769,71 +805,105 @@ class PlayerEndOverlay extends StatelessWidget {
             key: const Key('player_end_overlay'),
             color: FiraPalette.oledBackground.withValues(alpha: 0.78),
             child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 440),
-                child: FocusTraversalGroup(
-                  child: Material(
-                    color: FiraPalette.darkSurfaceElevated.withValues(
-                      alpha: 0.96,
-                    ),
-                    borderRadius: BorderRadius.circular(FiraRadius.lg),
-                    child: Padding(
-                      padding: const EdgeInsets.all(FiraSpacing.xl),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.check_circle_outline_rounded,
-                            color: FiraPalette.darkFlameGold,
-                            size: 40,
-                          ),
-                          const SizedBox(height: FiraSpacing.sm),
-                          Text(
-                            heading,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 18,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          if (title.trim().isNotEmpty) ...[
-                            const SizedBox(height: FiraSpacing.xs),
-                            Text(
-                              title,
-                              maxLines: 2,
-                              textAlign: TextAlign.center,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 13.5,
-                              ),
-                            ),
-                          ],
-                          const SizedBox(height: FiraSpacing.lg),
-                          Wrap(
-                            spacing: FiraSpacing.md,
-                            runSpacing: FiraSpacing.sm,
-                            alignment: WrapAlignment.center,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: FiraSpacing.lg),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 440),
+                  child: RepaintBoundary(
+                    child: FocusTraversalGroup(
+                      child: FiraGlassSurface(
+                        tier: FiraGlassTier.panel,
+                        enableDesktopBlur: true,
+                        showSpecularRim: true,
+                        showShadow: true,
+                        tintColor: FiraPalette.darkSurfaceElevated,
+                        opacity: 0.90,
+                        borderRadius: BorderRadius.circular(FiraRadius.xl - 4),
+                        padding: const EdgeInsets.all(FiraSpacing.xl),
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              FilledButton.icon(
-                                key: const Key('player_end_replay_btn'),
-                                autofocus: true,
-                                onPressed: onReplay,
-                                icon: const Icon(Icons.replay_rounded, size: 18),
-                                label: Text(replayLabel),
-                              ),
-                              OutlinedButton.icon(
-                                key: const Key('player_end_exit_btn'),
-                                onPressed: onExit,
-                                icon: const Icon(
-                                  Icons.exit_to_app_rounded,
-                                  size: 18,
+                              Container(
+                                width: 56,
+                                height: 56,
+                                decoration: BoxDecoration(
+                                  color: FiraPalette.darkFlameGold.withValues(
+                                    alpha: 0.14,
+                                  ),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: FiraPalette.darkFlameGold.withValues(
+                                      alpha: 0.34,
+                                    ),
+                                  ),
                                 ),
-                                label: Text(exitLabel),
+                                child: const Icon(
+                                  Icons.check_circle_outline_rounded,
+                                  color: FiraPalette.darkFlameGold,
+                                  size: 30,
+                                ),
+                              ),
+                              const SizedBox(height: FiraSpacing.md),
+                              Text(
+                                heading,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              if (title.trim().isNotEmpty) ...[
+                                const SizedBox(height: FiraSpacing.xs),
+                                Text(
+                                  title,
+                                  maxLines: 2,
+                                  textAlign: TextAlign.center,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 13.5,
+                                    height: 1.35,
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: FiraSpacing.lg),
+                              Wrap(
+                                spacing: FiraSpacing.md,
+                                runSpacing: FiraSpacing.sm,
+                                alignment: WrapAlignment.center,
+                                children: [
+                                  FilledButton.icon(
+                                    key: const Key('player_end_replay_btn'),
+                                    autofocus: true,
+                                    style: FilledButton.styleFrom(
+                                      minimumSize: const Size(124, 44),
+                                    ),
+                                    onPressed: onReplay,
+                                    icon: const Icon(
+                                      Icons.replay_rounded,
+                                      size: 18,
+                                    ),
+                                    label: Text(replayLabel),
+                                  ),
+                                  OutlinedButton.icon(
+                                    key: const Key('player_end_exit_btn'),
+                                    style: OutlinedButton.styleFrom(
+                                      minimumSize: const Size(112, 44),
+                                    ),
+                                    onPressed: onExit,
+                                    icon: const Icon(
+                                      Icons.exit_to_app_rounded,
+                                      size: 18,
+                                    ),
+                                    label: Text(exitLabel),
+                                  ),
+                                ],
                               ),
                             ],
                           ),
-                        ],
+                        ),
                       ),
                     ),
                   ),

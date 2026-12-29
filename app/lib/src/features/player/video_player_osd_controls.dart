@@ -17,160 +17,9 @@ import 'player_time_hud_pill.dart';
 import 'player_track_selection.dart';
 import 'up_next_overlay.dart';
 import 'video_player_hud.dart';
+import 'video_player_osd_chrome.dart';
 
-/// 播放器顶部/底部控制栏的平滑淡入淡出与滑动进出场容器。
-class OsdAnimatedChrome extends StatelessWidget {
-  const OsdAnimatedChrome({
-    super.key,
-    required this.visible,
-    required this.hiddenOffset,
-    required this.child,
-  });
-
-  final bool visible;
-  final Offset hiddenOffset;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final disableAnimations = MediaQuery.disableAnimationsOf(context);
-    final slideDuration = disableAnimations
-        ? Duration.zero
-        : (visible ? FiraDurations.normal : FiraDurations.fast);
-    final fadeDuration = disableAnimations
-        ? Duration.zero
-        : (visible ? FiraDurations.fast : FiraDurations.micro);
-    return ExcludeFocus(
-      excluding: !visible,
-      child: IgnorePointer(
-        ignoring: !visible,
-        child: AnimatedSlide(
-          offset: visible ? Offset.zero : hiddenOffset,
-          duration: slideDuration,
-          curve: FiraSprings.fastSpatialCurve,
-          child: AnimatedOpacity(
-            opacity: visible ? 1.0 : 0.0,
-            duration: fadeDuration,
-            curve: FiraSprings.fastEffectsCurve,
-            child: child,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 播放器传输按钮（播放/暂停、快进/快退、切集等）的按压微缩与桌面悬停轻浮反馈。
-class OsdTactileButton extends StatefulWidget {
-  const OsdTactileButton({
-    super.key,
-    required this.child,
-    this.pressedScale = 0.90,
-    this.hoverScale = 1.06,
-  });
-
-  final Widget child;
-  final double pressedScale;
-  final double hoverScale;
-
-  @override
-  State<OsdTactileButton> createState() => _OsdTactileButtonState();
-}
-
-class _OsdTactileButtonState extends State<OsdTactileButton> {
-  bool _hovered = false;
-  bool _pressed = false;
-
-  void _setPressed(bool value) {
-    if (_pressed != value) setState(() => _pressed = value);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final disableAnimations = MediaQuery.disableAnimationsOf(context);
-    final platform = Theme.of(context).platform;
-    final isMobile =
-        platform == TargetPlatform.android || platform == TargetPlatform.iOS;
-    final targetScale = disableAnimations
-        ? 1.0
-        : (_pressed
-              ? widget.pressedScale
-              : ((!isMobile && _hovered) ? widget.hoverScale : 1.0));
-
-    final interactive = Listener(
-      behavior: HitTestBehavior.translucent,
-      onPointerDown: (_) => _setPressed(true),
-      onPointerUp: (_) => _setPressed(false),
-      onPointerCancel: (_) => _setPressed(false),
-      child: AnimatedScale(
-        scale: targetScale,
-        duration: disableAnimations ? Duration.zero : FiraDurations.fast,
-        curve: FiraSprings.fastSpatialCurve,
-        child: widget.child,
-      ),
-    );
-
-    if (isMobile) return interactive;
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() {
-        _hovered = false;
-        _pressed = false;
-      }),
-      child: interactive,
-    );
-  }
-}
-
-/// 播放器中央/顶部手势 HUD 胶囊（进度/音量/亮度/2× 倍速）的有限缩放淡入淡出包装器。
-class OsdAnimatedGestureHud extends StatelessWidget {
-  const OsdAnimatedGestureHud({
-    super.key,
-    required this.child,
-  });
-
-  final Widget? child;
-
-  @override
-  Widget build(BuildContext context) {
-    final disableAnimations = MediaQuery.disableAnimationsOf(context);
-    final duration = disableAnimations ? Duration.zero : FiraDurations.fast;
-    return AnimatedSwitcher(
-      duration: duration,
-      switchInCurve: FiraSprings.fastSpatialCurve,
-      switchOutCurve: FiraSprings.fastEffectsCurve,
-      transitionBuilder: (inner, animation) {
-        if (disableAnimations) return inner;
-        final scaleAnim = Tween<double>(begin: 0.92, end: 1.0).animate(
-          CurvedAnimation(
-            parent: animation,
-            curve: FiraSprings.fastSpatialCurve,
-          ),
-        );
-        return FadeTransition(
-          opacity: animation,
-          child: ScaleTransition(scale: scaleAnim, child: inner),
-        );
-      },
-      child: child ?? const SizedBox.shrink(key: ValueKey('hud_empty')),
-    );
-  }
-}
-
-/// 计算片头跳过 / Up Next 浮层距底部的安全留白高度，确保永不遮挡底部悬浮控制胶囊或进度条缩略图气泡。
-double computeOverlayBottomClearance({
-  required bool osdVisible,
-  required bool compact,
-  double bottomSafePadding = 0.0,
-  bool isScrubbing = false,
-}) {
-  if (!osdVisible) {
-    return bottomSafePadding + (compact ? 24.0 : 32.0);
-  }
-  final baseCapsuleHeight = compact ? 156.0 : 172.0;
-  final scrubExtra = isScrubbing ? 28.0 : 0.0;
-  return bottomSafePadding + baseCapsuleHeight + scrubExtra;
-}
+export 'video_player_osd_chrome.dart';
 
 /// 播放器叠加层集合（缓冲、OP/ED 跳过、A-B 徽标、连播倒计时、Stats HUD、倍速/手势/锁屏提示）。
 class VideoPlayerAuxOverlays extends StatelessWidget {
@@ -386,11 +235,37 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
         ValueListenableBuilder<bool>(
           valueListenable: bufferingVN,
           builder: (_, buffering, _) => buffering
-              ? const IgnorePointer(
+              ? IgnorePointer(
                   child: Center(
-                    child: CircularProgressIndicator(
-                      strokeWidth: 3,
-                      color: FiraPalette.darkAccent,
+                    child: RepaintBoundary(
+                      child: Container(
+                        width: 56,
+                        height: 56,
+                        decoration: BoxDecoration(
+                          color: FiraPalette.oledBackground.withValues(
+                            alpha: 0.62,
+                          ),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.16),
+                            width: 0.9,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: FiraPalette.oledBackground.withValues(
+                                alpha: 0.45,
+                              ),
+                              blurRadius: 16,
+                              offset: const Offset(0, 4),
+                            ),
+                          ],
+                        ),
+                        padding: const EdgeInsets.all(14),
+                        child: const CircularProgressIndicator(
+                          strokeWidth: 2.8,
+                          color: FiraPalette.darkAccent,
+                        ),
+                      ),
                     ),
                   ),
                 )
@@ -657,7 +532,8 @@ class OsdActiveSessionStatusPill extends StatelessWidget {
           if (syncPlayParticipants > 0 && onOpenSyncPlay != null)
             IconButton(
               key: const Key('osd_syncplay_btn'),
-              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              padding: const EdgeInsets.symmetric(horizontal: 6),
               tooltip: syncPlayTooltip,
               onPressed: onOpenSyncPlay,
               icon: Row(
@@ -683,7 +559,8 @@ class OsdActiveSessionStatusPill extends StatelessWidget {
           if (sleepTimerLabel != null && onOpenSleepTimer != null)
             IconButton(
               key: const Key('osd_sleep_timer_btn'),
-              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              padding: EdgeInsets.zero,
               tooltip: sleepTimerTooltip,
               onPressed: onOpenSleepTimer,
               icon: const Icon(
@@ -756,24 +633,29 @@ class _OsdDurationToggleLabelState extends State<OsdDurationToggleLabel> {
           key: const Key('osd_duration_toggle_btn'),
           behavior: HitTestBehavior.opaque,
           onTap: _cycleMode,
-          child: AnimatedContainer(
-            duration: MediaQuery.disableAnimationsOf(context)
-                ? Duration.zero
-                : FiraDurations.micro,
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-            decoration: BoxDecoration(
-              color: isHighlighted
-                  ? Colors.white.withValues(alpha: 0.12)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(FiraRadius.tag),
-            ),
-            child: Text(
-              text,
-              style: TextStyle(
-                color: textColor,
-                fontSize: 12,
-                fontWeight: isHighlighted ? FontWeight.w600 : FontWeight.w500,
-                fontFeatures: const [FontFeature.tabularFigures()],
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: Center(
+              child: AnimatedContainer(
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : FiraDurations.micro,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                decoration: BoxDecoration(
+                  color: isHighlighted
+                      ? Colors.white.withValues(alpha: 0.12)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(FiraRadius.tag),
+                ),
+                child: Text(
+                  text,
+                  style: TextStyle(
+                    color: textColor,
+                    fontSize: 12,
+                    fontWeight: isHighlighted ? FontWeight.w600 : FontWeight.w500,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
               ),
             ),
           ),

@@ -9,8 +9,10 @@ part of 'video_player_page.dart';
 
 extension _VideoPlayerErgonomics on _VideoPlayerPageState {
   void _onOsdChromeHoverChanged(bool hovered) {
-    _pointerOverOsd = hovered;
-    if (hovered) {
+    final effective = hovered && _osdVisibleVN.value && !_locked;
+    _pointerOverOsd = effective;
+    _v042.pointerOverOsdVN.value = effective;
+    if (effective) {
       _hideTimer?.cancel();
     } else {
       _scheduleHideOsd();

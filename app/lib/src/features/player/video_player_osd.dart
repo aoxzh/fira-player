@@ -660,57 +660,59 @@ class VideoPlayerBottomBar extends StatelessWidget {
       ?scrubPreviewPosListenable,
     ]);
 
-    Widget buildSeekRow() => AnimatedBuilder(
-      animation: seekAnimation,
-      builder: (_, _) {
-        final dur = durationVN.value;
-        final totalMs = dur.inMilliseconds.clamp(1, 1 << 40);
-        final activeScrub = scrubPreviewPosListenable?.value ?? scrubPreviewPos;
-        final activeDrag = sliderDragMsListenable?.value ?? sliderDragMs;
-        final livePos = activeScrub ??
-            (activeDrag != null
-                ? Duration(milliseconds: activeDrag.round())
-                : positionVN.value);
-        final posMs = livePos.inMilliseconds.clamp(0, totalMs);
-        final bufMs = bufferVN.value.inMilliseconds.clamp(0, totalMs);
-        return Row(
-          children: [
-            Text(
-              formatPlayerDuration(livePos),
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 12,
-                fontFeatures: [FontFeature.tabularFigures()],
+    Widget buildSeekRow() => RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: seekAnimation,
+        builder: (_, _) {
+          final dur = durationVN.value;
+          final totalMs = dur.inMilliseconds.clamp(1, 1 << 40);
+          final activeScrub = scrubPreviewPosListenable?.value ?? scrubPreviewPos;
+          final activeDrag = sliderDragMsListenable?.value ?? sliderDragMs;
+          final livePos = activeScrub ??
+              (activeDrag != null
+                  ? Duration(milliseconds: activeDrag.round())
+                  : positionVN.value);
+          final posMs = livePos.inMilliseconds.clamp(0, totalMs);
+          final bufMs = bufferVN.value.inMilliseconds.clamp(0, totalMs);
+          return Row(
+            children: [
+              Text(
+                formatPlayerDuration(livePos),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 12,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
               ),
-            ),
-            Expanded(
-              child: ChapterSeekbarTrack(
-                valueMs: posMs.toDouble(),
-                bufferMs: bufMs.toDouble(),
-                maxMs: totalMs.toDouble(),
-                chapters: chapters,
-                abLoopStart: abLoopStart,
-                abLoopEnd: abLoopEnd,
-                bookmarks: bookmarks,
-                onTapBookmark: onTapBookmark,
-                activeColor: colors.accent,
-                isScrubbing: activeDrag != null || activeScrub != null,
-                previewGap:
-                    (liveSpecStrip != null || chapters.isNotEmpty) ? 44.0 : 16.0,
-                onRequestTrickplayFrame: onRequestTrickplayFrame,
-                onChangeStart: onSliderStart,
-                onChanged: onSliderChange,
-                onChangeEnd: onSliderEnd,
+              Expanded(
+                child: ChapterSeekbarTrack(
+                  valueMs: posMs.toDouble(),
+                  bufferMs: bufMs.toDouble(),
+                  maxMs: totalMs.toDouble(),
+                  chapters: chapters,
+                  abLoopStart: abLoopStart,
+                  abLoopEnd: abLoopEnd,
+                  bookmarks: bookmarks,
+                  onTapBookmark: onTapBookmark,
+                  activeColor: colors.accent,
+                  isScrubbing: activeDrag != null || activeScrub != null,
+                  previewGap:
+                      (liveSpecStrip != null || chapters.isNotEmpty) ? 44.0 : 16.0,
+                  onRequestTrickplayFrame: onRequestTrickplayFrame,
+                  onChangeStart: onSliderStart,
+                  onChanged: onSliderChange,
+                  onChangeEnd: onSliderEnd,
+                ),
               ),
-            ),
-            OsdDurationToggleLabel(
-              position: livePos,
-              duration: dur,
-              speed: speed,
-            ),
-          ],
-        );
-      },
+              OsdDurationToggleLabel(
+                position: livePos,
+                duration: dur,
+                speed: speed,
+              ),
+            ],
+          );
+        },
+      ),
     );
 
     final screenWidth = MediaQuery.sizeOf(context).width;
@@ -823,7 +825,9 @@ class VideoPlayerBottomBar extends StatelessWidget {
               ),
             buildSeekRow(),
           ],
-          Row(
+          IconButtonTheme(
+            data: const IconButtonThemeData(style: minHitStyle),
+            child: Row(
             children: [
               if (hasPreviousEpisode && onPreviousEpisode != null && !compact)
                 OsdTactileButton(
@@ -866,7 +870,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
                             ? FiraSpacing.xs
                             : (compact ? FiraSpacing.xs + 2 : FiraSpacing.sm),
                       ),
-                      minimumSize: Size(veryNarrow ? 40 : 44, 48),
+                      minimumSize: Size(veryNarrow ? 44 : 48, 48),
                       tapTargetSize: MaterialTapTargetSize.padded,
                     ),
                     child: Text(
@@ -879,7 +883,6 @@ class VideoPlayerBottomBar extends StatelessWidget {
                 OsdTactileButton(
                   child: IconButton(
                     tooltip: l10n.connectRemoteNext,
-                    style: minHitStyle,
                     onPressed: onNextEpisode,
                     icon: const Icon(Icons.skip_next_rounded, color: Colors.white),
                   ),
@@ -917,7 +920,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
                               PopupMenuItem<double>(value: s, child: Text('${s}x')),
                           ],
                           child: ConstrainedBox(
-                            constraints: const BoxConstraints(minWidth: 44, minHeight: 48),
+                            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                             child: Center(
                               child: Padding(
                                 padding: EdgeInsets.symmetric(
@@ -941,7 +944,6 @@ class VideoPlayerBottomBar extends StatelessWidget {
                           IconButton(
                             key: const Key('osd_tracks_btn'),
                             tooltip: '${l10n.playerAudio} / ${l10n.playerSubtitles}',
-                            style: minHitStyle,
                             onPressed: onOpenUnifiedTracks ?? onOpenSubtitleTracks,
                             icon: const Icon(Icons.subtitles_rounded, color: Colors.white),
                           )
@@ -949,14 +951,12 @@ class VideoPlayerBottomBar extends StatelessWidget {
                           IconButton(
                             key: const Key('osd_audio_btn'),
                             tooltip: l10n.playerAudio,
-                            style: minHitStyle,
                             onPressed: onOpenAudioTracks,
                             icon: const Icon(Icons.audiotrack_rounded, color: Colors.white),
                           ),
                           IconButton(
                             key: const Key('osd_subtitles_btn'),
                             tooltip: l10n.playerSubtitles,
-                            style: minHitStyle,
                             onPressed: onOpenSubtitleTracks,
                             icon: const Icon(Icons.subtitles_rounded, color: Colors.white),
                           ),
@@ -965,7 +965,6 @@ class VideoPlayerBottomBar extends StatelessWidget {
                           IconButton(
                             key: const Key('osd_fit_crop_btn'),
                             tooltip: videoFit == FiraVideoFit.cover ? l10n.playerOsdFitToScreen : l10n.playerOsdCropToFill,
-                            style: minHitStyle,
                             onPressed: onToggleFitCrop,
                             icon: Icon(
                               videoFit == FiraVideoFit.cover ? Icons.fit_screen_rounded : Icons.crop_free_rounded,
@@ -985,6 +984,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
                 ),
               ),
             ],
+            ),
           ),
         ],
       ),

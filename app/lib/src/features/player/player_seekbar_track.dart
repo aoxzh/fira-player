@@ -103,6 +103,7 @@ class SeekbarAbLoopPainter extends CustomPainter {
       canvas,
       Offset(x - tp.width / 2, centerY - 14.0 - tp.height / 2),
     );
+    tp.dispose();
   }
 
   @override
@@ -216,6 +217,7 @@ class _ChapterSeekbarTrackState extends State<ChapterSeekbarTrack> {
     debugLabel: 'ChapterSeekbarInnerSliderNoFocus',
   );
   late final Listenable _previewListenable;
+  late final Listenable _chapterTickListenable;
   double _lastTrackWidth = 0.0;
   bool _postFrameSyncScheduled = false;
   int _lastRequestedBucket = -1;
@@ -236,6 +238,10 @@ class _ChapterSeekbarTrackState extends State<ChapterSeekbarTrack> {
       _localDragMsVN,
       _cachedFrameVN,
       _layoutRevisionVN,
+    ]);
+    _chapterTickListenable = Listenable.merge([
+      _hoverFractionVN,
+      _localDragMsVN,
     ]);
     _previewOverlayController.show();
   }
@@ -618,10 +624,7 @@ class _ChapterSeekbarTrackState extends State<ChapterSeekbarTrack> {
               Positioned.fill(
                 child: IgnorePointer(
                   child: AnimatedBuilder(
-                    animation: Listenable.merge([
-                      _hoverFractionVN,
-                      _localDragMsVN,
-                    ]),
+                    animation: _chapterTickListenable,
                     builder: (_, _) {
                       final focusMs =
                           _localDragMsVN.value ??

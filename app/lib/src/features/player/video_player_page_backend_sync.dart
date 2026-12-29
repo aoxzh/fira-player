@@ -1,0 +1,225 @@
+// Playback backend state preservation, unified user-seek synchronization,
+// chapter/intro-segment loading, and optical disc menu exit helpers.
+// Extracted from video_player_page_native_backend.dart to keep every file well <= 1000 lines.
+
+part of 'video_player_page.dart';
+
+/// Pure structural equality for [FiraSkipSegment] lists so repeated duration
+/// ticks on HLS / live / progressive streams never cause spurious full-page rebuilds.
+bool areSkipSegmentsEqual(
+  List<FiraSkipSegment> a,
+  List<FiraSkipSegment> b,
+) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    final x = a[i];
+    final y = b[i];
+    if (x.kind != y.kind ||
+        x.start != y.start ||
+        x.end != y.end ||
+        x.title != y.title) {
+      return false;
+    }
+  }
+  return true;
+}
+
+extension _VideoPlayerBackendSync on _VideoPlayerPageState {
+  /// Commits a user-initiated seek to [targetPos], keeping active playback
+  /// backend, SyncPlay room peers, and OS MediaSession / SMTC in sync.
+  void _commitUserSeek(Duration targetPos, {bool rescheduleOsd = false}) {
+    if (_teardown.isDisposed) return;
+    final dur = _durationVN.value;
+    final clamped = targetPos.isNegative
+        ? Duration.zero
+        : (dur > Duration.zero && targetPos > dur ? dur : targetPos);
+    unawaited(_backendSeek(clamped));
+    _syncPlay.sendSeek(clamped, playing: _playing);
+    _syncPlatformMediaSession(force: true, overridePosition: clamped);
+    if (rescheduleOsd) _scheduleHideOsd();
+  }
+
+  void _syncSkipSegmentsIfChanged([Duration? durationOverride]) {
+    final nextSegs = _computeSkipSegments(durationOverride);
+    if (areSkipSegmentsEqual(_skipSegments, nextSegs)) return;
+    if (mounted && !_teardown.isDisposed) {
+      _update(() => _skipSegments = nextSegs);
+    } else {
+      _skipSegments = nextSegs;
+    }
+  }
+
+  /// Re-applies live user playback state (speed, volume, A/V delays, audio
+  /// enhancement, shaders, dual-subtitle controls, hwdec watcher, external sub
+  /// pre-registration) onto `libmpv` after initial open or a live kernel switch
+  /// from Android Media3 back to `libmpvTexture`.
+  Future<void> _reapplyLibmpvPlaybackStateAfterOpen(
+    PlayerEngineSettings engineSettings, {
+    bool restoreDelaysAndVolume = false,
+  }) async {
+    if (_teardown.isDisposed || !mounted || _isMedia3Active) return;
+    if ((_speed - 1.0).abs() > 0.01) {
+      unawaited(_player.setRate(_speed));
+    }
+    if (restoreDelaysAndVolume) {
+      if (!_usesAndroidHardwareVolume && (_volume - 100.0).abs() > 0.5) {
+        unawaited(_player.setVolume(_volume));
+      }
+      if (_audioDelaySec.abs() > 0.001 || _subDelaySec.abs() > 0.001) {
+        unawaited(
+          MpvEngineConfigurator.setDelays(
+            _player,
+            audioDelaySec: _audioDelaySec.abs() > 0.001 ? _audioDelaySec : null,
+            subDelaySec: _subDelaySec.abs() > 0.001 ? _subDelaySec : null,
+          ),
+        );
+      }
+    }
+    if (_shaderPreset != FiraShaderPreset.off ||
+        _hasActiveCustomShaderChainV042 ||
+        (_customShaderPath?.isNotEmpty ?? false)) {
+      unawaited(_applyShaderPreset(customPath: _customShaderPath));
+    }
+    if (_audioEnhance.hasFilters || _audioEnhance.clampedGain > 100.5) {
+      unawaited(
+        MpvProControls.applyAudioEnhance(
+          _player,
+          _audioEnhance,
+          includeLoudnorm: engineSettings.audioLoudnorm,
+          channelMode: engineSettings.audioChannelMode,
+        ),
+      );
+    }
+    if (_secondarySubId != null && _secondarySubId!.isNotEmpty) {
+      unawaited(
+        DualSubtitleMpvControls.setSecondaryTrack(_player, _secondarySubId),
+      );
+      unawaited(
+        DualSubtitleMpvControls.setSecondaryPosition(_player, _secondarySubPos),
+      );
+      if (_secondarySubDelaySec.abs() > 0.001) {
+        unawaited(
+          DualSubtitleMpvControls.setSecondaryDelay(
+            _player,
+            _secondarySubDelaySec,
+          ),
+        );
+      }
+      if (_v042.secondarySubAssOverride != FiraSecondarySubAssOverride.no) {
+        unawaited(
+          DualSubtitleMpvControls.setSecondaryAssOverride(
+            _player,
+            _v042.secondarySubAssOverride,
+          ),
+        );
+      }
+    }
+    unawaited(_attachHwdecCurrentObserver());
+    unawaited(_preRegisterExternalSubtitlesOnMpv());
+  }
+
+  List<FiraSkipSegment> _computeSkipSegments([Duration? durationOverride]) {
+    final dur = durationOverride ??
+        (_durationVN.value > Duration.zero
+            ? _durationVN.value
+            : Duration(milliseconds: widget.target.durationMs));
+    final base = mergeIntroSegments(
+      persisted: _persistedIntros,
+      chapters: _chapters,
+      totalDuration: dur,
+    );
+    return synthesizeSeriesSkipSegments(
+      pref: _seriesSkipPref,
+      totalDuration: dur,
+      existing: base,
+    );
+  }
+
+  Future<void> _loadSeriesSkipPreferences() async {
+    final seriesKey = resolveSeriesSkipKey(
+      target: widget.target,
+      queue: widget.queue,
+    );
+    if (seriesKey == null || _teardown.isDisposed) return;
+    final pref = await SeriesSkipPreference.load(_core, seriesKey);
+    if (!mounted || _teardown.isDisposed) return;
+    _update(() {
+      _seriesSkipPref = pref;
+      _skipSegments = _computeSkipSegments();
+    });
+  }
+
+  Future<void> _loadPersistedIntros() async {
+    if (widget.target.itemId <= 0 || _teardown.isDisposed) return;
+    try {
+      final list = await _core.getIntroSegmentsForItem(widget.target.itemId);
+      if (!mounted || _teardown.isDisposed || list.isEmpty) return;
+      _update(() {
+        _persistedIntros = list;
+        _skipSegments = _computeSkipSegments();
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _loadMedia3ChaptersAndSegments() async {
+    if (!mounted || _teardown.isDisposed) return;
+
+    // 1. Blu-ray playlist metadata chapters already available in widget.blurayMenu.
+    final bluray = widget.blurayMenu;
+    if (bluray != null && bluray.playlists.isNotEmpty && _chapters.isEmpty) {
+      final activePl = bluray.playlists.firstWhere(
+        (p) => p.playlistId == bluray.activePlaylistId,
+        orElse: () => bluray.playlists.first,
+      );
+      if (activePl.chapters.isNotEmpty) {
+        final mapped = <FiraPlayerChapter>[
+          for (final ch in activePl.chapters)
+            FiraPlayerChapter(
+              index: ch.index,
+              title: ch.title,
+              start: ch.start,
+            ),
+        ]..sort((a, b) => a.start.compareTo(b.start));
+        _update(() {
+          _chapters = mapped;
+          _skipSegments = _computeSkipSegments();
+        });
+      }
+    }
+
+    // 2. Direct Mode server chapters + intro/outro segments (Jellyfin/Emby/Plex).
+    final directRef = _directMediaRef;
+    if (directRef != null) {
+      final loaded = await AndroidMedia3Engine.loadDirectChaptersAndSegments(
+        core: _core,
+        sourceId: directRef.sourceId,
+        remoteId: directRef.remoteId,
+      );
+      if (!mounted || _teardown.isDisposed) return;
+      if (loaded.chapters.isNotEmpty || loaded.segments.isNotEmpty) {
+        _update(() {
+          if (loaded.chapters.isNotEmpty) {
+            _chapters = loaded.chapters;
+          }
+          if (loaded.segments.isNotEmpty) {
+            _persistedIntros = [..._persistedIntros, ...loaded.segments];
+          }
+          _skipSegments = _computeSkipSegments();
+        });
+      }
+    }
+  }
+
+  Future<void> _loadChaptersDelayed() async {
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    if (!mounted || _teardown.isDisposed) return;
+    final list = await MpvEngineConfigurator.queryChapters(_player);
+    if (mounted && !_teardown.isDisposed && list.isNotEmpty) {
+      _update(() {
+        _chapters = list;
+        _skipSegments = _computeSkipSegments();
+      });
+    }
+  }
+}

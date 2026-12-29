@@ -60,6 +60,7 @@ class PlayerCursorAutoHideRegion extends StatelessWidget {
     required this.locked,
     required this.discMenuInteractive,
     required this.isPointerOverOsd,
+    this.pointerOverOsdListenable,
     required this.onHover,
     required this.onExit,
     required this.child,
@@ -71,6 +72,7 @@ class PlayerCursorAutoHideRegion extends StatelessWidget {
   final bool locked;
   final bool discMenuInteractive;
   final bool Function() isPointerOverOsd;
+  final ValueListenable<bool>? pointerOverOsdListenable;
   final void Function(PointerHoverEvent event) onHover;
   final void Function(PointerExitEvent event) onExit;
   final Widget child;
@@ -82,6 +84,7 @@ class PlayerCursorAutoHideRegion extends StatelessWidget {
         osdVisibleListenable,
         playingListenable,
         desktopPipActiveListenable,
+        ?pointerOverOsdListenable,
       ]),
       builder: (_, innerChild) {
         final hideCursor = shouldHidePlayerCursor(
@@ -90,7 +93,8 @@ class PlayerCursorAutoHideRegion extends StatelessWidget {
           locked: locked,
           discMenuInteractive: discMenuInteractive,
           desktopPipActive: desktopPipActiveListenable.value,
-          pointerOverOsd: isPointerOverOsd(),
+          pointerOverOsd:
+              pointerOverOsdListenable?.value ?? isPointerOverOsd(),
         );
         return MouseRegion(
           key: const Key('player_cursor_auto_hide_region'),
@@ -106,15 +110,20 @@ class PlayerCursorAutoHideRegion extends StatelessWidget {
 }
 
 /// Subscribes an open modal player drawer to `player.stream.track` and
-/// `player.stream.tracks` so async subtitle/audio updates refresh live.
+/// `player.stream.tracks` (plus optional native Media3 streams) so async
+/// subtitle/audio updates refresh live.
 class LivePlayerDrawerStreamHost extends StatefulWidget {
   const LivePlayerDrawerStreamHost({
     super.key,
     required this.player,
+    this.extraTracksStream,
+    this.extraActiveTrackStream,
     required this.builder,
   });
 
   final Player player;
+  final Stream<Tracks>? extraTracksStream;
+  final Stream<Track>? extraActiveTrackStream;
   final Widget Function(BuildContext context, VoidCallback refresh) builder;
 
   @override
@@ -126,12 +135,42 @@ class _LivePlayerDrawerStreamHostState
     extends State<LivePlayerDrawerStreamHost> {
   StreamSubscription<Track>? _trackSub;
   StreamSubscription<Tracks>? _tracksSub;
+  StreamSubscription<Tracks>? _extraTracksSub;
+  StreamSubscription<Track>? _extraTrackSub;
 
   @override
   void initState() {
     super.initState();
+    _attachStreams();
+  }
+
+  void _attachStreams() {
     _trackSub = widget.player.stream.track.listen((_) => _refresh());
     _tracksSub = widget.player.stream.tracks.listen((_) => _refresh());
+    _extraTracksSub = widget.extraTracksStream?.listen((_) => _refresh());
+    _extraTrackSub = widget.extraActiveTrackStream?.listen((_) => _refresh());
+  }
+
+  void _cancelStreams() {
+    unawaited(_trackSub?.cancel());
+    unawaited(_tracksSub?.cancel());
+    unawaited(_extraTracksSub?.cancel());
+    unawaited(_extraTrackSub?.cancel());
+    _trackSub = null;
+    _tracksSub = null;
+    _extraTracksSub = null;
+    _extraTrackSub = null;
+  }
+
+  @override
+  void didUpdateWidget(covariant LivePlayerDrawerStreamHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.player != widget.player ||
+        oldWidget.extraTracksStream != widget.extraTracksStream ||
+        oldWidget.extraActiveTrackStream != widget.extraActiveTrackStream) {
+      _cancelStreams();
+      _attachStreams();
+    }
   }
 
   void _refresh() {
@@ -140,8 +179,7 @@ class _LivePlayerDrawerStreamHostState
 
   @override
   void dispose() {
-    unawaited(_trackSub?.cancel());
-    unawaited(_tracksSub?.cancel());
+    _cancelStreams();
     super.dispose();
   }
 

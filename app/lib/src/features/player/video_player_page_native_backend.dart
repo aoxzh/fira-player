@@ -18,16 +18,19 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       _isMedia3Active || _isPcNativeHdrActive;
 
   Future<void> _backendPlay() async {
+    if (_teardown.isDisposed) return;
     _desiredPlaying = true;
     await (_isMedia3Active ? _androidMedia3!.play() : _player.play());
   }
 
   Future<void> _backendPause() async {
+    if (_teardown.isDisposed) return;
     _desiredPlaying = false;
     await (_isMedia3Active ? _androidMedia3!.pause() : _player.pause());
   }
 
   Future<void> _backendPlayOrPause() async {
+    if (_teardown.isDisposed) return;
     final shouldPause = _playing || (_bufferingVN.value && _desiredPlaying);
     _desiredPlaying = !shouldPause;
     if (_isMedia3Active) {
@@ -69,6 +72,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
   }
 
   Future<void> _backendSeek(Duration pos) async {
+    if (_teardown.isDisposed) return;
     _errorSelfHeal.notifySeekStarted();
     _v042.stallDowngradeGuard.notifySeek();
     _v042.stallCheckTimer?.cancel();
@@ -80,6 +84,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
   }
 
   Future<void> _backendSetRate(double rate) async {
+    if (_teardown.isDisposed) return;
     if (_isMedia3Active) {
       await _androidMedia3!.setRate(rate);
     } else {
@@ -88,6 +93,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
   }
 
   Future<void> _backendSetVolume(double vol) async {
+    if (_teardown.isDisposed) return;
     if (_isMedia3Active) {
       await _androidMedia3!.setVolume(vol);
       if (_androidMedia3!.lastAudioEnhance.nightModeDrc !=
@@ -102,12 +108,14 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
   }
 
   void _backendSyncBoxFit(FiraVideoFit fit) {
+    if (_teardown.isDisposed) return;
     if (_isMedia3Active) {
       unawaited(_androidMedia3!.setBoxFit(fit));
     }
   }
 
   Future<void> _backendSetZoom(double scale) async {
+    if (_teardown.isDisposed) return;
     if (_isMedia3Active) {
       await _androidMedia3!.setVideoZoom(scale);
     } else {
@@ -116,6 +124,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
   }
 
   Future<void> _backendSelectAudioTrack(AudioTrack track) async {
+    if (_teardown.isDisposed) return;
     if (_isMedia3Active) {
       await _androidMedia3!.selectAudioTrack(track);
     } else {
@@ -364,6 +373,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       await m3.setBoxFit(_videoFit);
     }
     if ((_speed - 1.0).abs() > 0.01) await m3.setRate(_speed);
+    if ((_videoZoom - 1.0).abs() > 0.01) await m3.setVideoZoom(_videoZoom);
     if ((_volume - 100.0).abs() > 0.5) await m3.setVolume(_volume);
     if (_audioEnhance.hasFilters || _audioEnhance.clampedGain > 100.5) {
       await m3.setAudioEnhance(_audioEnhance);
@@ -443,8 +453,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         if (_chapters.isNotEmpty ||
             _persistedIntros.isNotEmpty ||
             _seriesSkipPref.hasCustomWindow) {
-          final nextSegs = _computeSkipSegments(v);
-          _update(() => _skipSegments = nextSegs);
+          _syncSkipSegmentsIfChanged(v);
         }
       }),
       m3.bufferStream.listen((v) {
@@ -732,6 +741,12 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
             pendingSubtitleTrack != null || !_trackPrefApplied,
       );
       if (_teardown.isDisposed || !mounted) return;
+      unawaited(
+        _reapplyLibmpvPlaybackStateAfterOpen(
+          engineSettings,
+          restoreDelaysAndVolume: true,
+        ),
+      );
       unawaited(_onV042MediaOpened(isMedia3: false));
       if (pendingSubtitleTrack != null && pendingSubtitleTrack.uri) {
         try {
@@ -856,110 +871,6 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
           accentColor: FiraPalette.darkCinemaCyan,
         ),
       );
-    }
-  }
-
-  List<FiraSkipSegment> _computeSkipSegments([Duration? durationOverride]) {
-    final dur = durationOverride ??
-        (_durationVN.value > Duration.zero
-            ? _durationVN.value
-            : Duration(milliseconds: widget.target.durationMs));
-    final base = mergeIntroSegments(
-      persisted: _persistedIntros,
-      chapters: _chapters,
-      totalDuration: dur,
-    );
-    return synthesizeSeriesSkipSegments(
-      pref: _seriesSkipPref,
-      totalDuration: dur,
-      existing: base,
-    );
-  }
-
-  Future<void> _loadSeriesSkipPreferences() async {
-    final seriesKey = resolveSeriesSkipKey(
-      target: widget.target,
-      queue: widget.queue,
-    );
-    if (seriesKey == null || _teardown.isDisposed) return;
-    final pref = await SeriesSkipPreference.load(_core, seriesKey);
-    if (!mounted || _teardown.isDisposed) return;
-    _update(() {
-      _seriesSkipPref = pref;
-      _skipSegments = _computeSkipSegments();
-    });
-  }
-
-  Future<void> _loadPersistedIntros() async {
-    if (widget.target.itemId <= 0 || _teardown.isDisposed) return;
-    try {
-      final list = await _core.getIntroSegmentsForItem(widget.target.itemId);
-      if (!mounted || _teardown.isDisposed || list.isEmpty) return;
-      _update(() {
-        _persistedIntros = list;
-        _skipSegments = _computeSkipSegments();
-      });
-    } catch (_) {}
-  }
-
-  Future<void> _loadMedia3ChaptersAndSegments() async {
-    if (!mounted || _teardown.isDisposed) return;
-
-    // 1. Blu-ray playlist metadata chapters already available in widget.blurayMenu.
-    final bluray = widget.blurayMenu;
-    if (bluray != null && bluray.playlists.isNotEmpty && _chapters.isEmpty) {
-      final activePl = bluray.playlists.firstWhere(
-        (p) => p.playlistId == bluray.activePlaylistId,
-        orElse: () => bluray.playlists.first,
-      );
-      if (activePl.chapters.isNotEmpty) {
-        final mapped = <FiraPlayerChapter>[
-          for (final ch in activePl.chapters)
-            FiraPlayerChapter(
-              index: ch.index,
-              title: ch.title,
-              start: ch.start,
-            ),
-        ]..sort((a, b) => a.start.compareTo(b.start));
-        _update(() {
-          _chapters = mapped;
-          _skipSegments = _computeSkipSegments();
-        });
-      }
-    }
-
-    // 2. Direct Mode server chapters + intro/outro segments (Jellyfin/Emby/Plex).
-    final directRef = _directMediaRef;
-    if (directRef != null) {
-      final loaded = await AndroidMedia3Engine.loadDirectChaptersAndSegments(
-        core: _core,
-        sourceId: directRef.sourceId,
-        remoteId: directRef.remoteId,
-      );
-      if (!mounted || _teardown.isDisposed) return;
-      if (loaded.chapters.isNotEmpty || loaded.segments.isNotEmpty) {
-        _update(() {
-          if (loaded.chapters.isNotEmpty) {
-            _chapters = loaded.chapters;
-          }
-          if (loaded.segments.isNotEmpty) {
-            _persistedIntros = [..._persistedIntros, ...loaded.segments];
-          }
-          _skipSegments = _computeSkipSegments();
-        });
-      }
-    }
-  }
-
-  Future<void> _loadChaptersDelayed() async {
-    await Future<void>.delayed(const Duration(milliseconds: 900));
-    if (!mounted || _teardown.isDisposed) return;
-    final list = await MpvEngineConfigurator.queryChapters(_player);
-    if (mounted && !_teardown.isDisposed && list.isNotEmpty) {
-      _update(() {
-        _chapters = list;
-        _skipSegments = _computeSkipSegments();
-      });
     }
   }
 

@@ -377,8 +377,38 @@ class _VideoPlayerGestureLayerState extends State<VideoPlayerGestureLayer> {
         },
       );
     }
-    if (widget.locked && _cumulativeSeek.isActive) {
+    if ((widget.locked && !oldWidget.locked) ||
+        (widget.gesturesDisabled && !oldWidget.gesturesDisabled)) {
+      _cancelActiveGesturesOnDisable();
+    }
+  }
+
+  void _cancelActiveGesturesOnDisable() {
+    _trackpadCommitTimer?.cancel();
+    _trackpadCommitTimer = null;
+    _trackpadScrubActive = false;
+    _panZoomHorizontalScrub = false;
+    if (_cumulativeSeek.isActive) {
       _cumulativeSeek.reset();
+    }
+    final hadBoost = _boostActive;
+    final restoreSpeed = _speedBeforeBoost;
+    final hadDrag =
+        _dragMode != FiraDragGestureMode.none || _scrubPreviewPos != null;
+    final origin = _seekOrigin;
+    _boostActive = false;
+    _dragMode = FiraDragGestureMode.none;
+    _scrubPreviewPos = null;
+    if (hadBoost || hadDrag) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (hadBoost) {
+          widget.onSpeedBoostChanged(false, restoreSpeed);
+        }
+        if (hadDrag) {
+          widget.onDragStateChanged(FiraDragGestureMode.none, origin, null);
+        }
+      });
     }
   }
 

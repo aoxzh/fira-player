@@ -369,12 +369,15 @@ class VideoPlayerStatsHud extends StatelessWidget {
                     InkWell(
                       onTap: onClose,
                       borderRadius: BorderRadius.circular(FiraRadius.pill),
-                      child: const Padding(
-                        padding: EdgeInsets.all(2),
-                        child: Icon(
-                          Icons.close_rounded,
-                          size: 16,
-                          color: Colors.white70,
+                      child: const SizedBox(
+                        width: 36,
+                        height: 36,
+                        child: Center(
+                          child: Icon(
+                            Icons.close_rounded,
+                            size: 16,
+                            color: Colors.white70,
+                          ),
                         ),
                       ),
                     ),
@@ -686,39 +689,48 @@ class ScreenUnlockPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-    return Material(
-      color: FiraPalette.darkSurface.withValues(alpha: 0.87),
-      shape: StadiumBorder(
-        side: BorderSide(
-          color: Colors.white.withValues(alpha: 0.22),
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onUnlock,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: FiraSpacing.md,
-            vertical: FiraSpacing.sm,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(
-                Icons.lock_open_rounded,
-                size: 18,
-                color: Colors.white,
+    return FiraGlassSurface(
+      tier: FiraGlassTier.pill,
+      enableDesktopBlur: true,
+      showSpecularRim: true,
+      showShadow: true,
+      tintColor: FiraPalette.darkSurfaceElevated,
+      opacity: 0.84,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(FiraRadius.pill),
+          onTap: onUnlock,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minWidth: FiraSizes.touchTargetMin,
+              minHeight: FiraSizes.touchTargetMin,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: FiraSpacing.lg,
+                vertical: FiraSpacing.sm,
               ),
-              const SizedBox(width: FiraSpacing.xs + 2),
-              Text(
-                zh ? '点击解锁' : 'Unlock',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.lock_open_rounded,
+                    size: 18,
+                    color: Colors.white,
+                  ),
+                  const SizedBox(width: FiraSpacing.xs + 2),
+                  Text(
+                    zh ? '点击解锁' : 'Unlock',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -810,7 +822,7 @@ Widget? buildPlayerCenterFeedbackPill({
   }
   if (transientFeedback case final fb?) {
     return GestureOverlayPill(
-      key: ValueKey('gesture_hud_transient_${fb.label}'),
+      key: ValueKey('gesture_hud_transient_${fb.icon.codePoint}'),
       icon: fb.icon,
       label: fb.label,
       subtitle: fb.subtitle,
