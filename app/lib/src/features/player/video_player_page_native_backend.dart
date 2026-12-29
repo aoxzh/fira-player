@@ -40,35 +40,98 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
     }
   }
 
-  FiraPlaybackTarget _buildActiveResumeTarget(Duration pos) => FiraPlaybackTarget(
+  FiraPlaybackTarget _buildResumeTargetForUri(
+    String uri,
+    Duration pos, {
+    List<FiraExternalSubtitle>? externalSubtitles,
+  }) => FiraPlaybackTarget(
     itemId: widget.target.itemId, itemUid: widget.target.itemUid, title: widget.target.title,
-    subtitle: widget.target.subtitle, uri: _activeStreamUri, viaProxy: widget.target.viaProxy,
+    subtitle: widget.target.subtitle, uri: uri, viaProxy: widget.target.viaProxy,
     container: widget.target.container, sizeBytes: widget.target.sizeBytes,
     resumePositionMs: pos.inMilliseconds, durationMs: widget.target.durationMs,
-    externalSubtitles: _mergedExternalSubtitles,
+    externalSubtitles: externalSubtitles ?? _mergedExternalSubtitles,
     profileId: widget.target.profileId, fileId: widget.target.fileId,
   );
+
+  FiraPlaybackTarget _buildActiveResumeTarget(Duration pos) =>
+      _buildResumeTargetForUri(_activeStreamUri, pos);
+
+  int? _currentAudioIndexForReopen() {
+    final tracks = _tracks.audio
+        .where((t) => t.id.isNotEmpty && t.id != 'auto' && t.id != 'no')
+        .toList(growable: false);
+    final id = _activeTrack.audio.id;
+    final index = tracks.indexWhere((track) => track.id == id);
+    return index >= 0 ? index : null;
+  }
+
+  int? _currentSubtitleIndexForReopen() {
+    if (_activeTrack.subtitle.id == 'no') return -1;
+    final tracks = _tracks.subtitle
+        .where((t) => t.id.isNotEmpty && t.id != 'auto' && t.id != 'no')
+        .toList(growable: false);
+    final id = _activeTrack.subtitle.id;
+    final index = tracks.indexWhere((track) => track.id == id);
+    return index >= 0 ? index : null;
+  }
 
   Future<bool> _reopenActiveStreamForQuality({
     required String uri,
     required Duration startPosition,
     required bool autoPlay,
     required PlayerEngineSettings engineSettings,
+    Map<String, String>? httpHeaders,
+    bool overrideHttpHeaders = false,
+    List<FiraExternalSubtitle>? externalSubtitles,
   }) async {
     if (_teardown.isDisposed || !mounted) return false;
+    _resetTrackRestoreState(clearPostSwitchTracks: true, clearDv5Flags: true);
+    final effectiveHeaders =
+        overrideHttpHeaders ? httpHeaders : (httpHeaders ?? widget.httpHeaders);
     if (_isMedia3Active) {
       final allowInsecure = await AndroidMedia3Engine.resolveAllowInsecureTls(
         core: _core, uri: uri, directSourceId: _directMediaRef?.sourceId,
       );
+      final selectedExtSubUri = _androidMedia3!.externalSubtitleUriForTrack(
+        _activeTrack.subtitle,
+      );
       return _androidMedia3!.open(
-        uri: uri, httpHeaders: widget.httpHeaders, start: startPosition, autoPlay: autoPlay,
-        externalSubtitles: _mergedExternalSubtitles, cacheEnabled: engineSettings.diskCacheEnabled,
+        uri: uri,
+        httpHeaders: effectiveHeaders,
+        start: startPosition,
+        autoPlay: autoPlay,
+        externalSubtitles: externalSubtitles ?? _mergedExternalSubtitles,
+        cacheEnabled: engineSettings.diskCacheEnabled,
         cacheMaxBytes: engineSettings.diskCacheMaxGb * 1024 * 1024 * 1024,
-        allowInsecureTls: allowInsecure, audioPassthroughMode: engineSettings.effectiveAudioPassthroughMode,
+        allowInsecureTls: allowInsecure,
+        audioPassthroughMode: engineSettings.effectiveAudioPassthroughMode,
+        initialAudioIndex: _currentAudioIndexForReopen(),
+        initialSubtitleIndex: selectedExtSubUri != null
+            ? null
+            : _currentSubtitleIndexForReopen(),
+        selectedExternalSubUri: selectedExtSubUri,
       );
     }
-    await _player.open(Media(uri, httpHeaders: widget.httpHeaders, start: startPosition), play: autoPlay);
-    return true;
+    await openPlayerMediaTarget(
+      player: _player,
+      target: _buildResumeTargetForUri(
+        uri,
+        startPosition,
+        externalSubtitles: externalSubtitles,
+      ),
+      engineSettings: engineSettings,
+      autoPlay: autoPlay,
+      isMounted: () => mounted,
+      isDisposed: () => _teardown.isDisposed,
+      teardown: _teardown,
+      httpHeaders: effectiveHeaders,
+      opticalDisc: widget.opticalDisc,
+      bluraySettings: ref.read(blurayMenuSettingsProvider),
+      subtitleStyle: ref.read(subtitleStyleConfigProvider),
+      startFromBeginning: false,
+      deferExternalSubtitleMount: true,
+    );
+    return !_teardown.isDisposed && mounted;
   }
 
   Future<void> _backendSeek(Duration pos) async {
@@ -467,7 +530,9 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       audioPassthroughMode: engineSettings.effectiveAudioPassthroughMode,
       selectedExternalSubUri: initialSelectedExternalSubUri,
       initialAudioIndex: effectiveInitialAudio,
-      initialSubtitleIndex: effectiveInitialSub,
+      initialSubtitleIndex: initialSelectedExternalSubUri != null
+          ? null
+          : effectiveInitialSub,
     );
     if (!opened || _teardown.isDisposed || !mounted) {
       await _disposeAndroidMedia3Only();
@@ -709,6 +774,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         fallbackInitialAudioIndex: widget.initialAudioIndex,
         fallbackInitialSubtitleIndex: widget.initialSubtitleIndex,
       );
+      _resetTrackRestoreState();
       _desiredPlaying = shouldResumePlayback;
       final baseSettings = ref.read(playerEngineSettingsProvider);
       final engineSettings =
@@ -850,101 +916,6 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       }
     } finally {
       _switchingKernel = false;
-    }
-  }
-
-  Future<void> _retryPlaybackFromError() async {
-    if (_teardown.isDisposed || !mounted) return;
-    _resetPlaybackRecoveryState(resetDirectLinkBudget: true);
-    final resumePos = _positionVN.value;
-    if (_isMedia3Active) {
-      final allowInsecureTls =
-          await AndroidMedia3Engine.resolveAllowInsecureTls(
-            core: _core,
-            uri: _activeStreamUri,
-            directSourceId: _directMediaRef?.sourceId,
-          );
-      if (_teardown.isDisposed || !mounted || !_isMedia3Active) return;
-      await _androidMedia3!.open(
-        uri: _activeStreamUri,
-        httpHeaders: widget.httpHeaders,
-        start: resumePos,
-        autoPlay: true,
-        externalSubtitles: _mergedExternalSubtitles,
-        allowInsecureTls: allowInsecureTls,
-        audioPassthroughMode:
-            ref.read(playerEngineSettingsProvider).effectiveAudioPassthroughMode,
-      );
-      return;
-    }
-    final settings = await PlayerEngineSettings.resolveWithDiskCacheSettings(
-      _core,
-      ref.read(playerEngineSettingsProvider),
-    );
-    await openPlayerMediaTarget(
-      player: _player,
-      target: _buildActiveResumeTarget(resumePos),
-      engineSettings: settings,
-      autoPlay: true,
-      isMounted: () => mounted,
-      isDisposed: () => _teardown.isDisposed,
-      teardown: _teardown,
-      httpHeaders: widget.httpHeaders,
-      opticalDisc: widget.opticalDisc,
-      bluraySettings: ref.read(blurayMenuSettingsProvider),
-      subtitleStyle: ref.read(subtitleStyleConfigProvider),
-      startFromBeginning: false,
-      deferExternalSubtitleMount: true,
-    );
-  }
-
-  Future<void> _switchToSoftwareDecodeAndReopen() async {
-    if (_teardown.isDisposed || !mounted) return;
-    _resetPlaybackRecoveryState();
-    final current = ref.read(playerEngineSettingsProvider);
-    final swSettings = current.copyWith(hwdecMode: FiraHwdecMode.software);
-    _hwdecWatcher.updateRequestedMode(FiraHwdecMode.software);
-    _persistEngineSettings((s) => s.copyWith(hwdecMode: FiraHwdecMode.software));
-    if (_isMedia3Active) {
-      await _switchPlaybackKernelLive(
-        FiraActivePlaybackKernel.libmpvTexture,
-        reason: 'SW Decode · libmpv',
-      );
-      return;
-    }
-    final platform = _player.platform;
-    if (platform is NativePlayer) {
-      try {
-        await platform.setProperty('hwdec', 'no');
-      } catch (_) {}
-    }
-    final resolved = await PlayerEngineSettings.resolveWithDiskCacheSettings(
-      _core,
-      swSettings,
-    );
-    await openPlayerMediaTarget(
-      player: _player,
-      target: _buildActiveResumeTarget(_positionVN.value),
-      engineSettings: resolved,
-      autoPlay: true,
-      isMounted: () => mounted,
-      isDisposed: () => _teardown.isDisposed,
-      teardown: _teardown,
-      httpHeaders: widget.httpHeaders,
-      opticalDisc: widget.opticalDisc,
-      bluraySettings: ref.read(blurayMenuSettingsProvider),
-      subtitleStyle: ref.read(subtitleStyleConfigProvider),
-      startFromBeginning: false,
-      deferExternalSubtitleMount: true,
-    );
-    if (mounted && !_teardown.isDisposed) {
-      _showTransient(
-        const FiraTransientFeedback(
-          icon: Icons.memory_rounded,
-          label: 'SW Decode (hwdec=no)',
-          accentColor: FiraPalette.darkCinemaCyan,
-        ),
-      );
     }
   }
 

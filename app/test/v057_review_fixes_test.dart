@@ -329,7 +329,7 @@ void main() {
         isFalse,
       );
 
-      // HDR10-only panel: DV P5 must stay on libmpv, DV P8 can escalate to Media3.
+      // HDR10-only panel: unverified DV profiles stay on libmpv.
       expect(
         FiraPlaybackBackendResolver.shouldAutoEscalateAndroidToMedia3(
           mode: FiraPlaybackBackendMode.auto,
@@ -356,7 +356,7 @@ void main() {
           activeSubtitleIsAss: false,
           androidCapabilities: hdr10Only,
         ),
-        isTrue,
+        isFalse,
       );
 
       // Active ASS subtitle or prior handoff blocks oscillation back to Media3.

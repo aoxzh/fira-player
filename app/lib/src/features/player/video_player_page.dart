@@ -78,7 +78,9 @@ import 'video_player_osd.dart';
 
 part 'video_player_page_sheets.dart';
 part 'video_player_page_platform.dart';
+part 'video_player_page_track_restore.dart';
 part 'video_player_page_native_backend.dart';
+part 'video_player_page_recovery.dart';
 part 'video_player_page_backend_sync.dart';
 part 'video_player_page_ergonomics.dart';
 part 'video_player_page_mobile_system.dart';
@@ -169,6 +171,9 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   bool _checkingDv5Fix = false;
   SubtitleTrack? _pendingPostSwitchSubtitle;
   AudioTrack? _pendingPostSwitchAudio;
+  Timer? _trackRestoreDebounce;
+  String? _lastTrackRestoreSignature;
+  int _sameTrackRestoreSignatureCount = 0;
   final TvDoubleBackGuard _tvBackGuard = TvDoubleBackGuard();
   final List<StreamSubscription<dynamic>> _media3Subs = [];
   late final PlayerTeardownCoordinator _teardown;
@@ -400,36 +405,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
         ));
       }
     }));
-    onUi(_player.stream.tracks, (v) {
-      _tracks = v;
-      if (shouldRunInitialVideoStreamProbe(
-        alreadyProbed: _initialVideoProbeRan,
-        tracks: v,
-      )) {
-        _initialVideoProbeRan = true;
-        unawaited(_maybeApplyAndroidDolbyVisionProfile5Fix());
-      }
-      if (hasRealMediaTracks(v)) {
-        final pendingAudio = _pendingPostSwitchAudio;
-        if (pendingAudio != null) {
-          _pendingPostSwitchAudio = null;
-          final matchedAudio = matchAudioTrackAfterKernelSwitch(v.audio, pendingAudio);
-          if (matchedAudio != null) unawaited(_backendSelectAudioTrack(matchedAudio));
-        }
-        final pendingSub = _pendingPostSwitchSubtitle;
-        if (pendingSub != null) {
-          _pendingPostSwitchSubtitle = null;
-          final matched = matchSubtitleTrackAfterKernelSwitch(v.subtitle, pendingSub);
-          if (matched != null) {
-            unawaited(_selectSubtitleTrack(matched, persistPref: false));
-          }
-        }
-      }
-      if (!_trackPrefApplied && hasRealMediaTracks(v)) {
-        _trackPrefApplied = true;
-        unawaited(_restoreTrackPreferences(v));
-      }
-    });
+    onUi(_player.stream.tracks, _handleLibmpvTracksEvent);
     onUi(_player.stream.track, (v) => _activeTrack = v);
     onUi(_player.stream.width, (v) {
       _videoWidth = v;
@@ -444,12 +420,6 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
         }
         unawaited(Future<void>.delayed(const Duration(milliseconds: 650), _refreshStartupFormatBadges));
         unawaited(Future<void>.delayed(const Duration(milliseconds: 500), _maybeApplyAutoFrameRate));
-        unawaited(Future<void>.delayed(const Duration(milliseconds: 1200), () {
-          if (mounted && !_teardown.isDisposed && !_trackPrefApplied) {
-            _trackPrefApplied = true;
-            unawaited(_restoreTrackPreferences(_tracks));
-          }
-        }));
       }
     });
     onUi(_player.stream.height, (v) {
@@ -605,7 +575,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     final unobserveHw = _unobserveHwdecCurrent;
     _unobserveHwdecCurrent = null;
     if (unobserveHw != null) unawaited(unobserveHw());
-    for (final t in [_hideTimer, _lockHintTimer, _feedbackTimer, _connectTimer, _telemetryTimer, _autoNextTimer, _badgeHideTimer, _timeHudTimer, _batteryPollTimer]) {
+    for (final t in [_hideTimer, _lockHintTimer, _feedbackTimer, _connectTimer, _telemetryTimer, _autoNextTimer, _badgeHideTimer, _timeHudTimer, _batteryPollTimer, _trackRestoreDebounce]) {
       try { t?.cancel(); } catch (_) {}
     }
     for (final s in _subs) {

@@ -53,7 +53,8 @@ class DirectLinkExpiryRefreshGuard {
   static const Set<int> expiryStatusCodes = {401, 403, 410};
 
   static final RegExp _expiryTextRe = RegExp(
-    r'\b(?:401|403|410)\b|'
+    r'(?:http(?:/[12](?:\.\d)?)?|status|code|error|returned|response)[^0-9]{0,16}(?:401|403|410)\b|'
+    r'\b(?:401\s+unauthorized|403\s+forbidden|410\s+gone)\b|'
     r'token\s+expired|'
     r'signature\s+expired|'
     r'url\s+expired|'

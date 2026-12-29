@@ -9,7 +9,7 @@
 //! Matroska v4 Dolby Vision `BlockAdditionMapping`（`dvcC` / `dvvC`）。
 //! 当网络分片截断或文件缺少非关键必填字段导致严格解封装失败时，优雅回退至容错头部扫描器。
 
-use crate::{normalize_codec_name, promote_primary_video};
+use crate::{normalize_codec_name, promote_primary_video, DolbyVisionConfig};
 use fira_types::{ChapterMark, HdrFormat, MediaStreamInfo, StreamKind, VideoProbeInfo};
 use matroska_demuxer::{MatroskaFile, TrackType, TransferCharacteristics};
 use std::io::Cursor;
@@ -37,6 +37,7 @@ const ID_AUDIO: u32 = 0xE1;
 const ID_CHANNELS: u32 = 0x9F;
 const ID_BLOCK_ADDITION_MAPPING: u32 = 0x41E4;
 const ID_BLOCK_ADD_ID_TYPE: u32 = 0x41E7;
+const ID_BLOCK_ADD_ID_EXTRA_DATA: u32 = 0x41ED;
 const ID_CHAPTERS: u32 = 0x1043_A770;
 const ID_EDITION_ENTRY: u32 = 0x45B9;
 const ID_CHAPTER_ATOM: u32 = 0xB6;
@@ -46,26 +47,35 @@ const ID_CHAPTER_DISPLAY: u32 = 0x80;
 const ID_CHAP_STRING: u32 = 0x85;
 const ID_CLUSTER: u32 = 0x1F43_B675;
 
-/// Dolby Vision `BlockAddIDType` 魔数（`dvcC` / `dvvC`）。
+/// Dolby Vision `BlockAddIDType` 魔数（`dvcC` / `dvvC` / `dvwC`）。
 const DVCC_ID: u64 = 0x6476_6343;
 const DVVC_ID: u64 = 0x6476_7643;
+const DVWC_ID: u64 = 0x6476_7743;
 
 /// 从文件头部字节切片解析 Matroska / WebM 信息。
 pub fn parse_ebml(buf: &[u8], ext_hint: &str) -> VideoProbeInfo {
-    let has_dv = scan_header_has_dolby_vision(buf);
+    parse_ebml_with_dv(buf, ext_hint).0
+}
+
+/// 从文件头部字节切片解析 Matroska / WebM 信息及可选的 Dolby Vision 配置记录。
+pub fn parse_ebml_with_dv(
+    buf: &[u8],
+    ext_hint: &str,
+) -> (VideoProbeInfo, Option<DolbyVisionConfig>) {
+    let (has_dv, dv_config) = parse_header_dolby_vision(buf);
 
     if let Some(mut info) = parse_with_matroska_demuxer(buf, ext_hint) {
-        if has_dv {
+        if has_dv && info.streams.iter().any(|s| s.kind == StreamKind::Video) {
             info.hdr = HdrFormat::DolbyVision;
         }
-        return info;
+        return (info, dv_config);
     }
 
     let mut info = parse_ebml_tolerant(buf, ext_hint);
-    if has_dv {
+    if has_dv && info.streams.iter().any(|s| s.kind == StreamKind::Video) {
         info.hdr = HdrFormat::DolbyVision;
     }
-    info
+    (info, dv_config)
 }
 
 fn parse_with_matroska_demuxer(buf: &[u8], ext_hint: &str) -> Option<VideoProbeInfo> {
@@ -179,17 +189,119 @@ fn parse_with_matroska_demuxer(buf: &[u8], ext_hint: &str) -> Option<VideoProbeI
     (!info.streams.is_empty() || info.duration_ms > 0).then_some(info)
 }
 
-/// 快速检查 Matroska 头部（Cluster 之前）是否包含 Dolby Vision `dvcC` / `dvvC` 映射。
-fn scan_header_has_dolby_vision(buf: &[u8]) -> bool {
-    let limit = find_cluster_offset(buf).unwrap_or(buf.len());
-    let header = &buf[..limit];
-    header
-        .windows(4)
-        .any(|w| w == b"dvcC" || w == b"dvvC" || w == b"DOVI")
+/// 结构化扫描 EBML `Segment -> Tracks -> TrackEntry`，仅识别视频轨的 DV 编码 ID 或
+/// `BlockAdditionMapping`（`dvcC`/`dvvC`/`dvwC`），避免标题/标签中的 `"DOVI"` 字符串误报。
+fn parse_header_dolby_vision(buf: &[u8]) -> (bool, Option<DolbyVisionConfig>) {
+    let mut pos = 0usize;
+    while let Some((id, size, body_start)) = read_element(buf, pos) {
+        let body_end = body_start.saturating_add(size).min(buf.len());
+        if id == ID_SEGMENT {
+            let mut seg_pos = body_start;
+            while seg_pos < body_end {
+                let Some((sid, ssize, sbody_start)) = read_element(buf, seg_pos) else {
+                    break;
+                };
+                if sid == ID_CLUSTER {
+                    break;
+                }
+                let sbody_end = sbody_start.saturating_add(ssize).min(body_end);
+                if sid == ID_TRACKS {
+                    return scan_tracks_for_dv(&buf[sbody_start..sbody_end]);
+                }
+                if sbody_end <= seg_pos {
+                    break;
+                }
+                seg_pos = sbody_end;
+            }
+            break;
+        }
+        if body_end <= pos {
+            break;
+        }
+        pos = body_end;
+    }
+    (false, None)
 }
 
-fn find_cluster_offset(buf: &[u8]) -> Option<usize> {
-    buf.windows(4).position(|w| w == [0x1F, 0x43, 0xB6, 0x75])
+fn scan_tracks_for_dv(buf: &[u8]) -> (bool, Option<DolbyVisionConfig>) {
+    let mut pos = 0usize;
+    let mut has_dv = false;
+    let mut dv_cfg = None;
+    while pos < buf.len() {
+        let Some((id, size, body_start)) = read_element(buf, pos) else {
+            break;
+        };
+        let body_end = body_start.saturating_add(size).min(buf.len());
+        if id == ID_TRACK_ENTRY {
+            let (entry_dv, entry_cfg) = scan_track_entry_for_dv(&buf[body_start..body_end]);
+            if entry_dv {
+                has_dv = true;
+                if dv_cfg.is_none() {
+                    dv_cfg = entry_cfg;
+                }
+            }
+        }
+        if body_end <= pos {
+            break;
+        }
+        pos = body_end;
+    }
+    (has_dv, dv_cfg)
+}
+
+fn scan_track_entry_for_dv(buf: &[u8]) -> (bool, Option<DolbyVisionConfig>) {
+    let mut pos = 0usize;
+    let mut is_video = false;
+    let mut has_dv = false;
+    let mut dv_cfg = None;
+    while pos < buf.len() {
+        let Some((id, size, body_start)) = read_element(buf, pos) else {
+            break;
+        };
+        let body_end = body_start.saturating_add(size).min(buf.len());
+        let payload = &buf[body_start..body_end];
+        match id {
+            ID_TRACK_TYPE => {
+                is_video = read_uint(payload) == Some(1);
+            }
+            ID_CODEC_ID => {
+                if let Ok(s) = std::str::from_utf8(payload) {
+                    if is_dv_codec_id(s.trim_end_matches('\0')) {
+                        has_dv = true;
+                    }
+                }
+            }
+            ID_BLOCK_ADDITION_MAPPING => {
+                if let Some(cfg_opt) = parse_block_addition_dv(payload) {
+                    has_dv = true;
+                    if dv_cfg.is_none() {
+                        dv_cfg = cfg_opt;
+                    }
+                }
+            }
+            _ => {}
+        }
+        if body_end <= pos {
+            break;
+        }
+        pos = body_end;
+    }
+    if is_video {
+        (has_dv, dv_cfg)
+    } else {
+        (false, None)
+    }
+}
+
+fn is_dv_codec_id(raw: &str) -> bool {
+    let lower = raw.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "dvh1" | "dvhe" | "dby1" | "dva1" | "dvav" | "dav1"
+    ) || lower.contains("/dvh1")
+        || lower.contains("/dvhe")
+        || lower.contains("/dby1")
+        || lower.contains("/dav1")
 }
 
 /// 容错 EBML 头部扫描器：在网络分片截断或非严格 MKV 文件上兜底解析 Info / Tracks / Chapters。
@@ -367,7 +479,11 @@ fn parse_track_entry(buf: &[u8]) -> Option<(MediaStreamInfo, HdrFormat)> {
             }
             ID_CODEC_ID => {
                 if let Ok(s) = std::str::from_utf8(payload) {
-                    codec = normalize_codec_name(s.trim_end_matches('\0'));
+                    let trimmed = s.trim_end_matches('\0');
+                    if is_dv_codec_id(trimmed) {
+                        hdr = HdrFormat::DolbyVision;
+                    }
+                    codec = normalize_codec_name(trimmed);
                 }
             }
             ID_LANGUAGE_BCP47 | ID_LANGUAGE => {
@@ -390,7 +506,7 @@ fn parse_track_entry(buf: &[u8]) -> Option<(MediaStreamInfo, HdrFormat)> {
             }
             ID_VIDEO => parse_video_block(payload, &mut width, &mut height, &mut hdr),
             ID_AUDIO => parse_audio_block(payload, &mut channels),
-            ID_BLOCK_ADDITION_MAPPING if parse_block_addition_is_dv(payload) => {
+            ID_BLOCK_ADDITION_MAPPING if parse_block_addition_dv(payload).is_some() => {
                 hdr = HdrFormat::DolbyVision;
             }
             _ => {}
@@ -421,26 +537,39 @@ fn parse_track_entry(buf: &[u8]) -> Option<(MediaStreamInfo, HdrFormat)> {
     ))
 }
 
-fn parse_block_addition_is_dv(buf: &[u8]) -> bool {
+fn parse_block_addition_dv(buf: &[u8]) -> Option<Option<DolbyVisionConfig>> {
     let mut pos = 0;
+    let mut is_dv = false;
+    let mut extra_data: Option<&[u8]> = None;
     while pos < buf.len() {
         let Some((id, size, body_start)) = read_element(buf, pos) else {
             break;
         };
         let body_end = body_start.saturating_add(size).min(buf.len());
-        if id == ID_BLOCK_ADD_ID_TYPE {
-            if let Some(val) = read_uint(&buf[body_start..body_end]) {
-                if val == DVCC_ID || val == DVVC_ID {
-                    return true;
+        let payload = &buf[body_start..body_end];
+        match id {
+            ID_BLOCK_ADD_ID_TYPE => {
+                if let Some(val) = read_uint(payload) {
+                    if val == DVCC_ID || val == DVVC_ID || val == DVWC_ID {
+                        is_dv = true;
+                    }
                 }
             }
+            ID_BLOCK_ADD_ID_EXTRA_DATA => {
+                extra_data = Some(payload);
+            }
+            _ => {}
         }
         if body_end <= pos {
             break;
         }
         pos = body_end;
     }
-    false
+    if is_dv {
+        Some(extra_data.and_then(DolbyVisionConfig::parse_config_record))
+    } else {
+        None
+    }
 }
 
 fn parse_video_block(
@@ -786,6 +915,72 @@ pub(crate) mod tests {
         let mut t1 = Vec::new();
         t1.extend(elem(&[0xD7], &[1]));
         t1.extend(elem(&[0x73, 0xC5], &[201]));
+        t1.extend(elem(&[0x83], &[1]));
+        t1.extend(elem(&[0x86], b"V_MPEGH/ISO/HEVC"));
+        t1.extend(elem(&[0xE0], &video_block));
+        t1.extend(bam);
+
+        let tracks = elem(&[0x16, 0x54, 0xAE, 0x6B], &elem(&[0xAE], &t1));
+        let mut seg_body = Vec::new();
+        seg_body.extend(info);
+        seg_body.extend(tracks);
+
+        let mut out = ebml_hdr;
+        out.extend(elem(&[0x18, 0x53, 0x80, 0x67], &seg_body));
+        out
+    }
+
+    pub(crate) fn build_sample_mkv_with_title(title: &str) -> Vec<u8> {
+        let ebml_hdr = standard_ebml_header();
+
+        let mut info_body = Vec::new();
+        info_body.extend(elem(&[0x2A, 0xD7, 0xB1], &1_000_000u32.to_be_bytes()));
+        info_body.extend(elem(&[0x44, 0x89], &60_000.0f64.to_be_bytes()));
+        info_body.extend(elem(&[0x7B, 0xA9], title.as_bytes()));
+        let info = elem(&[0x15, 0x49, 0xA9, 0x66], &info_body);
+
+        let mut video_block = Vec::new();
+        video_block.extend(elem(&[0xB0], &1920u16.to_be_bytes()));
+        video_block.extend(elem(&[0xBA], &1080u16.to_be_bytes()));
+
+        let mut t1 = Vec::new();
+        t1.extend(elem(&[0xD7], &[1]));
+        t1.extend(elem(&[0x73, 0xC5], &301u16.to_be_bytes()));
+        t1.extend(elem(&[0x83], &[1]));
+        t1.extend(elem(&[0x86], b"V_MPEGH/ISO/HEVC"));
+        t1.extend(elem(&[0x53, 0x6E], title.as_bytes()));
+        t1.extend(elem(&[0xE0], &video_block));
+
+        let tracks = elem(&[0x16, 0x54, 0xAE, 0x6B], &elem(&[0xAE], &t1));
+        let mut seg_body = Vec::new();
+        seg_body.extend(info);
+        seg_body.extend(tracks);
+
+        let mut out = ebml_hdr;
+        out.extend(elem(&[0x18, 0x53, 0x80, 0x67], &seg_body));
+        out
+    }
+
+    pub(crate) fn build_sample_dv_mkv_with_record(record: &[u8; 24]) -> Vec<u8> {
+        let ebml_hdr = standard_ebml_header();
+
+        let mut info_body = Vec::new();
+        info_body.extend(elem(&[0x2A, 0xD7, 0xB1], &1_000_000u32.to_be_bytes()));
+        info_body.extend(elem(&[0x44, 0x89], &60_000.0f64.to_be_bytes()));
+        let info = elem(&[0x15, 0x49, 0xA9, 0x66], &info_body);
+
+        let mut video_block = Vec::new();
+        video_block.extend(elem(&[0xB0], &3840u16.to_be_bytes()));
+        video_block.extend(elem(&[0xBA], &2160u16.to_be_bytes()));
+
+        let mut bam_body = Vec::new();
+        bam_body.extend(elem(&[0x41, 0xE7], b"dvvC"));
+        bam_body.extend(elem(&[0x41, 0xED], record));
+        let bam = elem(&[0x41, 0xE4], &bam_body);
+
+        let mut t1 = Vec::new();
+        t1.extend(elem(&[0xD7], &[1]));
+        t1.extend(elem(&[0x73, 0xC5], &401u16.to_be_bytes()));
         t1.extend(elem(&[0x83], &[1]));
         t1.extend(elem(&[0x86], b"V_MPEGH/ISO/HEVC"));
         t1.extend(elem(&[0xE0], &video_block));

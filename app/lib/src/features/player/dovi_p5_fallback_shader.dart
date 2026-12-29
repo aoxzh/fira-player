@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
-// Clean-room portable Dolby Vision Profile 5 (IPT-PQ-c2 -> LMS -> BT.2020 ->
-// BT.709 SDR) GLSL user shader generator and strict eligibility guardrails.
+// Experimental clean-room Dolby Vision Profile 5 (IPT-PQ-c2 -> LMS ->
+// BT.2020 -> BT.709 SDR) GLSL user shader generator and strict eligibility
+// guardrails.
 //
 // Intended strictly for `vo=gpu` / OpenGL ES / ANGLE renderers where
 // `vo=gpu-next` (`libplacebo`) is unavailable. Excludes HDR10, HLG, Profile 7,
 // Profile 8, and 8-bit sources so normal videos are never mis-converted.
+// This shader is a static color transform. It does not parse or apply the
+// frame-level Dolby Vision RPU and must never be presented as a full P5 fix.
 
 import 'dart:convert';
 import 'dart:io';
@@ -20,7 +23,7 @@ enum DoviP5FixResult {
   /// Switched to `vo=gpu-next` (`libplacebo`) + SW HEVC decode for native RPU reshaping.
   libplaceboGpuNext,
 
-  /// Attached the portable clean-room `//!HOOK MAIN` IPT-PQ-c2 GLSL shader on `vo=gpu`.
+  /// Attached the experimental static `//!HOOK MAIN` IPT-PQ-c2 GLSL shader on `vo=gpu`.
   portableGlslShader,
 
   /// Removed stale `fira_dovi_p5_*` shader(s) after stream switch or toggle-off.
@@ -39,6 +42,7 @@ enum DoviP5EligibilityReason {
   excludedHlg,
   excludedHdr10,
   excluded8BitSource,
+  unknownRendererCapability,
   notDolbyVisionProfile5,
 }
 
@@ -49,6 +53,7 @@ class DoviP5ShaderEligibility {
     required this.shouldApply,
     required this.reason,
     required this.assumedInputMatrix,
+    this.isExperimentalFallback = false,
   });
 
   final bool shouldApply;
@@ -57,6 +62,10 @@ class DoviP5ShaderEligibility {
   /// Matrix (`bt2020` or `bt709`) that `vo=gpu` used when decoding raw
   /// IPT-PQ-c2 YUV planes into `MAIN` RGB, so the shader can invert it cleanly.
   final DoviP5InputMatrix assumedInputMatrix;
+
+  /// `true` when the result refers to the static shader fallback. This path
+  /// does not perform Dolby Vision RPU reshaping.
+  final bool isExperimentalFallback;
 }
 
 /// Assumed YCbCr->RGB matrix applied by `vo=gpu` before `//!HOOK MAIN`.
@@ -72,6 +81,8 @@ class DoviP5ShaderOptions {
     this.targetPeakNits = 203.0,
     this.inputMatrix = DoviP5InputMatrix.bt2020,
     this.saturationScale = 1.0,
+    this.containerIsPq = false,
+    this.containerIsBt2020 = false,
   });
 
   /// Reference SDR white peak luminance in nits (ITU-R BT.2408 default 203).
@@ -82,9 +93,21 @@ class DoviP5ShaderOptions {
 
   /// Mild post-conversion chroma adjustment (`0.80`..`1.20`).
   final double saturationScale;
+
+  /// Whether the decoded container frame still signals PQ (`smpte2084`) to
+  /// `vo=gpu`. When `true`, the shader re-encodes mapped linear SDR back into
+  /// PQ so `vo=gpu`'s post-`MAIN` `LINEARIZE` stage cancels out cleanly rather
+  /// than applying a second PQ EOTF + tone-map pass.
+  final bool containerIsPq;
+
+  /// Whether the decoded container frame still signals BT.2020 primaries to
+  /// `vo=gpu` alongside [containerIsPq]. When `true`, mapped linear BT.709 is
+  /// converted back to BT.2020 before PQ re-encoding so `vo=gpu`'s `COLOR_MAP`
+  /// gamut conversion is an identity transform.
+  final bool containerIsBt2020;
 }
 
-/// Clean-room portable Dolby Vision Profile 5 GLSL shader generator and
+/// Experimental static Dolby Vision Profile 5 GLSL shader generator and
 /// eligibility guardrail helper.
 abstract final class DoviP5FallbackShader {
   static const String shaderFileName = 'fira_dovi_p5_ipt_bt709_v1.glsl';
@@ -105,13 +128,25 @@ abstract final class DoviP5FallbackShader {
         (trimmed == null || trimmed.isEmpty) ? null : trimmed;
   }
 
-  /// Normalizes a shader path for cross-platform deduplication.
-  static String normalizeShaderPath(String path) =>
-      path.trim().replaceAll('\\', '/');
+  static final RegExp _generatedShaderFileRe = RegExp(
+    r'^fira_dovi_p5_(?:ipt_bt709_v\d+|(?:bt2020|bt709)_\d+nits(?:_sat\d+(?:_\d+)?)?(?:_pq(?:_c2020)?)?)\.glsl$',
+  );
 
-  /// Returns `true` when [path] points to a Fira portable DoVi P5 shader.
-  static bool isDoviP5ShaderPath(String path) =>
-      normalizeShaderPath(path).contains(shaderFilePrefix);
+  /// Normalizes a shader path for cross-platform deduplication.
+  /// Lowercases only on Windows so case-sensitive POSIX paths cannot collide.
+  static String normalizeShaderPath(String path) {
+    final normalized = path.trim().replaceAll('\\', '/');
+    return (!kIsWeb && Platform.isWindows)
+        ? normalized.toLowerCase()
+        : normalized;
+  }
+
+  /// Returns `true` when [path] points to a Fira-generated portable DoVi P5 shader.
+  static bool isDoviP5ShaderPath(String path) {
+    final normalized = normalizeShaderPath(path);
+    final fileName = normalized.substring(normalized.lastIndexOf('/') + 1);
+    return _generatedShaderFileRe.hasMatch(fileName);
+  }
 
   /// Parses libmpv's `glsl-shaders` property (JSON list or `;`/`:`-delimited string).
   static List<String> parseMpvShaderList(String? raw) {
@@ -175,10 +210,9 @@ abstract final class DoviP5FallbackShader {
   ///
   /// Only returns `shouldApply == true` when ALL conditions hold:
   /// 1. [enabled] is `true`.
-  /// 2. Current renderer [voCurrent] cannot natively reshape IPT-PQ-c2
-  ///    (i.e. NOT `gpu-next` and NOT `mediacodec_embed`).
-  /// 3. Source is Dolby Vision Profile 5 (explicit `dolbyVisionProfile == 5` or
-  ///    explicit `dolbyvision`/`ipt-pq-c2` colormatrix with no conflicting profile).
+  /// 2. Current renderer [voCurrent] is explicitly known to be legacy `gpu`.
+  ///    Unknown or missing renderer capability is rejected.
+  /// 3. Source is explicitly identified as Dolby Vision Profile 5.
   /// 4. Source is NOT Profile 7, Profile 8, HLG, HDR10, or 8-bit.
   static DoviP5ShaderEligibility evaluateEligibility({
     required bool enabled,
@@ -216,6 +250,17 @@ abstract final class DoviP5FallbackShader {
       return DoviP5ShaderEligibility(
         shouldApply: false,
         reason: DoviP5EligibilityReason.nativeMediaCodecSurface,
+        assumedInputMatrix: assumedMatrix,
+      );
+    }
+
+    // A static shader is only safe to offer as an explicit experiment on the
+    // legacy `gpu` VO. A missing or unfamiliar VO must never select it by
+    // default because its color pipeline is unknown.
+    if (vo != 'gpu') {
+      return DoviP5ShaderEligibility(
+        shouldApply: false,
+        reason: DoviP5EligibilityReason.unknownRendererCapability,
         assumedInputMatrix: assumedMatrix,
       );
     }
@@ -273,16 +318,12 @@ abstract final class DoviP5FallbackShader {
       );
     }
 
-    final isExplicitIptMatrix =
-        matrixNorm == 'dolbyvision' ||
-        matrixNorm.contains('ipt-pq') ||
-        matrixNorm.contains('iptpq');
-
-    if (dolbyVisionProfile == 5 || isExplicitIptMatrix) {
+    if (dolbyVisionProfile == 5) {
       return DoviP5ShaderEligibility(
         shouldApply: true,
         reason: DoviP5EligibilityReason.eligible,
         assumedInputMatrix: assumedMatrix,
+        isExperimentalFallback: true,
       );
     }
 
@@ -329,10 +370,56 @@ abstract final class DoviP5FallbackShader {
     final inv2OneMinusKb = 1.0 / (2.0 * (1.0 - kb));
     final inv2OneMinusKr = 1.0 / (2.0 * (1.0 - kr));
     final hdrScale = 10000.0 / peakNits;
+    final invHdrScale = peakNits / 10000.0;
+    final reencodeBt2020 = options.containerIsPq && options.containerIsBt2020;
+    final outputStage = options.containerIsPq
+        ? '''
+    // 7. Container still signals PQ (ST.2084): re-encode mapped linear SDR to
+    //    PQ${reencodeBt2020 ? ' (BT.2020 primaries)' : ''} so vo=gpu's post-MAIN LINEARIZE / COLOR_MAP cancels out
+    //    instead of applying double tone-mapping or PQ EOTF on BT.709 gamma.
+    vec3 outLinear = sdrLin;${reencodeBt2020 ? '''
+    outLinear = vec3(
+         0.627404 * outLinear.r + 0.329283 * outLinear.g + 0.043313 * outLinear.b,
+         0.069097 * outLinear.r + 0.919540 * outLinear.g + 0.011362 * outLinear.b,
+         0.016391 * outLinear.r + 0.088013 * outLinear.g + 0.895595 * outLinear.b
+    );''' : ''}
+    vec3 outRgb = fira_pq_oetf_vec3(clamp(outLinear, 0.0, 1.0) * ${invHdrScale.toStringAsFixed(6)});
+    return vec4(outRgb, src.a);'''
+        : '''
+    // 7. BT.709 OETF transfer (for unspecified/SDR-tagged containers;
+    //    when container signals PQ, set containerIsPq=true to avoid double
+    //    tone-mapping in vo=gpu's post-MAIN LINEARIZE / COLOR_MAP stage).
+    vec3 outRgb = fira_bt709_oetf(sdrLin);
+    return vec4(outRgb, src.a);''';
+
+    final pqOetfHelpers = options.containerIsPq
+        ? '''
+
+float fira_pq_oetf(float linearVal) {
+    float y = clamp(linearVal, 0.0, 1.0);
+    if (y <= 0.0) {
+        return 0.0;
+    }
+    float m1 = 0.1593017578125;
+    float m2 = 78.84375;
+    float c1 = 0.8359375;
+    float c2 = 18.8515625;
+    float c3 = 18.6875;
+    float ym1 = pow(max(y, 1e-6), m1);
+    float num = c1 + c2 * ym1;
+    float den = max(1.0 + c3 * ym1, 1e-6);
+    return clamp(pow(max(num / den, 1e-6), m2), 0.0, 1.0);
+}
+
+vec3 fira_pq_oetf_vec3(vec3 v) {
+    return vec3(fira_pq_oetf(v.x), fira_pq_oetf(v.y), fira_pq_oetf(v.z));
+}'''
+        : '';
 
     return '''
 // SPDX-License-Identifier: MPL-2.0
-// Fira Player Clean-Room Portable Dolby Vision Profile 5 Fallback Shader
+// Fira Player Experimental Static Dolby Vision Profile 5 Fallback Shader
+// This shader does not parse or apply frame-level Dolby Vision RPU metadata.
 // Pipeline: MAIN RGB -> IPT-PQ-c2 -> LMS' -> ST.2084 PQ EOTF -> linear LMS -> BT.2020 -> BT.709 SDR
 //!DESC Fira Dolby Vision Profile 5 (IPT-PQ-c2 to BT.709 SDR)
 //!HOOK MAIN
@@ -340,20 +427,26 @@ abstract final class DoviP5FallbackShader {
 
 float fira_pq_eotf(float v) {
     float x = clamp(v, 0.0, 1.0);
+    if (x <= 0.0) {
+        return 0.0;
+    }
     float m1 = 0.1593017578125;
     float m2 = 78.84375;
     float c1 = 0.8359375;
     float c2 = 18.8515625;
     float c3 = 18.6875;
-    float p = pow(x, 1.0 / m2);
+    float p = pow(max(x, 1e-6), 1.0 / m2);
     float num = max(p - c1, 0.0);
+    if (num <= 0.0) {
+        return 0.0;
+    }
     float den = max(c2 - c3 * p, 1e-6);
-    return pow(num / den, 1.0 / m1);
+    return pow(max(num / den, 1e-6), 1.0 / m1);
 }
 
 vec3 fira_pq_eotf_vec3(vec3 v) {
     return vec3(fira_pq_eotf(v.x), fira_pq_eotf(v.y), fira_pq_eotf(v.z));
-}
+}$pqOetfHelpers
 
 float fira_hable_curve(float x) {
     float A = 0.15;
@@ -371,8 +464,11 @@ vec3 fira_tonemap_hdr_to_sdr(vec3 linearRgb) {
     if (luma <= 1e-6) {
         return vec3(0.0);
     }
+    // Exposure bias maps 203-nit diffuse white (luma = 1.0 at targetPeakNits=203)
+    // to ~0.795 linear (~0.892 BT.709 OETF) instead of crushed 0.304 linear.
+    float exposureBias = 5.2;
     float whiteScale = 1.0 / max(fira_hable_curve(11.2), 1e-6);
-    float mappedLuma = clamp(fira_hable_curve(luma) * whiteScale, 0.0, 1.0);
+    float mappedLuma = clamp(fira_hable_curve(luma * exposureBias) * whiteScale, 0.0, 1.0);
     vec3 mapped = scaled * (mappedLuma / luma);
     return clamp(mapped, 0.0, 1.0);
 }
@@ -423,9 +519,7 @@ vec4 hook() {
     float sdrLuma = dot(sdrLin, vec3(0.2126, 0.7152, 0.0722));
     sdrLin = clamp(mix(vec3(sdrLuma), sdrLin, ${sat.toStringAsFixed(4)}), 0.0, 1.0);
 
-    // 7. BT.709 OETF transfer.
-    vec3 outRgb = fira_bt709_oetf(sdrLin);
-    return vec4(outRgb, src.a);
+$outputStage
 }
 ''';
   }
@@ -447,10 +541,24 @@ vec4 hook() {
         await shaderDir.create(recursive: true);
       }
       final matrixTag = options.inputMatrix.name;
-      final peakTag = options.targetPeakNits.round().clamp(80, 1000);
+      final peakTag = (options.targetPeakNits.isFinite
+              ? options.targetPeakNits
+              : 203.0)
+          .round()
+          .clamp(80, 1000);
+      final sat = (options.saturationScale.isFinite
+              ? options.saturationScale
+              : 1.0)
+          .clamp(0.8, 1.2);
+      final satTag = (sat - 1.0).abs() < 0.00005
+          ? ''
+          : '_sat${sat.toStringAsFixed(4).replaceAll('.', '_')}';
+      final pqTag = options.containerIsPq
+          ? (options.containerIsBt2020 ? '_pq_c2020' : '_pq')
+          : '';
       final file = File(
         '${shaderDir.path}${Platform.pathSeparator}'
-        'fira_dovi_p5_${matrixTag}_${peakTag}nits.glsl',
+        'fira_dovi_p5_${matrixTag}_${peakTag}nits$satTag$pqTag.glsl',
       );
       final glsl = generateGlsl(options: options);
       if (!file.existsSync() || file.readAsStringSync() != glsl) {

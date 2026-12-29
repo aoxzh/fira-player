@@ -15,12 +15,18 @@ if (-not (Test-Path $BinaryPath)) {
 $bytes = [System.IO.File]::ReadAllBytes($BinaryPath)
 $ascii = [System.Text.Encoding]::ASCII.GetString($bytes)
 
-$forbidden = @('--enable-gpl', 'libx264', 'libx265', 'libxvid', 'libdvdnav', 'gpl=true')
+$forbidden = @('--enable-gpl', 'libx264', 'libx265', 'libxvid', 'libdvdnav', 'libsmbclient', 'gpl=true', 'gpl = true')
 $hits = @()
 foreach ($token in $forbidden) {
     if ($ascii.Contains($token)) {
         $hits += $token
     }
+}
+if ([regex]::IsMatch($ascii, '(?m)\bCONFIG_GPL\s*[= ]\s*1\b') -and -not ($hits -contains 'CONFIG_GPL=1')) {
+    $hits += 'CONFIG_GPL=1'
+}
+if ([regex]::IsMatch($ascii, '(?i)(?<![a-z_-])gpl\s*=\s*true\b') -and -not ($hits -contains 'gpl=true')) {
+    $hits += 'gpl=true'
 }
 
 if ($hits.Count -gt 0) {

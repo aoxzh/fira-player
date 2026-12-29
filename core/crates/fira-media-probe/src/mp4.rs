@@ -8,13 +8,21 @@
 //! `dvcC`/`dvvC`/`dvh1`/`dvhe`（Dolby Vision）/ `hvc1`/`hev1`（HEVC）深度检查，
 //! 完整覆盖 4K HEVC / AV1 / VP9 / H.264、HDR10 / HLG / 杜比视界与尾部 `moov` 定位。
 
-use crate::{normalize_codec_name, promote_primary_video};
+use crate::{normalize_codec_name, promote_primary_video, DolbyVisionConfig};
 use fira_types::{HdrFormat, MediaStreamInfo, StreamKind, VideoProbeInfo};
 use mp4parse::{CodecType, SampleEntry, TrackType};
 use std::io::Cursor;
 
 /// 在字节切片（文件头或尾）中解析 ISO BMFF / MP4 媒体信息。
 pub fn parse_mp4_buffer(buf: &[u8], ext_hint: &str) -> Option<VideoProbeInfo> {
+    parse_mp4_buffer_with_dv(buf, ext_hint).map(|(info, _)| info)
+}
+
+/// 在字节切片（文件头或尾）中解析 ISO BMFF / MP4 媒体信息与可选的 Dolby Vision 配置记录。
+pub fn parse_mp4_buffer_with_dv(
+    buf: &[u8],
+    ext_hint: &str,
+) -> Option<(VideoProbeInfo, Option<DolbyVisionConfig>)> {
     let container = if ext_hint.is_empty() {
         "mp4".to_string()
     } else {
@@ -24,12 +32,12 @@ pub fn parse_mp4_buffer(buf: &[u8], ext_hint: &str) -> Option<VideoProbeInfo> {
     // 1. 优先通过 Mozilla `mp4parse` 解析标准 faststart MP4（准确提取 AV1 / VP9 / H.264 / AAC / Opus / FLAC）
     let mut mp4_info = parse_with_mp4parse(buf, &container);
 
-    // 2. 结合 `moov` 盒子结构扫描补全 HEVC (`hvc1`/`hev1`)、Dolby Vision (`dvh1`/`dvhe`/`dvcC`/`dvvC`)、
+    // 2. 结合 `moov` 盒子结构扫描补全 HEVC (`hvc1`/`hev1`)、Dolby Vision (`dvh1`/`dvhe`/`dby1`/`dvcC`/`dvvC`/`dvwC`)、
     //    HDR10 / HLG (`colr` `nclx`)、AC-3 / E-AC-3 / TrueHD / DTS、字幕轨与尾部 `moov`
-    let box_info = parse_moov_boxes(buf, &container);
+    let box_parsed = parse_moov_boxes(buf, &container);
 
-    match (mp4_info.take(), box_info) {
-        (Some(mut base), Some(ext)) => {
+    match (mp4_info.take(), box_parsed) {
+        (Some(mut base), Some((ext, dv_config))) => {
             if base.duration_ms == 0 {
                 base.duration_ms = ext.duration_ms;
             }
@@ -47,16 +55,14 @@ pub fn parse_mp4_buffer(buf: &[u8], ext_hint: &str) -> Option<VideoProbeInfo> {
             {
                 base.hdr = ext.hdr;
             }
-            // 用 box_info 补齐 mp4parse 未识别的轨道（如 HEVC / AC-3 / 字幕轨）
-            if base.streams.len() < ext.streams.len() {
-                base.streams = ext.streams;
-            } else {
-                for (b, e) in base.streams.iter_mut().zip(ext.streams.iter()) {
+            // Merge streams by `track_id` (`stream.index`) instead of positional zip.
+            for e in ext.streams {
+                if let Some(b) = base.streams.iter_mut().find(|s| s.index == e.index) {
                     if b.codec.is_empty() || b.codec == "unknown" {
-                        b.codec = e.codec.clone();
+                        b.codec = e.codec;
                     }
                     if b.language.is_none() {
-                        b.language = e.language.clone();
+                        b.language = e.language;
                     }
                     if b.width.is_none() {
                         b.width = e.width;
@@ -67,12 +73,14 @@ pub fn parse_mp4_buffer(buf: &[u8], ext_hint: &str) -> Option<VideoProbeInfo> {
                     if b.channels.is_none() {
                         b.channels = e.channels;
                     }
+                } else {
+                    base.streams.push(e);
                 }
             }
-            Some(base)
+            Some((base, dv_config))
         }
-        (Some(base), None) => Some(base),
-        (None, Some(ext)) => Some(ext),
+        (Some(base), None) => Some((base, None)),
+        (None, Some(ext_with_dv)) => Some(ext_with_dv),
         (None, None) => None,
     }
 }
@@ -208,15 +216,19 @@ fn map_mp4parse_codec(codec: CodecType) -> String {
     }
 }
 
-fn parse_moov_boxes(buf: &[u8], container: &str) -> Option<VideoProbeInfo> {
-    let moov = find_box(buf, b"moov")?;
+fn parse_moov_boxes(
+    buf: &[u8],
+    container: &str,
+) -> Option<(VideoProbeInfo, Option<DolbyVisionConfig>)> {
+    let moov = find_moov_box(buf)?;
     let mut info = VideoProbeInfo {
         container: container.to_string(),
         ..Default::default()
     };
+    let mut dv_config: Option<DolbyVisionConfig> = None;
 
     let mut pos = 0usize;
-    let mut track_index = 1i32;
+    let mut fallback_track_index = 1i32;
     while let Some((box_type, payload, next_pos)) = read_box(moov, pos) {
         match box_type {
             b"mvhd" => {
@@ -225,7 +237,7 @@ fn parse_moov_boxes(buf: &[u8], container: &str) -> Option<VideoProbeInfo> {
                 }
             }
             b"trak" => {
-                if let Some((stream, hdr)) = parse_trak(payload, track_index) {
+                if let Some((stream, hdr, track_dv)) = parse_trak(payload, fallback_track_index) {
                     if stream.kind == StreamKind::Video {
                         promote_primary_video(&mut info, &stream);
                         if hdr == HdrFormat::DolbyVision
@@ -233,9 +245,12 @@ fn parse_moov_boxes(buf: &[u8], container: &str) -> Option<VideoProbeInfo> {
                         {
                             info.hdr = hdr;
                         }
+                        if dv_config.is_none() {
+                            dv_config = track_dv;
+                        }
                     }
                     info.streams.push(stream);
-                    track_index += 1;
+                    fallback_track_index += 1;
                 }
             }
             _ => {}
@@ -246,29 +261,88 @@ fn parse_moov_boxes(buf: &[u8], container: &str) -> Option<VideoProbeInfo> {
         pos = next_pos;
     }
 
-    Some(info)
+    Some((info, dv_config)).filter(|(i, _)| !i.streams.is_empty() || i.duration_ms > 0)
 }
 
-fn find_box<'a>(buf: &'a [u8], target: &[u8; 4]) -> Option<&'a [u8]> {
+fn find_moov_box(buf: &[u8]) -> Option<&[u8]> {
     let mut pos = 0;
-    while let Some((btype, payload, next)) = read_box(buf, pos) {
-        if btype == target {
-            return Some(payload);
+    while let Some((btype, payload, next)) = read_box_strict(buf, pos) {
+        if btype == b"moov" {
+            return is_plausible_moov_payload(payload).then_some(payload);
         }
         if next <= pos {
             break;
         }
         pos = next;
     }
+    // Tail fallback (buffer starts mid-`mdat`): require exact un-clamped box bounds
+    // and valid `moov` child structure so arbitrary "moov" payload bytes never match.
     for i in 4..buf.len().saturating_sub(4) {
-        if &buf[i..i + 4] == target {
+        if &buf[i..i + 4] == b"moov" {
             let start = i - 4;
-            if let Some((_, payload, _)) = read_box(buf, start) {
-                return Some(payload);
+            if let Some((_, payload, _)) = read_box_strict(buf, start) {
+                if is_plausible_moov_payload(payload) {
+                    return Some(payload);
+                }
             }
         }
     }
     None
+}
+
+fn read_box_strict(buf: &[u8], pos: usize) -> Option<(&[u8], &[u8], usize)> {
+    if pos + 8 > buf.len() {
+        return None;
+    }
+    let size32 = u32::from_be_bytes([buf[pos], buf[pos + 1], buf[pos + 2], buf[pos + 3]]) as u64;
+    let box_type = &buf[pos + 4..pos + 8];
+    let (header_len, total_size) = match size32 {
+        0 => (8usize, buf.len().saturating_sub(pos)),
+        1 => {
+            if pos + 16 > buf.len() {
+                return None;
+            }
+            let size64 = u64::from_be_bytes([
+                buf[pos + 8],
+                buf[pos + 9],
+                buf[pos + 10],
+                buf[pos + 11],
+                buf[pos + 12],
+                buf[pos + 13],
+                buf[pos + 14],
+                buf[pos + 15],
+            ]);
+            (16usize, usize::try_from(size64).ok()?)
+        }
+        n if n >= 8 => (8usize, n as usize),
+        _ => return None,
+    };
+    let end = pos.checked_add(total_size)?;
+    if end > buf.len() || end < pos + header_len {
+        return None;
+    }
+    Some((box_type, &buf[pos + header_len..end], end))
+}
+
+fn is_plausible_moov_payload(payload: &[u8]) -> bool {
+    let mut pos = 0usize;
+    let mut has_mvhd_or_trak = false;
+    while pos < payload.len() {
+        let Some((btype, _, next)) = read_box_strict(payload, pos) else {
+            return false;
+        };
+        if !btype.iter().all(|b| b.is_ascii_graphic() || *b == b' ') {
+            return false;
+        }
+        if btype == b"mvhd" || btype == b"trak" {
+            has_mvhd_or_trak = true;
+        }
+        if next <= pos {
+            return false;
+        }
+        pos = next;
+    }
+    has_mvhd_or_trak && pos == payload.len()
 }
 
 fn read_box(buf: &[u8], pos: usize) -> Option<(&[u8], &[u8], usize)> {
@@ -333,7 +407,11 @@ fn parse_mvhd_duration_ms(payload: &[u8]) -> Option<u64> {
     Some(((u128::from(duration) * 1000) / u128::from(timescale)) as u64)
 }
 
-fn parse_trak(trak: &[u8], index: i32) -> Option<(MediaStreamInfo, HdrFormat)> {
+fn parse_trak(
+    trak: &[u8],
+    fallback_index: i32,
+) -> Option<(MediaStreamInfo, HdrFormat, Option<DolbyVisionConfig>)> {
+    let mut track_id: Option<i32> = None;
     let mut width: Option<u32> = None;
     let mut height: Option<u32> = None;
     let mut mdia: Option<&[u8]> = None;
@@ -342,6 +420,9 @@ fn parse_trak(trak: &[u8], index: i32) -> Option<(MediaStreamInfo, HdrFormat)> {
     while let Some((btype, payload, next)) = read_box(trak, pos) {
         match btype {
             b"tkhd" => {
+                if track_id.is_none() {
+                    track_id = parse_tkhd_track_id(payload);
+                }
                 if let Some((w, h)) = parse_tkhd_dimensions(payload) {
                     if w > 0 && h > 0 {
                         width = Some(w);
@@ -363,7 +444,9 @@ fn parse_trak(trak: &[u8], index: i32) -> Option<(MediaStreamInfo, HdrFormat)> {
     let mut language: Option<String> = None;
     let mut codec = String::new();
     let mut hdr = HdrFormat::Sdr;
+    let mut dv_config: Option<DolbyVisionConfig> = None;
     let mut channels: Option<u16> = None;
+    let mut stsd_buf: Option<&[u8]> = None;
 
     let mut pos = 0;
     while let Some((btype, payload, next)) = read_box(mdia, pos) {
@@ -379,16 +462,7 @@ fn parse_trak(trak: &[u8], index: i32) -> Option<(MediaStreamInfo, HdrFormat)> {
             }
             b"minf" => {
                 if let Some(stbl) = find_child(payload, b"stbl") {
-                    if let Some(stsd) = find_child(stbl, b"stsd") {
-                        parse_stsd(
-                            stsd,
-                            &mut codec,
-                            &mut width,
-                            &mut height,
-                            &mut channels,
-                            &mut hdr,
-                        );
-                    }
+                    stsd_buf = find_child(stbl, b"stsd");
                 }
             }
             _ => {}
@@ -400,6 +474,20 @@ fn parse_trak(trak: &[u8], index: i32) -> Option<(MediaStreamInfo, HdrFormat)> {
     }
 
     let kind = kind?;
+    if let Some(stsd) = stsd_buf {
+        parse_stsd(
+            stsd,
+            kind,
+            &mut codec,
+            &mut width,
+            &mut height,
+            &mut channels,
+            &mut hdr,
+            &mut dv_config,
+        );
+    }
+
+    let index = track_id.unwrap_or(fallback_index);
     Some((
         MediaStreamInfo {
             index,
@@ -422,13 +510,29 @@ fn parse_trak(trak: &[u8], index: i32) -> Option<(MediaStreamInfo, HdrFormat)> {
             } else {
                 None
             },
-            is_default: index == 1,
+            is_default: fallback_index == 1,
             is_forced: false,
             is_external: false,
             external_path: None,
         },
         hdr,
+        dv_config,
     ))
+}
+
+fn parse_tkhd_track_id(payload: &[u8]) -> Option<i32> {
+    let version = *payload.first()?;
+    let off = if version == 1 { 20 } else { 12 };
+    if payload.len() < off + 4 {
+        return None;
+    }
+    let id = u32::from_be_bytes([
+        payload[off],
+        payload[off + 1],
+        payload[off + 2],
+        payload[off + 3],
+    ]);
+    (id > 0).then(|| i32::try_from(id).ok()).flatten()
 }
 
 fn find_child<'a>(parent: &'a [u8], target: &[u8; 4]) -> Option<&'a [u8]> {
@@ -484,64 +588,100 @@ fn parse_mdhd_lang(payload: &[u8]) -> Option<String> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn parse_stsd(
     stsd: &[u8],
+    kind: StreamKind,
     codec: &mut String,
     width: &mut Option<u32>,
     height: &mut Option<u32>,
     channels: &mut Option<u16>,
     hdr: &mut HdrFormat,
+    dv_config: &mut Option<DolbyVisionConfig>,
 ) {
     if stsd.len() < 16 {
         return;
     }
-    if let Some((entry_type, entry_body, _)) = read_box(stsd, 8) {
+    let entry_count = u32::from_be_bytes([stsd[4], stsd[5], stsd[6], stsd[7]]) as usize;
+    let mut offset = 8usize;
+    for _ in 0..entry_count.max(1) {
+        let Some((entry_type, entry_body, next)) = read_box(stsd, offset) else {
+            break;
+        };
         if let Ok(fourcc) = std::str::from_utf8(entry_type) {
-            *codec = normalize_codec_name(fourcc);
-            if matches!(fourcc, "dvh1" | "dvhe" | "dva1" | "dvav" | "dav1") {
+            if codec.is_empty() {
+                *codec = normalize_codec_name(fourcc);
+            }
+            if kind == StreamKind::Video
+                && matches!(fourcc, "dvh1" | "dvhe" | "dby1" | "dva1" | "dvav" | "dav1")
+            {
                 *hdr = HdrFormat::DolbyVision;
             }
         }
-        // VisualSampleEntry: width @ 24..26, height @ 26..28
-        if width.is_none() && entry_body.len() >= 28 {
-            let w = u16::from_be_bytes([entry_body[24], entry_body[25]]);
-            let h = u16::from_be_bytes([entry_body[26], entry_body[27]]);
-            if w > 0 && h > 0 {
-                *width = Some(u32::from(w));
-                *height = Some(u32::from(h));
+        match kind {
+            StreamKind::Video => {
+                // VisualSampleEntry: width @ 24..26, height @ 26..28, child boxes start at offset 78.
+                if width.is_none() && entry_body.len() >= 28 {
+                    let w = u16::from_be_bytes([entry_body[24], entry_body[25]]);
+                    let h = u16::from_be_bytes([entry_body[26], entry_body[27]]);
+                    if w > 0 && h > 0 {
+                        *width = Some(u32::from(w));
+                        *height = Some(u32::from(h));
+                    }
+                }
+                let mut child_pos = 78usize;
+                while let Some((ctype, cpayload, cnext)) = read_box(entry_body, child_pos) {
+                    match ctype {
+                        b"dvcC" | b"dvvC" | b"dvwC" => {
+                            *hdr = HdrFormat::DolbyVision;
+                            if dv_config.is_none() {
+                                *dv_config = DolbyVisionConfig::parse_config_record(cpayload);
+                            }
+                        }
+                        b"colr" if *hdr != HdrFormat::DolbyVision => {
+                            if let Some(colr_hdr) = parse_colr_payload(cpayload) {
+                                *hdr = colr_hdr;
+                            }
+                        }
+                        b"hvcC" if codec == "dby1" => *codec = "hevc".to_string(),
+                        b"avcC" if codec == "dby1" => *codec = "h264".to_string(),
+                        b"av1C" if codec == "dby1" => *codec = "av1".to_string(),
+                        _ => {}
+                    }
+                    if cnext <= child_pos {
+                        break;
+                    }
+                    child_pos = cnext;
+                }
             }
-        }
-        // AudioSampleEntry: channelcount @ 16..18
-        if entry_body.len() >= 18 && channels.is_none() {
-            let ch = u16::from_be_bytes([entry_body[16], entry_body[17]]);
-            if (1..=16).contains(&ch) {
-                *channels = Some(ch);
+            StreamKind::Audio => {
+                // AudioSampleEntry: channelcount @ 16..18
+                if entry_body.len() >= 18 && channels.is_none() {
+                    let ch = u16::from_be_bytes([entry_body[16], entry_body[17]]);
+                    if (1..=16).contains(&ch) {
+                        *channels = Some(ch);
+                    }
+                }
             }
+            StreamKind::Subtitle => {}
         }
-        // 扫描子盒中的 Dolby Vision (`dvcC`/`dvvC`) 与 `colr` (`nclx` PQ=16 / HLG=18)
-        if entry_body.windows(4).any(|w| w == b"dvcC" || w == b"dvvC") {
-            *hdr = HdrFormat::DolbyVision;
-        } else if let Some(colr_hdr) = detect_colr_hdr(entry_body) {
-            *hdr = colr_hdr;
+        if next <= offset {
+            break;
         }
+        offset = next;
     }
 }
 
-/// 解析 VisualSampleEntry 内的 `colr` 盒（`nclx` / `nclc`）：
+/// 解析 `colr` 盒载荷（`nclx` / `nclc`）：
 /// `colour_type (4B) + colour_primaries (2B) + transfer_characteristics (2B) + matrix_coefficients (2B)`。
-fn detect_colr_hdr(entry_body: &[u8]) -> Option<HdrFormat> {
-    for i in 0..entry_body.len().saturating_sub(14) {
-        if &entry_body[i..i + 4] == b"colr" {
-            let body = &entry_body[i + 4..];
-            if body.len() >= 10 && (&body[0..4] == b"nclx" || &body[0..4] == b"nclc") {
-                let transfer = u16::from_be_bytes([body[6], body[7]]);
-                return match transfer {
-                    16 => Some(HdrFormat::Hdr10),
-                    18 => Some(HdrFormat::Hlg),
-                    _ => None,
-                };
-            }
-        }
+fn parse_colr_payload(body: &[u8]) -> Option<HdrFormat> {
+    if body.len() >= 10 && (&body[0..4] == b"nclx" || &body[0..4] == b"nclc") {
+        let transfer = u16::from_be_bytes([body[6], body[7]]);
+        return match transfer {
+            16 => Some(HdrFormat::Hdr10),
+            18 => Some(HdrFormat::Hlg),
+            _ => None,
+        };
     }
     None
 }
@@ -619,6 +759,63 @@ pub(crate) mod tests {
         moov_body.extend(mvhd);
         moov_body.extend(trak_v);
         moov_body.extend(trak_a);
+
+        let mut out = ftyp;
+        out.extend(mkbox(b"moov", &moov_body));
+        out
+    }
+
+    pub(crate) fn build_sample_mp4_multi_stsd_dv(
+        dv_fourcc: &[u8; 4],
+        dv_record: &[u8; 24],
+    ) -> Vec<u8> {
+        let ftyp = mkbox(b"ftyp", b"isom\0\0\x02\0isom");
+
+        let mut mvhd_body = vec![0u8; 20];
+        mvhd_body[12..16].copy_from_slice(&1000u32.to_be_bytes());
+        mvhd_body[16..20].copy_from_slice(&60_000u32.to_be_bytes());
+        let mvhd = mkbox(b"mvhd", &mvhd_body);
+
+        let mut tkhd_body = vec![0u8; 84];
+        tkhd_body[12..16].copy_from_slice(&1u32.to_be_bytes());
+        tkhd_body[76..80].copy_from_slice(&(3840u32 << 16).to_be_bytes());
+        tkhd_body[80..84].copy_from_slice(&(2160u32 << 16).to_be_bytes());
+        let tkhd = mkbox(b"tkhd", &tkhd_body);
+
+        let mut hdlr_v = vec![0u8; 12];
+        hdlr_v[8..12].copy_from_slice(b"vide");
+        let hdlr_v = mkbox(b"hdlr", &hdlr_v);
+
+        // First stsd entry: plain SDR HEVC (`hvc1`).
+        let mut entry1_body = vec![0u8; 78];
+        entry1_body[24..26].copy_from_slice(&3840u16.to_be_bytes());
+        entry1_body[26..28].copy_from_slice(&2160u16.to_be_bytes());
+        let entry1 = mkbox(b"hvc1", &entry1_body);
+
+        // Second stsd entry: Dolby Vision (`dvcC`) carrying the 24-byte config record.
+        let mut entry2_body = vec![0u8; 78];
+        entry2_body[24..26].copy_from_slice(&3840u16.to_be_bytes());
+        entry2_body[26..28].copy_from_slice(&2160u16.to_be_bytes());
+        entry2_body.extend(mkbox(b"dvcC", dv_record));
+        let entry2 = mkbox(dv_fourcc, &entry2_body);
+
+        let mut stsd_v_body = vec![0u8; 8];
+        stsd_v_body[7] = 2; // entry_count = 2
+        stsd_v_body.extend(entry1);
+        stsd_v_body.extend(entry2);
+
+        let minf_v = mkbox(b"minf", &mkbox(b"stbl", &mkbox(b"stsd", &stsd_v_body)));
+        let mut mdia_v = Vec::new();
+        mdia_v.extend(hdlr_v);
+        mdia_v.extend(minf_v);
+        let mut trak_v_body = Vec::new();
+        trak_v_body.extend(tkhd);
+        trak_v_body.extend(mkbox(b"mdia", &mdia_v));
+        let trak_v = mkbox(b"trak", &trak_v_body);
+
+        let mut moov_body = Vec::new();
+        moov_body.extend(mvhd);
+        moov_body.extend(trak_v);
 
         let mut out = ftyp;
         out.extend(mkbox(b"moov", &moov_body));

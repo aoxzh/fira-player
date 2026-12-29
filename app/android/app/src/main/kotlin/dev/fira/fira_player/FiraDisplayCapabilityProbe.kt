@@ -100,6 +100,11 @@ class FiraDisplayCapabilityProbe(
             "maxLuminanceNits" to displayProbe.maxLuminanceNits,
             "hasDolbyVisionDecoder" to codecProbe.hasDolbyVisionDecoder,
             "hasHardwareDolbyVisionDecoder" to codecProbe.hasHardwareDolbyVisionDecoder,
+            // Android's generic video/dolby-vision MIME capability does not
+            // identify RFC 6381 profiles or prove RPU reshaping. Keep these
+            // sets empty until a device-specific profile probe is verified.
+            "dolbyVisionProfiles" to emptyList<Int>(),
+            "hardwareDolbyVisionProfiles" to emptyList<Int>(),
             "hasHevc10BitDecoder" to codecProbe.hasHevc10BitDecoder,
             "hasAv110BitDecoder" to codecProbe.hasAv110BitDecoder,
             "hasVp910BitDecoder" to codecProbe.hasVp910BitDecoder,
@@ -121,6 +126,8 @@ class FiraDisplayCapabilityProbe(
         "maxLuminanceNits" to 0.0,
         "hasDolbyVisionDecoder" to false,
         "hasHardwareDolbyVisionDecoder" to false,
+        "dolbyVisionProfiles" to emptyList<Int>(),
+        "hardwareDolbyVisionProfiles" to emptyList<Int>(),
         "hasHevc10BitDecoder" to false,
         "hasAv110BitDecoder" to false,
         "hasVp910BitDecoder" to false,
@@ -265,7 +272,7 @@ class FiraDisplayCapabilityProbe(
                             dvDecoders.add(info.name)
                         }
                         MediaFormat.MIMETYPE_VIDEO_HEVC -> {
-                            if (!hasHevc10 && hasMatchingProfile(
+                            if (!hasHevc10 && isHw && hasMatchingProfile(
                                     info,
                                     type,
                                     HEVC_PROFILE_MAIN10,
@@ -277,7 +284,7 @@ class FiraDisplayCapabilityProbe(
                             }
                         }
                         MIME_AV1 -> {
-                            if (!hasAv110 && hasMatchingProfile(
+                            if (!hasAv110 && isHw && hasMatchingProfile(
                                     info,
                                     type,
                                     AV1_PROFILE_MAIN10,
@@ -289,7 +296,7 @@ class FiraDisplayCapabilityProbe(
                             }
                         }
                         MIME_VP9 -> {
-                            if (!hasVp910 && hasMatchingProfile(
+                            if (!hasVp910 && isHw && hasMatchingProfile(
                                     info,
                                     type,
                                     VP9_PROFILE_2,

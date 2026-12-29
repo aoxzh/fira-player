@@ -54,6 +54,8 @@ class FiraAndroidDisplayCapabilities {
     this.maxLuminanceNits = 0.0,
     this.hasDolbyVisionDecoder = false,
     this.hasHardwareDolbyVisionDecoder = false,
+    this.dolbyVisionProfiles = const <int>{},
+    this.hardwareDolbyVisionProfiles = const <int>{},
     this.hasHevc10BitDecoder = false,
     this.hasAv110BitDecoder = false,
     this.hasVp910BitDecoder = false,
@@ -96,9 +98,25 @@ class FiraAndroidDisplayCapabilities {
           if (item != null && item.toString().trim().isNotEmpty)
             item.toString().trim().toLowerCase(),
     };
+    Set<int> parseProfiles(dynamic value) {
+      final profiles = <int>{};
+      if (value is Iterable) {
+        for (final item in value) {
+          if (item is num) {
+            profiles.add(item.toInt());
+          } else if (item != null) {
+            final parsed = int.tryParse(item.toString().trim());
+            if (parsed != null) profiles.add(parsed);
+          }
+        }
+      }
+      return profiles;
+    }
 
     return FiraAndroidDisplayCapabilities(
-      probed: raw['probed'] != false,
+      // Treat an omitted probe marker as unknown. A partially decoded method
+      // channel map must not be allowed to trigger a hardware HDR handoff.
+      probed: raw['probed'] == true,
       sdkInt: (raw['sdkInt'] as num?)?.toInt() ?? 0,
       displaySupportsDolbyVision: raw['displaySupportsDolbyVision'] == true,
       displaySupportsHdr10: raw['displaySupportsHdr10'] == true,
@@ -108,6 +126,12 @@ class FiraAndroidDisplayCapabilities {
       hasDolbyVisionDecoder: raw['hasDolbyVisionDecoder'] == true,
       hasHardwareDolbyVisionDecoder:
           raw['hasHardwareDolbyVisionDecoder'] == true,
+      dolbyVisionProfiles: Set<int>.unmodifiable(
+        parseProfiles(raw['dolbyVisionProfiles']),
+      ),
+      hardwareDolbyVisionProfiles: Set<int>.unmodifiable(
+        parseProfiles(raw['hardwareDolbyVisionProfiles']),
+      ),
       hasHevc10BitDecoder: raw['hasHevc10BitDecoder'] == true,
       hasAv110BitDecoder: raw['hasAv110BitDecoder'] == true,
       hasVp910BitDecoder: raw['hasVp910BitDecoder'] == true,
@@ -129,6 +153,10 @@ class FiraAndroidDisplayCapabilities {
   final double maxLuminanceNits;
   final bool hasDolbyVisionDecoder;
   final bool hasHardwareDolbyVisionDecoder;
+  /// Profiles explicitly verified by a platform-specific capability probe.
+  final Set<int> dolbyVisionProfiles;
+  /// Profiles explicitly verified on a hardware decoder.
+  final Set<int> hardwareDolbyVisionProfiles;
   final bool hasHevc10BitDecoder;
   final bool hasAv110BitDecoder;
   final bool hasVp910BitDecoder;
@@ -149,6 +177,11 @@ class FiraAndroidDisplayCapabilities {
   bool get supportsNativeDolbyVision =>
       displaySupportsDolbyVision && hasDolbyVisionDecoder;
 
+  bool supportsNativeDolbyVisionProfile(int profile) =>
+      displaySupportsDolbyVision &&
+      hasHardwareDolbyVisionDecoder &&
+      hardwareDolbyVisionProfiles.contains(profile);
+
   bool get supportsNativeHdr10 =>
       (displaySupportsHdr10 || displaySupportsHdr10Plus) && has10BitHdrDecoder;
 
@@ -157,7 +190,10 @@ class FiraAndroidDisplayCapabilities {
   bool get supportsNativeHdr10OrHlg => supportsNativeHdr10 || supportsNativeHlg;
 
   bool get supportsAnyNativeHdr =>
-      supportsNativeDolbyVision || supportsNativeHdr10OrHlg;
+      supportsNativeHdr10OrHlg ||
+      (displaySupportsDolbyVision &&
+          hasHardwareDolbyVisionDecoder &&
+          hardwareDolbyVisionProfiles.isNotEmpty);
 
   bool get supportsAc3 => passthroughEncodings.contains('ac3');
   bool get supportsEac3 =>
@@ -395,23 +431,23 @@ class FiraPlaybackBackendResolver {
             return FiraActivePlaybackKernel.libmpvTexture;
           }
           final caps = androidCapabilities ?? _cachedAndroidCapabilities;
+          // A filename/container hint does not identify the Dolby Vision
+          // profile. Start on libmpv so the actual stream probe can choose a
+          // verified path instead of sending a Profile 5 stream to a generic
+          // MediaCodec DV entry.
+          if (looksDv) {
+            return FiraActivePlaybackKernel.libmpvTexture;
+          }
           if (caps != null && caps.probed) {
-            if (looksDv && !looksHdr10OrHlg) {
-              return caps.supportsNativeDolbyVision
-                  ? FiraActivePlaybackKernel.androidMedia3
-                  : FiraActivePlaybackKernel.libmpvTexture;
-            }
-            if (looksDv && looksHdr10OrHlg) {
-              return (caps.supportsNativeDolbyVision ||
-                      caps.supportsNativeHdr10OrHlg)
-                  ? FiraActivePlaybackKernel.androidMedia3
-                  : FiraActivePlaybackKernel.libmpvTexture;
-            }
             return caps.supportsAnyNativeHdr
                 ? FiraActivePlaybackKernel.androidMedia3
                 : FiraActivePlaybackKernel.libmpvTexture;
           }
-          return FiraActivePlaybackKernel.androidMedia3;
+          // Automatic native HDR output requires a real capability probe. If
+          // the probe is unavailable, keep the texture/libmpv path so an SDR
+          // device or a decoder with a misleading MIME entry does not receive
+          // an unverified HDR surface.
+          return FiraActivePlaybackKernel.libmpvTexture;
       }
     }
 
@@ -508,19 +544,17 @@ class FiraPlaybackBackendResolver {
 
     final caps = androidCapabilities ?? _cachedAndroidCapabilities;
     if (caps == null || !caps.probed) {
-      return true;
+      // Automatic native HDR/DV escalation requires a real Android capability
+      // probe, matching resolveInitialKernel so unprobed devices stay on libmpv.
+      return false;
     }
 
     if (isDv) {
-      // DV Profile 5 uses IPTPQc2 with NO HDR10 base layer: requires native DV display + decoder.
-      if (dolbyVisionProfile == 5 || dolbyVisionProfile == null) {
-        return caps.supportsNativeDolbyVision;
-      }
-      // DV Profile 7/8 include an HDR10/HLG base layer that Media3 can output natively on HDR10 panels.
-      if (dolbyVisionProfile == 7 || dolbyVisionProfile == 8) {
-        return caps.supportsNativeDolbyVision || caps.supportsNativeHdr10OrHlg;
-      }
-      return caps.supportsNativeDolbyVision;
+      // A generic `video/dolby-vision` decoder entry does not prove support
+      // for a particular DV profile or RPU reshaping behavior. Only a future
+      // platform probe that explicitly reports the profile may escalate here.
+      return dolbyVisionProfile != null &&
+          caps.supportsNativeDolbyVisionProfile(dolbyVisionProfile);
     }
 
     if (isHlg) {

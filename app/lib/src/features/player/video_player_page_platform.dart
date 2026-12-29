@@ -4,6 +4,110 @@
 part of 'video_player_page.dart';
 
 extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
+  void _handleLibmpvTracksEvent(Tracks nextTracks) {
+    _tracks = nextTracks;
+    if (shouldRunInitialVideoStreamProbe(
+      alreadyProbed: _initialVideoProbeRan,
+      tracks: nextTracks,
+    )) {
+      _initialVideoProbeRan = true;
+      unawaited(_maybeApplyAndroidDolbyVisionProfile5Fix());
+    }
+
+    final pendingAudio = _pendingPostSwitchAudio;
+    if (pendingAudio != null) {
+      final matchedAudio =
+          matchAudioTrackAfterKernelSwitch(nextTracks.audio, pendingAudio);
+      if (matchedAudio != null) {
+        _pendingPostSwitchAudio = null;
+        unawaited(_backendSelectAudioTrack(matchedAudio));
+      }
+    }
+
+    final pendingSubtitle = _pendingPostSwitchSubtitle;
+    if (pendingSubtitle != null) {
+      final matchedSubtitle = matchSubtitleTrackAfterKernelSwitch(
+        nextTracks.subtitle,
+        pendingSubtitle,
+      );
+      if (matchedSubtitle != null) {
+        _pendingPostSwitchSubtitle = null;
+        unawaited(_selectSubtitleTrack(matchedSubtitle, persistPref: false));
+      }
+    }
+
+    if (_trackPrefApplied || !hasRealMediaTracks(nextTracks)) return;
+    final selectableAudio =
+        nextTracks.audio.where((t) => t.id != 'auto' && t.id != 'no').length;
+    final selectableSubtitle =
+        nextTracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no').length;
+    if (selectableAudio == 0 && selectableSubtitle == 0) return;
+
+    final signature = [
+      ...nextTracks.video.map((t) => '${t.id}:${t.codec}'),
+      ...nextTracks.audio.map((t) => '${t.id}:${t.language}:${t.codec}'),
+      ...nextTracks.subtitle.map((t) => '${t.id}:${t.language}:${t.codec}'),
+    ].join('|');
+    if (signature == _lastTrackRestoreSignature) {
+      _sameTrackRestoreSignatureCount++;
+    } else {
+      _lastTrackRestoreSignature = signature;
+      _sameTrackRestoreSignatureCount = 1;
+    }
+
+    final debounceDelay = _sameTrackRestoreSignatureCount >= 2
+        ? const Duration(milliseconds: 180)
+        : const Duration(milliseconds: 650);
+    _scheduleTrackRestore(debounceDelay);
+  }
+
+  void _scheduleTrackRestore(Duration delay) {
+    _trackRestoreDebounce?.cancel();
+    _trackRestoreDebounce = Timer(delay, () {
+      if (!mounted ||
+          _teardown.isDisposed ||
+          _switchingKernel ||
+          _switchingEpisode ||
+          _trackPrefApplied) {
+        return;
+      }
+      _trackPrefApplied = true;
+      unawaited(
+        _restoreTrackPreferences(_tracks).then((ok) {
+          if (!ok && mounted && !_teardown.isDisposed) {
+            _trackPrefApplied = false;
+          }
+        }),
+      );
+    });
+  }
+
+  void _resetTrackRestoreState({
+    bool clearPostSwitchTracks = false,
+    bool clearDv5Flags = false,
+  }) {
+    _trackRestoreDebounce?.cancel();
+    _trackRestoreDebounce = null;
+    _trackPrefApplied = false;
+    _lastTrackRestoreSignature = null;
+    _sameTrackRestoreSignatureCount = 0;
+    if (clearPostSwitchTracks) {
+      _pendingPostSwitchAudio = null;
+      _pendingPostSwitchSubtitle = null;
+    }
+    if (clearDv5Flags) {
+      _v042.doviGpuNextVerifyTimer?.cancel();
+      _v042.doviGpuNextVerifyTimer = null;
+      _androidDv5FixApplied = false;
+      _v042.doviGpuNextFallbackVerified = false;
+      _initialVideoProbeRan = false;
+      if (ref.read(playerEngineSettingsProvider).hwdecMode !=
+          FiraHwdecMode.software) {
+        _hwdecWatcher.setSuppressed(false);
+      }
+    }
+  }
+
   bool get _hasSkipPrev =>
       widget.onPreviousChannel != null || (_queue?.hasPrevious ?? false);
 
@@ -88,6 +192,10 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
   void _triggerAutoNextCountdown() {
     final queue = _queue;
     final nextIdx = queue?.nextIndex;
+    final currentUid = queue?.currentItem?.uid;
+    final nextUid = nextIdx != null && queue != null
+        ? queue.items[nextIdx].uid
+        : null;
     if (!_seriesSkipPref.autoNext ||
         queue == null ||
         nextIdx == null ||
@@ -107,11 +215,42 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
       if (left <= 0) {
         t.cancel();
         _autoNextTimer = null;
-        unawaited(_playQueuedEpisode(nextIdx));
+        final currentQueue = _queue;
+        if (currentQueue == null ||
+            currentQueue.currentItem?.uid != currentUid) {
+          _update(() => _autoNextSecondsLeft = null);
+          return;
+        }
+        final int? resolvedIndex;
+        if (nextUid == null) {
+          resolvedIndex = currentQueue.resolveAutoNextIndex();
+        } else if (nextIdx < currentQueue.items.length &&
+            currentQueue.items[nextIdx].uid == nextUid) {
+          resolvedIndex = nextIdx;
+        } else {
+          final matchedIdx = currentQueue.items.indexWhere(
+            (item) => item.uid == nextUid,
+          );
+          resolvedIndex = matchedIdx >= 0 ? matchedIdx : null;
+        }
+        if (resolvedIndex != null && resolvedIndex >= 0) {
+          unawaited(_playQueuedEpisode(resolvedIndex));
+        } else {
+          _update(() => _autoNextSecondsLeft = null);
+        }
       } else {
         _update(() => _autoNextSecondsLeft = left);
       }
     });
+  }
+
+  void _cancelAutoNextForQueueMutation() {
+    final hadAutoNext = _autoNextTimer != null || _autoNextSecondsLeft != null;
+    _autoNextTimer?.cancel();
+    _autoNextTimer = null;
+    if (hadAutoNext && mounted && !_teardown.isDisposed) {
+      _update(() => _autoNextSecondsLeft = null);
+    }
   }
 
   void _cancelAutoNext() {
@@ -374,7 +513,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
       isAndroid: !kIsWeb && Platform.isAndroid,
       isDesktop: PcNativeHdrSurfaceController.isDesktopPlatform,
       title: widget.target.title,
-      uri: widget.target.uri,
+      uri: _activeStreamUri,
       container: widget.target.container,
       opticalDisc: widget.opticalDisc,
       externalSubtitles: _mergedExternalSubtitles,
@@ -432,7 +571,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
           mode: settings.playbackBackendMode,
           isAndroid: true,
           isOpticalDisc: FiraPlaybackBackendResolver.isOpticalDiscTarget(
-            uri: widget.target.uri,
+            uri: _activeStreamUri,
             container: widget.target.container,
             opticalDisc: widget.opticalDisc,
           ),
@@ -459,12 +598,24 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
       }
 
       if (!forceRecheck && _androidDv5FixApplied) return;
-      final result =
-          await MpvEngineConfigurator.applyDolbyVisionProfile5Fix(
-            _player,
-            settings: settings,
-          );
-      _handleDoviP5FixOutcome(result, settings: settings);
+      final wasSuppressed = _hwdecWatcher.suppressed;
+      _hwdecWatcher.setSuppressed(true);
+      var outcomeHandled = false;
+      try {
+        final result =
+            await MpvEngineConfigurator.applyDolbyVisionProfile5Fix(
+              _player,
+              settings: settings,
+            );
+        outcomeHandled = true;
+        _handleDoviP5FixOutcome(result, settings: settings);
+      } finally {
+        if (!outcomeHandled &&
+            !_androidDv5FixApplied &&
+            settings.hwdecMode != FiraHwdecMode.software) {
+          _hwdecWatcher.setSuppressed(wasSuppressed);
+        }
+      }
     } finally {
       _checkingDv5Fix = false;
     }
@@ -755,220 +906,5 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
       label: next.title ?? next.language ?? 'Audio #${next.id}',
       accentColor: FiraPalette.darkCinemaCyan,
     ));
-  }
-
-  List<FiraExternalSubtitle> get _mergedExternalSubtitles {
-    final seen = <String>{};
-    final out = <FiraExternalSubtitle>[];
-    for (final s in [
-      ..._downloadedSubs,
-      ..._sidecarSubs,
-      ...widget.target.externalSubtitles,
-    ]) {
-      final k = s.uri.trim().toLowerCase();
-      if (k.isNotEmpty && seen.add(k)) out.add(s);
-    }
-    return out;
-  }
-
-  Future<void> _restoreTrackPreferences(Tracks tracks) async {
-    if (_teardown.isDisposed) return;
-    final appLocale = mounted
-        ? Localizations.maybeLocaleOf(context)?.toLanguageTag()
-        : null;
-    final memKey = resolveTrackMemoryKey(
-      target: widget.target,
-      queue: widget.queue,
-    );
-    final subtitleStyle =
-        await ref.read(subtitleStyleConfigProvider.notifier).ensureLoaded();
-    if (_downloadedSubs.isEmpty && _sidecarSubs.isEmpty) {
-      final discovered = await DownloadedSubtitleStore.discoverAllForTarget(
-        core: _core,
-        target: widget.target,
-      );
-      _downloadedSubs = discovered.downloaded;
-      _sidecarSubs = discovered.sidecarsAndTarget;
-    }
-    final delays = await restorePlayerTrackPref(
-      core: _core,
-      player: _player,
-      itemUid: widget.target.itemUid,
-      seriesOrItemKey: memKey,
-      tracks: tracks,
-      initialAudioIndex: widget.initialAudioIndex,
-      initialSubtitleIndex: widget.initialSubtitleIndex,
-      engineSettings: ref.read(playerEngineSettingsProvider),
-      appLocale: appLocale,
-      downloadedSubtitles: _downloadedSubs,
-      sidecarsAndTargetSubtitles: _sidecarSubs,
-      subtitleStyle: subtitleStyle,
-      pgsDecoderAvailable: _v042.pgsDecoderSupported,
-      onPgsUnsupported: (sub) => unawaited(_evaluateSubtitleRenderDecision(sub)),
-      onSubtitleApplied: (applied) {
-        if (mounted && !_teardown.isDisposed) {
-          _update(() => _activeTrack = _activeTrack.copyWith(subtitle: applied));
-        }
-      },
-    );
-    if (delays != null && mounted && !_teardown.isDisposed && (delays.$1 != 0 || delays.$2 != 0)) {
-      _update(() {
-        _audioDelaySec = delays.$1;
-        _subDelaySec = delays.$2;
-      });
-    }
-    unawaited(_preRegisterExternalSubtitlesOnMpv());
-  }
-
-  void _saveTrackPreferences() {
-    if (_teardown.isDisposed || isIsolatedNsfwItemUid(widget.target.itemUid)) {
-      return;
-    }
-    persistPlayerTrackPref(
-      core: _core,
-      itemUid: widget.target.itemUid,
-      seriesOrItemKey: resolveTrackMemoryKey(
-        target: widget.target,
-        queue: widget.queue,
-      ),
-      activeTrack: _activeTrack,
-      audioDelaySec: _audioDelaySec,
-      subDelaySec: _subDelaySec,
-    );
-  }
-
-  Future<void> _selectSubtitleTrack(SubtitleTrack track, {bool persistPref = true}) async {
-    if (_teardown.isDisposed) return;
-    if (persistPref) { _userChangedSubtitleTrack = true; _media3InitialTrackApplier?.markUserSubtitleChanged(); }
-    if (_isMedia3Active) {
-      final switchedToLibmpv = await _backendSelectSubtitleTrack(track);
-      if (switchedToLibmpv || !mounted || _teardown.isDisposed) return;
-      _update(() => _activeTrack = _activeTrack.copyWith(subtitle: track));
-      if (persistPref) _saveTrackPreferences();
-      return;
-    }
-    try {
-      final decision = await _evaluateSubtitleRenderDecision(track);
-      if (_teardown.isDisposed) return;
-      final mountedTrack = await mountSubtitleTrackOnPlayer(
-        player: _player,
-        track: track,
-        subtitleStyle: ref.read(subtitleStyleConfigProvider),
-        core: _core,
-        existingTracks: _tracks.subtitle,
-        renderDecision: decision,
-      );
-      if (decision.pgsUnsupportedWarning) {
-        if (mounted && !_teardown.isDisposed) {
-          _update(
-            () => _activeTrack = _activeTrack.copyWith(subtitle: SubtitleTrack.no()),
-          );
-        }
-        return;
-      }
-      if (track.uri) _markExternalSubtitleRegistered(track.id);
-      if (mountedTrack.uri) _markExternalSubtitleRegistered(mountedTrack.id);
-      if (!mounted || _teardown.isDisposed) return;
-      _update(() => _activeTrack = _activeTrack.copyWith(subtitle: mountedTrack));
-      if (persistPref) _saveTrackPreferences();
-    } catch (e) {
-      unawaited(AppDiagnosticLog.instance.error('Subtitle', 'Failed to mount subtitle', e));
-      if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text('$e')),
-        );
-      }
-    }
-  }
-
-  Future<void> _mountDownloadedOnlineSubtitle(
-    SubtitleTrack track,
-    String? savedPath,
-    FiraOnlineSubtitleResult source,
-    FiraOnlineSubtitleDownload download,
-  ) async {
-    final style = ref.read(subtitleStyleConfigProvider);
-    final resolvedPath = track.uri ? track.id : (savedPath ?? '');
-    if (resolvedPath.isNotEmpty) {
-      final rec = FiraDownloadedSubtitleRecord(
-        path: resolvedPath,
-        title: track.title ?? download.fileName,
-        language: track.language ?? source.language,
-        format: download.format,
-        provider: download.provider,
-        downloadedAtMs: DateTime.now().millisecondsSinceEpoch,
-      );
-      if (!isIsolatedNsfwItemUid(widget.target.itemUid)) {
-        await DownloadedSubtitleStore.recordDownloaded(
-          _core,
-          itemId: widget.target.itemId,
-          itemUid: widget.target.itemUid,
-          record: rec,
-        );
-      }
-      final extSub = rec.toExternalSubtitle();
-      _downloadedSubs = [
-        extSub,
-        for (final existing in _downloadedSubs)
-          if (existing.uri.toLowerCase() != extSub.uri.toLowerCase()) existing,
-      ];
-    }
-
-    SubtitleTrack mountedTrack;
-    if (_isMedia3Active) {
-      final switchedToLibmpv = await _backendSelectSubtitleTrack(track);
-      mountedTrack = track;
-      if (!mounted || _teardown.isDisposed) return;
-      if (!switchedToLibmpv) {
-        _update(() => _activeTrack = _activeTrack.copyWith(subtitle: mountedTrack));
-        _saveTrackPreferences();
-      }
-    } else {
-      final decision = await _evaluateSubtitleRenderDecision(track);
-      if (_teardown.isDisposed) return;
-      mountedTrack = await mountSubtitleTrackOnPlayer(
-        player: _player,
-        track: track,
-        subtitleStyle: style,
-        core: _core,
-        existingTracks: _tracks.subtitle,
-        renderDecision: decision,
-      );
-      if (decision.pgsUnsupportedWarning) {
-        if (mounted && !_teardown.isDisposed) {
-          _update(
-            () => _activeTrack = _activeTrack.copyWith(subtitle: SubtitleTrack.no()),
-          );
-        }
-        return;
-      }
-      if (track.uri) _markExternalSubtitleRegistered(track.id);
-      if (mountedTrack.uri) _markExternalSubtitleRegistered(mountedTrack.id);
-      unawaited(_preRegisterExternalSubtitlesOnMpv());
-      if (!mounted || _teardown.isDisposed) return;
-      _update(() => _activeTrack = _activeTrack.copyWith(subtitle: mountedTrack));
-      _saveTrackPreferences();
-    }
-    final l10n = AppLocalizations.of(context);
-    final destLabel = formatSubtitleSaveDestinationLabel(
-      Localizations.localeOf(context),
-      savedToSidecar: download.savedToSidecar,
-      registeredInDb: download.registeredInDb,
-    );
-    _showTransient(FiraTransientFeedback(
-      icon: Icons.subtitles_rounded,
-      label: l10n.playerOnlineSubtitleLoaded,
-      subtitle: destLabel,
-      accentColor: FiraPalette.darkCinemaCyan,
-    ));
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-        content: Text(
-          mountedTrack.title != null && mountedTrack.title!.isNotEmpty
-              ? '${l10n.playerOnlineSubtitleLoaded}: ${mountedTrack.title} · $destLabel'
-              : '${l10n.playerOnlineSubtitleLoaded} · $destLabel',
-        ),
-      ),
-    );
   }
 }

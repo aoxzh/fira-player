@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -5,6 +6,7 @@ import 'package:fira_player/src/bridge/fira_core_service.dart';
 import 'package:fira_player/src/features/player/android_media3_engine.dart';
 import 'package:fira_player/src/features/player/player_cinema_drawers.dart';
 import 'package:fira_player/src/features/player/player_engine_types.dart';
+import 'package:fira_player/src/features/player/stream_resilience_guard.dart';
 import 'package:fira_player/src/features/player/video_player_hud.dart';
 import 'package:fira_player/src/l10n/generated/app_localizations.dart';
 import 'package:fira_player/src/theme/theme.dart';
@@ -313,6 +315,47 @@ void main() {
 
       final refresh = applier.resolvePendingForTracks(validTracks);
       expect(refresh.subtitle, isNull);
+    });
+
+    test('keeps audio and subtitle preferences pending across staged track snapshots', () {
+      final applier = Media3InitialTrackApplier(
+        initialAudioIndex: 1,
+        initialSubtitleIndex: 1,
+      );
+
+      final firstPartial = Tracks(
+        audio: [
+          AudioTrack.auto(),
+          const AudioTrack('a_1', 'English 5.1', 'eng'),
+        ],
+        subtitle: [
+          SubtitleTrack.auto(),
+          const SubtitleTrack('s_1', 'English SRT', 'eng', codec: 'subrip'),
+        ],
+      );
+      final first = applier.resolvePendingForTracks(firstPartial);
+      expect(first.audio, isNull);
+      expect(first.subtitle, isNull);
+      expect(applier.isAudioPending, isTrue);
+      expect(applier.isSubtitlePending, isTrue);
+
+      final complete = Tracks(
+        audio: [
+          AudioTrack.auto(),
+          const AudioTrack('a_1', 'English 5.1', 'eng'),
+          const AudioTrack('a_2', 'Japanese Stereo', 'jpn'),
+        ],
+        subtitle: [
+          SubtitleTrack.auto(),
+          const SubtitleTrack('s_1', 'English SRT', 'eng', codec: 'subrip'),
+          const SubtitleTrack('s_2', 'Chinese SRT', 'chi', codec: 'subrip'),
+        ],
+      );
+      final resolved = applier.resolvePendingForTracks(complete);
+      expect(resolved.audio?.id, 'a_2');
+      expect(resolved.subtitle?.id, 's_2');
+      expect(applier.isAudioPending, isFalse);
+      expect(applier.isSubtitlePending, isFalse);
     });
 
     test('applies explicit subtitle-off (-1) once even when Media3 auto-selected a subtitle', () {
@@ -642,6 +685,187 @@ void main() {
       expect(find.text('HLS Transcode'), findsOneWidget);
       expect(find.text('HLS TRANSCODE'), findsOneWidget);
       expect(find.text('Req 4.0 Mbps · Actual 3.8 Mbps'), findsOneWidget);
+    });
+  });
+
+  group('Session safety fixes — expiry guard & Media3 state/subtitle URI', () {
+    test('DirectLinkExpiryRefreshGuard.isExpiryError rejects bare 401/403/410 numbers', () {
+      expect(
+        DirectLinkExpiryRefreshGuard.isExpiryError(
+          errorMessage: 'seek failed at byte offset 403',
+        ),
+        isFalse,
+      );
+      expect(
+        DirectLinkExpiryRefreshGuard.isExpiryError(
+          errorMessage: 'segment duration 401.2s mismatch',
+        ),
+        isFalse,
+      );
+      expect(
+        DirectLinkExpiryRefreshGuard.isExpiryError(
+          errorMessage: 'track 410 decoder initialization failed',
+        ),
+        isFalse,
+      );
+
+      expect(
+        DirectLinkExpiryRefreshGuard.isExpiryError(
+          errorMessage: 'HTTP/1.1 403 Forbidden',
+        ),
+        isTrue,
+      );
+      expect(
+        DirectLinkExpiryRefreshGuard.isExpiryError(
+          errorMessage: 'Server returned status code: 401',
+        ),
+        isTrue,
+      );
+      expect(
+        DirectLinkExpiryRefreshGuard.isExpiryError(
+          errorMessage: 'upstream response 410',
+        ),
+        isTrue,
+      );
+      expect(
+        DirectLinkExpiryRefreshGuard.isExpiryError(
+          errorMessage: '410 Gone',
+        ),
+        isTrue,
+      );
+    });
+
+    test('AndroidMedia3Engine maps externalUri, guards async open state, clears null color fields, and preserves state on failure', () async {
+      const methodChannel = MethodChannel('dev.fira.player/media3_session_safety_test');
+      const eventChannel = EventChannel('dev.fira.player/media3_session_safety_events');
+      var openResult = true;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(methodChannel, (call) async {
+            if (call.method == 'initialize') return true;
+            if (call.method == 'open') return openResult;
+            return null;
+          });
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('dev.fira.player/media3_session_safety_events'),
+            (call) async => null,
+          );
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(methodChannel, null);
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+              const MethodChannel('dev.fira.player/media3_session_safety_events'),
+              null,
+            );
+      });
+
+      Completer<String?>? settingCompleter;
+      final engine = AndroidMedia3Engine(
+        methodChannel: methodChannel,
+        eventChannel: eventChannel,
+        settingReader: (_) async => settingCompleter?.future ?? 'false',
+      );
+      addTearDown(engine.dispose);
+      expect(await engine.initialize(), isTrue);
+
+      engine.handleEventForTest({
+        'type': 'tracks',
+        'subtitle': [
+          {
+            'id': 's_1',
+            'title': 'English External',
+            'language': 'en',
+            'codec': 'application/x-subrip',
+            'selected': true,
+            'externalUri': 'file:///tmp/movie.en.srt',
+          },
+          {
+            'id': 's_2',
+            'title': 'Embedded',
+            'language': 'ja',
+            'codec': 'application/x-subrip',
+            'selected': false,
+          },
+        ],
+      });
+      expect(
+        engine.externalSubtitleUriForTrack(engine.activeTrack.subtitle),
+        'file:///tmp/movie.en.srt',
+      );
+      expect(
+        engine.externalSubtitleUriForTrack(const SubtitleTrack('s_2', 'Embedded', 'ja')),
+        isNull,
+      );
+
+      engine.handleEventForTest({
+        'type': 'telemetry',
+        'isHdr': true,
+        'isDolbyVision': false,
+        'isNativeHdrOutput': false,
+        'primaries': 'bt.2020',
+        'transfer': 'pq',
+        'colorMatrix': 'bt.2020-ncl',
+      });
+      expect(engine.telemetry.isNativeHdrOutput, isFalse);
+      expect(engine.telemetry.videoPrimaries, 'bt.2020');
+      expect(engine.telemetry.videoGamma, 'pq');
+
+      // Explicit null keys clear prior color metadata instead of inheriting stale values.
+      engine.handleEventForTest({
+        'type': 'telemetry',
+        'isHdr': false,
+        'isDolbyVision': false,
+        'isNativeHdrOutput': false,
+        'primaries': null,
+        'transfer': null,
+        'colorMatrix': null,
+      });
+      expect(engine.telemetry.videoPrimaries, isNull);
+      expect(engine.telemetry.videoGamma, isNull);
+
+      // Failed open() restores previous tracks, external subtitle mapping, and telemetry.
+      engine.handleEventForTest({
+        'type': 'telemetry',
+        'isHdr': true,
+        'isDolbyVision': false,
+        'isNativeHdrOutput': true,
+        'primaries': 'bt.2020',
+        'transfer': 'pq',
+      });
+      openResult = false;
+      expect(
+        await engine.open(uri: 'http://127.0.0.1:9999/fail.mkv'),
+        isFalse,
+      );
+      expect(
+        engine.externalSubtitleUriForTrack(engine.activeTrack.subtitle),
+        'file:///tmp/movie.en.srt',
+      );
+      expect(engine.telemetry.videoPrimaries, 'bt.2020');
+      expect(engine.telemetry.videoGamma, 'pq');
+
+      // Late events from the previous stream during async cache lookup are wiped on open().
+      openResult = true;
+      settingCompleter = Completer<String?>();
+      final pendingOpen = engine.open(uri: 'http://127.0.0.1:9999/next.mkv');
+      engine.handleEventForTest({
+        'type': 'telemetry',
+        'isHdr': true,
+        'isDolbyVision': true,
+        'dolbyVisionProfile': 5,
+        'primaries': 'bt.2020',
+        'transfer': 'pq',
+      });
+      settingCompleter.complete('false');
+      expect(await pendingOpen, isTrue);
+      expect(engine.telemetry.dolbyVisionProfile, isNull);
+      expect(engine.telemetry.videoPrimaries, isNull);
+      expect(engine.telemetry.videoGamma, isNull);
+      expect(
+        engine.externalSubtitleUriForTrack(const SubtitleTrack('s_1', 'Old', 'en')),
+        isNull,
+      );
     });
   });
 }

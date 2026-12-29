@@ -149,16 +149,16 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     );
   }
 
-  Future<void> _playQueuedEpisode(int nextIndex) async {
+  Future<bool> _playQueuedEpisode(int nextIndex) async {
     final queue = _queue;
-    if (queue == null || _switchingEpisode || _teardown.isDisposed || nextIndex < 0 || nextIndex >= queue.items.length) return;
+    if (queue == null || _switchingEpisode || _teardown.isDisposed || nextIndex < 0 || nextIndex >= queue.items.length) return false;
     _switchingEpisode = true; _autoNextTimer?.cancel();
     final nextItem = queue.items[nextIndex];
     final nextMediaId = nextItem.id;
     try {
       final prefetchedFuture = _nextEpisodePrefetch.takeFor(nextIndex: nextIndex, nextMediaId: nextMediaId);
       await _persistProgress();
-      if (_teardown.isDisposed || !mounted) { _nextEpisodePrefetch.cancelAndClear(); return; }
+      if (_teardown.isDisposed || !mounted) { _nextEpisodePrefetch.cancelAndClear(); return false; }
       FiraPlaybackTarget? target;
       Map<String, String>? nextHeaders = widget.httpHeaders;
       final prefetched = await prefetchedFuture;
@@ -179,7 +179,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
           nextHeaders = null;
         }
       }
-      if (target == null || !mounted || _teardown.isDisposed) { _switchingEpisode = false; return; }
+      if (target == null || !mounted || _teardown.isDisposed) { _switchingEpisode = false; return false; }
       _handingOffToReplacement = true;
       _stopAndSilenceSync();
       await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
@@ -194,9 +194,11 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
           androidPipController: _androidPip,
         ),
       ));
+      return true;
     } catch (_) {
       _nextEpisodePrefetch.cancelAndClear();
       _switchingEpisode = false;
+      return false;
     }
   }
 
@@ -577,11 +579,47 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     _openModalWithOsdHold(showPlayerQueueDrawer(
       context, getQueue: () => _queue!,
       onJumpToIndex: (index) { if (index != _queue?.currentIndex) unawaited(_playQueuedEpisode(index)); },
-      onToggleShuffle: () => _update(() => _queue = _queue?.toggleShuffle()),
-      onCycleLoopMode: () => _update(() => _queue = _queue?.cycleLoopMode()),
-      onMoveItem: (oldIdx, newIdx) => _update(() => _queue = _queue?.moveItem(oldIdx, newIdx)),
-      onRemoveItem: (index) => _update(() => _queue = _queue?.removeAt(index)),
-      onAppendItems: (extra) => _update(() => _queue = _queue?.appendItems(extra)),
+      onToggleShuffle: () {
+        _cancelAutoNextForQueueMutation();
+        _update(() => _queue = _queue?.toggleShuffle());
+      },
+      onCycleLoopMode: () {
+        _cancelAutoNextForQueueMutation();
+        _update(() => _queue = _queue?.cycleLoopMode());
+      },
+      onMoveItem: (oldIdx, newIdx) {
+        _cancelAutoNextForQueueMutation();
+        _update(() => _queue = _queue?.moveItem(oldIdx, newIdx));
+      },
+      onRemoveItem: (index) {
+        final queue = _queue;
+        if (queue == null || index < 0 || index >= queue.items.length) return;
+        if (index == queue.currentIndex && _switchingEpisode) return;
+        _cancelAutoNextForQueueMutation();
+        if (index != queue.currentIndex) {
+          _update(() => _queue = queue.removeAt(index));
+          return;
+        }
+        final nextQueue = queue.removeAt(index);
+        _update(() => _queue = nextQueue);
+        if (nextQueue.items.isNotEmpty) {
+          unawaited(
+            _playQueuedEpisode(nextQueue.currentIndex).then((switched) {
+              if (!switched &&
+                  mounted &&
+                  !_teardown.isDisposed &&
+                  !_handingOffToReplacement &&
+                  identical(_queue, nextQueue)) {
+                _update(() => _queue = queue);
+              }
+            }),
+          );
+        }
+      },
+      onAppendItems: (extra) {
+        _cancelAutoNextForQueueMutation();
+        _update(() => _queue = _queue?.appendItems(extra));
+      },
       core: _core,
     ));
   }

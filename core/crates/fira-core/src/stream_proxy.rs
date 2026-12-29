@@ -2108,10 +2108,17 @@ async fn upstream_range_response(
         let mapped = match upstream_status {
             StatusCode::NOT_FOUND => StatusCode::NOT_FOUND,
             StatusCode::RANGE_NOT_SATISFIABLE => StatusCode::RANGE_NOT_SATISFIABLE,
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => StatusCode::BAD_GATEWAY,
+            // Pass through expiry/auth status codes so DirectLinkExpiryRefreshGuard can
+            // trigger silent URL refresh, while dropping upstream headers (e.g. WWW-Authenticate)
+            // and sensitive error bodies.
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::GONE => upstream_status,
             _ => StatusCode::BAD_GATEWAY,
         };
-        return mapped.into_response();
+        return Response::builder()
+            .status(mapped)
+            .header(header::CACHE_CONTROL, "no-store")
+            .body(Body::empty())
+            .unwrap_or_else(|_| mapped.into_response());
     }
     if upstream_status == StatusCode::OK && start > 0 {
         // 上游忽略了 Range 请求，直接返回了完整响应；避免返回错位数据。
@@ -2353,6 +2360,17 @@ async fn passthrough_upstream(entry: &RegisteredStream, range_header: Option<&st
         }
     };
     let upstream_status = resp.status();
+    if matches!(
+        upstream_status,
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::GONE
+    ) {
+        // Pass through expiry/auth status codes without leaking WWW-Authenticate or upstream body.
+        return Response::builder()
+            .status(upstream_status)
+            .header(header::CACHE_CONTROL, "no-store")
+            .body(Body::empty())
+            .unwrap_or_else(|_| upstream_status.into_response());
+    }
     let status = if upstream_status == StatusCode::PARTIAL_CONTENT {
         StatusCode::PARTIAL_CONTENT
     } else if upstream_status.is_success() {
@@ -5322,5 +5340,99 @@ mod tests {
         assert!(proxy.is_token_live(&media_url));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn upstream_expiry_status_codes_pass_through_without_www_authenticate_or_body() {
+        async fn serve_status(status: StatusCode) -> Response {
+            Response::builder()
+                .status(status)
+                .header(header::WWW_AUTHENTICATE, "Bearer realm=\"secret-upstream\"")
+                .header("x-secret-debug", "should-be-stripped")
+                .body(Body::from("sensitive upstream error body"))
+                .unwrap()
+        }
+
+        let app = Router::new()
+            .route(
+                "/401",
+                get(|| async { serve_status(StatusCode::UNAUTHORIZED).await }),
+            )
+            .route(
+                "/403",
+                get(|| async { serve_status(StatusCode::FORBIDDEN).await }),
+            )
+            .route(
+                "/410",
+                get(|| async { serve_status(StatusCode::GONE).await }),
+            );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let proxy = LoopbackStreamProxy::start().await.unwrap();
+        let client = reqwest::Client::new();
+
+        for (path, expected) in [
+            ("/401", StatusCode::UNAUTHORIZED),
+            ("/403", StatusCode::FORBIDDEN),
+            ("/410", StatusCode::GONE),
+        ] {
+            let upstream_url = format!("http://{addr}{path}");
+
+            // 1. Known size -> upstream_range_response path
+            let ranged_uri = proxy
+                .register_upstream_video(
+                    upstream_url.clone(),
+                    vec![],
+                    Some(1024),
+                    Some("video.mkv".to_string()),
+                )
+                .await
+                .unwrap();
+            let resp = client
+                .get(&ranged_uri)
+                .header(header::RANGE, "bytes=0-127")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), expected, "ranged path for {path}");
+            assert!(
+                resp.headers().get(header::WWW_AUTHENTICATE).is_none(),
+                "ranged path must strip WWW-Authenticate for {path}"
+            );
+            assert!(
+                resp.headers().get("x-secret-debug").is_none(),
+                "ranged path must strip arbitrary upstream headers for {path}"
+            );
+            assert!(
+                resp.bytes().await.unwrap().is_empty(),
+                "ranged path must strip upstream body for {path}"
+            );
+
+            // 2. Unknown size -> passthrough_upstream path
+            let passthrough_uri = proxy
+                .register_upstream_video(upstream_url, vec![], None, Some("video.mkv".to_string()))
+                .await
+                .unwrap();
+            let resp = client.get(&passthrough_uri).send().await.unwrap();
+            assert_eq!(resp.status(), expected, "passthrough path for {path}");
+            assert!(
+                resp.headers().get(header::WWW_AUTHENTICATE).is_none(),
+                "passthrough path must strip WWW-Authenticate for {path}"
+            );
+            assert!(
+                resp.headers().get("x-secret-debug").is_none(),
+                "passthrough path must strip arbitrary upstream headers for {path}"
+            );
+            assert!(
+                resp.bytes().await.unwrap().is_empty(),
+                "passthrough path must strip upstream body for {path}"
+            );
+        }
+
+        server_task.abort();
     }
 }

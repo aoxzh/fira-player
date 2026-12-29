@@ -444,7 +444,8 @@ void main() {
       expect(find.textContaining('Low-RAM Adaptive Profile'), findsOneWidget);
       expect(find.textContaining('TV · 2.0 GB'), findsOneWidget);
 
-      // DoVi P5 fallback shader toggle defaults to true and updates settings cleanly.
+      // DoVi P5 fallback shader is opt-in because the static transform does
+      // not consume frame-by-frame RPU metadata.
       final switchFinder = find.byKey(
         const Key('settings_dovi_p5_shader_switch'),
       );
@@ -452,14 +453,14 @@ void main() {
       expect(switchFinder, findsOneWidget);
       expect(
         container.read(playerEngineSettingsProvider).enableDoviP5ShaderFallback,
-        isTrue,
+        isFalse,
       );
 
       await tester.tap(switchFinder);
       await tester.pumpAndSettle();
       expect(
         container.read(playerEngineSettingsProvider).enableDoviP5ShaderFallback,
-        isFalse,
+        isTrue,
       );
     });
   });

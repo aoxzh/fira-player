@@ -1920,7 +1920,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get enginePlaybackBackendHint =>
-      'Auto uses Android Media3 SurfaceView (hardware Dolby Vision & 10-bit HDR) or PC gpu-next native HDR surface, and falls back to libmpv for ASS subtitles, Blu-ray menus & exotic codecs.';
+      'Auto uses Android Media3 SurfaceView for probed HDR10/HLG (keeping Dolby Vision on libmpv conservatively) or PC gpu-next native HDR surface, and falls back to libmpv for ASS subtitles, Blu-ray menus & exotic codecs. Dolby Vision P5 on libmpv attempts gpu-next with an opt-in experimental static shader fallback.';
 
   @override
   String get engineHdrToneMappingLabel => 'HDR Tone Mapping';
@@ -4737,11 +4737,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get playerDoviShaderFallback => 'Dolby Vision P5 Fallback Shader';
+  String get playerDoviShaderFallback => 'Experimental Dolby Vision P5 Static Shader';
 
   @override
   String get playerDoviShaderFallbackDesc =>
-      'Fixes purple/green tint on Dolby Vision Profile 5 streams on devices without gpu-next.';
+      'Applies an experimental static color transform for Dolby Vision Profile 5. It does not apply frame-level RPU metadata and may be inaccurate.';
 
   @override
   String get playerLowRamProfileBadge => 'Low-RAM Adaptive Profile';

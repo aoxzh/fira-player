@@ -1884,7 +1884,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get enginePlaybackBackendHint =>
-      '自動モードでは Android の Dolby Vision / HDR を Media3 SurfaceView（ハードウェア直出力）で再生し、ASS 字幕や Blu-ray は libmpv を使用します。PC は gpu-next ネイティブ 10-bit HDR 出力を使用します。';
+      '自動モードでは Android の検証済み HDR10 / HLG を Media3 SurfaceView で再生し、Dolby Vision は保守的に libmpv で処理します（ASS 字幕や Blu-ray も libmpv）。libmpv の Dolby Vision P5 は gpu-next を試行し、任意で実験的な静的シェーダーにフォールバックできます。PC は gpu-next ネイティブ 10-bit HDR 出力を使用します。';
 
   @override
   String get engineHdrToneMappingLabel => 'HDR / Dolby Vision トーンマッピング';
@@ -4649,11 +4649,11 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String get playerDoviShaderFallback => 'Dolby Vision P5 代替シェーダー';
+  String get playerDoviShaderFallback => '実験的 Dolby Vision P5 静的シェーダー';
 
   @override
   String get playerDoviShaderFallbackDesc =>
-      'gpu-next 非対応端末で Dolby Vision Profile 5 の紫・緑かぶりを補正します。';
+      'Dolby Vision Profile 5 に実験的な静的色変換を適用します。フレーム単位の RPU メタデータは処理しないため、正確でない場合があります。';
 
   @override
   String get playerLowRamProfileBadge => '低メモリ自動最適化プロファイル';

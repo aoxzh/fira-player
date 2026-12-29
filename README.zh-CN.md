@@ -17,7 +17,7 @@
 
 </div>
 
-> **焰狮影院（Fira Player）** 是一款完全免费、开源（**MPL-2.0**）、隐私优先的**跨平台本地 / NAS 影音播放器与个人海报墙**，由 **Rust 媒体库与 VFS 核心** + **Flutter 跨平台界面** + **双播放内核（LGPL 动态链接 `libmpv` + Android Media3 硬件杜比视界 / HDR10）** 驱动。原生面向 **Windows、Android、Android TV、Linux、macOS** 打造，同时也是 **[月兔音乐（Lekis Music）](https://github.com/aoxzh/lekis-music)** 的影音姐妹项目，**无需在 NAS 上部署任何服务端**，即可直连本机目录与 **SMB 2/3、WebDAV、NFSv3、SFTP、OpenList / Alist、DLNA** 自动刮削 4K 海报墙，流畅播放 4K HDR / 杜比视界、特效番剧及交互式**蓝光 BDMV / DVD / ISO 原盘菜单**；并原生聚合 **Jellyfin / Emby / Plex 零扫库直连模式**、**Trakt.tv 双向进度同步**、**双外挂/双语字幕**、**家庭多用户与家长控制**，以及按需部署的同源无头 Docker 节点 **`fira-node`**。
+> **焰狮影院（Fira Player）** 是一款完全免费、开源（**MPL-2.0**）、隐私优先的**跨平台本地 / NAS 影音播放器与个人海报墙**，由 **Rust 媒体库与 VFS 核心** + **Flutter 跨平台界面** + **双播放内核（LGPL 动态链接 `libmpv` + Android Media3 HDR10/HLG）** 驱动。原生面向 **Windows、Android、Android TV、Linux、macOS** 打造，同时也是 **[月兔音乐（Lekis Music）](https://github.com/aoxzh/lekis-music)** 的影音姐妹项目，**无需在 NAS 上部署任何服务端**，即可直连本机目录与 **SMB 2/3、WebDAV、NFSv3、SFTP、OpenList / Alist、DLNA** 自动刮削 4K 海报墙，流畅播放 4K HDR / 杜比视界、特效番剧及交互式**蓝光 BDMV / DVD / ISO 原盘菜单**；并原生聚合 **Jellyfin / Emby / Plex 零扫库直连模式**、**Trakt.tv 双向进度同步**、**双外挂/双语字幕**、**家庭多用户与家长控制**，以及按需部署的同源无头 Docker 节点 **`fira-node`**。
 
 ---
 
@@ -28,7 +28,7 @@
 <td width="50%" valign="top">
 
 ### 双内核 4K HDR / 杜比视界（`libmpv` + Android Media3）与蓝光原盘菜单
-桌面端采用 LGPL 动态链接 **`libmpv`**（Windows / Linux 原生 `gpu-next` 10-bit HDR、macOS Metal EDR、`libplacebo` 色调映射、完整 `libass`、实时 **Anime4K** 超分）；Android 与 Android TV 搭载 **Media3（ExoPlayer）SurfaceView 硬件杜比视界 / HDR10 内核**（`OkHttp` HTTP/2、HDMI/eARC 音频直通、API 28+ `DynamicsProcessing` 夜间 DRC 与人声增强、音画/字幕延迟、逐帧步进、1 Hz 实时统计浮层与章节/跳过片头）。内置**杜比视界 Profile（`P5`/`P7`/`P8.1`/`P8.4`/`P10`）与输出路径角标**、**4 路流水线预取 `127.0.0.1` Rust Range 代理**（`moka` SMB/NFS/WebDAV 缓存 + 8 深度流水线 SFTP），以及**蓝光 BDMV / DVD / ISO 交互式原盘菜单**（基于 `libbluray` 的 HDMV / BD-J，支持远程 NAS BDMV 目录与纯 Rust UDF/ISO-9660 远程 `.iso` 原盘直连串流）。
+桌面端采用 LGPL 动态链接 **`libmpv`**（Windows / Linux 原生 `gpu-next` 10-bit HDR、macOS Metal EDR、`libplacebo` 色调映射、完整 `libass`、实时 **Anime4K** 超分）；Android 与 Android TV 搭载 **Media3（ExoPlayer）SurfaceView HDR10/HLG 内核**（`OkHttp` HTTP/2、HDMI/eARC 音频直通、API 28+ `DynamicsProcessing` 夜间 DRC 与人声增强、音画/字幕延迟、逐帧步进、1 Hz 实时统计浮层与章节/跳过片头）。Android 自动模式下，已探测支持的 HDR10 / HLG 影片路由至 Media3，杜比视界保守保留在 `libmpv`（Profile 5 优先尝试 `gpu-next`，并可选启用不含逐帧 RPU 元数据的实验性静态 GLSL 着色器回退；手动 Media3 DV 仍标为未验证）。内置**杜比视界 Profile 与输出路径角标**、**4 路流水线预取 `127.0.0.1` Rust Range 代理**（`moka` SMB/NFS/WebDAV 缓存 + 8 深度流水线 SFTP），以及**蓝光 BDMV / DVD / ISO 交互式原盘菜单**（基于 `libbluray` 的 HDMV / BD-J，支持远程 NAS BDMV 目录与纯 Rust UDF/ISO-9660 远程 `.iso` 原盘直连串流）。
 
 </td>
 <td width="50%" valign="top">
@@ -107,7 +107,7 @@
 | **支持平台** | **Windows / Android 与 TV / Linux / macOS** | 仅限 Apple 生态 | 仅限 Android / TV | 跨平台 | 跨平台 |
 | **免服务端直连 NAS（SMB / WebDAV / NFS / SFTP / Alist）** | 原生内置，零部署 | 原生内置 | 原生内置 | 原生内置 | 必须先搭建服务端 |
 | **统一聚合 Jellyfin / Emby / Plex 直连模式** | 原生内置（零扫库 + 联合搜索） | 原生内置（仅 Apple） | 仅 DLNA/UPnP | 依赖插件 | 单一服务端生态 |
-| **双内核（`libmpv` + Android Media3 硬件杜比视界/HDR）** | 原生内置 + 硬件能力自动探测 | 自研 Apple 引擎 | 自研 / MediaCodec | VideoPlayer (FFmpeg) | 依赖各端实现 |
+| **双内核（`libmpv` + Android Media3 HDR10/HLG）** | 原生内置 + 硬件能力探测（杜比视界保守走 `libmpv`） | 自研 Apple 引擎 | 自研 / MediaCodec | VideoPlayer (FFmpeg) | 依赖各端实现 |
 | **交互式蓝光 BDMV / DVD / ISO 原盘菜单** | 原生 HDMV/BD-J（本地）+ 远程 BDMV 与 NAS `.iso` UDF/ISO-9660 直连串流 | 基础标题播放（无完整 BD-J） | 有限支持 | 支持（需额外配置） | 无原生 BD-J 菜单 |
 | **完整 `libass` + 双字幕 + AI 双语翻译 + 弹幕** | 原生一体支持（含 HDR 字幕降亮） | ASS 有限 / 无 AI 与弹幕 | 基础 SRT/ASS | 依赖插件 | 依赖各端实现 |
 | **Trakt 双向进度同步与家庭多用户家长控制** | 原生内置（`/sync/playback` + 儿童锁） | 需 Pro 订阅 / iCloud | 基础 Trakt / 无家庭账号 | 依赖插件 / 配置文件 | 由服务端管理账号 |
@@ -157,7 +157,7 @@ docker compose -f docker/docker-compose.yml up -d
 
 | 类别 | 支持详情 |
 |---|---|
-| **视频、HDR/DV 与蓝光原盘** | MKV、MP4、M4V、MOV、TS / M2TS、WebM、AVI、FLV、**蓝光 BDMV 原盘（`index.bdmv` / `MovieObject.bdmv` / `*.mpls` / `STN_table`）**、本地与**远程 NAS 蓝光/DVD `.iso` 原盘直连串流**（纯 Rust UDF 1.02–2.60 / ISO-9660 `Vfs`，无需下载整盘）与 **`.strm`**；H.264、HEVC（H.265）、AV1、VP9；4K **杜比视界（`P5`/`P7`/`P8.1`/`P8.4`/`P10`）/ HDR10+ / HDR10 / HLG**（Android Media3 硬件 SurfaceView、PC 原生 `gpu-next` 10-bit HDR、macOS Metal EDR 与 `libplacebo` 色调映射）；基于 `libbluray` 的 HDMV / BD-J 交互式蓝光菜单与原生 `bd://` `discnav` 遥控 |
+| **视频、HDR/DV 与蓝光原盘** | MKV、MP4、M4V、MOV、TS / M2TS、WebM、AVI、FLV、**蓝光 BDMV 原盘（`index.bdmv` / `MovieObject.bdmv` / `*.mpls` / `STN_table`）**、本地与**远程 NAS 蓝光/DVD `.iso` 原盘直连串流**（纯 Rust UDF 1.02–2.60 / ISO-9660 `Vfs`，无需下载整盘）与 **`.strm`**；H.264、HEVC（H.265）、AV1、VP9；4K **HDR10+ / HDR10 / HLG / 杜比视界**（Android Media3 SurfaceView 自动路由已探测 HDR10/HLG，手动 DV 未验证；PC 原生 `gpu-next` 10-bit HDR、macOS Metal EDR 与 `libmpv` `gpu-next` / `libplacebo` 色调映射，以及可选实验性静态 DoVi P5 GLSL 回退，不处理逐帧 RPU 元数据）；基于 `libbluray` 的 HDMV / BD-J 交互式蓝光菜单与原生 `bd://` `discnav` 遥控 |
 | **本地、NAS 与网络协议** | 本地目录、**SMB 2/3**、**OpenList / Alist 原生 REST API v3**、**WebDAV**（含 Digest 鉴权轮换）、**NFSv3**、**SFTP**、**DLNA/UPnP `ContentDirectory:1`**、家庭/外出地址自动故障转移、**自签名 / 非受信任 TLS 证书显式确认**（默认关闭）、**网络共享测速**、可选 **IPTV 电视直播**（Extended M3U/M3U8 + XMLTV EPG + 多线路切换，零内置源） |
 | **媒体服务器与观影同步** | **Jellyfin / Emby / Plex** 原生接入，支持**零扫库直连模式**、联合搜索与**双向**已看/进度/`MediaSegments` 同步；**Trakt.tv 双向播放进度（`/sync/playback`）、历史与实时 Scrobble**（OAuth2 设备码 + 自动同步）、**Bangumi.tv** 与 **Simkl**（系统钥匙串加密） |
 | **播放内核与专业播控** | 双内核 **LGPL `libmpv`** + **Android Media3**（硬件 HDR/解码/音频直通自动探测 + 手动 SDR/HDR/DV 切换）；`127.0.0.1` 一次性 Token Rust 回环 Range 代理；**可配置磁盘预读缓存**（`libmpv` + Media3 `SimpleCache`）；运行时 **HW→SW 硬解回退提示**；**移动网络流量保护弹窗**；**0.1× 精细倍速（`0.2×–4.0×`）**、Anime4K 超分、画质 EQ、双指捏合缩放、A-B 循环、旋转翻转、音频增益/夜间 DRC/响度均衡/人声增强/延迟、章节刻度条、BIF/WebVTT 与实时缩略图、片头片尾自动跳过（一键标记当前位置）、分类错误恢复与播放结束页、**TV 双击返回防误退**、Android 后台音频/`MediaSession`/24p AFR、**Windows/macOS 桌面 AFR**、**Windows SMTC / macOS 正在播放 / Linux MPRIS2**、**桌面无边框比例锁定 PiP 置顶小窗**、**Fira Connect 手机遥控器**、外部播放器启动器（`mpv` / `IINA` / `PotPlayer` / `VLC` / `MX Player`） |
@@ -228,7 +228,7 @@ cd app && flutter build linux --release
 <details>
 <summary><strong>焰狮影院与 Infuse、Nova Video Player、Kodi 相比有什么区别？</strong></summary>
 
-- **对比 Infuse：** Infuse 仅限 Apple 生态，且杜比视界、Trakt 同步和 NAS 高级功能需要订阅 Pro。焰狮影院原生面向 **Windows、Android、Android TV、Linux、macOS** 提供免服务端 NAS 海报墙、Jellyfin/Emby/Plex 直连、杜比视界/HDR10、家庭多用户与 Trakt 双向同步，且 100% 开源免费（MPL-2.0），并内置完整 `libass` 特效字幕、Anime4K、弹幕与交互式蓝光 BD-J 菜单。
+- **对比 Infuse：** Infuse 仅限 Apple 生态，且杜比视界、Trakt 同步和 NAS 高级功能需要订阅 Pro。焰狮影院原生面向 **Windows、Android、Android TV、Linux、macOS** 提供免服务端 NAS 海报墙、Jellyfin/Emby/Plex 直连、HDR10/HLG 与保守杜比视界播放、家庭多用户与 Trakt 双向同步，且 100% 开源免费（MPL-2.0），并内置完整 `libass` 特效字幕、Anime4K、弹幕与交互式蓝光 BD-J 菜单。
 - **对比 Nova Video Player：** Nova 仅支持 Android。焰狮影院覆盖桌面与 Android/TV 四大平台，具备 `libmpv` + Android Media3 双内核、Jellyfin/Emby/Plex 零扫库直连、16:9 横版背景墙、智能合集规则、双字幕与 AI 双语字幕翻译。
 - **对比 Kodi：** Kodi 生态庞大但上手与皮肤配置门槛高；焰狮影院开箱即提供统一的现代影院界面（适配触控、键鼠、折叠屏与 10-Foot TV 遥控），并由内存安全的 Rust VFS 与 SQLite 核心驱动。
 
@@ -244,7 +244,7 @@ cd app && flutter build linux --release
 <details>
 <summary><strong>是否支持杜比视界（Dolby Vision）、HDR10 与蓝光 BDMV / DVD / ISO 导航菜单？</strong></summary>
 
-**全部支持。** 在 **Android / Android TV** 上，焰狮影院会自动探测屏幕 HDR、视频编解码器与 HDMI/eARC 音频直通能力，将 HDR10 / HLG / 杜比视界片源路由至原生 **Android Media3 SurfaceView 硬件解码**（不支持时自动通过 `libmpv` `gpu-next` + `libplacebo` 色调映射或杜比视界 Profile 5 重塑），并清晰展示 DV Profile（`P5`/`P7`/`P8.1`/`P8.4`/`P10`）与实际输出路径。在 **Windows / Linux / macOS** 上通过 `libmpv` 原生 10-bit `gpu-next` / Metal EDR 输出 HDR。光盘方面支持基于 `libbluray` 的交互式 **HDMV 与 BD-J 蓝光 BDMV 菜单**、本地 **DVD / `.iso`** 导航（桌面端内置隔离精简 OpenJDK 21 LTS），以及远程 NAS **BDMV 目录**与基于纯 Rust UDF/ISO-9660 `Vfs` 的**远程 `.iso` 蓝光/DVD 原盘**直接串流播放（无需下载完整镜像）。
+**支持，Android 端对杜比视界采用保守策略。** 在 **Android / Android TV** 上，焰狮影院会自动探测屏幕 HDR、视频编解码器与 HDMI/eARC 音频直通能力，将已验证支持的 **HDR10 / HLG** 片源路由至原生 **Android Media3 SurfaceView**。由于 Android 杜比视界各 Profile 硬件能力尚未完成运行时验证，自动模式会将**杜比视界**保守留在 `libmpv`（Profile 5 会优先尝试 `gpu-next` / `libplacebo`，实际 RPU 能力取决于构建配置；并可选启用不含逐帧 RPU 元数据的**实验性静态 GLSL 着色器回退**；手动 Media3 DV 仍标为未验证）。输出角标会展示当前内核与输出路径。在 **Windows / Linux / macOS** 上通过 `libmpv` 原生 10-bit `gpu-next` / Metal EDR 输出 HDR。光盘方面支持基于 `libbluray` 的交互式 **HDMV 与 BD-J 蓝光 BDMV 菜单**、本地 **DVD / `.iso`** 导航（桌面端内置隔离精简 OpenJDK 21 LTS），以及远程 NAS **BDMV 目录**与基于纯 Rust UDF/ISO-9660 `Vfs` 的**远程 `.iso` 蓝光/DVD 原盘**直接串流播放（无需下载完整镜像）。
 
 </details>
 

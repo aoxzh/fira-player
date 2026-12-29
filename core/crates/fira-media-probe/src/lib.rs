@@ -26,6 +26,75 @@ pub use trickplay::{
 use fira_types::{MediaStreamInfo, Result, VideoProbeInfo};
 use fira_vfs::{Vfs, VfsPath};
 
+/// Dolby Vision decoder configuration record (`dvcC` / `dvvC` / `dvwC` or MPEG-TS descriptor `0xB0`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DolbyVisionConfig {
+    /// Major version of the Dolby Vision configuration record.
+    pub dv_version_major: u8,
+    /// Minor version of the Dolby Vision configuration record.
+    pub dv_version_minor: u8,
+    /// Dolby Vision profile identifier (e.g. `5`, `7`, `8`, `10`).
+    pub dv_profile: u8,
+    /// Dolby Vision level identifier (6 bits).
+    pub dv_level: u8,
+    /// Whether an RPU sub-stream is present.
+    pub rpu_present: bool,
+    /// Whether an enhancement layer (EL) is present.
+    pub el_present: bool,
+    /// Whether a base layer (BL) is present.
+    pub bl_present: bool,
+    /// Base-layer signal compatibility ID (4 bits; e.g. `0`=P5, `1`=HDR10/P8.1, `4`=HLG/P8.4, `6`=P7).
+    pub bl_signal_compatibility_id: u8,
+}
+
+impl DolbyVisionConfig {
+    /// Parses a standard 24-byte ISO BMFF / Matroska Dolby Vision decoder configuration record
+    /// (`dvcC` / `dvvC` / `dvwC`).
+    pub fn parse_config_record(payload: &[u8]) -> Option<Self> {
+        if payload.len() < 24 {
+            return None;
+        }
+        let b2 = payload[2];
+        let b3 = payload[3];
+        let b4 = payload[4];
+        Some(Self {
+            dv_version_major: payload[0],
+            dv_version_minor: payload[1],
+            dv_profile: b2 >> 1,
+            dv_level: ((b2 & 0x01) << 5) | (b3 >> 3),
+            rpu_present: (b3 & 0x04) != 0,
+            el_present: (b3 & 0x02) != 0,
+            bl_present: (b3 & 0x01) != 0,
+            bl_signal_compatibility_id: b4 >> 4,
+        })
+    }
+
+    /// Parses an MPEG-TS Dolby Vision video stream descriptor (`tag == 0xB0`) payload.
+    ///
+    /// When `bl_present` is `false`, bytes `4..6` carry `dependency_pid` (13 bits + 3 reserved)
+    /// and `bl_signal_compatibility_id` sits at byte `6`; otherwise it sits at byte `4`.
+    pub fn parse_ts_descriptor(payload: &[u8]) -> Option<Self> {
+        if payload.len() < 4 {
+            return None;
+        }
+        let b2 = payload[2];
+        let b3 = payload[3];
+        let bl_present = (b3 & 0x01) != 0;
+        let compat_offset = if bl_present { 4 } else { 6 };
+        let bl_signal_compatibility_id = payload.get(compat_offset).map(|&b| b >> 4).unwrap_or(0);
+        Some(Self {
+            dv_version_major: payload[0],
+            dv_version_minor: payload[1],
+            dv_profile: b2 >> 1,
+            dv_level: ((b2 & 0x01) << 5) | (b3 >> 3),
+            rpu_present: (b3 & 0x04) != 0,
+            el_present: (b3 & 0x02) != 0,
+            bl_present,
+            bl_signal_compatibility_id,
+        })
+    }
+}
+
 /// 头部读取上限（512 KiB 足以覆盖含内嵌字体的 4K MKV `Tracks`/`Chapters` 与多数 faststart MP4 `moov`）。
 const HEAD_BYTES: u64 = 512 * 1024;
 /// 尾部读取上限（覆盖 `moov` 位于末尾的非 faststart MP4 与 TS/M2TS 尾部 PCR 时间戳）。
@@ -251,5 +320,111 @@ mod tests {
             .iter()
             .any(|s| s.kind == StreamKind::Audio && s.codec == "ac3"));
         assert_eq!(info.duration_ms, 120_000);
+    }
+
+    fn dv_record(profile: u8, compat: u8, level: u8, el_present: bool) -> [u8; 24] {
+        let mut rec = [0u8; 24];
+        rec[0] = 1; // dv_version_major
+        rec[1] = 0; // dv_version_minor
+        rec[2] = (profile << 1) | ((level >> 5) & 0x01);
+        rec[3] = (level << 3) | 0x04 | if el_present { 0x02 } else { 0x00 } | 0x01;
+        rec[4] = compat << 4;
+        rec
+    }
+
+    #[test]
+    fn parses_dv_config_records_for_p5_p7_p81_p84() {
+        for (profile, compat, level, el) in [
+            (5, 0, 6, false),
+            (7, 6, 9, true),
+            (8, 1, 6, false),
+            (8, 4, 6, false),
+        ] {
+            let rec = dv_record(profile, compat, level, el);
+            let cfg = DolbyVisionConfig::parse_config_record(&rec).expect("valid 24B record");
+            assert_eq!(cfg.dv_version_major, 1);
+            assert_eq!(cfg.dv_version_minor, 0);
+            assert_eq!(cfg.dv_profile, profile);
+            assert_eq!(cfg.dv_level, level);
+            assert!(cfg.rpu_present);
+            assert_eq!(cfg.el_present, el);
+            assert!(cfg.bl_present);
+            assert_eq!(cfg.bl_signal_compatibility_id, compat);
+        }
+        assert!(DolbyVisionConfig::parse_config_record(&[0u8; 23]).is_none());
+    }
+
+    #[test]
+    fn mkv_title_containing_dovi_is_not_misclassified() {
+        let buf = ebml::tests::build_sample_mkv_with_title("DOVI Demo SDR Title");
+        let (info, dv) = ebml::parse_ebml_with_dv(&buf, "mkv");
+        assert_eq!(info.hdr, HdrFormat::Sdr);
+        assert!(dv.is_none());
+    }
+
+    #[test]
+    fn mkv_block_addition_mapping_parses_dv_extra_data_profiles() {
+        for (profile, compat, el) in [(5, 0, false), (7, 6, true), (8, 1, false), (8, 4, false)] {
+            let rec = dv_record(profile, compat, 6, el);
+            let buf = ebml::tests::build_sample_dv_mkv_with_record(&rec);
+            let (info, dv) = ebml::parse_ebml_with_dv(&buf, "mkv");
+            assert_eq!(info.hdr, HdrFormat::DolbyVision);
+            let cfg = dv.expect("expected parsed DolbyVisionConfig from BlockAddIDExtraData");
+            assert_eq!(cfg.dv_profile, profile);
+            assert_eq!(cfg.bl_signal_compatibility_id, compat);
+            assert_eq!(cfg.el_present, el);
+        }
+    }
+
+    #[test]
+    fn mp4_parses_all_stsd_entries_dby1_and_dv_profiles_and_rejects_fake_moov() {
+        for (fourcc, profile, compat, el) in [
+            (*b"dvh1", 5, 0, false),
+            (*b"dvhe", 7, 6, true),
+            (*b"dby1", 8, 1, false),
+            (*b"hev1", 8, 4, false),
+        ] {
+            let rec = dv_record(profile, compat, 6, el);
+            let buf = mp4::tests::build_sample_mp4_multi_stsd_dv(&fourcc, &rec);
+            let (info, dv) = mp4::parse_mp4_buffer_with_dv(&buf, "mp4").expect("valid dv mp4");
+            assert_eq!(info.hdr, HdrFormat::DolbyVision);
+            let cfg = dv.expect("expected parsed DolbyVisionConfig from second stsd entry");
+            assert_eq!(cfg.dv_profile, profile);
+            assert_eq!(cfg.bl_signal_compatibility_id, compat);
+            assert_eq!(cfg.el_present, el);
+        }
+
+        // Random "moov" bytes at top-level or inside payload data must not trigger a false match.
+        let mut fake = Vec::new();
+        fake.extend_from_slice(&128u32.to_be_bytes());
+        fake.extend_from_slice(b"moov");
+        fake.extend_from_slice(&[0xAAu8; 32]);
+        assert!(mp4::parse_mp4_buffer_with_dv(&fake, "mp4").is_none());
+
+        let mut fake_mid_payload = vec![0x55u8; 16];
+        fake_mid_payload.extend_from_slice(&128u32.to_be_bytes());
+        fake_mid_payload.extend_from_slice(b"moov");
+        fake_mid_payload.extend_from_slice(&[0xAAu8; 32]);
+        assert!(mp4::parse_mp4_buffer_with_dv(&fake_mid_payload, "mp4").is_none());
+    }
+
+    #[test]
+    fn ts_ignores_dv_marker_when_stream_kind_unresolved_and_parses_0xb0_descriptor() {
+        let (head_unresolved, tail_unresolved) = ts::tests::build_ts_with_unresolved_dv_stream();
+        let (info, dv) = ts::parse_mpeg_ts_with_dv(&head_unresolved, Some(&tail_unresolved), "ts")
+            .expect("valid ts with PCR");
+        assert_eq!(info.hdr, HdrFormat::Sdr);
+        assert!(dv.is_none());
+
+        for (profile, compat, el) in [(5, 0, false), (7, 6, true), (8, 1, false), (8, 4, false)] {
+            let rec = dv_record(profile, compat, 6, el);
+            let (head, tail) = ts::tests::build_ts_with_dovi_0xb0_descriptor(&rec[..5]);
+            let (info, dv) = ts::parse_mpeg_ts_with_dv(&head, Some(&tail), "m2ts").expect("dv ts");
+            assert_eq!(info.hdr, HdrFormat::DolbyVision);
+            let cfg = dv.expect("expected parsed DolbyVisionConfig from 0xB0 descriptor");
+            assert_eq!(cfg.dv_profile, profile);
+            assert_eq!(cfg.bl_signal_compatibility_id, compat);
+            assert_eq!(cfg.el_present, el);
+        }
     }
 }

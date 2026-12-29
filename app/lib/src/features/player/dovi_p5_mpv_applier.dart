@@ -4,11 +4,12 @@
 // Coordinates:
 // - Android `vo=gpu-next` (`libplacebo`) switch without synchronously stacking
 //   the portable GLSL shader before async VO reinitialization completes.
-// - Portable clean-room `//!HOOK MAIN` IPT-PQ-c2 GLSL fallback shader across
-//   Windows / macOS / Linux / iOS / Android `vo=gpu`.
+// - Experimental static clean-room `//!HOOK MAIN` IPT-PQ-c2 GLSL fallback
+//   shader across Windows / macOS / Linux / iOS / Android `vo=gpu`.
 // - Explicit stale `fira_dovi_p5_*` shader cleanup and `gpu-dumb-mode`
 //   restoration whenever disabled or playing SDR / HDR10 / HLG / P7 / P8.
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -25,6 +26,9 @@ abstract final class DoviP5MpvApplier {
 
   static final Expando<bool> _gpuDumbModeDisabledForDovi = Expando<bool>(
     'fira_gpu_dumb_mode_disabled_for_dovi',
+  );
+  static final Expando<int> _applyGeneration = Expando<int>(
+    'fira_dovi_p5_apply_generation',
   );
 
   static Future<String?> _getProp(
@@ -100,6 +104,29 @@ abstract final class DoviP5MpvApplier {
     return false;
   }
 
+  static Future<String?> _waitForPropValue(
+    Player player,
+    String key,
+    bool Function(String value) predicate, {
+    MpvPropertyGetter? getPropertyOverride,
+    Duration timeout = const Duration(milliseconds: 900),
+    bool Function()? isCancelled,
+  }) async {
+    final deadline = DateTime.now().add(timeout);
+    while (DateTime.now().isBefore(deadline)) {
+      if (isCancelled?.call() ?? false) return null;
+      final value = await _getProp(
+        player,
+        key,
+        getPropertyOverride: getPropertyOverride,
+      );
+      if (isCancelled?.call() ?? false) return null;
+      if (value != null && predicate(value.trim().toLowerCase())) return value;
+      await Future<void>.delayed(const Duration(milliseconds: 75));
+    }
+    return null;
+  }
+
   /// Cross-platform post-open Dolby Vision Profile 5 remediation.
   static Future<DoviP5FixResult> applyFix(
     Player player, {
@@ -109,6 +136,7 @@ abstract final class DoviP5MpvApplier {
     MpvPropertySetter? setPropertyOverride,
     Future<void> Function(List<String> args)? commandOverride,
     Directory? shaderCacheDirOverride,
+    bool Function()? isCancelled,
   }) async {
     final isAndroid = isAndroidOverride ?? _isAndroid;
     final hasOverrides =
@@ -119,8 +147,13 @@ abstract final class DoviP5MpvApplier {
       return DoviP5FixResult.none;
     }
 
+    final generation = (_applyGeneration[player] ?? 0) + 1;
+    _applyGeneration[player] = generation;
+    bool cancelled() =>
+        (isCancelled?.call() ?? false) || _applyGeneration[player] != generation;
+
     if (!isAndroid) {
-      return applyPortableShaderDetailed(
+      return _applyPortableShaderDetailedImpl(
         player,
         settings: settings,
         isAndroidOverride: false,
@@ -128,6 +161,7 @@ abstract final class DoviP5MpvApplier {
         setPropertyOverride: setPropertyOverride,
         commandOverride: commandOverride,
         shaderCacheDirOverride: shaderCacheDirOverride,
+        isCancelled: cancelled,
       );
     }
 
@@ -142,6 +176,7 @@ abstract final class DoviP5MpvApplier {
     );
     final hwCurrent = await prop('hwdec-current');
     final voCurrent = await prop('current-vo');
+    if (cancelled()) return DoviP5FixResult.none;
     final customProps = parseCustomMpvConf(settings.customMpvConf);
 
     if (dvProfile != 5) {
@@ -163,8 +198,97 @@ abstract final class DoviP5MpvApplier {
         settings.androidVideoRenderer == FiraAndroidVideoRenderer.gpu;
     final voLower = (voCurrent ?? '').trim().toLowerCase();
 
-    var appliedLibplaceboFix = false;
+    // Do not infer a renderer from an empty or unfamiliar property. The
+    // static shader is only valid for an explicitly known legacy `gpu` VO,
+    // while gpu-next and mediacodec_embed have separate native paths.
+    if (voLower.isEmpty) {
+      final cleaned = await removeStaleShadersAndRestoreGpuDumbMode(
+        player,
+        settings: settings,
+        isAndroid: true,
+        voCurrent: voCurrent,
+        hwCurrent: hwCurrent,
+        customProps: customProps,
+        getPropertyOverride: getPropertyOverride,
+        setPropertyOverride: setPropertyOverride,
+        commandOverride: commandOverride,
+      );
+      return cleaned ? DoviP5FixResult.cleanedUp : DoviP5FixResult.none;
+    }
+    if (voLower != 'gpu' &&
+        voLower != 'gpu-next' &&
+        voLower != 'mediacodec_embed') {
+      final cleaned = await removeStaleShadersAndRestoreGpuDumbMode(
+        player,
+        settings: settings,
+        isAndroid: true,
+        voCurrent: voCurrent,
+        hwCurrent: hwCurrent,
+        customProps: customProps,
+        getPropertyOverride: getPropertyOverride,
+        setPropertyOverride: setPropertyOverride,
+        commandOverride: commandOverride,
+      );
+      return cleaned ? DoviP5FixResult.cleanedUp : DoviP5FixResult.none;
+    }
+
+    // Never mutate mediacodec_embed / gpu-next when the opt-in static shader
+    // fallback is disabled and the user explicitly selected `gpu`.
+    if (preferGpuOnly && !settings.enableDoviP5ShaderFallback) {
+      final cleaned = await removeStaleShadersAndRestoreGpuDumbMode(
+        player,
+        settings: settings,
+        isAndroid: true,
+        voCurrent: voCurrent,
+        hwCurrent: hwCurrent,
+        customProps: customProps,
+        getPropertyOverride: getPropertyOverride,
+        setPropertyOverride: setPropertyOverride,
+        commandOverride: commandOverride,
+      );
+      return cleaned ? DoviP5FixResult.cleanedUp : DoviP5FixResult.none;
+    }
+
     var requestedGpuNextSwitch = false;
+    var portableShaderVoRequested = false;
+    if (preferGpuOnly &&
+        voLower != 'gpu' &&
+        settings.enableDoviP5ShaderFallback &&
+        !customProps.containsKey('vo')) {
+      await _setProp(
+        player,
+        'gpu-api',
+        'vulkan,opengl',
+        setPropertyOverride: setPropertyOverride,
+      );
+      if (cancelled()) return DoviP5FixResult.none;
+      portableShaderVoRequested = await _setProp(
+        player,
+        'vo',
+        'gpu',
+        setPropertyOverride: setPropertyOverride,
+      );
+      if (cancelled()) return DoviP5FixResult.none;
+      if (portableShaderVoRequested && voLower == 'mediacodec_embed') {
+        await _setProp(
+          player,
+          'vid',
+          'auto',
+          setPropertyOverride: setPropertyOverride,
+        );
+        if (cancelled()) return DoviP5FixResult.none;
+      }
+      if (portableShaderVoRequested) {
+        final activeGpu = await _waitForPropValue(
+          player,
+          'current-vo',
+          (value) => value == 'gpu',
+          getPropertyOverride: getPropertyOverride,
+          isCancelled: cancelled,
+        );
+        if (cancelled() || activeGpu == null) return DoviP5FixResult.none;
+      }
+    }
     if (!preferGpuOnly &&
         MpvEngineConfigurator.needsAndroidDolbyVisionProfile5Fix(
           isAndroid: true,
@@ -182,22 +306,24 @@ abstract final class DoviP5MpvApplier {
           'vulkan,opengl',
           setPropertyOverride: setPropertyOverride,
         );
-        await _setProp(
+        if (cancelled()) return DoviP5FixResult.none;
+        final voChanged = await _setProp(
           player,
           'vo',
           'gpu-next',
           setPropertyOverride: setPropertyOverride,
         );
-        if (voLower == 'mediacodec_embed') {
+        if (cancelled()) return DoviP5FixResult.none;
+        if (voChanged && voLower == 'mediacodec_embed') {
           await _setProp(
             player,
             'vid',
             'auto',
             setPropertyOverride: setPropertyOverride,
           );
+          if (cancelled()) return DoviP5FixResult.none;
         }
-        requestedGpuNextSwitch = true;
-        appliedLibplaceboFix = true;
+        requestedGpuNextSwitch = voChanged;
       }
       if (settings.hdrToneMapping != FiraHdrToneMapping.passthrough &&
           !customProps.containsKey('target-colorspace-hint')) {
@@ -207,6 +333,7 @@ abstract final class DoviP5MpvApplier {
           'no',
           setPropertyOverride: setPropertyOverride,
         );
+        if (cancelled()) return DoviP5FixResult.none;
       }
       if (!customProps.containsKey('hwdec')) {
         await _setProp(
@@ -215,38 +342,103 @@ abstract final class DoviP5MpvApplier {
           '0',
           setPropertyOverride: setPropertyOverride,
         );
+        if (cancelled()) return DoviP5FixResult.none;
         await _setProp(
           player,
           'hwdec',
           'no',
           setPropertyOverride: setPropertyOverride,
         );
-        appliedLibplaceboFix = true;
+        if (cancelled()) return DoviP5FixResult.none;
       }
     }
 
-    // Never synchronously read `current-vo` after switching `vo=gpu-next`:
-    // VO reinit is asynchronous in libmpv and would otherwise stack the
-    // portable IPT-PQ-c2 shader on top of `gpu-next`.
-    if (requestedGpuNextSwitch || (!preferGpuOnly && voLower == 'gpu-next')) {
-      final cleaned = await removeStaleShadersAndRestoreGpuDumbMode(
+    // Verify the asynchronous VO reinit before reporting libplacebo success.
+    // Wait concurrently for current-vo and (only when hwdec is not pinned by
+    // customMpvConf) hwdec-current. Never downgrade an active gpu-next VO to
+    // legacy vo=gpu just because hwdec-current timed out or stayed on HW.
+    if (requestedGpuNextSwitch ||
+        (!portableShaderVoRequested && voLower == 'gpu-next')) {
+      final hwPinnedByUser = customProps.containsKey('hwdec');
+      final waitResults = await Future.wait<String?>([
+        _waitForPropValue(
+          player,
+          'current-vo',
+          (value) => value == 'gpu-next',
+          getPropertyOverride: getPropertyOverride,
+          isCancelled: cancelled,
+        ),
+        hwPinnedByUser
+            ? prop('hwdec-current')
+            : _waitForPropValue(
+                player,
+                'hwdec-current',
+                (value) => value == 'no',
+                getPropertyOverride: getPropertyOverride,
+                isCancelled: cancelled,
+              ),
+      ]);
+      if (cancelled()) return DoviP5FixResult.none;
+      final activeVo = waitResults[0];
+      final observedHw = waitResults[1];
+      if (activeVo != null) {
+        final cleaned = await removeStaleShadersAndRestoreGpuDumbMode(
+          player,
+          settings: settings,
+          isAndroid: true,
+          voCurrent: 'gpu-next',
+          hwCurrent: observedHw ?? hwCurrent,
+          customProps: customProps,
+          getPropertyOverride: getPropertyOverride,
+          setPropertyOverride: setPropertyOverride,
+          commandOverride: commandOverride,
+        );
+        if (hwPinnedByUser ||
+            (observedHw != null && observedHw.trim().toLowerCase() == 'no')) {
+          return DoviP5FixResult.libplaceboGpuNext;
+        }
+        return cleaned ? DoviP5FixResult.cleanedUp : DoviP5FixResult.none;
+      }
+      if (!settings.enableDoviP5ShaderFallback || customProps.containsKey('vo')) {
+        return DoviP5FixResult.none;
+      }
+      // gpu-next failed to become active. Continue with the explicitly
+      // opted-in legacy gpu shader path instead of claiming success.
+      portableShaderVoRequested = await _setProp(
         player,
-        settings: settings,
-        isAndroid: true,
-        voCurrent: 'gpu-next',
-        hwCurrent: hwCurrent,
-        customProps: customProps,
-        getPropertyOverride: getPropertyOverride,
+        'vo',
+        'gpu',
         setPropertyOverride: setPropertyOverride,
-        commandOverride: commandOverride,
       );
-      if (appliedLibplaceboFix) return DoviP5FixResult.libplaceboGpuNext;
-      return cleaned ? DoviP5FixResult.cleanedUp : DoviP5FixResult.none;
+      if (cancelled() || !portableShaderVoRequested) {
+        return DoviP5FixResult.none;
+      }
+      final activeGpu = await _waitForPropValue(
+        player,
+        'current-vo',
+        (value) => value == 'gpu',
+        getPropertyOverride: getPropertyOverride,
+        isCancelled: cancelled,
+      );
+      if (cancelled() || activeGpu == null) return DoviP5FixResult.none;
     }
 
-    final needsPortableShader =
-        preferGpuOnly || (voLower.isNotEmpty && voLower != 'gpu-next');
+    final needsPortableShader = voLower == 'gpu' || portableShaderVoRequested;
     if (needsPortableShader) {
+      if (!settings.enableDoviP5ShaderFallback) {
+        final cleaned = await removeStaleShadersAndRestoreGpuDumbMode(
+          player,
+          settings: settings,
+          isAndroid: true,
+          voCurrent: 'gpu',
+          hwCurrent: hwCurrent,
+          customProps: customProps,
+          getPropertyOverride: getPropertyOverride,
+          setPropertyOverride: setPropertyOverride,
+          commandOverride: commandOverride,
+        );
+        return cleaned ? DoviP5FixResult.cleanedUp : DoviP5FixResult.none;
+      }
       if (!customProps.containsKey('hwdec') &&
           (hwCurrent ?? '').trim().toLowerCase() != 'no') {
         await _setProp(
@@ -255,41 +447,33 @@ abstract final class DoviP5MpvApplier {
           '0',
           setPropertyOverride: setPropertyOverride,
         );
+        if (cancelled()) return DoviP5FixResult.none;
         await _setProp(
           player,
           'hwdec',
           'no',
           setPropertyOverride: setPropertyOverride,
         );
+        if (cancelled()) return DoviP5FixResult.none;
       }
-      final shaderRes = await applyPortableShaderDetailed(
+      final observedGpuHw = await prop('hwdec-current') ?? hwCurrent;
+      if (cancelled()) return DoviP5FixResult.none;
+      return _applyPortableShaderDetailedImpl(
         player,
         settings: settings,
         isAndroidOverride: true,
         dolbyVisionProfileOverride: dvProfile,
-        voCurrentOverride: voCurrent,
-        hwCurrentOverride: 'no',
+        voCurrentOverride: 'gpu',
+        hwCurrentOverride: observedGpuHw,
         getPropertyOverride: getPropertyOverride,
         setPropertyOverride: setPropertyOverride,
         commandOverride: commandOverride,
         shaderCacheDirOverride: shaderCacheDirOverride,
+        isCancelled: cancelled,
       );
-      if (shaderRes != DoviP5FixResult.none) return shaderRes;
-      if (!settings.enableDoviP5ShaderFallback &&
-          voLower == 'gpu' &&
-          !customProps.containsKey('gpu-dumb-mode')) {
-        await _setProp(
-          player,
-          'gpu-dumb-mode',
-          'yes',
-          setPropertyOverride: setPropertyOverride,
-        );
-      }
     }
 
-    return appliedLibplaceboFix
-        ? DoviP5FixResult.libplaceboGpuNext
-        : DoviP5FixResult.none;
+    return DoviP5FixResult.none;
   }
 
   /// Removes stale `fira_dovi_p5_*` shaders and restores `gpu-dumb-mode=yes`
@@ -329,7 +513,10 @@ abstract final class DoviP5MpvApplier {
         removedAny = true;
       }
     }
-    if (!removedAny && stale.isNotEmpty) {
+    // A null property means that the shader list is unknown. Never replace it
+    // with an empty list because that could clear user shaders. Individual
+    // tracked shader removal above is still safe and idempotent.
+    if (!removedAny && stale.isNotEmpty && rawExisting != null) {
       final remaining = existingShaders
           .where((p) => !DoviP5FallbackShader.isDoviP5ShaderPath(p))
           .toList(growable: false);
@@ -368,8 +555,8 @@ abstract final class DoviP5MpvApplier {
     return removedAny;
   }
 
-  /// Evaluates strict DoVi P5 eligibility and applies or cleans up the portable
-  /// GLSL fallback shader.
+  /// Evaluates strict DoVi P5 eligibility and applies or cleans up the
+  /// experimental static GLSL fallback shader.
   static Future<DoviP5FixResult> applyPortableShaderDetailed(
     Player player, {
     required PlayerEngineSettings settings,
@@ -381,6 +568,48 @@ abstract final class DoviP5MpvApplier {
     MpvPropertySetter? setPropertyOverride,
     Future<void> Function(List<String> args)? commandOverride,
     Directory? shaderCacheDirOverride,
+    bool Function()? isCancelled,
+  }) async {
+    final hasOverrides =
+        getPropertyOverride != null ||
+        setPropertyOverride != null ||
+        commandOverride != null;
+    if (!hasOverrides && player.platform is! NativePlayer) {
+      return DoviP5FixResult.none;
+    }
+
+    final generation = (_applyGeneration[player] ?? 0) + 1;
+    _applyGeneration[player] = generation;
+    bool cancelled() =>
+        (isCancelled?.call() ?? false) || _applyGeneration[player] != generation;
+
+    return _applyPortableShaderDetailedImpl(
+      player,
+      settings: settings,
+      isAndroidOverride: isAndroidOverride,
+      dolbyVisionProfileOverride: dolbyVisionProfileOverride,
+      voCurrentOverride: voCurrentOverride,
+      hwCurrentOverride: hwCurrentOverride,
+      getPropertyOverride: getPropertyOverride,
+      setPropertyOverride: setPropertyOverride,
+      commandOverride: commandOverride,
+      shaderCacheDirOverride: shaderCacheDirOverride,
+      isCancelled: cancelled,
+    );
+  }
+
+  static Future<DoviP5FixResult> _applyPortableShaderDetailedImpl(
+    Player player, {
+    required PlayerEngineSettings settings,
+    bool? isAndroidOverride,
+    int? dolbyVisionProfileOverride,
+    String? voCurrentOverride,
+    String? hwCurrentOverride,
+    MpvPropertyGetter? getPropertyOverride,
+    MpvPropertySetter? setPropertyOverride,
+    Future<void> Function(List<String> args)? commandOverride,
+    Directory? shaderCacheDirOverride,
+    required bool Function() isCancelled,
   }) async {
     final hasOverrides =
         getPropertyOverride != null ||
@@ -400,6 +629,7 @@ abstract final class DoviP5MpvApplier {
     final customProps = parseCustomMpvConf(settings.customMpvConf);
     final voCurrent = voCurrentOverride ?? await prop('current-vo');
     final hwCurrent = hwCurrentOverride ?? await prop('hwdec-current');
+    if (isCancelled()) return DoviP5FixResult.none;
 
     if (!settings.enableDoviP5ShaderFallback) {
       final cleaned = await removeStaleShadersAndRestoreGpuDumbMode(
@@ -425,6 +655,7 @@ abstract final class DoviP5MpvApplier {
     final videoPrimaries = await prop('video-params/primaries');
     final videoGamma = await prop('video-params/gamma');
     final pixelFormat = await prop('video-params/pixelformat');
+    if (isCancelled()) return DoviP5FixResult.none;
 
     final eligibility = DoviP5FallbackShader.evaluateEligibility(
       enabled: settings.enableDoviP5ShaderFallback,
@@ -456,46 +687,117 @@ abstract final class DoviP5MpvApplier {
       FiraHdrBrightnessPreset.natural => 250.0,
       FiraHdrBrightnessPreset.raw => 203.0,
     };
+    final gammaLower = (videoGamma ?? '').trim().toLowerCase();
+    final primariesLower = (videoPrimaries ?? '').trim().toLowerCase();
+    final containerIsPq =
+        gammaLower == 'pq' ||
+        gammaLower.contains('smpte2084') ||
+        gammaLower == 'st2084';
+    final containerIsBt2020 = primariesLower.contains('2020');
     final shaderPath = await DoviP5FallbackShader.materializeShaderFile(
       options: DoviP5ShaderOptions(
         targetPeakNits: peakNits,
         inputMatrix: eligibility.assumedInputMatrix,
+        containerIsPq: containerIsPq,
+        containerIsBt2020: containerIsBt2020,
       ),
       cacheDir: shaderCacheDirOverride,
     );
-    if (shaderPath == null || shaderPath.isEmpty) return DoviP5FixResult.none;
+    if (isCancelled() || shaderPath == null || shaderPath.isEmpty) {
+      return DoviP5FixResult.none;
+    }
 
-    if (!customProps.containsKey('gpu-dumb-mode')) {
-      await _setProp(
+    final voLower = (voCurrent ?? '').trim().toLowerCase();
+    final priorGpuDumbMode = customProps.containsKey('gpu-dumb-mode')
+        ? null
+        : (await prop('gpu-dumb-mode'))?.trim().toLowerCase();
+    if (isCancelled()) return DoviP5FixResult.none;
+
+    var changedGpuDumbMode = false;
+    final shouldRestoreDumbModeOnRollback =
+        priorGpuDumbMode == 'yes' ||
+        (priorGpuDumbMode == null &&
+            isAndroid &&
+            voLower == 'gpu' &&
+            settings.hwdecMode == FiraHwdecMode.software);
+    if (!customProps.containsKey('gpu-dumb-mode') &&
+        priorGpuDumbMode != 'no') {
+      final changed = await _setProp(
         player,
         'gpu-dumb-mode',
         'no',
         setPropertyOverride: setPropertyOverride,
       );
-      _gpuDumbModeDisabledForDovi[player] = true;
+      if (changed) {
+        changedGpuDumbMode = true;
+        if (shouldRestoreDumbModeOnRollback) {
+          _gpuDumbModeDisabledForDovi[player] = true;
+        }
+      }
     }
 
     final rawExisting = await prop('glsl-shaders');
+    if (isCancelled()) return DoviP5FixResult.none;
     final existingShaders = DoviP5FallbackShader.parseMpvShaderList(rawExisting);
+    final tracked = DoviP5FallbackShader.activeShaderPathFor(player);
     final targetNorm = DoviP5FallbackShader.normalizeShaderPath(shaderPath);
-    if (existingShaders.any(
+
+    // When libmpv cannot report `glsl-shaders`, the tracked path is the only
+    // reliable state available. Treat it as attached to make retries no-ops.
+    if (rawExisting == null &&
+        tracked != null &&
+        DoviP5FallbackShader.normalizeShaderPath(tracked) == targetNorm) {
+      return DoviP5FixResult.none;
+    }
+
+    final hasTargetShader = existingShaders.any(
       (p) => DoviP5FallbackShader.normalizeShaderPath(p) == targetNorm,
-    )) {
+    );
+    final staleDoviShaders = <String>[];
+    final staleDoviNorms = <String>{};
+    for (final shader in existingShaders) {
+      if (!DoviP5FallbackShader.isDoviP5ShaderPath(shader)) continue;
+      final normalized = DoviP5FallbackShader.normalizeShaderPath(shader);
+      if (normalized == targetNorm) continue;
+      if (staleDoviNorms.add(normalized)) staleDoviShaders.add(shader);
+    }
+    if (tracked != null &&
+        DoviP5FallbackShader.normalizeShaderPath(tracked) != targetNorm &&
+        staleDoviNorms.add(DoviP5FallbackShader.normalizeShaderPath(tracked))) {
+      staleDoviShaders.add(tracked);
+    }
+
+    var staleRemovalFailed = false;
+    for (final stale in staleDoviShaders) {
+      if (!await _runCmd(
+        player,
+        ['change-list', 'glsl-shaders', 'remove', stale],
+        commandOverride: commandOverride,
+      )) {
+        staleRemovalFailed = true;
+      }
+    }
+
+    if (hasTargetShader) {
+      if (staleRemovalFailed && rawExisting != null) {
+        final desired = existingShaders
+            .where((p) => !DoviP5FallbackShader.isDoviP5ShaderPath(p))
+            .toList(growable: true)
+          ..add(shaderPath);
+        final sep = _isWindows ? ';' : ':';
+        final rewritten = await _setProp(
+          player,
+          'glsl-shaders',
+          desired.join(sep),
+          setPropertyOverride: setPropertyOverride,
+        );
+        if (!rewritten) return DoviP5FixResult.none;
+      }
       DoviP5FallbackShader.setActiveShaderPathFor(player, shaderPath);
       return DoviP5FixResult.none;
     }
 
-    final staleDoviShaders = existingShaders
-        .where(DoviP5FallbackShader.isDoviP5ShaderPath)
-        .toList(growable: false);
-    for (final stale in staleDoviShaders) {
-      await _runCmd(
-        player,
-        ['change-list', 'glsl-shaders', 'remove', stale],
-        commandOverride: commandOverride,
-      );
-    }
-    if (rawExisting == null) {
+    if (rawExisting == null && staleDoviShaders.isEmpty) {
       await _runCmd(
         player,
         ['change-list', 'glsl-shaders', 'remove', shaderPath],
@@ -503,21 +805,57 @@ abstract final class DoviP5MpvApplier {
       );
     }
 
-    final attached =
-        await _runCmd(
-          player,
-          ['change-list', 'glsl-shaders', 'append', shaderPath],
-          commandOverride: commandOverride,
-        ) ||
-        await _setProp(
+    var attached = false;
+    if (rawExisting != null && staleRemovalFailed) {
+      final remaining = existingShaders
+          .where((p) => !DoviP5FallbackShader.isDoviP5ShaderPath(p))
+          .toList(growable: true)
+        ..add(shaderPath);
+      final sep = _isWindows ? ';' : ':';
+      attached = await _setProp(
+        player,
+        'glsl-shaders',
+        remaining.join(sep),
+        setPropertyOverride: setPropertyOverride,
+      );
+    } else {
+      attached = await _runCmd(
+        player,
+        ['change-list', 'glsl-shaders', 'append', shaderPath],
+        commandOverride: commandOverride,
+      );
+      if (!attached) {
+        final desired = rawExisting == null
+            ? <String>[shaderPath]
+            : <String>[...
+                existingShaders.where(
+                  (p) => !DoviP5FallbackShader.isDoviP5ShaderPath(p),
+                ),
+                shaderPath,
+              ];
+        final sep = _isWindows ? ';' : ':';
+        attached = await _setProp(
           player,
           'glsl-shaders',
-          shaderPath,
+          desired.join(sep),
           setPropertyOverride: setPropertyOverride,
         );
+      }
+    }
     if (attached) {
       DoviP5FallbackShader.setActiveShaderPathFor(player, shaderPath);
       return DoviP5FixResult.portableGlslShader;
+    }
+    if (changedGpuDumbMode &&
+        shouldRestoreDumbModeOnRollback &&
+        !customProps.containsKey('gpu-dumb-mode')) {
+      await _setProp(
+        player,
+        'gpu-dumb-mode',
+        'yes',
+        setPropertyOverride: setPropertyOverride,
+      );
+      _gpuDumbModeDisabledForDovi[player] = null;
     }
     return DoviP5FixResult.none;
   }

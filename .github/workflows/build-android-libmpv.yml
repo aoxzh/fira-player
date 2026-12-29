@@ -123,6 +123,7 @@ jobs:
           test -s "$awt"
           test -s "dist/android-lgpl-mpv/fira-libmpv-android-lgpl-bluray-arm64-v8a.tar.gz"
           test -s "dist/android-lgpl-mpv/fira-bdj-jars-android-${LIBBLURAY_VERSION}.tar.gz"
+          test -s "dist/android-lgpl-mpv/fira-dovi-capability-manifest.txt"
           test -s "dist/android-lgpl-mpv/SHA256SUMS.txt"
 
           pwsh -NoProfile -File tools/check-lgpl-mpv.ps1 -BinaryPath "$mpv" -RequireBluray
@@ -140,5 +141,6 @@ jobs:
             dist/android-lgpl-mpv/bdj/libbluray-awt-j2se-*.jar
             dist/android-lgpl-mpv/fira-libmpv-android-lgpl-bluray-arm64-v8a.tar.gz
             dist/android-lgpl-mpv/fira-bdj-jars-android-*.tar.gz
+            dist/android-lgpl-mpv/fira-dovi-capability-manifest.txt
             dist/android-lgpl-mpv/SHA256SUMS.txt
           if-no-files-found: error

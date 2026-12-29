@@ -41,6 +41,7 @@ void main() {
       expect(caps.sdkInt, 35);
       expect(caps.displaySupportsHdr, isTrue);
       expect(caps.supportsNativeDolbyVision, isTrue);
+      expect(caps.supportsNativeDolbyVisionProfile(5), isFalse);
       expect(caps.supportsNativeHdr10, isTrue);
       expect(caps.supportsNativeHlg, isTrue);
       expect(caps.supportsAnyNativeHdr, isTrue);
@@ -90,6 +91,7 @@ void main() {
                 'displaySupportsHdr10Plus': false,
                 'maxLuminanceNits': 800.0,
                 'hasDolbyVisionDecoder': false,
+                'hasHardwareDolbyVisionDecoder': false,
                 'hasHevc10BitDecoder': true,
                 'hasAv110BitDecoder': false,
                 'passthroughEncodings': ['ac3', 'eac3', 'truehd'],
@@ -146,6 +148,8 @@ void main() {
         displaySupportsHdr10: true,
         displaySupportsHlg: true,
         hasDolbyVisionDecoder: true,
+        hasHardwareDolbyVisionDecoder: true,
+        hardwareDolbyVisionProfiles: <int>{5},
         hasHevc10BitDecoder: true,
       );
 
@@ -190,8 +194,7 @@ void main() {
         isFalse,
       );
 
-      // HDR10-only device: DV Profile 5 (no HDR10 base layer) & DV-only file stay on libmpv,
-      // while DV Profile 8 / hybrid DV+HDR10 / HDR10 / HLG escalate to Media3.
+      // HDR10-only device: unverified Dolby Vision profiles stay on libmpv.
       expect(
         FiraPlaybackBackendResolver.resolveInitialKernel(
           mode: FiraPlaybackBackendMode.auto,
@@ -229,7 +232,7 @@ void main() {
           activeSubtitleIsAss: false,
           androidCapabilities: hdr10Only,
         ),
-        isTrue,
+        isFalse,
       );
       expect(
         FiraPlaybackBackendResolver.resolveInitialKernel(
@@ -242,6 +245,41 @@ void main() {
         ),
         FiraActivePlaybackKernel.androidMedia3,
       );
+
+      // Unprobed devices must never auto-escalate HDR10/PQ or HLG to Media3.
+      for (final unprobed in <FiraAndroidDisplayCapabilities?>[
+        null,
+        const FiraAndroidDisplayCapabilities.unknown(),
+      ]) {
+        expect(
+          FiraPlaybackBackendResolver.shouldAutoEscalateAndroidToMedia3(
+            mode: FiraPlaybackBackendMode.auto,
+            isAndroid: true,
+            isOpticalDisc: false,
+            alreadyHandedOff: false,
+            dolbyVisionProfile: null,
+            videoGamma: 'pq',
+            colorMatrix: 'bt.2020',
+            activeSubtitleIsAss: false,
+            androidCapabilities: unprobed,
+          ),
+          isFalse,
+        );
+        expect(
+          FiraPlaybackBackendResolver.shouldAutoEscalateAndroidToMedia3(
+            mode: FiraPlaybackBackendMode.auto,
+            isAndroid: true,
+            isOpticalDisc: false,
+            alreadyHandedOff: false,
+            dolbyVisionProfile: null,
+            videoGamma: 'hlg',
+            colorMatrix: 'bt.2020',
+            activeSubtitleIsAss: false,
+            androidCapabilities: unprobed,
+          ),
+          isFalse,
+        );
+      }
 
       // HDR panel without 10-bit/DV decoders must stay on libmpv.
       expect(
@@ -259,7 +297,8 @@ void main() {
         isFalse,
       );
 
-      // Full DV + HDR10 display + decoders routes DV Profile 5 directly to Media3.
+      // Profile 5 routes to Media3 only when the platform probe explicitly
+      // reports the exact hardware profile.
       expect(
         FiraPlaybackBackendResolver.resolveInitialKernel(
           mode: FiraPlaybackBackendMode.auto,
@@ -269,7 +308,7 @@ void main() {
           uri: 'http://127.0.0.1:9999/4',
           androidCapabilities: fullDvAndHdr,
         ),
-        FiraActivePlaybackKernel.androidMedia3,
+        FiraActivePlaybackKernel.libmpvTexture,
       );
       expect(
         FiraPlaybackBackendResolver.shouldAutoEscalateAndroidToMedia3(

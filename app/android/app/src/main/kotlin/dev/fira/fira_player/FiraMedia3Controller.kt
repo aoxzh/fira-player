@@ -152,10 +152,10 @@ internal object FiraMedia3CacheHolder {
  * Native Android Media3 / ExoPlayer backend rendered onto a hardware SurfaceView
  * beneath Flutter's transparent UI layer.
  *
- * Directly invokes the device's native `video/dolby-vision` (`c2.qti.dv.decoder`, etc.)
- * and 10-bit HDR10/HLG MediaCodec pipelines + sets `Window.colorMode = COLOR_MODE_HDR`
- * so flagship HDR OLED displays output true native Dolby Vision & 10-bit HDR peak luminance
- * without IPTPQc2 purple tint.
+ * Uses the device's native `video/dolby-vision` and 10-bit HDR10/HLG MediaCodec
+ * pipelines after the Dart resolver has selected the backend. A decoder MIME
+ * entry alone is not treated as proof of Profile 5 RPU reshaping, so unverified
+ * Profile 5 streams stay on the libmpv/libplacebo path in automatic mode.
  */
 @OptIn(UnstableApi::class)
 class FiraMedia3Controller(
@@ -241,9 +241,7 @@ class FiraMedia3Controller(
         val sv = surfaceView ?: return
         val container = surfaceContainer ?: return
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                activity.window.colorMode = ActivityInfo.COLOR_MODE_HDR
-            }
+            applyWindowColorModeForCurrentContent()
             FiraFlutterOverlayHelper.applyVideoSurfaceZOrder(sv)
             val contentView = activity.findViewById<ViewGroup>(android.R.id.content)
             if (contentView != null) {
@@ -275,6 +273,7 @@ class FiraMedia3Controller(
     private var droppedFramesTotal: Int = 0
     private var isInitialized: Boolean = false
     private var previousColorMode: Int? = null
+    private var windowHdrContentActive: Boolean = false
     private var hasEmittedCompleted: Boolean = false
 
     // Live Stats HUD telemetry & bandwidth meter state.
@@ -284,6 +283,30 @@ class FiraMedia3Controller(
     private var latestBandwidthBitrateBps: Double? = null
     private var latestNetworkSpeedBytesPerSec: Double? = null
     private var telemetryPollTick: Int = 0
+
+    private fun applyWindowColorModeForCurrentContent() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val target = if (windowHdrContentActive) {
+            ActivityInfo.COLOR_MODE_HDR
+        } else {
+            previousColorMode ?: ActivityInfo.COLOR_MODE_DEFAULT
+        }
+        if (activity.window.colorMode != target) {
+            activity.window.colorMode = target
+        }
+    }
+
+    private fun updateWindowColorModeForCurrentVideo() {
+        val format = player?.videoFormat ?: latestVideoInputFormat
+        val mime = format?.sampleMimeType?.lowercase().orEmpty()
+        val codecs = format?.codecs?.lowercase().orEmpty()
+        val isDolbyVision = mime == MimeTypes.VIDEO_DOLBY_VISION ||
+            codecs.startsWith("dvh1") ||
+            codecs.startsWith("dvhe") ||
+            codecs.startsWith("dav1")
+        windowHdrContentActive = isDolbyVision || ColorInfo.isTransferHdr(format?.colorInfo)
+        applyWindowColorModeForCurrentContent()
+    }
 
     // AudioFX (LoudnessEnhancer >100% + API 28+ DynamicsProcessing Night Mode DRC / Dialogue Boost),
     // HDMI/eARC passthrough mode, and BaseAudioProcessor audio-sync delay state.
@@ -372,6 +395,8 @@ class FiraMedia3Controller(
     private var pendingSelectExternalSubtitleId: String? = null
     private var pendingInitialAudioIndex: Int? = null
     private var pendingInitialSubtitleIndex: Int? = null
+    private var pendingTrackSnapshotSignature: String? = null
+    private var pendingTrackSnapshotStableCount: Int = 0
 
     // Track ID -> (TrackGroup, track index inside group) for instant track switching.
     private val audioTrackMap = LinkedHashMap<String, Pair<Tracks.Group, Int>>()
@@ -796,7 +821,8 @@ class FiraMedia3Controller(
             // engages the panel's 10-bit HDR / Dolby Vision display mode.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 previousColorMode = activity.window.colorMode
-                activity.window.colorMode = ActivityInfo.COLOR_MODE_HDR
+                windowHdrContentActive = false
+                applyWindowColorModeForCurrentContent()
             }
 
             val container = FrameLayout(activity).apply {
@@ -916,6 +942,8 @@ class FiraMedia3Controller(
             latestAudioInputFormat = null
             latestBandwidthBitrateBps = null
             latestNetworkSpeedBytesPerSec = null
+            windowHdrContentActive = false
+            applyWindowColorModeForCurrentContent()
             telemetryPollTick = 0
             hasEmittedCompleted = false
             naturalVideoAspectRatio = null
@@ -1180,8 +1208,12 @@ class FiraMedia3Controller(
             pendingSelectExternalSubtitleId = null
             pendingInitialAudioIndex = initialAudioIndex?.takeIf { it >= 0 }
             pendingInitialSubtitleIndex = initialSubtitleIndex
+            pendingTrackSnapshotSignature = null
+            pendingTrackSnapshotStableCount = 0
             currentExternalSubtitles.clear()
             nextExternalSubtitleOrdinal = 1
+            windowHdrContentActive = false
+            applyWindowColorModeForCurrentContent()
             subtitleDelayScheduler.clearPendingAndResetHistory(clearView = true, clearCueIndex = true)
 
             if (audioPassthroughModeArg != null) {
@@ -1231,12 +1263,13 @@ class FiraMedia3Controller(
             }
 
             var initialSelectedSubId: String? = null
-            val desiredSubUri = if (initialSubtitleIndex == null) {
+            val desiredSubUri = if (initialSubtitleIndex != -1) {
                 selectedExternalSubUri?.trim()?.takeIf { it.isNotEmpty() }
             } else {
                 null
             }
             if (desiredSubUri != null) {
+                pendingInitialSubtitleIndex = null
                 val existing = currentExternalSubtitles.firstOrNull {
                     it.uri.equals(desiredSubUri, ignoreCase = true)
                 }
@@ -1981,6 +2014,7 @@ class FiraMedia3Controller(
                 aspectContainer?.setAspectRatio(aspectRatioOverride ?: aspect)
             }
             val fps = player?.videoFormat?.frameRate?.takeIf { it > 0f }?.toDouble()
+            updateWindowColorModeForCurrentVideo()
             emitEvent(
                 mapOf(
                     "type" to "videoSize",
@@ -2031,6 +2065,28 @@ class FiraMedia3Controller(
         val desiredSubIdx = pendingInitialSubtitleIndex
         if (desiredAudioIdx == null && desiredSubIdx == null) return
 
+        val snapshotSignature = buildString {
+            for (group in tracks.groups) {
+                append(group.type).append(':').append(group.length).append('|')
+                for (i in 0 until group.length) {
+                    val format = group.getTrackFormat(i)
+                    append(format.id ?: "")
+                        .append(':')
+                        .append(format.sampleMimeType ?: "")
+                        .append(':')
+                        .append(format.language ?: "")
+                        .append(';')
+                }
+            }
+        }
+        if (snapshotSignature == pendingTrackSnapshotSignature) {
+            pendingTrackSnapshotStableCount++
+        } else {
+            pendingTrackSnapshotSignature = snapshotSignature
+            pendingTrackSnapshotStableCount = 1
+        }
+        val snapshotStable = pendingTrackSnapshotStableCount >= 2
+
         var builder: DefaultTrackSelector.Parameters.Builder? = null
         fun ensureBuilder(): DefaultTrackSelector.Parameters.Builder {
             return builder ?: selector.buildUponParameters().also { builder = it }
@@ -2045,8 +2101,8 @@ class FiraMedia3Controller(
                 }
             }
             if (audioTracks.isNotEmpty()) {
-                pendingInitialAudioIndex = null
                 if (desiredAudioIdx in audioTracks.indices) {
+                    pendingInitialAudioIndex = null
                     val (group, trackIndex) = audioTracks[desiredAudioIdx]
                     if (!group.isTrackSelected(trackIndex)) {
                         ensureBuilder()
@@ -2054,7 +2110,14 @@ class FiraMedia3Controller(
                             .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
                             .addOverride(TrackSelectionOverride(group.mediaTrackGroup, listOf(trackIndex)))
                     }
+                } else if (snapshotStable) {
+                    // A stable snapshot with a complete audio list proves that
+                    // the persisted index is unavailable for this media. Do
+                    // not keep retrying it forever on every Tracks callback.
+                    pendingInitialAudioIndex = null
                 }
+            } else if (snapshotStable) {
+                pendingInitialAudioIndex = null
             }
         }
 
@@ -2076,8 +2139,8 @@ class FiraMedia3Controller(
                     }
                 }
                 if (textTracks.isNotEmpty()) {
-                    pendingInitialSubtitleIndex = null
                     if (desiredSubIdx in textTracks.indices) {
+                        pendingInitialSubtitleIndex = null
                         val (group, trackIndex) = textTracks[desiredSubIdx]
                         if (!group.isTrackSelected(trackIndex)) {
                             ensureBuilder()
@@ -2085,7 +2148,11 @@ class FiraMedia3Controller(
                                 .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                                 .addOverride(TrackSelectionOverride(group.mediaTrackGroup, listOf(trackIndex)))
                         }
+                    } else if (snapshotStable) {
+                        pendingInitialSubtitleIndex = null
                     }
+                } else if (snapshotStable) {
+                    pendingInitialSubtitleIndex = null
                 }
             }
         }
@@ -2144,6 +2211,7 @@ class FiraMedia3Controller(
             decoderReuseEvaluation: DecoderReuseEvaluation?,
         ) {
             latestVideoInputFormat = format
+            updateWindowColorModeForCurrentVideo()
             emitTelemetrySnapshot()
         }
 
@@ -2259,6 +2327,9 @@ class FiraMedia3Controller(
                     C.TRACK_TYPE_TEXT -> {
                         val id = "s_${subOrdinal++}"
                         subtitleTrackMap[id] = group to i
+                        val externalSub = fmt.id?.let { fmtId ->
+                            currentExternalSubtitles.firstOrNull { it.id == fmtId }
+                        }
                         subList.add(
                             mapOf(
                                 "id" to id,
@@ -2266,6 +2337,7 @@ class FiraMedia3Controller(
                                 "language" to fmt.language,
                                 "codec" to (fmt.codecs ?: fmt.sampleMimeType),
                                 "selected" to selected,
+                                "externalUri" to externalSub?.uri,
                             ),
                         )
                     }
@@ -2339,11 +2411,52 @@ class FiraMedia3Controller(
                 "isDolbyVision" to isDv,
                 "dolbyVisionProfile" to dvProfile,
                 "isHdr" to isHdr,
+                // Media3 has no runtime color-validation signal here. Report
+                // native HDR only for non-DV HDR whose transfer type matches
+                // the display's reported HDR capabilities, keeping DV unverified.
+                "isNativeHdrOutput" to (isHdr && !isDv && displaySupportsHdr(colorInfo?.colorTransfer)),
                 "transfer" to transfer,
                 "primaries" to primaries,
                 "colorMatrix" to if (isDv) "dolbyvision" else primaries,
             ),
         )
+    }
+
+    private fun displaySupportsHdr(colorTransfer: Int?): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+        val expectedTypes = when (colorTransfer) {
+            C.COLOR_TRANSFER_ST2084 -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                intArrayOf(
+                    android.view.Display.HdrCapabilities.HDR_TYPE_HDR10,
+                    android.view.Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS,
+                )
+            } else {
+                intArrayOf(android.view.Display.HdrCapabilities.HDR_TYPE_HDR10)
+            }
+            C.COLOR_TRANSFER_HLG -> intArrayOf(
+                android.view.Display.HdrCapabilities.HDR_TYPE_HLG,
+            )
+            else -> return false
+        }
+        return try {
+            val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                activity.display
+            } else {
+                @Suppress("DEPRECATION")
+                activity.windowManager?.defaultDisplay
+            } ?: return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val modeTypes = display.mode?.supportedHdrTypes
+                if (modeTypes != null && modeTypes.any { it in expectedTypes }) {
+                    return true
+                }
+            }
+            @Suppress("DEPRECATION")
+            val capTypes = display.hdrCapabilities?.supportedHdrTypes
+            capTypes != null && capTypes.any { it in expectedTypes }
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun parseDolbyVisionProfile(codecs: String): Int? {
@@ -2381,6 +2494,8 @@ class FiraMedia3Controller(
         pendingSelectExternalSubtitleId = null
         pendingInitialAudioIndex = null
         pendingInitialSubtitleIndex = null
+        pendingTrackSnapshotSignature = null
+        pendingTrackSnapshotStableCount = 0
         hasEmittedCompleted = false
         hasEmittedChaptersForCurrentMedia = false
         naturalVideoAspectRatio = null
@@ -2402,6 +2517,7 @@ class FiraMedia3Controller(
         latestBandwidthBitrateBps = null
         latestNetworkSpeedBytesPerSec = null
         bandwidthMeter = null
+        windowHdrContentActive = false
 
         audioEffects.release()
 

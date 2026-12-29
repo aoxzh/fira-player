@@ -20,6 +20,8 @@ export 'player_video_dsp.dart'
         FiraMedia3ScreenshotResult, evaluateMedia3VideoDspPolicy,
         resolveMedia3EffectiveMirror;
 
+part 'android_media3_engine_events.dart';
+
 /// Resolves whether a live backend switch (`libmpv <-> Media3` or fallback)
 /// preserves active playback (`true`) or stays paused (`false`).
 bool resolveBackendSwitchAutoPlay({
@@ -39,6 +41,8 @@ class Media3InitialTrackApplier {
   final int? initialSubtitleIndex;
   bool _audioApplied;
   bool _subtitleApplied;
+  String? _lastTrackSignature;
+  int _sameTrackSignatureCount = 0;
 
   bool get isAudioPending => !_audioApplied;
   bool get isSubtitlePending => !_subtitleApplied;
@@ -55,12 +59,29 @@ class Media3InitialTrackApplier {
     final selectableSubs = tracks.subtitle
         .where((t) => t.id.isNotEmpty && t.id != 'auto' && t.id != 'no')
         .toList(growable: false);
+    final signature = [
+      ...selectableAudio.map((t) => '${t.id}:${t.language}:${t.codec}'),
+      ...selectableSubs.map((t) => '${t.id}:${t.language}:${t.codec}'),
+    ].join('|');
+    if (signature == _lastTrackSignature) {
+      _sameTrackSignatureCount++;
+    } else {
+      _lastTrackSignature = signature;
+      _sameTrackSignatureCount = 1;
+    }
+    final snapshotStable = _sameTrackSignatureCount >= 2;
 
     AudioTrack? audioToApply;
     if (!_audioApplied && selectableAudio.isNotEmpty) {
-      _audioApplied = true;
       final idx = initialAudioIndex!;
-      if (idx >= 0 && idx < selectableAudio.length) audioToApply = selectableAudio[idx];
+      // Keep the request pending when Media3 has only emitted a partial track
+      // list. A later onTracksChanged event may contain the requested stream.
+      if (idx >= 0 && idx < selectableAudio.length) {
+        _audioApplied = true;
+        audioToApply = selectableAudio[idx];
+      } else if (snapshotStable && selectableAudio.isNotEmpty) {
+        _audioApplied = true;
+      }
     }
     SubtitleTrack? subtitleToApply;
     if (!_subtitleApplied) {
@@ -69,8 +90,14 @@ class Media3InitialTrackApplier {
         _subtitleApplied = true;
         subtitleToApply = SubtitleTrack.no();
       } else if (selectableSubs.isNotEmpty) {
-        _subtitleApplied = true;
-        if (idx >= 0 && idx < selectableSubs.length) subtitleToApply = selectableSubs[idx];
+        // As with audio, do not consume a valid preference when the first
+        // track snapshot is incomplete and the requested index is not present.
+        if (idx >= 0 && idx < selectableSubs.length) {
+          _subtitleApplied = true;
+          subtitleToApply = selectableSubs[idx];
+        } else if (snapshotStable && selectableSubs.isNotEmpty) {
+          _subtitleApplied = true;
+        }
       }
     }
     return (audio: audioToApply, subtitle: subtitleToApply);
@@ -138,6 +165,8 @@ class AndroidMedia3Engine {
   Stream<List<FiraPlayerChapter>> get chaptersStream => _chaptersCtrl.stream;
   Stream<String> get errorStream => _errorCtrl.stream;
 
+  int _openGeneration = 0;
+  final Map<String, String> _externalSubtitleUrisById = <String, String>{};
   Duration _lastPosition = Duration.zero;
   Duration _lastDuration = Duration.zero;
   bool _lastPlaying = false;
@@ -150,8 +179,19 @@ class AndroidMedia3Engine {
       const FiraMedia3DspCapabilities();
   FiraLivePlaybackTelemetry _lastTelemetry = const FiraLivePlaybackTelemetry(
     playbackKernel: 'Media3',
-    isNativeHdrOutput: true,
+    isNativeHdrOutput: false,
   );
+
+  /// Resolves the external subtitle URI for [track] when it represents either a
+  /// URI-backed `SubtitleTrack` or a Media3 track ID mapped from native tracks.
+  String? externalSubtitleUriForTrack(SubtitleTrack track) {
+    if (track.uri) {
+      final raw = track.id.trim();
+      return raw.isNotEmpty ? raw : null;
+    }
+    final mapped = _externalSubtitleUrisById[track.id]?.trim();
+    return (mapped != null && mapped.isNotEmpty) ? mapped : null;
+  }
 
   Duration get position => _lastPosition;
   Duration get duration => _lastDuration;
@@ -393,10 +433,54 @@ class AndroidMedia3Engine {
     int? initialSubtitleIndex,
   }) async {
     if (!isInitialized) return false;
+    final openGen = ++_openGeneration;
+    final cacheCfg = await _resolveDiskCacheConfig(
+      cacheEnabled: cacheEnabled,
+      cacheMaxBytes: cacheMaxBytes,
+    );
+    if (!isInitialized || openGen != _openGeneration) return false;
+
+    final prevPosition = _lastPosition;
+    final prevDuration = _lastDuration;
+    final prevPlaying = _lastPlaying;
+    final prevPlayWhenReady = _lastPlayWhenReady;
+    final prevTracks = _lastTracks;
+    final prevActiveTrack = _lastActiveTrack;
+    final prevChapters = _lastChapters;
+    final prevTelemetry = _lastTelemetry;
+    final prevExternalSubUris = Map<String, String>.from(
+      _externalSubtitleUrisById,
+    );
+
+    void restorePreviousState() {
+      _lastPosition = prevPosition;
+      _lastDuration = prevDuration;
+      _lastPlaying = prevPlaying;
+      _lastPlayWhenReady = prevPlayWhenReady;
+      _lastTracks = prevTracks;
+      _lastActiveTrack = prevActiveTrack;
+      _lastChapters = prevChapters;
+      _lastTelemetry = prevTelemetry;
+      _externalSubtitleUrisById
+        ..clear()
+        ..addAll(prevExternalSubUris);
+    }
+
     try {
-      final cacheCfg = await _resolveDiskCacheConfig(
-        cacheEnabled: cacheEnabled,
-        cacheMaxBytes: cacheMaxBytes,
+      // Clear media-scoped state immediately before invoking native open so
+      // stale events received during the async cache-config lookup are wiped
+      // while preserving prior state if open() fails or is superseded.
+      _lastPosition = Duration.zero;
+      _lastDuration = Duration.zero;
+      _lastPlaying = false;
+      _lastPlayWhenReady = autoPlay;
+      _lastTracks = const Tracks();
+      _lastActiveTrack = const Track();
+      _lastChapters = const [];
+      _externalSubtitleUrisById.clear();
+      _lastTelemetry = const FiraLivePlaybackTelemetry(
+        playbackKernel: 'Media3',
+        isNativeHdrOutput: false,
       );
       final cleanSelectedSubUri = selectedExternalSubUri?.trim();
       final ok = await _method.invokeMethod<bool>('open', {
@@ -425,11 +509,17 @@ class AndroidMedia3Engine {
             },
         ],
       });
+      if (openGen != _openGeneration) return false;
       if (ok == true) {
         _lastPlayWhenReady = autoPlay;
+        return true;
       }
-      return ok == true;
+      restorePreviousState();
+      return false;
     } catch (_) {
+      if (openGen == _openGeneration) {
+        restorePreviousState();
+      }
       return false;
     }
   }
@@ -805,186 +895,5 @@ class AndroidMedia3Engine {
   /// Parses an incoming native event map from `EventChannel('dev.fira.player/media3_events')`.
   void handleEventForTest(Map<dynamic, dynamic> raw) => _handleNativeEvent(raw);
 
-  void _handleNativeEvent(dynamic raw) {
-    if (_disposed || raw is! Map) return;
-    final type = raw['type']?.toString() ?? '';
-    switch (type) {
-      case 'position':
-        final posMs = (raw['positionMs'] as num?)?.toInt() ?? 0;
-        final bufMs = (raw['bufferedMs'] as num?)?.toInt() ?? posMs;
-        final durMs = (raw['durationMs'] as num?)?.toInt() ?? 0;
-        _lastPosition = Duration(milliseconds: posMs.clamp(0, 1 << 40));
-        _positionCtrl.add(_lastPosition);
-        _bufferCtrl.add(Duration(milliseconds: bufMs.clamp(0, 1 << 40)));
-        if (durMs > 0) {
-          _lastDuration = Duration(milliseconds: durMs);
-          _durationCtrl.add(_lastDuration);
-        }
-      case 'state':
-        final playing = raw['playing'] == true;
-        final buffering = raw['buffering'] == true;
-        final completed = raw['completed'] == true;
-        final playWhenReady = raw.containsKey('playWhenReady')
-            ? raw['playWhenReady'] == true
-            : (playing ? true : (buffering ? _lastPlayWhenReady : false));
-        _lastPlaying = playing;
-        _lastPlayWhenReady = playWhenReady;
-        _playingCtrl.add(playing);
-        _playWhenReadyCtrl.add(playWhenReady);
-        _bufferingCtrl.add(buffering);
-        if (completed) _completedCtrl.add(true);
-      case 'videoSize':
-        final w = (raw['width'] as num?)?.toInt();
-        final h = (raw['height'] as num?)?.toInt();
-        final fps = (raw['fps'] as num?)?.toDouble();
-        if (w != null && w > 0) _widthCtrl.add(w);
-        if (h != null && h > 0) _heightCtrl.add(h);
-        if (w != null && h != null) {
-          _lastTelemetry = FiraLivePlaybackTelemetry(
-            hwdecCurrent: _lastTelemetry.hwdecCurrent ?? 'mediacodec-dv',
-            voCurrent: 'SurfaceView (Media3)',
-            videoCodec: _lastTelemetry.videoCodec, videoCodecDesc: _lastTelemetry.videoCodecDesc,
-            audioCodec: _lastTelemetry.audioCodec, audioCodecDesc: _lastTelemetry.audioCodecDesc,
-            audioChannels: _lastTelemetry.audioChannels, videoWidth: w, videoHeight: h,
-            actualFps: fps ?? _lastTelemetry.actualFps, droppedFrames: _lastTelemetry.droppedFrames,
-            videoBitrateBps: _lastTelemetry.videoBitrateBps, cacheSpeedBps: _lastTelemetry.cacheSpeedBps,
-            cacheDurationSec: _lastTelemetry.cacheDurationSec, colorMatrix: _lastTelemetry.colorMatrix,
-            videoPrimaries: _lastTelemetry.videoPrimaries, videoGamma: _lastTelemetry.videoGamma,
-            dolbyVisionProfile: _lastTelemetry.dolbyVisionProfile, playbackKernel: 'Media3',
-            isNativeHdrOutput: _lastTelemetry.isNativeHdrOutput,
-          );
-          _telemetryCtrl.add(_lastTelemetry);
-        }
-      case 'tracks':
-        _parseTracksEvent(raw);
-      case 'telemetry':
-        _parseTelemetryEvent(raw);
-      case 'chapters':
-        _parseChaptersEvent(raw);
-      case 'error':
-        final msg = raw['message']?.toString().trim() ?? 'Media3 playback error';
-        if (msg.isNotEmpty) _errorCtrl.add(msg);
-    }
-  }
-
-  void _parseTracksEvent(Map<dynamic, dynamic> raw) {
-    final videos = <VideoTrack>[VideoTrack.auto(), VideoTrack.no()];
-    final audios = <AudioTrack>[AudioTrack.auto(), AudioTrack.no()];
-    final subs = <SubtitleTrack>[SubtitleTrack.auto(), SubtitleTrack.no()];
-    VideoTrack selectedVideo = VideoTrack.auto();
-    AudioTrack selectedAudio = AudioTrack.auto();
-    SubtitleTrack selectedSub = SubtitleTrack.no();
-
-    if (raw['video'] case final List rawVideos) {
-      for (final item in rawVideos.whereType<Map<dynamic, dynamic>>()) {
-        final vt = VideoTrack(
-          item['id']?.toString() ?? '0', item['title']?.toString(),
-          item['language']?.toString(), codec: item['codec']?.toString(),
-          w: (item['width'] as num?)?.toInt(), h: (item['height'] as num?)?.toInt(),
-          fps: (item['fps'] as num?)?.toDouble(),
-        );
-        videos.add(vt);
-        if (item['selected'] == true) selectedVideo = vt;
-      }
-    }
-    if (raw['audio'] case final List rawAudios) {
-      for (final item in rawAudios.whereType<Map<dynamic, dynamic>>()) {
-        final at = AudioTrack(
-          item['id']?.toString() ?? '0', item['title']?.toString(),
-          item['language']?.toString(), codec: item['codec']?.toString(),
-          channelscount: (item['channels'] as num?)?.toInt(),
-        );
-        audios.add(at);
-        if (item['selected'] == true) selectedAudio = at;
-      }
-    }
-    if (raw['subtitle'] case final List rawSubs) {
-      for (final item in rawSubs.whereType<Map<dynamic, dynamic>>()) {
-        final st = SubtitleTrack(
-          item['id']?.toString() ?? '0', item['title']?.toString(),
-          item['language']?.toString(), codec: item['codec']?.toString(),
-        );
-        subs.add(st);
-        if (item['selected'] == true) selectedSub = st;
-      }
-    }
-
-    _lastTracks = Tracks(video: videos, audio: audios, subtitle: subs);
-    _lastActiveTrack = Track(video: selectedVideo, audio: selectedAudio, subtitle: selectedSub);
-    _tracksCtrl.add(_lastTracks);
-    _activeTrackCtrl.add(_lastActiveTrack);
-  }
-
-  void _parseChaptersEvent(Map<dynamic, dynamic> raw) {
-    final list = raw['chapters'];
-    if (list is! List) return;
-    final parsed = <FiraPlayerChapter>[];
-    for (var i = 0; i < list.length; i++) {
-      final item = list[i];
-      if (item is! Map) continue;
-      final startMs = (item['startMs'] as num?)?.toInt();
-      if (startMs == null || startMs < 0) continue;
-      final title = item['title']?.toString().trim();
-      parsed.add(
-        FiraPlayerChapter(
-          index: (item['index'] as num?)?.toInt() ?? i,
-          title: (title != null && title.isNotEmpty)
-              ? title
-              : 'Chapter ${parsed.length + 1}',
-          start: Duration(milliseconds: startMs),
-        ),
-      );
-    }
-    if (parsed.isEmpty) return;
-    parsed.sort((a, b) => a.start.compareTo(b.start));
-    _lastChapters = List<FiraPlayerChapter>.unmodifiable([
-      for (var i = 0; i < parsed.length; i++)
-        FiraPlayerChapter(
-          index: i,
-          title: parsed[i].title,
-          start: parsed[i].start,
-        ),
-    ]);
-    _chaptersCtrl.add(_lastChapters);
-  }
-
-  void _parseTelemetryEvent(Map<dynamic, dynamic> raw) {
-    final dvProfile = (raw['dolbyVisionProfile'] as num?)?.toInt();
-    final isDv = raw['isDolbyVision'] == true || dvProfile != null;
-    final isHdr = raw['isHdr'] == true || isDv;
-    final videoBitrate = (raw['videoBitrateBps'] as num?)?.toDouble();
-    final cacheSpeed = (raw['cacheSpeedBps'] as num?)?.toDouble();
-    final cacheDur = (raw['cacheDurationSec'] as num?)?.toDouble();
-    _lastTelemetry = FiraLivePlaybackTelemetry(
-      hwdecCurrent: raw['decoderName']?.toString() ?? _lastTelemetry.hwdecCurrent ?? 'MediaCodec HW',
-      voCurrent: 'SurfaceView (Media3)',
-      videoCodec: raw['videoCodec']?.toString() ?? _lastTelemetry.videoCodec,
-      videoCodecDesc: raw['videoCodecDesc']?.toString() ?? _lastTelemetry.videoCodecDesc,
-      audioCodec: raw['audioCodec']?.toString() ?? _lastTelemetry.audioCodec,
-      audioCodecDesc: raw['audioCodecDesc']?.toString() ?? _lastTelemetry.audioCodecDesc,
-      audioChannels: (raw['audioChannels'] as num?)?.toInt() ?? _lastTelemetry.audioChannels,
-      videoWidth: (raw['width'] as num?)?.toInt() ?? _lastTelemetry.videoWidth,
-      videoHeight: (raw['height'] as num?)?.toInt() ?? _lastTelemetry.videoHeight,
-      actualFps: (raw['fps'] as num?)?.toDouble() ?? _lastTelemetry.actualFps,
-      droppedFrames: (raw['droppedFrames'] as num?)?.toInt() ?? _lastTelemetry.droppedFrames,
-      videoBitrateBps: (videoBitrate != null && videoBitrate > 0)
-          ? videoBitrate
-          : _lastTelemetry.videoBitrateBps,
-      cacheSpeedBps: (cacheSpeed != null && cacheSpeed > 0)
-          ? cacheSpeed
-          : _lastTelemetry.cacheSpeedBps,
-      cacheDurationSec: (cacheDur != null && cacheDur >= 0)
-          ? cacheDur
-          : _lastTelemetry.cacheDurationSec,
-      colorMatrix: isDv
-          ? 'dolbyvision'
-          : (raw['colorMatrix']?.toString() ?? _lastTelemetry.colorMatrix),
-      videoPrimaries: raw['primaries']?.toString() ?? _lastTelemetry.videoPrimaries,
-      videoGamma: raw['transfer']?.toString() ?? _lastTelemetry.videoGamma,
-      dolbyVisionProfile: dvProfile ?? _lastTelemetry.dolbyVisionProfile,
-      playbackKernel: 'Media3',
-      isNativeHdrOutput: isHdr,
-    );
-    _telemetryCtrl.add(_lastTelemetry);
-  }
+  void _handleNativeEvent(dynamic raw) => _parseNativeEvent(raw);
 }

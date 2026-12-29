@@ -371,7 +371,7 @@ class _PlaybackEngineSettingsCardState
                     context,
                     AppLocalizations,
                   )?.playerDoviShaderFallback ??
-                  'Dolby Vision P5 Color Fix',
+                  'Experimental Dolby Vision P5 Static Shader',
             ),
             subtitle: Text(l10n.playerDoviShaderFallbackDesc),
             value: settings.enableDoviP5ShaderFallback,

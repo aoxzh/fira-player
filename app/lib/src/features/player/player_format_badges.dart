@@ -105,7 +105,8 @@ List<FiraMediaFormatBadge> detectPlayerMediaFormatBadges({
           label: outputPath,
           tone: outputPath == 'Native DV'
               ? FiraFormatBadgeTone.dolbyVision
-              : (outputPath == 'Tone-Mapped SDR'
+              : (outputPath == 'Tone-Mapped SDR' ||
+                      outputPath.startsWith('Unverified')
                   ? FiraFormatBadgeTone.neutral
                   : FiraFormatBadgeTone.hdr),
         ),

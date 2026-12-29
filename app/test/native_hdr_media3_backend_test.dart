@@ -44,17 +44,18 @@ void main() {
       expect(PlayerEngineSettings.fromJson(mpvOnly.toJson()).playbackBackendMode, FiraPlaybackBackendMode.libmpv);
     });
 
-    test('Android Auto routes DV/HDR to Media3, keeps ASS/Blu-ray on libmpv, and auto-escalates untagged DV P5', () {
-      // Tagged DV/HDR opens directly in Android Media3 SurfaceView
+    test('Android Auto routes verified HDR to Media3, keeps unverified DV on libmpv, and preserves ASS/Blu-ray', () {
+      // Tagged HDR requires a real Android capability probe before the
+      // automatic Media3 SurfaceView is selected.
       expect(
         FiraPlaybackBackendResolver.resolveInitialKernel(
           mode: FiraPlaybackBackendMode.auto,
           isAndroid: true,
           isDesktop: false,
-          title: 'Dune.Part.Two.2024.2160p.DV.HDR10.mkv',
+          title: 'Dune.Part.Two.2024.2160p.HDR10.mkv',
           uri: 'http://127.0.0.1:9999/stream/1',
         ),
-        FiraActivePlaybackKernel.androidMedia3,
+        FiraActivePlaybackKernel.libmpvTexture,
       );
 
       // External ASS subtitle keeps anime on libmpv for native libass styling
@@ -84,7 +85,7 @@ void main() {
         FiraActivePlaybackKernel.libmpvTexture,
       );
 
-      // Untagged filename like "Pachinko - S02E07.mp4" starts in libmpv then auto-escalates once DV P5 is probed
+      // Untagged filename like "Pachinko - S02E07.mp4" starts in libmpv.
       expect(
         FiraPlaybackBackendResolver.resolveInitialKernel(
           mode: FiraPlaybackBackendMode.auto,
@@ -106,7 +107,33 @@ void main() {
           colorMatrix: 'dolbyvision',
           activeSubtitleIsAss: false,
         ),
-        isTrue,
+        isFalse,
+      );
+      expect(
+        FiraPlaybackBackendResolver.shouldAutoEscalateAndroidToMedia3(
+          mode: FiraPlaybackBackendMode.auto,
+          isAndroid: true,
+          isOpticalDisc: false,
+          alreadyHandedOff: false,
+          dolbyVisionProfile: null,
+          videoGamma: 'pq',
+          colorMatrix: 'bt.2020',
+          activeSubtitleIsAss: false,
+        ),
+        isFalse,
+      );
+      expect(
+        FiraPlaybackBackendResolver.shouldAutoEscalateAndroidToMedia3(
+          mode: FiraPlaybackBackendMode.auto,
+          isAndroid: true,
+          isOpticalDisc: false,
+          alreadyHandedOff: false,
+          dolbyVisionProfile: null,
+          videoGamma: 'hlg',
+          colorMatrix: 'bt.2020',
+          activeSubtitleIsAss: false,
+        ),
+        isFalse,
       );
       // Do NOT ping-pong back to Media3 after a prior fallback
       expect(
@@ -290,7 +317,9 @@ void main() {
       expect(tele.hwdecCurrent, 'c2.qti.dv.decoder');
       expect(tele.dolbyVisionProfile, 5);
       expect(tele.playbackKernel, 'Media3');
-      expect(tele.isNativeHdrOutput, isTrue);
+      // Media3 can identify a DV MIME/profile, but this telemetry path has no
+      // proof that Profile 5 RPU reshaping completed correctly.
+      expect(tele.isNativeHdrOutput, isFalse);
       expect(err, contains('ERROR_CODE_DECODING_FAILED'));
 
       final badges = detectPlayerMediaFormatBadges(
@@ -301,6 +330,11 @@ void main() {
         videoHeight: 1920,
       );
       expect(badges.any((b) => b.label == 'Dolby Vision'), isTrue);
+      final unverifiedDvBadge = badges.firstWhere(
+        (b) => b.label == 'Unverified DV (Media3)',
+      );
+      expect(unverifiedDvBadge.tone, FiraFormatBadgeTone.neutral);
+      expect(badges.any((b) => b.label == 'Tone-Mapped SDR'), isFalse);
       expect(badges.any((b) => b.label == '4K UHD'), isTrue);
 
       await engine.dispose();

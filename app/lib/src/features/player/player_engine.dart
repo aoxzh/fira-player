@@ -61,7 +61,10 @@ class PlayerEngineSettings {
     this.afrAllowNonSeamless = false,
     this.diskCacheEnabled = false,
     this.diskCacheMaxGb = 2,
-    this.enableDoviP5ShaderFallback = true,
+    // The static P5 shader is an explicit experimental fallback. Native
+    // gpu-next/libplacebo handling or a verified platform decoder must be
+    // selected before it is enabled.
+    this.enableDoviP5ShaderFallback = false,
     this.autoWindowsHdr = false,
   });
 
@@ -106,8 +109,9 @@ class PlayerEngineSettings {
   /// Persisted playback disk cache quota in GB (`playback.cache_max_gb`, 1–10 GB).
   final int diskCacheMaxGb;
 
-  /// Whether to attach the clean-room portable Dolby Vision Profile 5
-  /// IPT-PQ-c2 -> BT.709 GLSL fallback shader when `vo=gpu-next` is unavailable.
+  /// Whether to opt into the experimental static Dolby Vision Profile 5
+  /// IPT-PQ-c2 -> BT.709 GLSL fallback shader on an explicitly known `vo=gpu`
+  /// renderer. It does not apply frame-level Dolby Vision RPU reshaping.
   final bool enableDoviP5ShaderFallback;
 
   /// Opt-in Windows automatic per-monitor HDR activation during HDR playback,
@@ -483,7 +487,7 @@ class PlayerEngineSettings {
           : 2,
       enableDoviP5ShaderFallback: json['enableDoviP5ShaderFallback'] is bool
           ? json['enableDoviP5ShaderFallback'] as bool
-          : true,
+          : false,
       autoWindowsHdr: json['autoWindowsHdr'] is bool
           ? json['autoWindowsHdr'] as bool
           : false,

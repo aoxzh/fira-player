@@ -59,12 +59,55 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
     }
   }
 
-  Future<String?> _resolveFreshDirectStreamUrl() async {
+  List<FiraExternalSubtitle> _mergeRefreshedExternalSubtitles(
+    List<FiraExternalSubtitle>? refreshed,
+  ) {
+    final base = _mergedExternalSubtitles;
+    if (refreshed == null || refreshed.isEmpty) return base;
+    final seen = <String>{
+      for (final s in base)
+        if (s.uri.trim().isNotEmpty) s.uri.trim().toLowerCase(),
+    };
+    final out = <FiraExternalSubtitle>[...base];
+    for (final s in refreshed) {
+      final k = s.uri.trim().toLowerCase();
+      if (k.isNotEmpty && seen.add(k)) out.add(s);
+    }
+    return out;
+  }
+
+  Future<
+    ({
+      String uri,
+      bool hasExplicitHeaders,
+      Map<String, String>? httpHeaders,
+      List<FiraExternalSubtitle>? externalSubtitles,
+    })?
+  >
+  _resolveFreshDirectStreamUrl() async {
     if (_teardown.isDisposed || !mounted) return null;
     if (widget.target.itemId > 0) {
-      final resolved = await _core.resolvePlayback(widget.target.itemId);
+      FiraPlaybackTarget? resolved;
+      if (widget.target.fileId != null) {
+        resolved = await _core.resolvePlaybackForFile(
+          widget.target.itemId,
+          widget.target.fileId!,
+          profileId: widget.target.profileId,
+        );
+      }
+      final fileUri = resolved?.uri.trim();
+      if (fileUri == null || fileUri.isEmpty) {
+        resolved = await _core.resolvePlayback(widget.target.itemId);
+      }
       final uri = resolved?.uri.trim();
-      if (uri != null && uri.isNotEmpty) return uri;
+      if (uri != null && uri.isNotEmpty) {
+        return (
+          uri: uri,
+          hasExplicitHeaders: false,
+          httpHeaders: null,
+          externalSubtitles: resolved?.externalSubtitles,
+        );
+      }
     }
     if (widget.onResolveRouteEpisode != null) {
       final resolved = await widget.onResolveRouteEpisode!(
@@ -72,12 +115,26 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
         _queue?.currentIndex ?? 0,
       );
       final uri = resolved?.$1.uri.trim();
-      if (uri != null && uri.isNotEmpty) return uri;
+      if (uri != null && uri.isNotEmpty) {
+        return (
+          uri: uri,
+          hasExplicitHeaders: true,
+          httpHeaders: resolved?.$2,
+          externalSubtitles: resolved?.$1.externalSubtitles,
+        );
+      }
     }
     if (widget.onResolveQueueEpisode != null && _queue != null) {
       final resolved = await widget.onResolveQueueEpisode!(_queue!.currentIndex);
       final uri = resolved?.$1.uri.trim();
-      if (uri != null && uri.isNotEmpty) return uri;
+      if (uri != null && uri.isNotEmpty) {
+        return (
+          uri: uri,
+          hasExplicitHeaders: true,
+          httpHeaders: resolved?.$2,
+          externalSubtitles: resolved?.$1.externalSubtitles,
+        );
+      }
     }
     if (_playbackStreamInfo?.transcodable == true) {
       final info = await renegotiatePlaybackQuality(
@@ -86,16 +143,33 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
         preset: _qualityPreset,
       );
       final uri = info?.uri.trim();
-      if (uri != null && uri.isNotEmpty) return uri;
+      if (uri != null && uri.isNotEmpty) {
+        return (
+          uri: uri,
+          hasExplicitHeaders: false,
+          httpHeaders: null,
+          externalSubtitles: null,
+        );
+      }
     }
     return null;
   }
 
   Future<void> _trySilentDirectLinkExpiryRefresh(String errorMsg) async {
+    ({
+      String uri,
+      bool hasExplicitHeaders,
+      Map<String, String>? httpHeaders,
+      List<FiraExternalSubtitle>? externalSubtitles,
+    })? refreshedTarget;
     final res = await _v042.directLinkRefreshGuard.tryRefresh(
       mediaKey: _resilienceMediaKey,
       errorMessage: errorMsg,
-      refreshLink: _resolveFreshDirectStreamUrl,
+      refreshLink: () async {
+        final resolved = await _resolveFreshDirectStreamUrl();
+        refreshedTarget = resolved;
+        return resolved?.uri;
+      },
     );
     if (_teardown.isDisposed || !mounted) return;
     if (res.status == DirectLinkRefreshStatus.inFlight) return;
@@ -105,14 +179,19 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
     }
 
     final refreshedUrl = res.refreshedUrl!;
+    final hasExplicitHeaders = refreshedTarget?.hasExplicitHeaders ?? false;
+    final refreshedHeaders = hasExplicitHeaders
+        ? refreshedTarget?.httpHeaders
+        : widget.httpHeaders;
+    final refreshedExternalSubtitles = _mergeRefreshedExternalSubtitles(
+      refreshedTarget?.externalSubtitles,
+    );
     unawaited(
       AppDiagnosticLog.instance.info(
         'Player',
         'Expired direct link refreshed (HTTP ${res.statusCode ?? '?'}); reopening stream',
       ),
     );
-    _activeStreamUri = refreshedUrl;
-    _resetPlaybackRecoveryState();
     final settings = await PlayerEngineSettings.resolveWithDiskCacheSettings(
       _core,
       ref.read(playerEngineSettingsProvider),
@@ -121,13 +200,20 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
     final reopened = await _reopenActiveStreamForQuality(
       uri: refreshedUrl,
       startPosition: _positionVN.value,
-      autoPlay: true,
+      autoPlay: _desiredPlaying,
       engineSettings: settings,
+      httpHeaders: refreshedHeaders,
+      overrideHttpHeaders: hasExplicitHeaders,
+      externalSubtitles: refreshedExternalSubtitles,
     );
-    if (!reopened && mounted && !_teardown.isDisposed) {
-      _surfaceMpvError(errorMsg);
+    if (!reopened) {
+      if (mounted && !_teardown.isDisposed) {
+        _surfaceMpvError(errorMsg);
+      }
       return;
     }
+    _activeStreamUri = refreshedUrl;
+    _resetPlaybackRecoveryState();
     if (mounted && !_teardown.isDisposed) {
       final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
       _showTransient(
@@ -293,13 +379,20 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
     if (_teardown.isDisposed || !mounted) return;
     switch (result) {
       case DoviP5FixResult.none:
+        if (!_androidDv5FixApplied &&
+            settings.hwdecMode != FiraHwdecMode.software) {
+          _hwdecWatcher.setSuppressed(false);
+        }
         return;
       case DoviP5FixResult.cleanedUp:
         _androidDv5FixApplied = false;
+        if (settings.hwdecMode != FiraHwdecMode.software) {
+          _hwdecWatcher.setSuppressed(false);
+        }
         unawaited(
           AppDiagnosticLog.instance.info(
             'Player',
-            'Removed stale Dolby Vision Profile 5 portable GLSL shader',
+            'Removed stale Dolby Vision Profile 5 experimental GLSL shader',
           ),
         );
         return;
@@ -310,14 +403,14 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
         unawaited(
           AppDiagnosticLog.instance.info(
             'Player',
-            'Dolby Vision Profile 5 (IPTPQc2) detected: switched to vo=gpu-next + multi-threaded SW HEVC decode for libplacebo RPU color reshaping',
+            'Dolby Vision Profile 5 (IPTPQc2) detected: switched to vo=gpu-next + multi-threaded SW HEVC decode to attempt libplacebo processing (build-dependent RPU support)',
           ),
         );
         if (firstTime) {
           _showTransient(
             const FiraTransientFeedback(
               icon: Icons.hd_rounded,
-              label: 'Dolby Vision P5 · libplacebo',
+              label: 'Dolby Vision P5 · gpu-next',
               accentColor: FiraPalette.darkFlameGold,
             ),
           );
@@ -343,18 +436,20 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
         _androidDv5FixApplied = true;
         if (!kIsWeb && Platform.isAndroid) {
           _hwdecWatcher.setSuppressed(true);
+        } else if (settings.hwdecMode != FiraHwdecMode.software) {
+          _hwdecWatcher.setSuppressed(false);
         }
         unawaited(
           AppDiagnosticLog.instance.info(
             'Player',
-            'Dolby Vision Profile 5 (IPTPQc2) detected: attached portable IPT-PQ-c2 GLSL fallback shader on vo=gpu',
+            'Dolby Vision Profile 5 (IPTPQc2) detected: attached experimental static IPT-PQ-c2 GLSL shader on vo=gpu (no frame-level RPU metadata)',
           ),
         );
         if (firstTime) {
           _showTransient(
             const FiraTransientFeedback(
               icon: Icons.hd_rounded,
-              label: 'Dolby Vision P5 · GLSL Shader',
+              label: 'DoVi P5 · Experimental Shader',
               accentColor: FiraPalette.darkFlameGold,
             ),
           );
@@ -383,13 +478,13 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
       unawaited(
         AppDiagnosticLog.instance.info(
           'Player',
-          'vo=gpu-next unavailable after VO reinit: attached portable DoVi P5 GLSL fallback shader on vo=gpu',
+          'vo=gpu-next unavailable after VO reinit: attached experimental static DoVi P5 GLSL shader on vo=gpu (no frame-level RPU metadata)',
         ),
       );
       _showTransient(
         const FiraTransientFeedback(
           icon: Icons.hd_rounded,
-          label: 'Dolby Vision P5 · GLSL Shader',
+          label: 'DoVi P5 · Experimental Shader',
           accentColor: FiraPalette.darkFlameGold,
         ),
       );

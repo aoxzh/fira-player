@@ -1867,7 +1867,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get enginePlaybackBackendHint =>
-      '自动模式下：安卓端杜比视界 / HDR 影片自动走 Media3 SurfaceView 硬件直出点亮真 HDR，ASS 字幕与蓝光盘走 libmpv；PC 端自动走 gpu-next 原生 10-bit HDR 硬件表面。';
+      '自动模式下：安卓端已探测的 HDR10 / HLG 影片走 Media3 SurfaceView 硬件直出，杜比视界保守走 libmpv（ASS 字幕与蓝光盘亦走 libmpv）；libmpv 对杜比视界 P5 优先尝试 gpu-next，并可选启用实验性静态着色器回退；PC 端自动走 gpu-next 原生 10-bit HDR 硬件表面。';
 
   @override
   String get engineHdrToneMappingLabel => 'HDR / 杜比视界 色调映射';
@@ -4595,11 +4595,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get playerDoviShaderFallback => '杜比视界 P5 通用着色器回退';
+  String get playerDoviShaderFallback => '实验性杜比视界 P5 静态着色器';
 
   @override
   String get playerDoviShaderFallbackDesc =>
-      '在不支持 gpu-next 的设备上修复杜比视界 Profile 5 紫绿偏色。';
+      '对杜比视界 Profile 5 应用实验性静态颜色转换，不处理逐帧 RPU 元数据，结果可能不准确。';
 
   @override
   String get playerLowRamProfileBadge => '低内存自适应档位';
@@ -6968,7 +6968,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get enginePlaybackBackendHint =>
-      '自動模式下：Android 端杜比視界 / HDR 影片自動走 Media3 SurfaceView 硬體直出點亮真 HDR，ASS 字幕與藍光片走 libmpv；PC 端自動走 gpu-next 原生 10-bit HDR 硬體表面。';
+      '自動模式下：Android 端已探測的 HDR10 / HLG 影片走 Media3 SurfaceView 硬體直出，杜比視界保守走 libmpv（ASS 字幕與藍光片亦走 libmpv）；libmpv 對杜比視界 P5 優先嘗試 gpu-next，並可選啟用實驗性靜態著色器回退；PC 端自動走 gpu-next 原生 10-bit HDR 硬體表面。';
 
   @override
   String get engineHdrToneMappingLabel => 'HDR / 杜比視界 色調映射';
@@ -9699,11 +9699,11 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   }
 
   @override
-  String get playerDoviShaderFallback => '杜比視界 P5 跨平台著色器回退';
+  String get playerDoviShaderFallback => '實驗性杜比視界 P5 靜態著色器';
 
   @override
   String get playerDoviShaderFallbackDesc =>
-      '在不支援 gpu-next 的裝置上修正杜比視界 Profile 5 紫綠偏色。';
+      '對杜比視界 Profile 5 套用實驗性靜態色彩轉換，不處理逐幀 RPU 中繼資料，結果可能不準確。';
 
   @override
   String get playerLowRamProfileBadge => '低記憶體自適應設定檔';
@@ -12072,7 +12072,7 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get enginePlaybackBackendHint =>
-      '自動模式下：Android 端杜比視界 / HDR 影片自動走 Media3 SurfaceView 硬體直出點亮真 HDR，ASS 字幕與藍光片走 libmpv；PC 端自動走 gpu-next 原生 10-bit HDR 硬體表面。';
+      '自動模式下：Android 端已探測的 HDR10 / HLG 影片走 Media3 SurfaceView 硬體直出，杜比視界保守走 libmpv（ASS 字幕與藍光片亦走 libmpv）；libmpv 對杜比視界 P5 優先嘗試 gpu-next，並可選啟用實驗性靜態著色器回退；PC 端自動走 gpu-next 原生 10-bit HDR 硬體表面。';
 
   @override
   String get engineHdrToneMappingLabel => 'HDR / 杜比視界 色調映射';
@@ -14802,11 +14802,11 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   }
 
   @override
-  String get playerDoviShaderFallback => '杜比視界 P5 跨平台著色器回退';
+  String get playerDoviShaderFallback => '實驗性杜比視界 P5 靜態著色器';
 
   @override
   String get playerDoviShaderFallbackDesc =>
-      '在不支援 gpu-next 的裝置上修正杜比視界 Profile 5 紫綠偏色。';
+      '對杜比視界 Profile 5 套用實驗性靜態色彩轉換，不處理逐幀 RPU 中繼資料，結果可能不準確。';
 
   @override
   String get playerLowRamProfileBadge => '低記憶體自適應設定檔';

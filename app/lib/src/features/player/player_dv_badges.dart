@@ -162,6 +162,9 @@ String? resolveVideoOutputPathBadge({
     if (outIsPq || isNativeHdr) {
       return 'HDR10';
     }
+    if (isMedia3) {
+      return 'Unverified DV (Media3)';
+    }
     return 'Tone-Mapped SDR';
   }
 

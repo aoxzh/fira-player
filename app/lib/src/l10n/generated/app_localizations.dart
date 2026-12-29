@@ -3657,7 +3657,7 @@ abstract class AppLocalizations {
   /// No description provided for @enginePlaybackBackendHint.
   ///
   /// In en, this message translates to:
-  /// **'Auto uses Android Media3 SurfaceView (hardware Dolby Vision & 10-bit HDR) or PC gpu-next native HDR surface, and falls back to libmpv for ASS subtitles, Blu-ray menus & exotic codecs.'**
+  /// **'Auto uses Android Media3 SurfaceView for probed HDR10/HLG (keeping Dolby Vision on libmpv conservatively) or PC gpu-next native HDR surface, and falls back to libmpv for ASS subtitles, Blu-ray menus & exotic codecs. Dolby Vision P5 on libmpv attempts gpu-next with an opt-in experimental static shader fallback.'**
   String get enginePlaybackBackendHint;
 
   /// No description provided for @engineHdrToneMappingLabel.
@@ -8599,13 +8599,13 @@ abstract class AppLocalizations {
   /// No description provided for @playerDoviShaderFallback.
   ///
   /// In en, this message translates to:
-  /// **'Dolby Vision P5 Fallback Shader'**
+  /// **'Experimental Dolby Vision P5 Static Shader'**
   String get playerDoviShaderFallback;
 
   /// No description provided for @playerDoviShaderFallbackDesc.
   ///
   /// In en, this message translates to:
-  /// **'Fixes purple/green tint on Dolby Vision Profile 5 streams on devices without gpu-next.'**
+  /// **'Applies an experimental static color transform for Dolby Vision Profile 5. It does not apply frame-level RPU metadata and may be inaccurate.'**
   String get playerDoviShaderFallbackDesc;
 
   /// No description provided for @playerLowRamProfileBadge.
