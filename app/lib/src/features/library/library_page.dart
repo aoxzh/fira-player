@@ -81,7 +81,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   bool _shuffling = false;
   int? _lastAppliedCustomLibraryId;
   LibraryViewMode? _customLibraryViewModeOverride;
-  FiraMediaItem? _focusedTvItem;
+  final ValueNotifier<FiraMediaItem?> _focusedTvItem =
+      ValueNotifier<FiraMediaItem?>(null);
   List<FiraMediaItem> _latestVisibleItems = const [];
 
   // Incremental pagination state (for pages beyond page 0).
@@ -111,6 +112,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     _scrollController
       ..removeListener(_onScroll)
       ..dispose();
+    _focusedTvItem.dispose();
     super.dispose();
   }
 
@@ -150,7 +152,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     _pageRequestGen++;
     if (_scrollController.hasClients) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _scrollController.hasClients) {
+        if (mounted && _scrollController.positions.length == 1) {
           _scrollController.jumpTo(0);
         }
       });
@@ -196,6 +198,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
 
     final gen = _pageRequestGen;
     final offset = _nextOffset;
+    final wasFailed = _loadMoreFailed;
     setState(() {
       _loadingMore = true;
       _loadMoreFailed = false;
@@ -206,6 +209,20 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         limit: kLibraryPageSize,
         offset: offset,
       );
+      if (wasFailed) {
+        if (activeCustomId != null) {
+          ref.invalidate(
+            customLibraryItemsProvider(
+              CustomLibraryItemsRequest(
+                libraryId: activeCustomId,
+                filter: nextFilter,
+              ),
+            ),
+          );
+        } else {
+          ref.invalidate(filteredLibraryMediaProvider(nextFilter));
+        }
+      }
       final nextPage = activeCustomId != null
           ? await ref.read(
               customLibraryItemsProvider(
@@ -424,7 +441,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     LibraryGridDensity density,
     double maxCrossAxisExtent,
   ) {
-    if (!_scrollController.hasClients || items.isEmpty) return;
+    if (_scrollController.positions.length != 1 || items.isEmpty) return;
     final targetOffset =
         _lastHeaderExtent +
         computeLibraryAlphabetJumpOffset(
@@ -443,33 +460,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   Future<void> _rescanAllSources() async {
     if (_rescanningAll) return;
     setState(() => _rescanningAll = true);
-    final l10n = AppLocalizations.of(context);
-    var totalAdded = 0;
-    var totalUpdated = 0;
-    var failed = 0;
     try {
-      final core = ref.read(firaCoreProvider);
-      final sources = await core.listSources();
-      for (final src in sources.where(
-        (s) => s.enabled && s.scanMode != 'direct',
-      )) {
-        if (!mounted) break;
-        try {
-          final (added, updated) = await core.scanSource(src.id);
-          totalAdded += added;
-          totalUpdated += updated;
-        } catch (_) {
-          failed++;
-        }
-      }
-      if (!mounted) return;
-      invalidateAllLibraryProviders(ref);
-      final msg = failed > 0
-          ? l10n.sourcesScanAllWithErrors(totalAdded, totalUpdated, failed)
-          : l10n.sourcesScanAllSummary(totalAdded, totalUpdated);
-      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(msg)));
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('$e')));
+      await runLibraryRescanAllSources(context, ref);
     } finally {
       if (mounted) setState(() => _rescanningAll = false);
     }
@@ -492,7 +484,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   }
 
   void _setTvFocusedItem(FiraMediaItem item) {
-    if (_focusedTvItem?.id != item.id) setState(() => _focusedTvItem = item);
+    if (_focusedTvItem.value?.id != item.id) _focusedTvItem.value = item;
   }
 
   Future<void> _rescanCustomLibrary(FiraCustomLibrary library) async {
@@ -646,13 +638,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       audioSpecsByItemId: _audioSpecsCache,
     );
     _latestVisibleItems = orderedForHeader;
-    final activeTvSpotlightItem = isTv && orderedForHeader.isNotEmpty
-        ? (orderedForHeader
-                .where((m) => m.id == _focusedTvItem?.id)
-                .firstOrNull ??
-            _focusedTvItem ??
-            orderedForHeader.first)
-        : null;
+    final hasTvSpotlight = isTv && orderedForHeader.isNotEmpty;
 
     SliverToBoxAdapter sliverPad(Widget child, {double top = 0, double bottom = FiraSpacing.xs + 2}) =>
         SliverToBoxAdapter(
@@ -687,7 +673,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             onSelected: (v) => _handleToolAction(v, activeCustomLibrary),
           ),
         ),
-        top: isTv && activeTvSpotlightItem != null ? FiraSpacing.sm : FiraSpacing.xl,
+        top: hasTvSpotlight ? FiraSpacing.sm : FiraSpacing.xl,
         bottom: FiraSpacing.md,
       ),
       if (customLibraries.isNotEmpty || activeCustomLibrary != null)
@@ -810,8 +796,19 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (isTv && activeTvSpotlightItem != null)
-          TvSpotlightHeader(item: activeTvSpotlightItem),
+        if (hasTvSpotlight)
+          ValueListenableBuilder<FiraMediaItem?>(
+            valueListenable: _focusedTvItem,
+            builder: (_, focused, _) {
+              final spotlight =
+                  orderedForHeader
+                      .where((m) => m.id == focused?.id)
+                      .firstOrNull ??
+                  focused ??
+                  orderedForHeader.first;
+              return TvSpotlightHeader(item: spotlight);
+            },
+          ),
         Expanded(
           child: itemsAsync.when(
             loading: () => wrapWithHeaderSlivers(
@@ -840,24 +837,23 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 pose: FiraMascotPose.shocked,
                 title: l10n.navLibrary,
                 body: err.toString(),
+                primaryAction: FilledButton.icon(
+                  key: const Key('library_error_retry_btn'),
+                  onPressed: () => invalidateAllLibraryProviders(ref),
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: Text(l10n.updaterRetry),
+                ),
               ),
               key: const Key('library_error_scroll_view'),
             ),
             data: (page0) {
-              final combined = _extraItems.isEmpty
-                  ? page0
-                  : <FiraMediaItem>[...page0, ..._extraItems];
-              _scheduleAudioSpecProbing(combined);
-              final items = _facets.applyToItems(
-                combined,
-                knownUnmatchedIds: unmatchedIds,
-                audioSpecsByItemId: _audioSpecsCache,
-              );
+              _scheduleAudioSpecProbing(combinedForHeader);
+              final items = orderedForHeader;
               final canLoadMore =
                   !_exhausted && page0.length >= kLibraryPageSize;
               final waitingForAudioProbes =
                   _facets.audioSpecs.isNotEmpty &&
-                  combined.any(
+                  combinedForHeader.any(
                     (m) => m.id > 0 && !_audioSpecsCache.containsKey(m.id),
                   );
               final shouldAutoFetchNextPage =
@@ -918,7 +914,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 );
               } else {
                 content = LibraryMediaScrollView(
-                  key: ValueKey('lib_content_$filterTransitionKey'),
+                  key: const ValueKey('lib_content'),
                   scrollController: _scrollController,
                   headerSlivers: headerSlivers,
                   items: items,
@@ -930,6 +926,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   backdropMaxExtent: backdropMaxExtent,
                   canLoadMore: canLoadMore,
                   loadingMore: _loadingMore,
+                  loadMoreFailed: _loadMoreFailed,
                   selectionMode: batchState.active,
                   selectedIds: batchState.selectedIds,
                   onToggleSelectItem: (item, {required shiftRange}) => ref

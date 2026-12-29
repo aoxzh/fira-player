@@ -5037,4 +5037,7 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get mediaDetailMetadataLockedHint =>
       'ローカル NFO の lockdata で保護されているため、自動取得で上書きされません。';
+
+  @override
+  String get homeRemovedFromContinueWatching => '視聴中から削除しました';
 }

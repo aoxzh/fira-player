@@ -417,7 +417,7 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
               en: 'Cinema Discovery uses your personal TMDB key stored securely in OS keychain to browse trending titles, trailers, and highlight items already in your local/NAS library.',
               zhHans: '影院发现使用您保存在系统钥匙串中的个人 TMDB 密钥拉取热门榜单与官方预告片，并自动标注片库中已拥有的影片。',
               zhHant: '影院探索使用您儲存在系統鑰匙圈中的個人 TMDB 金鑰取得熱門榜單與官方預告片，並自動標註片庫中已擁有的影片。',
-              ja: 'OS キーチェーンに保存された個人の TMDB キーを使用してトレンドや公式予告編を取得し、ローカル片庫の一致作品を表示します。',
+              ja: 'OS キーチェーンに保存された個人の TMDB キーを使用してトレンドや公式予告編を取得し、ローカルライブラリの一致作品を表示します。',
             ),
             mascotSize: 112,
           ),
@@ -465,12 +465,15 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
     double gutter,
     List<FiraDiscoverMediaCard> items,
   ) {
+    final bottomClearance = FiraAdaptiveInfo.of(
+      context,
+    ).shellBottomClearanceFor(context);
     return GridView.builder(
       padding: EdgeInsets.fromLTRB(
         gutter,
         FiraSpacing.xs,
         gutter,
-        MediaQuery.paddingOf(context).bottom + FiraSpacing.xxl,
+        bottomClearance,
       ),
       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
         maxCrossAxisExtent: 190,
@@ -481,65 +484,69 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
       itemCount: items.length,
       itemBuilder: (ctx, idx) {
         final card = items[idx];
-        return FiraSurfaceCard(
-          key: Key('discover_card_${card.tmdbId}'),
-          padding: EdgeInsets.zero,
-          onTap: () => showDiscoverDetailSheet(
-            context,
-            card: card,
-            onOpenLibraryItem: widget.onOpenLibraryItem,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Container(
-                      color: colors.surfaceElevated,
-                      child: card.posterUrl != null &&
-                              card.posterUrl!.isNotEmpty
-                          ? Image.network(
-                              card.posterUrl!,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, _, _) => Icon(
+        return RepaintBoundary(
+          child: FiraSurfaceCard(
+            key: Key('discover_card_${card.tmdbId}'),
+            padding: EdgeInsets.zero,
+            onTap: () => showDiscoverDetailSheet(
+              context,
+              card: card,
+              onOpenLibraryItem: widget.onOpenLibraryItem,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Container(
+                        color: colors.surfaceElevated,
+                        child: card.posterUrl != null &&
+                                card.posterUrl!.isNotEmpty
+                            ? Image.network(
+                                card.posterUrl!,
+                                fit: BoxFit.cover,
+                                cacheWidth: 360,
+                                gaplessPlayback: true,
+                                filterQuality: FilterQuality.low,
+                                errorBuilder: (_, _, _) => Icon(
+                                  Icons.movie_outlined,
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              )
+                            : Icon(
                                 Icons.movie_outlined,
                                 color: colors.onSurfaceVariant,
                               ),
-                            )
-                          : Icon(
-                              Icons.movie_outlined,
-                              color: colors.onSurfaceVariant,
+                      ),
+                      if (card.isInLibrary)
+                        Positioned(
+                          top: FiraSpacing.xs,
+                          left: FiraSpacing.xs,
+                          child: FiraMetaTag(
+                            key: Key('discover_in_library_badge_${card.tmdbId}'),
+                            label: pluginText(
+                              context,
+                              en: 'In Library',
+                              zhHans: '片库已有',
+                              zhHant: '片庫已有',
+                              ja: 'ライブラリ済',
                             ),
-                    ),
-                    if (card.isInLibrary)
-                      Positioned(
-                        top: FiraSpacing.xs,
-                        left: FiraSpacing.xs,
-                        child: FiraMetaTag(
-                          key: Key('discover_in_library_badge_${card.tmdbId}'),
-                          label: pluginText(
-                            context,
-                            en: 'In Library',
-                            zhHans: '片库已有',
-                            zhHant: '片庫已有',
-                            ja: '片庫あり',
+                            tone: FiraMetaTagTone.success,
                           ),
-                          tone: FiraMetaTagTone.success,
                         ),
-                      ),
-                    if (card.rating != null && card.rating! > 0)
-                      Positioned(
-                        bottom: FiraSpacing.xs,
-                        right: FiraSpacing.xs,
-                        child: FiraMetaTag(
-                          label: '★ ${card.rating!.toStringAsFixed(1)}',
+                      if (card.rating != null && card.rating! > 0)
+                        Positioned(
+                          bottom: FiraSpacing.xs,
+                          right: FiraSpacing.xs,
+                          child: FiraCinemaOverlayBadge(
+                            label: '★ ${card.rating!.toStringAsFixed(1)}',
+                          ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
               Padding(
                 padding: const EdgeInsets.all(FiraSpacing.sm),
                 child: Column(
@@ -568,6 +575,7 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
               ),
             ],
           ),
+        ),
         );
       },
     );

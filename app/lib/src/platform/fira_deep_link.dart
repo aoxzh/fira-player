@@ -581,11 +581,12 @@ Future<bool> dispatchRawFiraDeepLink(
   );
 }
 
-/// 执行已校验的 [FiraDeepLink] 动作。
-Future<bool> dispatchFiraDeepLink(
+/// 执行已校验的 [FiraDeepLink] 动作（安全使用 [ProviderContainer]，即使发起对话框已关闭也不会触碰已释放的 `WidgetRef`）。
+Future<bool> dispatchFiraDeepLinkInContainer(
   BuildContext context,
-  WidgetRef ref,
+  ProviderContainer container,
   FiraDeepLink link, {
+  WidgetRef? ref,
   void Function(int tabIndex)? onNavigateTab,
   @visibleForTesting void Function(FiraPlaybackTarget target)? onPlayTargetForTest,
   @visibleForTesting void Function(FiraMediaDetail detail)? onOpenDetailForTest,
@@ -593,7 +594,7 @@ Future<bool> dispatchFiraDeepLink(
   @visibleForTesting void Function(Uri url)? onOpenUrlForTest,
   @visibleForTesting void Function(FiraDeepLinkRuleImport rule)? onImportRuleForTest,
 }) async {
-  final core = ref.read(firaCoreProvider);
+  final core = container.read(firaCoreProvider);
   final locale = Localizations.localeOf(context);
   final l10n = Localizations.of<AppLocalizations>(context, AppLocalizations);
   unawaited(
@@ -609,9 +610,9 @@ Future<bool> dispatchFiraDeepLink(
 
   FiraUserProfile? activeProfile;
   try {
-    activeProfile = await ref.read(activeFamilyProfileProvider.future);
+    activeProfile = await container.read(activeFamilyProfileProvider.future);
   } catch (_) {
-    activeProfile = ref.read(activeFamilyProfileProvider).asData?.value;
+    activeProfile = container.read(activeFamilyProfileProvider).asData?.value;
   }
   final isKids = activeProfile?.isKids ?? false;
   final isProfileRestricted =
@@ -821,7 +822,8 @@ Future<bool> dispatchFiraDeepLink(
         return false;
       }
       final isAppStore =
-          kFiraIsAppStoreBuild || ref.read(communityAppStoreChannelProvider);
+          kFiraIsAppStoreBuild ||
+          container.read(communityAppStoreChannelProvider);
       if (isAppStore) {
         showSnack(
           l10n?.deepLinkAppStoreBlockedRuleImport ??
@@ -894,9 +896,9 @@ Future<bool> dispatchFiraDeepLink(
       if (confirmed != true || !context.mounted) return false;
       try {
         final imported = await core.pluginImportRule(link.shareCode);
-        ref.invalidate(pluginsProvider);
-        ref.invalidate(channelPluginsProvider('open_source'));
-        ref.read(libraryRefreshTickProvider.notifier).bump();
+        container.invalidate(pluginsProvider);
+        container.invalidate(channelPluginsProvider('open_source'));
+        container.read(libraryRefreshTickProvider.notifier).bump();
         showSnack(
           deepLinkLocalized(
             locale,
@@ -913,6 +915,30 @@ Future<bool> dispatchFiraDeepLink(
       }
   }
 }
+
+/// 执行已校验的 [FiraDeepLink] 动作。
+Future<bool> dispatchFiraDeepLink(
+  BuildContext context,
+  WidgetRef ref,
+  FiraDeepLink link, {
+  void Function(int tabIndex)? onNavigateTab,
+  @visibleForTesting void Function(FiraPlaybackTarget target)? onPlayTargetForTest,
+  @visibleForTesting void Function(FiraMediaDetail detail)? onOpenDetailForTest,
+  @visibleForTesting void Function(String query)? onOpenSearchForTest,
+  @visibleForTesting void Function(Uri url)? onOpenUrlForTest,
+  @visibleForTesting void Function(FiraDeepLinkRuleImport rule)? onImportRuleForTest,
+}) => dispatchFiraDeepLinkInContainer(
+  context,
+  ProviderScope.containerOf(context, listen: false),
+  link,
+  ref: ref,
+  onNavigateTab: onNavigateTab,
+  onPlayTargetForTest: onPlayTargetForTest,
+  onOpenDetailForTest: onOpenDetailForTest,
+  onOpenSearchForTest: onOpenSearchForTest,
+  onOpenUrlForTest: onOpenUrlForTest,
+  onImportRuleForTest: onImportRuleForTest,
+);
 
 class _DeepLinkSearchRoutePage extends StatelessWidget {
   const _DeepLinkSearchRoutePage({

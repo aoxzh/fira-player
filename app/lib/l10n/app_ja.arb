@@ -1528,5 +1528,6 @@
   "sourcesCopyErrorBtn": "エラーをコピー",
   "sourcesErrorCopied": "エラー詳細をクリップボードにコピーしました",
   "mediaDetailMetadataLocked": "メタデータロック済み",
-  "mediaDetailMetadataLockedHint": "ローカル NFO の lockdata で保護されているため、自動取得で上書きされません。"
+  "mediaDetailMetadataLockedHint": "ローカル NFO の lockdata で保護されているため、自動取得で上書きされません。",
+  "homeRemovedFromContinueWatching": "視聴中から削除しました"
 }

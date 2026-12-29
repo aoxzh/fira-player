@@ -46,7 +46,8 @@ class SettingsPage extends ConsumerStatefulWidget {
 }
 
 class _SettingsPageState extends ConsumerState<SettingsPage> {
-  _SettingsCategory _selectedCategory = _SettingsCategory.appearance;
+  final ValueNotifier<_SettingsCategory> _selectedCategory =
+      ValueNotifier<_SettingsCategory>(_SettingsCategory.appearance);
   final TextEditingController _searchCtrl = TextEditingController();
   final ScrollController _detailScrollController = ScrollController();
   String _searchQuery = '';
@@ -66,6 +67,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _detailScrollController
       ..removeListener(_onDetailScroll)
       ..dispose();
+    _selectedCategory.dispose();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -77,11 +79,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   void _onDetailScroll() {
     if (_programmaticJump || _searchQuery.isNotEmpty || !mounted) return;
-    if (_detailScrollController.hasClients) {
+    if (_detailScrollController.positions.length == 1) {
       final pos = _detailScrollController.position;
       if (pos.maxScrollExtent > 0 && pos.pixels >= pos.maxScrollExtent - 8) {
-        if (_selectedCategory != _SettingsCategory.about) {
-          setState(() => _selectedCategory = _SettingsCategory.about);
+        if (_selectedCategory.value != _SettingsCategory.about) {
+          _selectedCategory.value = _SettingsCategory.about;
         }
         return;
       }
@@ -103,8 +105,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       }
     }
     final resolved = best ?? _SettingsCategory.appearance;
-    if (resolved != _selectedCategory) {
-      setState(() => _selectedCategory = resolved);
+    if (resolved != _selectedCategory.value) {
+      _selectedCategory.value = resolved;
     }
   }
 
@@ -112,9 +114,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final wasFiltering = _searchQuery.isNotEmpty;
     if (wasFiltering) {
       _searchCtrl.clear();
-      _searchQuery = '';
+      setState(() => _searchQuery = '');
     }
-    setState(() => _selectedCategory = category);
+    _selectedCategory.value = category;
 
     void performScroll() {
       if (!mounted) return;
@@ -431,20 +433,24 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ],
               buildQuickSearchBar(),
               if (!twoPane && !isFiltering) ...[
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      for (var i = 0; i < categories.length; i++) ...[
-                        if (i > 0) const SizedBox(width: FiraSpacing.xs + 2),
-                        ChoiceChip(
-                          avatar: Icon(categories[i].$2, size: 16),
-                          label: Text(categories[i].$3),
-                          selected: _selectedCategory == categories[i].$1,
-                          onSelected: (_) => _jumpTo(categories[i].$1),
-                        ),
+                ValueListenableBuilder<_SettingsCategory>(
+                  valueListenable: _selectedCategory,
+                  builder: (_, selectedCat, _) => SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (var i = 0; i < categories.length; i++) ...[
+                          if (i > 0)
+                            const SizedBox(width: FiraSpacing.xs + 2),
+                          ChoiceChip(
+                            avatar: Icon(categories[i].$2, size: 16),
+                            label: Text(categories[i].$3),
+                            selected: selectedCat == categories[i].$1,
+                            onSelected: (_) => _jumpTo(categories[i].$1),
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
                 const SizedBox(height: FiraSpacing.lg),
@@ -918,15 +924,23 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ),
               ),
             ),
-            for (final c in categories)
-              SettingsNavRailItem(
-                key: Key('settings_nav_${c.$1.name}'),
-                icon: c.$2,
-                label: c.$3,
-                selected: _selectedCategory == c.$1,
-                disableAnim: disableAnim,
-                onTap: () => _jumpTo(c.$1),
+            ValueListenableBuilder<_SettingsCategory>(
+              valueListenable: _selectedCategory,
+              builder: (_, selectedCat, _) => Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final c in categories)
+                    SettingsNavRailItem(
+                      key: Key('settings_nav_${c.$1.name}'),
+                      icon: c.$2,
+                      label: c.$3,
+                      selected: selectedCat == c.$1,
+                      disableAnim: disableAnim,
+                      onTap: () => _jumpTo(c.$1),
+                    ),
+                ],
               ),
+            ),
           ],
         ),
       ),

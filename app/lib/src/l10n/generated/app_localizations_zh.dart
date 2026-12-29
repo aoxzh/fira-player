@@ -4970,6 +4970,9 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get mediaDetailMetadataLockedHint =>
       '受本地 NFO lockdata 保护，自动刮削不会覆盖当前元数据。';
+
+  @override
+  String get homeRemovedFromContinueWatching => '已从继续观看移除';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -9942,6 +9945,9 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   @override
   String get mediaDetailMetadataLockedHint =>
       '受本機 NFO lockdata 保護，自動刮削不會覆蓋目前中繼資料。';
+
+  @override
+  String get homeRemovedFromContinueWatching => '已從繼續觀看移除';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -14913,4 +14919,7 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
   @override
   String get mediaDetailMetadataLockedHint =>
       '受本機 NFO lockdata 保護，自動刮削不會覆蓋目前中繼資料。';
+
+  @override
+  String get homeRemovedFromContinueWatching => '已從繼續觀看移除';
 }

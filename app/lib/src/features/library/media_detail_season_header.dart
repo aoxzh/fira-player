@@ -65,6 +65,7 @@ class MediaDetailClearlogoOrTitle extends StatelessWidget {
 
     final maxH = compactTitle ? 48.0 : 72.0;
     final maxW = compactTitle ? 240.0 : 380.0;
+    final cacheW = compactTitle ? 480 : 760;
     final isHttp =
         trimmed.startsWith('http://') || trimmed.startsWith('https://');
 
@@ -74,6 +75,7 @@ class MediaDetailClearlogoOrTitle extends StatelessWidget {
             key: const Key('media_detail_clearlogo_image'),
             fit: BoxFit.contain,
             alignment: Alignment.centerLeft,
+            cacheWidth: cacheW,
             gaplessPlayback: true,
             filterQuality: FilterQuality.medium,
             errorBuilder: (_, _, _) => _buildTextFallback(),
@@ -83,6 +85,7 @@ class MediaDetailClearlogoOrTitle extends StatelessWidget {
             key: const Key('media_detail_clearlogo_image'),
             fit: BoxFit.contain,
             alignment: Alignment.centerLeft,
+            cacheWidth: cacheW,
             gaplessPlayback: true,
             filterQuality: FilterQuality.medium,
             errorBuilder: (_, _, _) => _buildTextFallback(),

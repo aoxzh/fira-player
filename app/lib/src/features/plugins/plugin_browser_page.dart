@@ -402,6 +402,9 @@ class _PluginBrowserPageState extends ConsumerState<PluginBrowserPage> {
                                     ? Image.network(
                                         entry.artworkUrl!,
                                         fit: BoxFit.cover,
+                                        cacheWidth: 192,
+                                        gaplessPlayback: true,
+                                        filterQuality: FilterQuality.low,
                                         errorBuilder: (_, _, _) => Icon(
                                           entry.isFolder
                                               ? Icons.folder_rounded

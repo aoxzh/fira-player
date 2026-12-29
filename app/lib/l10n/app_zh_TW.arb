@@ -1528,5 +1528,6 @@
   "sourcesCopyErrorBtn": "複製錯誤",
   "sourcesErrorCopied": "已複製錯誤詳情至剪貼簿",
   "mediaDetailMetadataLocked": "中繼資料已鎖定",
-  "mediaDetailMetadataLockedHint": "受本機 NFO lockdata 保護，自動刮削不會覆蓋目前中繼資料。"
+  "mediaDetailMetadataLockedHint": "受本機 NFO lockdata 保護，自動刮削不會覆蓋目前中繼資料。",
+  "homeRemovedFromContinueWatching": "已從繼續觀看移除"
 }

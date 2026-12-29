@@ -742,6 +742,7 @@ class SearchGlassInputBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final colors = context.firaColors;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final locale = Localizations.localeOf(context);
     final dur = FiraMotion.resolveDuration(context, FiraDurations.fast);
     final showTvDpadKeyboard = isTv && !useSystemIme;
@@ -764,7 +765,12 @@ class SearchGlassInputBar extends StatelessWidget {
             tier: FiraGlassTier.pill,
             enableDesktopBlur: true,
             showShadow: true,
-            tintColor: focused ? colors.accent.withValues(alpha: 0.08) : null,
+            tintColor: focused
+                ? Color.alphaBlend(
+                    colors.accent.withValues(alpha: isDark ? 0.14 : 0.08),
+                    colors.surfaceElevated,
+                  )
+                : null,
             rimWidth: focused ? 1.25 : 0.75,
             borderRadius: BorderRadius.circular(FiraRadius.pill),
             padding: const EdgeInsets.symmetric(

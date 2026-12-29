@@ -1528,5 +1528,6 @@
   "sourcesCopyErrorBtn": "复制错误",
   "sourcesErrorCopied": "已复制错误详情到剪贴板",
   "mediaDetailMetadataLocked": "元数据已锁定",
-  "mediaDetailMetadataLockedHint": "受本地 NFO lockdata 保护，自动刮削不会覆盖当前元数据。"
+  "mediaDetailMetadataLockedHint": "受本地 NFO lockdata 保护，自动刮削不会覆盖当前元数据。",
+  "homeRemovedFromContinueWatching": "已从继续观看移除"
 }

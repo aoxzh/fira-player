@@ -57,9 +57,8 @@ class HomeHorizontalShelf extends StatefulWidget {
 
 class _HomeHorizontalShelfState extends State<HomeHorizontalShelf> {
   final ScrollController _controller = ScrollController();
-  bool _canScrollLeft = false;
-  bool _canScrollRight = false;
-  bool _hovered = false;
+  final ValueNotifier<({bool left, bool right, bool hovered})> _paddleState =
+      ValueNotifier((left: false, right: false, hovered: false));
 
   @override
   void initState() {
@@ -77,21 +76,26 @@ class _HomeHorizontalShelfState extends State<HomeHorizontalShelf> {
   }
 
   void _syncScrollHints() {
-    if (!mounted || !_controller.hasClients) return;
+    if (!mounted || _controller.positions.length != 1) return;
     final pos = _controller.position;
     final left = pos.pixels > 6;
     final right =
         pos.maxScrollExtent > 6 && pos.pixels < pos.maxScrollExtent - 6;
-    if (left != _canScrollLeft || right != _canScrollRight) {
-      setState(() {
-        _canScrollLeft = left;
-        _canScrollRight = right;
-      });
+    final cur = _paddleState.value;
+    if (left != cur.left || right != cur.right) {
+      _paddleState.value = (left: left, right: right, hovered: cur.hovered);
+    }
+  }
+
+  void _setHovered(bool hovered) {
+    final cur = _paddleState.value;
+    if (cur.hovered != hovered) {
+      _paddleState.value = (left: cur.left, right: cur.right, hovered: hovered);
     }
   }
 
   Future<void> _scrollBy(double direction) async {
-    if (!_controller.hasClients) return;
+    if (_controller.positions.length != 1) return;
     final pos = _controller.position;
     final delta = (pos.viewportDimension * 0.75).clamp(240.0, 820.0);
     final target = (pos.pixels + direction * delta).clamp(
@@ -111,7 +115,7 @@ class _HomeHorizontalShelfState extends State<HomeHorizontalShelf> {
   }
 
   void _handlePointerSignal(PointerSignalEvent event) {
-    if (event is! PointerScrollEvent || !_controller.hasClients) return;
+    if (event is! PointerScrollEvent || _controller.positions.length != 1) return;
     final dx = event.scrollDelta.dx;
     final dy = event.scrollDelta.dy;
     final shiftHeld = HardwareKeyboard.instance.isShiftPressed;
@@ -133,6 +137,7 @@ class _HomeHorizontalShelfState extends State<HomeHorizontalShelf> {
   void dispose() {
     _controller.removeListener(_syncScrollHints);
     _controller.dispose();
+    _paddleState.dispose();
     super.dispose();
   }
 
@@ -141,8 +146,6 @@ class _HomeHorizontalShelfState extends State<HomeHorizontalShelf> {
     final isDesktop = FiraMotion.isDesktopPlatform(context);
     final reduce = FiraMotion.reduceMotionOf(context);
     final canvasBg = Theme.of(context).scaffoldBackgroundColor;
-    final showLeft = isDesktop && _canScrollLeft;
-    final showRight = isDesktop && _canScrollRight;
     final prefix = widget.chevronKeyPrefix;
     final locale = Localizations.localeOf(context);
     final scrollLeftTooltip = deepLinkLocalized(
@@ -160,118 +163,137 @@ class _HomeHorizontalShelfState extends State<HomeHorizontalShelf> {
       ja: '右にスクロール',
     );
 
+    final listChild = Listener(
+      onPointerSignal: isDesktop ? _handlePointerSignal : null,
+      child: NotificationListener<ScrollMetricsNotification>(
+        onNotification: (_) {
+          _syncScrollHints();
+          return false;
+        },
+        child: ScrollConfiguration(
+          behavior: const _HomeShelfScrollBehavior(),
+          child: ListView.separated(
+            controller: _controller,
+            scrollCacheExtent: const ScrollCacheExtent.pixels(420),
+            padding: EdgeInsets.fromLTRB(
+              widget.horizontalPadding,
+              6,
+              widget.horizontalPadding,
+              widget.bottomPadding,
+            ),
+            scrollDirection: Axis.horizontal,
+            itemCount: widget.itemCount,
+            separatorBuilder: (_, _) => SizedBox(width: widget.itemSpacing),
+            itemBuilder: widget.itemBuilder,
+          ),
+        ),
+      ),
+    );
+
     final shelf = SizedBox(
       height: widget.height,
       child: Stack(
         children: [
-          Listener(
-            onPointerSignal: isDesktop ? _handlePointerSignal : null,
-            child: NotificationListener<ScrollMetricsNotification>(
-              onNotification: (_) {
-                _syncScrollHints();
-                return false;
-              },
-              child: ScrollConfiguration(
-                behavior: const _HomeShelfScrollBehavior(),
-                child: ListView.separated(
-                  controller: _controller,
-                  padding: EdgeInsets.fromLTRB(
-                    widget.horizontalPadding,
-                    6,
-                    widget.horizontalPadding,
-                    widget.bottomPadding,
-                  ),
-                  scrollDirection: Axis.horizontal,
-                  itemCount: widget.itemCount,
-                  separatorBuilder: (_, _) =>
-                      SizedBox(width: widget.itemSpacing),
-                  itemBuilder: widget.itemBuilder,
-                ),
-              ),
-            ),
-          ),
-          if (isDesktop) ...[
-            // Subtle left edge fade scrim + glass paddle
-            Positioned(
-              left: 0,
-              top: 0,
-              bottom: widget.bottomPadding + 24,
-              width: 56,
-              child: IgnorePointer(
-                ignoring: !showLeft,
-                child: AnimatedOpacity(
-                  opacity: showLeft ? (_hovered ? 1.0 : 0.72) : 0.0,
-                  duration: reduce ? Duration.zero : FiraDurations.fast,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.centerLeft,
-                        end: Alignment.centerRight,
-                        colors: [
-                          canvasBg.withValues(alpha: _hovered ? 0.78 : 0.32),
-                          Colors.transparent,
-                        ],
-                      ),
-                    ),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Padding(
-                        padding: const EdgeInsets.only(left: FiraSpacing.sm),
-                        child: _ShelfPaddleButton(
-                          key: prefix != null
-                              ? Key('${prefix}_scroll_left')
-                              : null,
-                          icon: Icons.chevron_left_rounded,
-                          tooltip: scrollLeftTooltip,
-                          onTap: () => _scrollBy(-1),
+          listChild,
+          if (isDesktop)
+            Positioned.fill(
+              child: ValueListenableBuilder<
+                ({bool left, bool right, bool hovered})
+              >(
+                valueListenable: _paddleState,
+                builder: (context, ps, _) => Stack(
+                  fit: StackFit.expand,
+                  children: [
+                  Positioned(
+                    left: 0,
+                    top: 0,
+                    bottom: widget.bottomPadding + 24,
+                    width: 56,
+                    child: IgnorePointer(
+                      ignoring: !ps.left,
+                      child: AnimatedOpacity(
+                        opacity: ps.left ? (ps.hovered ? 1.0 : 0.72) : 0.0,
+                        duration: reduce ? Duration.zero : FiraDurations.fast,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.centerLeft,
+                              end: Alignment.centerRight,
+                              colors: [
+                                canvasBg.withValues(
+                                  alpha: ps.hovered ? 0.78 : 0.32,
+                                ),
+                                Colors.transparent,
+                              ],
+                            ),
+                          ),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Padding(
+                              padding: const EdgeInsets.only(
+                                left: FiraSpacing.sm,
+                              ),
+                              child: _ShelfPaddleButton(
+                                key: prefix != null
+                                    ? Key('${prefix}_scroll_left')
+                                    : null,
+                                icon: Icons.chevron_left_rounded,
+                                tooltip: scrollLeftTooltip,
+                                onTap: () => _scrollBy(-1),
+                              ),
+                            ),
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              ),
-            ),
-            // Subtle right edge fade scrim + glass paddle
-            Positioned(
-              right: 0,
-              top: 0,
-              bottom: widget.bottomPadding + 24,
-              width: 56,
-              child: IgnorePointer(
-                ignoring: !showRight,
-                child: AnimatedOpacity(
-                  opacity: showRight ? (_hovered ? 1.0 : 0.72) : 0.0,
-                  duration: reduce ? Duration.zero : FiraDurations.fast,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.centerRight,
-                        end: Alignment.centerLeft,
-                        colors: [
-                          canvasBg.withValues(alpha: _hovered ? 0.78 : 0.32),
-                          Colors.transparent,
-                        ],
-                      ),
-                    ),
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: Padding(
-                        padding: const EdgeInsets.only(right: FiraSpacing.sm),
-                        child: _ShelfPaddleButton(
-                          key: prefix != null
-                              ? Key('${prefix}_scroll_right')
-                              : null,
-                          icon: Icons.chevron_right_rounded,
-                          tooltip: scrollRightTooltip,
-                          onTap: () => _scrollBy(1),
+                  Positioned(
+                    right: 0,
+                    top: 0,
+                    bottom: widget.bottomPadding + 24,
+                    width: 56,
+                    child: IgnorePointer(
+                      ignoring: !ps.right,
+                      child: AnimatedOpacity(
+                        opacity: ps.right ? (ps.hovered ? 1.0 : 0.72) : 0.0,
+                        duration: reduce ? Duration.zero : FiraDurations.fast,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.centerRight,
+                              end: Alignment.centerLeft,
+                              colors: [
+                                canvasBg.withValues(
+                                  alpha: ps.hovered ? 0.78 : 0.32,
+                                ),
+                                Colors.transparent,
+                              ],
+                            ),
+                          ),
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: Padding(
+                              padding: const EdgeInsets.only(
+                                right: FiraSpacing.sm,
+                              ),
+                              child: _ShelfPaddleButton(
+                                key: prefix != null
+                                    ? Key('${prefix}_scroll_right')
+                                    : null,
+                                icon: Icons.chevron_right_rounded,
+                                tooltip: scrollRightTooltip,
+                                onTap: () => _scrollBy(1),
+                              ),
+                            ),
+                          ),
+                          ),
                         ),
                       ),
                     ),
-                  ),
+                  ],
                 ),
               ),
             ),
-          ],
         ],
       ),
     );
@@ -279,8 +301,8 @@ class _HomeHorizontalShelfState extends State<HomeHorizontalShelf> {
     if (!isDesktop) return RepaintBoundary(child: shelf);
     return RepaintBoundary(
       child: MouseRegion(
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
+        onEnter: (_) => _setHovered(true),
+        onExit: (_) => _setHovered(false),
         child: shelf,
       ),
     );

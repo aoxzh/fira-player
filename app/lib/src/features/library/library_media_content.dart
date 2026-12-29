@@ -2,6 +2,7 @@
 // scrubber and pagination footer.
 
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
@@ -95,6 +96,7 @@ class LibraryMediaScrollView extends StatelessWidget {
     required this.backdropMaxExtent,
     required this.canLoadMore,
     required this.loadingMore,
+    this.loadMoreFailed = false,
     required this.onViewportMeasured,
     required this.onOpenItem,
     required this.onFocusedTvItem,
@@ -119,6 +121,7 @@ class LibraryMediaScrollView extends StatelessWidget {
   final double backdropMaxExtent;
   final bool canLoadMore;
   final bool loadingMore;
+  final bool loadMoreFailed;
   final void Function(double viewportWidth, double gutter) onViewportMeasured;
   final ValueChanged<FiraMediaItem> onOpenItem;
   final ValueChanged<FiraMediaItem> onFocusedTvItem;
@@ -306,10 +309,22 @@ class LibraryMediaScrollView extends StatelessWidget {
                             child: CircularProgressIndicator(strokeWidth: 2.2),
                           )
                         : OutlinedButton.icon(
-                            key: const Key('library_load_more_btn'),
+                            key: Key(
+                              loadMoreFailed
+                                  ? 'library_load_more_retry_btn'
+                                  : 'library_load_more_btn',
+                            ),
                             onPressed: onLoadMore,
-                            icon: const Icon(Icons.expand_more_rounded),
-                            label: Text(l10n.libraryLoadMore),
+                            icon: Icon(
+                              loadMoreFailed
+                                  ? Icons.refresh_rounded
+                                  : Icons.expand_more_rounded,
+                            ),
+                            label: Text(
+                              loadMoreFailed
+                                  ? l10n.updaterRetry
+                                  : l10n.libraryLoadMore,
+                            ),
                           ),
                   ),
                 ),
@@ -409,4 +424,41 @@ Widget buildLibraryEmptyContentView({
     ),
     key: ValueKey('lib_empty_$filterTransitionKey'),
   );
+}
+
+/// Rescans all enabled non-direct media sources and refreshes library providers.
+Future<void> runLibraryRescanAllSources(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  final l10n = AppLocalizations.of(context);
+  var totalAdded = 0;
+  var totalUpdated = 0;
+  var failed = 0;
+  try {
+    final core = ref.read(firaCoreProvider);
+    final sources = await core.listSources();
+    for (final src in sources.where(
+      (s) => s.enabled && s.scanMode != 'direct',
+    )) {
+      if (!context.mounted) break;
+      try {
+        final (added, updated) = await core.scanSource(src.id);
+        totalAdded += added;
+        totalUpdated += updated;
+      } catch (_) {
+        failed++;
+      }
+    }
+    if (!context.mounted) return;
+    invalidateAllLibraryProviders(ref);
+    final msg = failed > 0
+        ? l10n.sourcesScanAllWithErrors(totalAdded, totalUpdated, failed)
+        : l10n.sourcesScanAllSummary(totalAdded, totalUpdated);
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(msg)));
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
 }

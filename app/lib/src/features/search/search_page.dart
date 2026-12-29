@@ -524,29 +524,19 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     super.dispose();
   }
 
-  Widget _buildSearchPosterTile(BuildContext context, FiraMediaItem item, int idx) {
-    return FiraEntrance(
-      staggerIndex: idx,
-      offset: const Offset(0, 12),
-      child: FiraPressScale(
-        pressedScale: 0.97,
-        hoverScale: 1.0,
-        borderRadius: BorderRadius.circular(FiraRadius.posterGrid),
-        child: PosterCard(
+  Widget _buildSearchPosterTile(BuildContext context, FiraMediaItem item) =>
+      PosterCard(
+        item: item,
+        onTap: () => _openDetail(item),
+        onSecondaryTapUp: (pos) => handleMediaCardSecondaryTap(
+          context: context,
+          ref: ref,
           item: item,
-          onTap: () => _openDetail(item),
-          onSecondaryTapUp: (pos) => handleMediaCardSecondaryTap(
-            context: context,
-            ref: ref,
-            item: item,
-            globalPosition: pos,
-          ),
-          onLongPress: () =>
-              handleMediaCardLongPress(context: context, ref: ref, item: item),
+          globalPosition: pos,
         ),
-      ),
-    );
-  }
+        onLongPress: () =>
+            handleMediaCardLongPress(context: context, ref: ref, item: item),
+      );
 
   Widget _buildPosterSliverGrid(
     List<FiraMediaItem> items,
@@ -562,7 +552,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         crossAxisSpacing: FiraSpacing.md,
       ),
       delegate: SliverChildBuilderDelegate(
-        (context, idx) => _buildSearchPosterTile(context, items[idx], idx),
+        (context, idx) => _buildSearchPosterTile(context, items[idx]),
         childCount: items.length,
       ),
     ),
@@ -607,6 +597,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
     return CustomScrollView(
       key: const ValueKey('search_grouped'),
+      scrollCacheExtent: const ScrollCacheExtent.pixels(640),
       slivers: [
         if (movies.isNotEmpty) ...[
           headerSliver(const Key('search_section_movies'), l10n.libraryMovies, movies.length),
@@ -754,6 +745,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         pose: FiraMascotPose.shocked,
         title: l10n.navSearch,
         body: _error,
+        primaryAction: query.isEmpty
+            ? null
+            : FilledButton.icon(
+                key: const Key('search_error_retry_btn'),
+                onPressed: () => _onSubmitted(query),
+                icon: const Icon(Icons.refresh_rounded),
+                label: Text(l10n.updaterRetry),
+              ),
       );
     } else if (_filter == _SearchKindFilter.all &&
         (hasAnyHits || _hasRemoteActivity)) {
@@ -812,6 +811,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     } else {
       body = GridView.builder(
         key: ValueKey('search_grid_${_filter.name}'),
+        scrollCacheExtent: const ScrollCacheExtent.pixels(640),
         padding: EdgeInsets.fromLTRB(gutter, FiraSpacing.sm, gutter, bottomClearance),
         gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
           maxCrossAxisExtent: maxGridExtent,
@@ -821,7 +821,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         ),
         itemCount: filtered.length,
         itemBuilder: (context, idx) =>
-            _buildSearchPosterTile(context, filtered[idx], idx),
+            _buildSearchPosterTile(context, filtered[idx]),
       );
     }
 

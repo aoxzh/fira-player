@@ -127,44 +127,27 @@ class LibraryBackdropCard extends StatelessWidget {
             Positioned(
               top: badgeInset,
               left: badgeInset,
-              child: FiraGlassSurface(
+              child: FiraCinemaOverlayBadge(
                 key: Key('backdrop_watched_badge_${item.id}'),
-                tier: FiraGlassTier.pill,
-                enableDesktopBlur: false,
-                tintColor: FiraPalette.oledBackground,
+                icon: Icons.check_rounded,
+                iconSize: 13,
                 opacity: 0.80,
                 borderRadius: concentricBadgeRadius,
                 padding: const EdgeInsets.all(4),
-                child: const Icon(
-                  Icons.check_rounded,
-                  size: 13,
-                  color: FiraPalette.cinemaWhiteButton,
-                ),
               ),
             )
           else if (isEpisodic && item.childCount > 0)
             Positioned(
               top: badgeInset,
               left: badgeInset,
-              child: FiraGlassSurface(
+              child: FiraCinemaOverlayBadge(
                 key: Key('backdrop_unwatched_pill_${item.id}'),
-                tier: FiraGlassTier.pill,
-                enableDesktopBlur: false,
-                tintColor: FiraPalette.oledBackground,
+                label: '${item.childCount}',
                 opacity: 0.82,
                 borderRadius: concentricBadgeRadius,
                 padding: const EdgeInsets.symmetric(
                   horizontal: FiraSpacing.xs + 3,
                   vertical: 2.5,
-                ),
-                child: Text(
-                  '${item.childCount}',
-                  style: const TextStyle(
-                    color: FiraPalette.cinemaWhiteButton,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    height: 1.2,
-                  ),
                 ),
               ),
             ),
@@ -178,15 +161,10 @@ class LibraryBackdropCard extends StatelessWidget {
                 children: [
                   for (var i = 0; i < formatBadges.length; i++) ...[
                     if (i > 0) const SizedBox(width: FiraSpacing.xs),
-                    DecoratedBox(
+                    FiraCinemaOverlayBadge(
                       key: Key('backdrop_badge_${item.id}_$i'),
-                      decoration: BoxDecoration(
-                        color: FiraPalette.oledBackground.withValues(
-                          alpha: 0.78,
-                        ),
-                        borderRadius: BorderRadius.circular(FiraRadius.tag),
-                      ),
-                      child: FiraMetaTag(label: formatBadges[i]),
+                      label: formatBadges[i],
+                      opacity: 0.80,
                     ),
                   ],
                 ],

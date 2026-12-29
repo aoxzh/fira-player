@@ -144,7 +144,9 @@ class _CommunityHardenedPosterImageState
     return Image.memory(
       data,
       fit: BoxFit.cover,
+      cacheWidth: 360,
       gaplessPlayback: true,
+      filterQuality: FilterQuality.low,
       errorBuilder: (_, _, _) => widget.placeholder,
     );
   }

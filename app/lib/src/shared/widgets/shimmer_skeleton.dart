@@ -121,7 +121,9 @@ class FiraShimmerBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.firaColors;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final isOled = isDark && theme.scaffoldBackgroundColor == Colors.black;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final animation = disableAnimations
         ? null
@@ -130,13 +132,16 @@ class FiraShimmerBox extends StatelessWidget {
     final base =
         baseColor ??
         (isDark
-            ? colors.surfaceVariant.withValues(alpha: 0.72)
-            : colors.surfaceVariant.withValues(alpha: 0.85));
+            ? colors.surfaceVariant.withValues(alpha: isOled ? 0.84 : 0.74)
+            : colors.surfaceVariant.withValues(alpha: 0.88));
     final highlight =
         highlightColor ??
         (isDark
-            ? colors.surfaceElevated.withValues(alpha: 0.92)
-            : Theme.of(context).colorScheme.surface.withValues(alpha: 0.92));
+            ? Color.alphaBlend(
+                Colors.white.withValues(alpha: isOled ? 0.095 : 0.085),
+                base,
+              )
+            : theme.colorScheme.surface.withValues(alpha: 0.96));
 
     final radius = shape == BoxShape.circle
         ? null
@@ -156,27 +161,29 @@ class FiraShimmerBox extends StatelessWidget {
       );
     }
 
-    return AnimatedBuilder(
-      animation: animation,
-      builder: (context, _) {
-        final slide = animation.value * 2.6 - 1.3;
-        return SizedBox(
-          width: width,
-          height: height,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              shape: shape,
-              borderRadius: radius,
-              gradient: LinearGradient(
-                begin: Alignment(slide - 0.65, -0.25),
-                end: Alignment(slide + 0.65, 0.25),
-                colors: [base, highlight, base],
-                stops: const [0.0, 0.5, 1.0],
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: animation,
+        builder: (context, _) {
+          final slide = animation.value * 2.6 - 1.3;
+          return SizedBox(
+            width: width,
+            height: height,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                shape: shape,
+                borderRadius: radius,
+                gradient: LinearGradient(
+                  begin: Alignment(slide - 0.65, -0.25),
+                  end: Alignment(slide + 0.65, 0.25),
+                  colors: [base, highlight, base],
+                  stops: const [0.0, 0.5, 1.0],
+                ),
               ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 }

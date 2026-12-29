@@ -57,46 +57,48 @@ class MediaDetailHeroBanner extends StatelessWidget {
     return Stack(
       children: [
         Positioned.fill(
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              AnimatedSwitcher(
-                duration: disableAnimations
-                    ? Duration.zero
-                    : FiraDurations.slow,
-                switchInCurve: FiraSprings.fastEffectsCurve,
-                child: SizedBox.expand(
-                  key: ValueKey('hero_backdrop_$backdropKey'),
-                  child: MediaDetailArtwork(
-                    path: summary.backdropPath ?? summary.posterPath,
-                    seed: summary.title,
-                    isBackdrop: true,
+          child: RepaintBoundary(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                AnimatedSwitcher(
+                  duration: disableAnimations
+                      ? Duration.zero
+                      : FiraDurations.slow,
+                  switchInCurve: FiraSprings.fastEffectsCurve,
+                  child: SizedBox.expand(
+                    key: ValueKey('hero_backdrop_$backdropKey'),
+                    child: MediaDetailArtwork(
+                      path: summary.backdropPath ?? summary.posterPath,
+                      seed: summary.title,
+                      isBackdrop: true,
+                    ),
                   ),
                 ),
-              ),
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    stops: const [0.0, 0.42, 0.82, 1.0],
-                    colors: isDark
-                        ? [
-                            FiraPalette.darkBackground.withValues(alpha: 0.56),
-                            FiraPalette.darkBackground.withValues(alpha: 0.72),
-                            FiraPalette.darkBackground.withValues(alpha: 0.93),
-                            scaffoldBg,
-                          ]
-                        : [
-                            scaffoldBg.withValues(alpha: 0.46),
-                            scaffoldBg.withValues(alpha: 0.78),
-                            scaffoldBg.withValues(alpha: 0.95),
-                            scaffoldBg,
-                          ],
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const [0.0, 0.42, 0.82, 1.0],
+                      colors: isDark
+                          ? [
+                              scaffoldBg.withValues(alpha: 0.56),
+                              scaffoldBg.withValues(alpha: 0.72),
+                              scaffoldBg.withValues(alpha: 0.93),
+                              scaffoldBg,
+                            ]
+                          : [
+                              scaffoldBg.withValues(alpha: 0.46),
+                              scaffoldBg.withValues(alpha: 0.78),
+                              scaffoldBg.withValues(alpha: 0.95),
+                              scaffoldBg,
+                            ],
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
         Padding(

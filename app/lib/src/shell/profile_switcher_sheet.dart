@@ -14,6 +14,7 @@ import 'package:material_ui/material_ui.dart';
 import '../bridge/fira_core_service.dart';
 import '../bridge/fira_custom_library_bridge_ext.dart';
 import '../bridge/fira_library_bridge_ext.dart';
+import '../features/library/library_state.dart';
 import '../layout/tv_focus.dart';
 import '../theme/theme.dart';
 import '../widgets/fira_adaptive_sheet.dart';
@@ -614,11 +615,13 @@ Future<bool> switchFamilyProfileWithPinGate({
 
   await core.setActiveProfile(target.id);
   ref.read(activeCustomLibraryIdProvider.notifier).setActive(null);
-  ref.read(libraryRefreshTickProvider.notifier).bump();
+  // Invalidate profile providers BEFORE bumping libraryRefreshTick so all
+  // profile-scoped views (Home, Library, Next Up, Genres, Collections, Stats)
+  // re-query against the newly selected profile instead of the cached old one.
   ref.invalidate(activeFamilyProfileProvider);
   ref.invalidate(familyProfilesProvider);
   ref.invalidate(customLibrariesProvider);
-  ref.invalidate(continueWatchingProvider);
+  invalidateAllLibraryProviders(ref);
   if (context.mounted) {
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
@@ -638,9 +641,12 @@ Future<bool> switchFamilyProfileWithPinGate({
 }
 
 /// Opens the TV-DPAD-friendly Family Profile Switcher modal sheet.
+///
+/// Safe to invoke after a dialog (such as Command Palette) has popped because
+/// the modal sheet body uses its own [ConsumerWidget] [WidgetRef].
 Future<void> showProfileSwitcherSheet(
   BuildContext context,
-  WidgetRef ref, {
+  WidgetRef? ref, {
   VoidCallback? onManageProfiles,
 }) async {
   final locale = Localizations.localeOf(context);

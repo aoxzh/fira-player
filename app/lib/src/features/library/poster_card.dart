@@ -145,6 +145,7 @@ class _PosterCardState extends State<PosterCard> {
                 key: Key('poster_watched_badge_${item.id}'),
                 tier: FiraGlassTier.pill,
                 enableDesktopBlur: false,
+                showSpecularRim: false,
                 tintColor: FiraPalette.oledBackground,
                 opacity: 0.80,
                 borderRadius: concentricBadgeRadius,
@@ -164,6 +165,7 @@ class _PosterCardState extends State<PosterCard> {
                 key: Key('poster_unwatched_pill_${item.id}'),
                 tier: FiraGlassTier.pill,
                 enableDesktopBlur: false,
+                showSpecularRim: false,
                 tintColor: FiraPalette.oledBackground,
                 opacity: 0.82,
                 borderRadius: concentricBadgeRadius,
@@ -186,35 +188,9 @@ class _PosterCardState extends State<PosterCard> {
             Positioned(
               top: badgeInset,
               right: badgeInset,
-              child: DecoratedBox(
+              child: FiraCinemaOverlayBadge(
                 key: Key('poster_corner_badge_${item.id}'),
-                decoration: BoxDecoration(
-                  color: FiraPalette.oledBackground.withValues(alpha: 0.82),
-                  borderRadius: BorderRadius.circular(FiraRadius.tag),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.16),
-                    width: 0.75,
-                  ),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6.5,
-                    vertical: 3,
-                  ),
-                  child: Text(
-                    cornerBadge,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 10.5,
-                      height: 1.15,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.45,
-                      color: FiraPalette.cinemaWhiteButton,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ),
+                label: cornerBadge,
               ),
             ),
           // 桌面悬停或键盘/TV 聚焦时平滑渐显柔和暗角 + 右下角快捷播放徽标；移动端常规滚动保持零额外动画负担
@@ -524,12 +500,9 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
             Positioned(
               top: stillBadgeInset,
               left: stillBadgeInset,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: FiraPalette.oledBackground.withValues(alpha: 0.78),
-                  borderRadius: BorderRadius.circular(FiraRadius.tag),
-                ),
-                child: FiraMetaTag(label: epTag),
+              child: FiraCinemaOverlayBadge(
+                label: epTag,
+                opacity: 0.80,
               ),
             ),
           Center(
@@ -612,7 +585,10 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
             boxShadow: highlighted
                 ? [
                     BoxShadow(
-                      color: FiraPalette.oledBackground.withValues(alpha: 0.42),
+                      color: (isDark
+                              ? FiraPalette.oledBackground
+                              : colors.glassShadow)
+                          .withValues(alpha: isDark ? 0.42 : 0.22),
                       blurRadius: 16,
                       offset: const Offset(0, 6),
                     ),

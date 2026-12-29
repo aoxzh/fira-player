@@ -2611,5 +2611,6 @@
   "sourcesCopyErrorBtn": "Copy Error",
   "sourcesErrorCopied": "Error details copied to clipboard",
   "mediaDetailMetadataLocked": "Metadata Locked",
-  "mediaDetailMetadataLockedHint": "Protected by local NFO lockdata — automatic scraping will not overwrite it."
+  "mediaDetailMetadataLockedHint": "Protected by local NFO lockdata — automatic scraping will not overwrite it.",
+  "homeRemovedFromContinueWatching": "Removed from Continue Watching"
 }

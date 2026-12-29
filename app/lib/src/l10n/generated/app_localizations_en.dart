@@ -5150,4 +5150,8 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get mediaDetailMetadataLockedHint =>
       'Protected by local NFO lockdata — automatic scraping will not overwrite it.';
+
+  @override
+  String get homeRemovedFromContinueWatching =>
+      'Removed from Continue Watching';
 }

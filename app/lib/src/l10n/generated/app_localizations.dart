@@ -9285,6 +9285,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Protected by local NFO lockdata — automatic scraping will not overwrite it.'**
   String get mediaDetailMetadataLockedHint;
+
+  /// No description provided for @homeRemovedFromContinueWatching.
+  ///
+  /// In en, this message translates to:
+  /// **'Removed from Continue Watching'**
+  String get homeRemovedFromContinueWatching;
 }
 
 class _AppLocalizationsDelegate

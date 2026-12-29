@@ -718,56 +718,61 @@ class _TvNavRailTileState extends State<_TvNavRailTile> {
                     ]
                   : const [],
             ),
-            child: Row(
-              mainAxisAlignment: widget.expanded
-                  ? MainAxisAlignment.start
-                  : MainAxisAlignment.center,
-              children: [
-                Icon(
-                  widget.selected
-                      ? (widget.destination.selectedIcon ??
-                            widget.destination.icon)
-                      : widget.destination.icon,
-                  color: iconColor,
-                  size: 24,
-                ),
-                if (widget.expanded) ...[
-                  const SizedBox(width: FiraSpacing.md),
-                  Expanded(
-                    child: Text(
-                      widget.destination.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.bodyMedium?.copyWith(
-                        fontWeight: widget.selected || _focused
-                            ? FontWeight.w700
-                            : FontWeight.w500,
-                        color: _focused || widget.selected
-                            ? Theme.of(context).colorScheme.onSurface
-                            : colors.onSurfaceVariant,
-                      ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final showLabel = widget.expanded && constraints.maxWidth >= 108;
+                return Row(
+                  mainAxisAlignment: showLabel
+                      ? MainAxisAlignment.start
+                      : MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      widget.selected
+                          ? (widget.destination.selectedIcon ??
+                                widget.destination.icon)
+                          : widget.destination.icon,
+                      color: iconColor,
+                      size: 24,
                     ),
-                  ),
-                  if (widget.destination.badge != null)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: FiraSpacing.xs + 2,
-                        vertical: FiraSpacing.xxs,
-                      ),
-                      decoration: BoxDecoration(
-                        color: colors.accent,
-                        borderRadius: BorderRadius.circular(FiraRadius.pill),
-                      ),
-                      child: Text(
-                        widget.destination.badge!,
-                        style: textTheme.labelSmall?.copyWith(
-                          color: colors.onAccent,
-                          fontWeight: FontWeight.w700,
+                    if (showLabel) ...[
+                      const SizedBox(width: FiraSpacing.md),
+                      Expanded(
+                        child: Text(
+                          widget.destination.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.bodyMedium?.copyWith(
+                            fontWeight: widget.selected || _focused
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                            color: _focused || widget.selected
+                                ? Theme.of(context).colorScheme.onSurface
+                                : colors.onSurfaceVariant,
+                          ),
                         ),
                       ),
-                    ),
-                ],
-              ],
+                      if (widget.destination.badge != null)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: FiraSpacing.xs + 2,
+                            vertical: FiraSpacing.xxs,
+                          ),
+                          decoration: BoxDecoration(
+                            color: colors.accent,
+                            borderRadius: BorderRadius.circular(FiraRadius.pill),
+                          ),
+                          child: Text(
+                            widget.destination.badge!,
+                            style: textTheme.labelSmall?.copyWith(
+                              color: colors.onAccent,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ],
+                );
+              },
             ),
           ),
         ),

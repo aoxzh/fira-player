@@ -435,8 +435,9 @@ class _MediaDetailEpisodeCardState extends State<MediaDetailEpisodeCard> {
                           ],
                           if (widget.onToggleWatched != null) ...[
                             const SizedBox(width: FiraSpacing.xs),
-                            Tooltip(
-                              message: episode.isWatched
+                            IconButton(
+                              key: Key('episode_toggle_watched_${episode.id}'),
+                              tooltip: episode.isWatched
                                   ? _pickLocale(
                                       locale,
                                       en: 'Mark Unwatched',
@@ -451,22 +452,32 @@ class _MediaDetailEpisodeCardState extends State<MediaDetailEpisodeCard> {
                                       zhHant: '標記為已看',
                                       ja: '視聴済みにする',
                                     ),
-                              child: InkResponse(
-                                key: Key('episode_toggle_watched_${episode.id}'),
-                                radius: 16,
-                                onTap: widget.onToggleWatched,
-                                child: Padding(
-                                  padding: const EdgeInsets.all(2),
-                                  child: Icon(
-                                    episode.isWatched
-                                        ? Icons.check_circle_rounded
-                                        : Icons.check_circle_outline_rounded,
-                                    size: 18,
-                                    color: episode.isWatched
-                                        ? colors.flameGold
-                                        : colors.onSurfaceVariant,
-                                  ),
-                                ),
+                              constraints: BoxConstraints(
+                                minWidth: isMobile
+                                    ? FiraSizes.touchTargetMin
+                                    : 36,
+                                minHeight: isMobile
+                                    ? FiraSizes.touchTargetMin
+                                    : 36,
+                              ),
+                              padding: EdgeInsets.zero,
+                              visualDensity: isMobile
+                                  ? VisualDensity.standard
+                                  : VisualDensity.compact,
+                              style: IconButton.styleFrom(
+                                tapTargetSize: isMobile
+                                    ? MaterialTapTargetSize.padded
+                                    : MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              onPressed: widget.onToggleWatched,
+                              icon: Icon(
+                                episode.isWatched
+                                    ? Icons.check_circle_rounded
+                                    : Icons.check_circle_outline_rounded,
+                                size: 19,
+                                color: episode.isWatched
+                                    ? colors.flameGold
+                                    : colors.onSurfaceVariant,
                               ),
                             ),
                           ],

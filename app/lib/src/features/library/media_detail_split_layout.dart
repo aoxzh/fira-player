@@ -237,9 +237,9 @@ class _StickyHeroLeftPane extends StatelessWidget {
               stops: const [0.0, 0.38, 0.78, 1.0],
               colors: isDark
                   ? [
-                      FiraPalette.darkBackground.withValues(alpha: 0.50),
-                      FiraPalette.darkBackground.withValues(alpha: 0.74),
-                      FiraPalette.darkBackground.withValues(alpha: 0.94),
+                      scaffoldBg.withValues(alpha: 0.50),
+                      scaffoldBg.withValues(alpha: 0.74),
+                      scaffoldBg.withValues(alpha: 0.94),
                       scaffoldBg,
                     ]
                   : [

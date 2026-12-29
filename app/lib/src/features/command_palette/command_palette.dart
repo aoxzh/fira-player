@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_library_bridge_ext.dart';
 import '../../bridge/fira_official_plugins_provider.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/tv_focus.dart';
@@ -27,6 +28,7 @@ import '../library/library_health_page.dart';
 import '../library/library_state.dart';
 import '../library/media_detail_page.dart';
 import '../plugins/plugins_page.dart';
+import '../search/search_profile_helper.dart';
 import '../sources/local_playlist_opener.dart';
 import '../sources/open_url_dialog.dart';
 import '../stats/viewing_stats_page.dart';
@@ -123,9 +125,21 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
     _debounce = Timer(const Duration(milliseconds: 140), () async {
       final gen = ++_searchGen;
       try {
-        final found = await ref
-            .read(firaCoreProvider)
-            .searchMedia(q, limit: 12);
+        final core = ref.read(firaCoreProvider);
+        FiraUserProfile? activeProfile;
+        try {
+          activeProfile =
+              ref.read(activeFamilyProfileProvider).asData?.value ??
+              await core.getActiveProfile();
+        } catch (_) {}
+        final scope = classifySearchProfileScope(activeProfile);
+        final found = scope.isProfileScoped && activeProfile != null
+            ? await core.listMediaForProfile(
+                profileId: activeProfile.id,
+                query: q,
+                limit: 12,
+              )
+            : await core.searchMedia(q, limit: 12);
         if (!mounted || gen != _searchGen || _queryCtrl.text.trim() != q) {
           return;
         }
@@ -254,7 +268,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
           () => unawaited(
             showProfileSwitcherSheet(
               hostContext,
-              ref,
+              null,
               onManageProfiles: () =>
                   widget.onNavigateTab(FiraNavDestination.settingsIndex),
             ),
@@ -396,15 +410,16 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
   void _runDeepLink(FiraDeepLink link) {
     final nav = Navigator.of(context);
     final hostContext = nav.context;
+    final container = ProviderScope.containerOf(hostContext, listen: false);
     if (nav.canPop()) nav.pop();
     if (widget.onDispatchDeepLinkForTest != null) {
       widget.onDispatchDeepLinkForTest!(link);
       return;
     }
     unawaited(
-      dispatchFiraDeepLink(
+      dispatchFiraDeepLinkInContainer(
         hostContext,
-        ref,
+        container,
         link,
         onNavigateTab: widget.onNavigateTab,
       ),

@@ -629,6 +629,9 @@ class CustomLibraryAppearanceSection extends StatelessWidget {
                   child: Image.file(
                     File(customCoverPath!),
                     fit: BoxFit.cover,
+                    cacheWidth: 192,
+                    gaplessPlayback: true,
+                    filterQuality: FilterQuality.low,
                     errorBuilder: (_, _, _) => Container(
                       color: colors.surfaceVariant,
                       child: Icon(

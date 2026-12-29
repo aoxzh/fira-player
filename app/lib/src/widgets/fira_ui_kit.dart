@@ -423,6 +423,99 @@ class FiraMetaTag extends StatelessWidget {
   }
 }
 
+/// High-contrast, lightweight frosted dark cinema pill exclusively for badges
+/// overlaid directly on top of posters, stills, and backdrops.
+///
+/// Guarantees crisp white-on-obsidian contrast over bright film frames across
+/// Obsidian Dark, OLED Pure Black, AND Warm Ivory Light themes without
+/// allocating `CustomPaint` or `ClipRRect` layers inside dense scrolling grids.
+class FiraCinemaOverlayBadge extends StatelessWidget {
+  const FiraCinemaOverlayBadge({
+    super.key,
+    this.label,
+    this.icon,
+    this.iconSize = 13,
+    this.borderRadius,
+    this.padding,
+    this.opacity = 0.82,
+  }) : assert(label != null || icon != null);
+
+  final String? label;
+  final IconData? icon;
+  final double iconSize;
+  final BorderRadius? borderRadius;
+  final EdgeInsetsGeometry? padding;
+  final double opacity;
+
+  @override
+  Widget build(BuildContext context) {
+    final resolvedRadius =
+        borderRadius ?? BorderRadius.circular(FiraRadius.tag);
+    final resolvedPadding = padding ??
+        (label == null
+            ? const EdgeInsets.all(3.5)
+            : const EdgeInsets.symmetric(horizontal: 6.5, vertical: 3));
+
+    final Widget content;
+    if (label != null && icon != null) {
+      content = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: iconSize, color: FiraPalette.cinemaWhiteButton),
+          const SizedBox(width: 3.5),
+          Flexible(
+            child: Text(
+              label!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 10.5,
+                height: 1.15,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.45,
+                color: FiraPalette.cinemaWhiteButton,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ],
+      );
+    } else if (label != null) {
+      content = Text(
+        label!,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(
+          fontSize: 10.5,
+          height: 1.15,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.45,
+          color: FiraPalette.cinemaWhiteButton,
+          fontFeatures: [FontFeature.tabularFigures()],
+        ),
+      );
+    } else {
+      content = Icon(
+        icon,
+        size: iconSize,
+        color: FiraPalette.cinemaWhiteButton,
+      );
+    }
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: FiraPalette.oledBackground.withValues(alpha: opacity),
+        borderRadius: resolvedRadius,
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.16),
+          width: 0.75,
+        ),
+      ),
+      child: Padding(padding: resolvedPadding, child: content),
+    );
+  }
+}
+
 /// Apple Settings / Infuse style inset grouped list card with subtle dividers.
 class FiraGroupedList extends StatelessWidget {
   const FiraGroupedList({

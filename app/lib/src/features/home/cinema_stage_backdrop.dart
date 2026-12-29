@@ -133,26 +133,36 @@ class CinemaStageBackdrop extends StatelessWidget {
       ),
     );
 
+    final clippedStage = RepaintBoundary(child: ClipRect(child: stage));
     if (maxHeight != null) {
       return SizedBox(
         key: const Key('cinema_stage_backdrop'),
         width: double.infinity,
         height: maxHeight,
-        child: ClipRect(child: stage),
+        child: clippedStage,
       );
     }
 
     return AspectRatio(
       key: const Key('cinema_stage_backdrop'),
       aspectRatio: aspectRatio,
-      child: ClipRect(child: stage),
+      child: clippedStage,
     );
   }
 
   Widget _buildLandscapeLayer(BuildContext context, String path) {
+    final platform = Theme.of(context).platform;
+    final isMobile =
+        platform == TargetPlatform.android || platform == TargetPlatform.iOS;
     return KeyedSubtree(
       key: const Key('cinema_stage_mode_landscape'),
-      child: _buildImage(context, path, BoxFit.cover),
+      child: _buildImage(
+        context,
+        path,
+        BoxFit.cover,
+        cacheWidth: isMobile ? 800 : 1280,
+        filterQuality: isMobile ? FilterQuality.low : FilterQuality.medium,
+      ),
     );
   }
 
@@ -165,7 +175,8 @@ class CinemaStageBackdrop extends StatelessWidget {
       key: const Key('cinema_stage_mode_poster_fallback'),
       fit: StackFit.expand,
       children: [
-        // Ambient blurred poster background (anti-stretch).
+        // Ambient blurred poster background (anti-stretch). Downscale decode
+        // before applying sigma-24 blur to slash GPU fill-rate & VRAM cost.
         Positioned.fill(
           child: ImageFiltered(
             imageFilter: ImageFilter.blur(
@@ -175,7 +186,13 @@ class CinemaStageBackdrop extends StatelessWidget {
             ),
             child: Opacity(
               opacity: 0.55,
-              child: _buildImage(context, path, BoxFit.cover),
+              child: _buildImage(
+                context,
+                path,
+                BoxFit.cover,
+                cacheWidth: 240,
+                filterQuality: FilterQuality.low,
+              ),
             ),
           ),
         ),
@@ -237,7 +254,13 @@ class CinemaStageBackdrop extends StatelessWidget {
                   ),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(FiraRadius.card),
-                    child: _buildImage(context, path, BoxFit.cover),
+                    child: _buildImage(
+                      context,
+                      path,
+                      BoxFit.cover,
+                      cacheWidth: 440,
+                      filterQuality: FilterQuality.medium,
+                    ),
                   ),
                 ),
               ),
@@ -287,7 +310,13 @@ class CinemaStageBackdrop extends StatelessWidget {
     );
   }
 
-  Widget _buildImage(BuildContext context, String path, BoxFit fit) {
+  Widget _buildImage(
+    BuildContext context,
+    String path,
+    BoxFit fit, {
+    required int cacheWidth,
+    FilterQuality filterQuality = FilterQuality.medium,
+  }) {
     if (imageBuilder != null) {
       return imageBuilder!(context, path, fit);
     }
@@ -297,12 +326,18 @@ class CinemaStageBackdrop extends StatelessWidget {
       return Image.network(
         path,
         fit: fit,
+        cacheWidth: cacheWidth,
+        gaplessPlayback: true,
+        filterQuality: filterQuality,
         errorBuilder: (_, _, _) => const SizedBox.shrink(),
       );
     }
     return Image.file(
       File(path),
       fit: fit,
+      cacheWidth: cacheWidth,
+      gaplessPlayback: true,
+      filterQuality: filterQuality,
       errorBuilder: (_, _, _) => const SizedBox.shrink(),
     );
   }

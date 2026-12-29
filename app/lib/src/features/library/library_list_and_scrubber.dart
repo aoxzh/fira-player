@@ -120,8 +120,9 @@ class _LibraryListTileState extends State<LibraryListTile> {
     final textTheme = Theme.of(context).textTheme;
     final highlighted = _focused || _hovered;
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: FiraSpacing.sm),
+    return RepaintBoundary(
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: FiraSpacing.sm),
       child: Focus(
         onFocusChange: (hasFocus) {
           if (_focused != hasFocus) setState(() => _focused = hasFocus);
@@ -221,14 +222,14 @@ class _LibraryListTileState extends State<LibraryListTile> {
                                     ),
                                   ),
                                 if (item.isWatched)
-                                  const Padding(
-                                    padding: EdgeInsets.only(
+                                  Padding(
+                                    padding: const EdgeInsets.only(
                                       left: FiraSpacing.xs,
                                     ),
                                     child: Icon(
                                       Icons.check_circle_rounded,
                                       size: 16,
-                                      color: FiraPalette.darkFlameGold,
+                                      color: colors.flameGold,
                                     ),
                                   ),
                               ],
@@ -250,7 +251,7 @@ class _LibraryListTileState extends State<LibraryListTile> {
                                   Text(
                                     '★ ${item.rating!.toStringAsFixed(1)}',
                                     style: textTheme.bodySmall?.copyWith(
-                                      color: FiraPalette.darkFlameGold,
+                                      color: colors.flameGold,
                                       fontWeight: FontWeight.w700,
                                     ),
                                   ),
@@ -314,6 +315,7 @@ class _LibraryListTileState extends State<LibraryListTile> {
           ),
         ),
       ),
+      ),
     );
   }
 }
@@ -333,6 +335,8 @@ class _MiniPoster extends StatelessWidget {
         path,
         fit: BoxFit.cover,
         cacheWidth: 160,
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.low,
         errorBuilder: (_, _, _) => _placeholder(colors),
       );
     } else if (path.isNotEmpty) {
@@ -340,6 +344,8 @@ class _MiniPoster extends StatelessWidget {
         File(path),
         fit: BoxFit.cover,
         cacheWidth: 160,
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.low,
         errorBuilder: (_, _, _) => _placeholder(colors),
       );
     } else {

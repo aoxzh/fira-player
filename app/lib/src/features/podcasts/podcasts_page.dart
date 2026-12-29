@@ -278,7 +278,9 @@ class _PodcastsPageState extends ConsumerState<PodcastsPage> {
                         gutter,
                         FiraSpacing.sm,
                         gutter,
-                        MediaQuery.paddingOf(context).bottom + FiraSpacing.xxl,
+                        FiraAdaptiveInfo.of(
+                          context,
+                        ).shellBottomClearanceFor(context),
                       ),
                       itemCount: state.feeds.length,
                       separatorBuilder: (_, _) =>
@@ -287,43 +289,47 @@ class _PodcastsPageState extends ConsumerState<PodcastsPage> {
                         final feed = state.feeds[idx];
                         final videoCount =
                             feed.episodes.where((e) => e.isVideo).length;
-                        return FiraSurfaceCard(
-                          key: Key('podcast_feed_card_${feed.id}'),
-                          padding: const EdgeInsets.all(FiraSpacing.md),
-                          onTap: () => Navigator.of(context).push(
-                            FiraCinemaPageRoute<void>(
-                              builder: (_) => PodcastDetailPage(
-                                feedId: feed.id,
-                                onPlayEpisode: widget.onPlayEpisode,
+                        return RepaintBoundary(
+                          child: FiraSurfaceCard(
+                            key: Key('podcast_feed_card_${feed.id}'),
+                            padding: const EdgeInsets.all(FiraSpacing.md),
+                            onTap: () => Navigator.of(context).push(
+                              FiraCinemaPageRoute<void>(
+                                builder: (_) => PodcastDetailPage(
+                                  feedId: feed.id,
+                                  onPlayEpisode: widget.onPlayEpisode,
+                                ),
                               ),
                             ),
-                          ),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 56,
-                                height: 56,
-                                decoration: BoxDecoration(
-                                  color: colors.surfaceElevated,
-                                  borderRadius: BorderRadius.circular(
-                                    FiraRadius.sm,
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 56,
+                                  height: 56,
+                                  decoration: BoxDecoration(
+                                    color: colors.surfaceElevated,
+                                    borderRadius: BorderRadius.circular(
+                                      FiraRadius.sm,
+                                    ),
                                   ),
-                                ),
-                                clipBehavior: Clip.antiAlias,
-                                child: feed.artworkUrl.isNotEmpty
-                                    ? Image.network(
-                                        feed.artworkUrl,
-                                        fit: BoxFit.cover,
-                                        errorBuilder: (_, _, _) => Icon(
+                                  clipBehavior: Clip.antiAlias,
+                                  child: feed.artworkUrl.isNotEmpty
+                                      ? Image.network(
+                                          feed.artworkUrl,
+                                          fit: BoxFit.cover,
+                                          cacheWidth: 168,
+                                          gaplessPlayback: true,
+                                          filterQuality: FilterQuality.low,
+                                          errorBuilder: (_, _, _) => Icon(
+                                            Icons.podcasts_rounded,
+                                            color: colors.onSurfaceVariant,
+                                          ),
+                                        )
+                                      : Icon(
                                           Icons.podcasts_rounded,
                                           color: colors.onSurfaceVariant,
                                         ),
-                                      )
-                                    : Icon(
-                                        Icons.podcasts_rounded,
-                                        color: colors.onSurfaceVariant,
-                                      ),
-                              ),
+                                ),
                               const SizedBox(width: FiraSpacing.md),
                               Expanded(
                                 child: Column(
@@ -390,6 +396,7 @@ class _PodcastsPageState extends ConsumerState<PodcastsPage> {
                               ),
                             ],
                           ),
+                        ),
                         );
                       },
                     ),
