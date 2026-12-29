@@ -344,6 +344,33 @@ NDK_VERSION_NAME="$(basename "$HOST_ANDROID_NDK")"
 echo "== Android SDK: $HOST_ANDROID_SDK"
 echo "== Android NDK: $HOST_ANDROID_NDK (v_ndk=$NDK_VERSION_NAME)"
 
+# Fail fast if host Meson is older than 1.7.0: Meson 1.3.x uses compiler.run() in
+# VulkanDependencySystem and reports "unknown version" when cross-compiling, which
+# breaks mpv's dependency('vulkan', version: '>= 1.4.309') check. Upstream v1.3.2
+# CI uses Meson 1.7.0 (compile-time compute_int() on VK_HEADER_VERSION_COMPLETE).
+if ! command -v meson >/dev/null 2>&1; then
+  echo "ERROR: meson >= 1.7.0 is required but 'meson' was not found in PATH." >&2
+  exit 1
+fi
+MESON_VERSION="$(meson --version)"
+echo "== Meson: $MESON_VERSION ($(command -v meson))"
+python3 - "$MESON_VERSION" <<'PY'
+import re, sys
+
+ver_str = sys.argv[1].strip()
+m = re.match(r"^(\d+)\.(\d+)(?:\.(\d+))?", ver_str)
+if not m:
+    sys.stderr.write(f"ERROR: Could not parse meson version: {ver_str!r}\n")
+    sys.exit(1)
+ver = (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
+if ver < (1, 7, 0):
+    sys.stderr.write(
+        f"ERROR: meson >= 1.7.0 is required for cross-compile Vulkan version detection "
+        f"(found {ver_str}). Install meson==1.7.0 (e.g. via pip in a venv).\n"
+    )
+    sys.exit(1)
+PY
+
 mkdir -p "$WORK_DIR" "$OUTPUT_DIR"
 WORK_DIR="$(cd "$WORK_DIR" && pwd)"
 OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd)"
@@ -550,6 +577,63 @@ echo "== Downloading upstream LGPL dependencies..."
 chmod +x include/download-deps.sh patch.sh build.sh
 ./include/download-deps.sh
 ./patch.sh
+
+# Fail fast if the selected Android NDK ships Vulkan headers older than mpv requires.
+python3 - "$HOST_ANDROID_NDK" "$BS_DIR/deps/mpv/meson.build" <<'PY'
+from pathlib import Path
+import re, sys
+
+ndk = Path(sys.argv[1])
+mpv_meson = Path(sys.argv[2])
+if not mpv_meson.is_file():
+    sys.exit(0)
+
+meson_src = mpv_meson.read_text(encoding="utf-8")
+req_m = re.search(
+    r"dependency\s*\(\s*'vulkan'\s*,\s*version\s*:\s*'>=\s*(\d+)\.(\d+)\.(\d+)'",
+    meson_src,
+)
+if not req_m:
+    sys.exit(0)
+required = tuple(int(g) for g in req_m.groups())
+
+candidates = sorted(ndk.glob("toolchains/llvm/prebuilt/*/sysroot/usr/include/vulkan/vulkan_core.h"))
+if not candidates:
+    sys.stderr.write(
+        f"ERROR: Could not locate sysroot/usr/include/vulkan/vulkan_core.h under NDK {ndk}\n"
+    )
+    sys.exit(1)
+hdr = candidates[0].read_text(encoding="utf-8", errors="replace")
+patch_m = re.search(r"^\s*#define\s+VK_HEADER_VERSION\s+(\d+)\b", hdr, re.M)
+comp_m = re.search(
+    r"^\s*#define\s+VK_HEADER_VERSION_COMPLETE\s+VK_MAKE_(?:API_)?VERSION\s*\(\s*(?:\d+\s*,\s*)?(\d+)\s*,\s*(\d+)\s*,\s*(\w+)\s*\)",
+    hdr,
+    re.M,
+)
+if not comp_m:
+    print(f"WARN: Could not parse VK_HEADER_VERSION_COMPLETE in {candidates[0]}; continuing")
+    sys.exit(0)
+major, minor = int(comp_m.group(1)), int(comp_m.group(2))
+raw_patch = comp_m.group(3)
+if raw_patch == "VK_HEADER_VERSION" and patch_m:
+    patch = int(patch_m.group(1))
+elif raw_patch.isdigit():
+    patch = int(raw_patch)
+else:
+    print(f"WARN: Could not parse VK_HEADER_VERSION patch ({raw_patch!r}) in {candidates[0]}; continuing")
+    sys.exit(0)
+
+actual = (major, minor, patch)
+actual_s = ".".join(map(str, actual))
+req_s = ".".join(map(str, required))
+if actual < required:
+    sys.stderr.write(
+        f"ERROR: Android NDK {ndk.name} ships Vulkan headers {actual_s}, "
+        f"but mpv requires >= {req_s} (use NDK 30.0.16248370 or newer).\n"
+    )
+    sys.exit(1)
+print(f"  [OK] NDK Vulkan headers {actual_s} satisfy mpv requirement >= {req_s}")
+PY
 
 # ---------------------------------------------------------------------------
 # Fetch & patch libudfread (LGPLv2.1+) and libbluray (LGPLv2.1+)

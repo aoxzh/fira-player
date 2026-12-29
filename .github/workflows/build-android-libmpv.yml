@@ -23,9 +23,9 @@ on:
         default: "1.5.1"
         type: string
       ndk_version:
-        description: "Android NDK version (matches app/android/app/build.gradle.kts)"
+        description: "Android NDK version for libmpv build (matches Predidit/libmpv-android-video-build v1.3.2 for Vulkan >= 1.4.309; app Gradle stays on r28c)"
         required: false
-        default: "28.2.13676358"
+        default: "30.0.16248370"
         type: string
 
 concurrency:
@@ -50,9 +50,23 @@ jobs:
           export DEBIAN_FRONTEND=noninteractive
           sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
           sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
-            build-essential autoconf automake libtool pkg-config cmake ninja-build meson \
-            nasm yasm ant python3 python3-jinja2 python3-jsonschema \
+            build-essential autoconf automake libtool pkg-config cmake ninja-build \
+            nasm yasm ant python3 python3-venv python3-jinja2 python3-jsonschema \
             zip unzip wget curl git file binutils patch zstd
+
+      - name: Install Meson 1.7.0 (for cross-compile Vulkan version detection)
+        run: |
+          set -euo pipefail
+          # Ubuntu 24.04 apt ships Meson 1.3.2, whose VulkanDependencySystem uses
+          # compiler.run() and leaves version="unknown" on cross-builds; upstream
+          # v1.3.2 CI uses Meson 1.7.0 (compute_int() on VK_HEADER_VERSION_COMPLETE).
+          python3 -m venv --system-site-packages "$RUNNER_TEMP/meson-venv"
+          "$RUNNER_TEMP/meson-venv/bin/pip" install --no-cache-dir "meson==1.7.0"
+          sudo ln -sf "$RUNNER_TEMP/meson-venv/bin/meson" /usr/local/bin/meson
+          meson_ver="$(meson --version)"
+          echo "meson: $meson_ver ($(command -v meson))"
+          test "$meson_ver" = "1.7.0"
+          python3 -c "import jinja2, jsonschema"
 
       - name: Set up JDK 8 (Azul Zulu, for BD-J JAR compilation)
         uses: actions/setup-java@v6
@@ -75,9 +89,9 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
 
-      - name: Install Android NDK (${{ inputs.ndk_version || '28.2.13676358' }}) & helper build tools
+      - name: Install Android NDK (${{ inputs.ndk_version || '30.0.16248370' }}) & helper build tools
         env:
-          NDK_VERSION: ${{ inputs.ndk_version || '28.2.13676358' }}
+          NDK_VERSION: ${{ inputs.ndk_version || '30.0.16248370' }}
         run: |
           set -euo pipefail
           SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
