@@ -3,9 +3,9 @@
 //   automatically solve, click through, compute, or bypass Turnstile/CAPTCHA).
 // - Upstream source reachability inspection ("在内置浏览器打开检查").
 // - On Windows: embeds `webview_windows` (`WebviewController` + `getCookies`).
-// - On Android/iOS: embeds `webview_flutter` (`WebViewController` +
+// - On Android/iOS/macOS: embeds `webview_flutter` (`WebViewController` +
 //   `WebViewCookieManager.getCookies`).
-// - On Linux/macOS/test fallback: shows clean fallback guidance with external
+// - On Linux/test fallback: shows clean fallback guidance with external
 //   browser launch and optional manual session cookie entry.
 
 import 'dart:async';
@@ -205,7 +205,9 @@ class _AnimeCfVerifyDialogState extends State<AnimeCfVerifyDialog> {
       !kIsWeb && Platform.isWindows && !_isFlutterTest;
 
   static bool get _useMobileWebView =>
-      !kIsWeb && (Platform.isAndroid || Platform.isIOS) && !_isFlutterTest;
+      !kIsWeb &&
+      (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) &&
+      !_isFlutterTest;
 
   @override
   void initState() {
@@ -322,6 +324,9 @@ class _AnimeCfVerifyDialogState extends State<AnimeCfVerifyDialog> {
     try {
       final ctrl = WebViewController();
       await ctrl.setJavaScriptMode(JavaScriptMode.unrestricted);
+      if (Platform.isMacOS) {
+        await ctrl.setUserAgent(_kVerifyDesktopUa);
+      }
       await ctrl.setNavigationDelegate(
         NavigationDelegate(
           onNavigationRequest: (NavigationRequest req) {
@@ -491,8 +496,14 @@ class _AnimeCfVerifyDialogState extends State<AnimeCfVerifyDialog> {
           final ua = await mob.getUserAgent();
           if (ua != null && ua.trim().isNotEmpty) {
             userAgent = ua.trim();
+          } else if (Platform.isMacOS) {
+            userAgent = _kVerifyDesktopUa;
           }
-        } catch (_) {}
+        } catch (_) {
+          if (Platform.isMacOS) {
+            userAgent = _kVerifyDesktopUa;
+          }
+        }
       }
 
       final result = AnimeCfVerifyResult(
@@ -758,7 +769,7 @@ class _AnimeCfVerifyDialogState extends State<AnimeCfVerifyDialog> {
       );
     }
 
-    // Clean Linux / macOS / WebView-unavailable fallback guidance
+    // Clean Linux / WebView-unavailable fallback guidance
     return SingleChildScrollView(
       padding: const EdgeInsets.all(FiraSpacing.lg),
       child: Column(

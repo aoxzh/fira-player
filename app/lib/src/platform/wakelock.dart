@@ -1,9 +1,12 @@
-// 播放期间防息屏控制（Windows 直接调用 kernel32 SetThreadExecutionState，零第三方原生插件风险）。
+// 播放期间防息屏控制（Windows 直接调用 kernel32 SetThreadExecutionState；macOS/Linux 通过 DesktopPlatformBridge 调用原生 IOKit/D-Bus 休眠抑制）。
 
+import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+
+import '../features/player/desktop_platform_bridge.dart';
 
 typedef _SetThreadExecutionStateNative = Uint32 Function(Uint32 esFlags);
 typedef _SetThreadExecutionStateDart = int Function(int esFlags);
@@ -47,6 +50,9 @@ class FiraWakelock {
               : _esContinuous,
         );
       } catch (_) {}
+    } else if (Platform.isMacOS || Platform.isLinux) {
+      if (Platform.environment.containsKey('FLUTTER_TEST')) return;
+      unawaited(DesktopPlatformBridge.instance.setKeepScreenOn(keepOn));
     }
   }
 }

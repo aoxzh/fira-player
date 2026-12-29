@@ -112,11 +112,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Install Linux desktop test dependencies (GTK/X11/Xi/clang for native hooks)
+      - name: Install Linux desktop test dependencies (GTK/X11/Xi/Xrandr/clang for native hooks)
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential clang pkg-config libgtk-3-dev libepoxy-dev libx11-dev libxi-dev
+            build-essential clang pkg-config libgtk-3-dev libepoxy-dev libx11-dev libxi-dev libxrandr-dev
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -135,6 +135,102 @@ jobs:
       - name: Run Flutter unit & widget tests
         working-directory: app
         run: flutter test
+
+  linux-build:
+    name: Linux Native Build (x64)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Linux desktop & libmpv build dependencies
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+          sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
+            build-essential clang cmake ninja-build pkg-config \
+            libgtk-3-dev libepoxy-dev liblzma-dev libasound2-dev \
+            libx11-dev libxi-dev libxrandr-dev libayatana-appindicator3-dev \
+            libmpv-dev
+
+      - name: Install Rust toolchain (x86_64-unknown-linux-gnu)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: ci-linux-u22
+
+      - name: Build Linux release
+        working-directory: app
+        run: |
+          set -euo pipefail
+          flutter pub get
+          flutter build linux --release
+
+      - name: Verify Linux release binary
+        run: |
+          set -euo pipefail
+          test -x app/build/linux/x64/release/bundle/fira_player
+          echo "Verified Linux release binary: app/build/linux/x64/release/bundle/fira_player"
+
+  macos-build:
+    name: macOS Native Build (arm64)
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain (aarch64-apple-darwin)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: ci-macos-26-arm64
+
+      - name: Test Rust workspace on Apple Silicon
+        run: cargo test --manifest-path core/Cargo.toml --workspace
+
+      - name: Build macOS release (arm64)
+        working-directory: app
+        run: |
+          set -euo pipefail
+          flutter pub get
+          if ! flutter config --enable-macos-arm64-only; then
+            export FLUTTER_XCODE_ARCHS=arm64
+            echo 'FLUTTER_XCODE_ARCHS=arm64' >> "$GITHUB_ENV"
+          fi
+          flutter build macos --release
+
+      - name: Verify macOS app bundle
+        run: |
+          set -euo pipefail
+          APP_PATH=$(ls -d app/build/macos/Build/Products/Release/*.app | head -n1)
+          test -d "$APP_PATH"
+          exe=$(find "$APP_PATH/Contents/MacOS" -maxdepth 1 -type f -perm -111 | head -n1)
+          test -n "$exe"
+          echo "Verified macOS app bundle: $APP_PATH ($exe)"
 
   compliance:
     name: Privacy & LGPL Compliance

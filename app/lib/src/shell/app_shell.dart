@@ -44,6 +44,8 @@ import '../features/sources/sources_page.dart';
 import '../l10n/generated/app_localizations.dart';
 import '../layout/adaptive_layout.dart';
 import '../layout/tv_focus.dart';
+import '../platform/desktop_tray/desktop_tray_controller.dart';
+import '../platform/desktop_tray/desktop_tray_settings.dart';
 import '../platform/file_drop.dart';
 import '../platform/fira_deep_link.dart';
 import '../widgets/fira_mascot.dart';
@@ -139,6 +141,13 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
         final bindingName = WidgetsBinding.instance.runtimeType.toString();
         if (!bindingName.contains('Test')) {
           ref.read(autoSyncControllerProvider.notifier).startPeriodicSync();
+          if (isDesktopTraySupported) {
+            unawaited(
+              ref
+                  .read(desktopTrayControllerProvider)
+                  .applySettings(ref.read(desktopTraySettingsProvider)),
+            );
+          }
         }
       }
       unawaited(_checkStartupUpdate());
@@ -601,6 +610,11 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
         ),
       );
     }
+
+    ref.listen<DesktopTraySettings>(desktopTraySettingsProvider, (_, next) {
+      if (!isDesktopTraySupported) return;
+      unawaited(ref.read(desktopTrayControllerProvider).applySettings(next));
+    });
 
     ref.listen<int?>(firaShellRequestedTabProvider, (_, requested) {
       if (requested != null) {

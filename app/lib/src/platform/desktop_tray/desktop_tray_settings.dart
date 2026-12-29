@@ -1,4 +1,4 @@
-// Windows 系统托盘与关闭到托盘设置（持久化在 SQLite setting 表）。
+// 桌面端（Windows / macOS / Linux）系统托盘与关闭到托盘设置（持久化在 SQLite setting 表）。
 
 import 'dart:async';
 

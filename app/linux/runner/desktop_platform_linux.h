@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 // Native Linux Desktop Platform Parity controller:
 // 1. MPRIS2 D-Bus media controls (org.mpris.MediaPlayer2 &
@@ -14,6 +15,10 @@
 //    GLib/GDBus, cleanly unexported on shutdown.
 // 2. Aspect-locked frameless always-on-top Desktop PiP mini-window using GTK3
 //    keep-above, undecorated mode, and GDK_HINT_ASPECT with full restore.
+// 3. Session D-Bus screen wakelock (org.freedesktop.ScreenSaver with fallback
+//    to org.gnome.SessionManager) via GDBusConnection.
+// 4. X11 XRandR Auto Frame-Rate (AFR) via runtime-loaded libXrandr.so.2 with
+//    guaranteed original-mode restore on exit/shutdown.
 //
 // Strictly C++14 compliant and warning-free under -Wall -Werror.
 class DesktopPlatformLinux {
@@ -97,9 +102,34 @@ class DesktopPlatformLinux {
   bool ExitDesktopPip();
   bool StartWindowDrag();
 
+  bool SetKeepScreenOn(bool keep_on);
+  FlValue* SetAutoFrameRate(double fps);
+  bool RestoreDisplayMode();
+
+  enum class WakelockBackend {
+    kNone,
+    kFreedesktopScreenSaver,
+    kGnomeSessionManager,
+  };
+
   GtkWindow* window_ = nullptr;
   FlMethodChannel* channel_ = nullptr;
   bool shutdown_done_ = false;
+
+  // Screen wakelock state (org.freedesktop.ScreenSaver / org.gnome.SessionManager).
+  WakelockBackend wakelock_backend_ = WakelockBackend::kNone;
+  guint32 wakelock_cookie_ = 0;
+
+  // Runtime-loaded XRandR library & saved X11 display mode for AFR restore.
+  void* xrandr_lib_ = nullptr;
+  bool has_saved_xrandr_mode_ = false;
+  unsigned long saved_xrandr_crtc_ = 0;
+  unsigned long saved_xrandr_mode_ = 0;
+  int saved_xrandr_x_ = 0;
+  int saved_xrandr_y_ = 0;
+  unsigned short saved_xrandr_rotation_ = 1;
+  double saved_xrandr_hz_ = 0.0;
+  std::vector<unsigned long> saved_xrandr_outputs_;
 
   // GDBus / MPRIS2 state.
   GDBusNodeInfo* introspection_data_ = nullptr;

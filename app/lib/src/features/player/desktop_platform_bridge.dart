@@ -3,9 +3,10 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 // Desktop Platform Parity bridge (`dev.fira.player/desktop_platform`):
-// - Windows & macOS Auto Frame-Rate (AFR) display refresh matching + restore
+// - Windows, macOS & Linux (X11 XRandR) Auto Frame-Rate (AFR) display refresh matching + restore
 // - macOS MPNowPlayingInfoCenter & Linux MPRIS2 D-Bus media controls
 // - Windows, macOS & Linux aspect-locked frameless Desktop PiP mini-window
+// - macOS IOKit & Linux D-Bus ScreenSaver/SessionManager playback keep-screen-on wakelock
 
 import 'dart:async';
 
@@ -198,6 +199,9 @@ class DesktopPlatformBridge {
   double? _lastAppliedHz;
   String _lastAfrStrategy = 'inactive';
 
+  // Keep-screen-on (wakelock) state (macOS IOKit / Linux D-Bus)
+  bool _keepScreenOn = false;
+
   // Media session throttling state (macOS Now Playing / Linux MPRIS2)
   bool _mediaSessionActive = false;
   DateTime? _lastStatePushAt;
@@ -217,11 +221,16 @@ class DesktopPlatformBridge {
           _platform == TargetPlatform.macOS ||
           _platform == TargetPlatform.linux);
 
-  /// Windows (Win32 CDS) and macOS (CoreGraphics CGDisplayMode) support AFR.
-  bool get isAfrSupported =>
+  /// Windows (Win32 CDS), macOS (CoreGraphics CGDisplayMode), and Linux
+  /// (X11 XRandR; Wayland gracefully returns `matched: false`) support AFR.
+  bool get isAfrSupported => isDesktop;
+
+  /// macOS (IOKit IOPMAssertion) and Linux (D-Bus ScreenSaver/SessionManager
+  /// Inhibit) handle keep-screen-on via this bridge; Windows uses kernel32
+  /// `SetThreadExecutionState` directly in `FiraWakelock`.
+  bool get isKeepScreenOnSupported =>
       !_isWeb &&
-      (_platform == TargetPlatform.windows ||
-          _platform == TargetPlatform.macOS);
+      (_platform == TargetPlatform.macOS || _platform == TargetPlatform.linux);
 
   /// macOS (MPNowPlayingInfoCenter) and Linux (MPRIS2 D-Bus) use this bridge.
   /// Windows uses existing SMTC over `dev.fira.player/media_session`.
@@ -233,6 +242,7 @@ class DesktopPlatformBridge {
   bool get isPipSupported => isDesktop;
 
   bool get isAfrActive => _afrActive;
+  bool get isKeepScreenOnActive => _keepScreenOn;
   bool get isPipActive => isPipActiveVN.value;
   bool get isMediaSessionActive => _mediaSessionActive;
 
@@ -590,8 +600,38 @@ class DesktopPlatformBridge {
     }
   }
 
+  /// Enables or releases native display sleep inhibition on macOS & Linux.
+  Future<bool> setKeepScreenOn(bool keepOn) async {
+    if (_disposed || !isKeepScreenOnSupported) return false;
+    if (_keepScreenOn == keepOn) return true;
+    try {
+      final ok = await _channel.invokeMethod<bool>(
+        'setKeepScreenOn',
+        <String, Object>{'keepOn': keepOn},
+      );
+      if (ok == true) {
+        _keepScreenOn = keepOn;
+        return true;
+      }
+      if (!keepOn) {
+        _keepScreenOn = false;
+      }
+      return false;
+    } on MissingPluginException {
+      if (!keepOn) _keepScreenOn = false;
+      return false;
+    } on PlatformException {
+      if (!keepOn) _keepScreenOn = false;
+      return false;
+    } catch (_) {
+      if (!keepOn) _keepScreenOn = false;
+      return false;
+    }
+  }
+
   /// Guaranteed cleanup on player exit / dispose: exits Desktop PiP, restores
-  /// display refresh mode, and clears macOS/Linux media session.
+  /// display refresh mode, releases keep-screen-on wakelock, and clears
+  /// macOS/Linux media session.
   Future<void> restoreAll({bool handoffToNextPlayer = false}) async {
     if (handoffToNextPlayer) return;
     if (isPipActiveVN.value) {
@@ -602,6 +642,11 @@ class DesktopPlatformBridge {
     if (isAfrSupported) {
       try {
         await restoreDisplayMode();
+      } catch (_) {}
+    }
+    if (_keepScreenOn && isKeepScreenOnSupported) {
+      try {
+        await setKeepScreenOn(false);
       } catch (_) {}
     }
     if (isDesktopMediaSessionSupported) {

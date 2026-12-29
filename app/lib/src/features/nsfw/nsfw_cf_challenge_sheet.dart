@@ -4,9 +4,9 @@
 // - NEVER solves, clicks through, computes, or bypasses CAPTCHA / Turnstile
 //   challenges programmatically.
 // - Strictly displays a visible interactive WebView (`webview_windows` on
-//   Windows, `webview_flutter` on Android/iOS) so the USER completes human
-//   verification manually, then reads origin-scoped cookies (`document.cookie`)
-//   and User-Agent ONLY after the user taps "Done, Retry".
+//   Windows, `webview_flutter` on Android/iOS/macOS) so the USER completes
+//   human verification manually, then reads origin-scoped cookies
+//   (`document.cookie`) and User-Agent ONLY after the user taps "Done, Retry".
 
 import 'dart:async';
 import 'dart:convert';
@@ -215,6 +215,11 @@ class _NsfwCfChallengeBrowserBodyState
       Platform.isWindows &&
       !Platform.environment.containsKey('FLUTTER_TEST');
 
+  static bool get _isEmbeddedWebViewRuntime =>
+      !kIsWeb &&
+      (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) &&
+      !Platform.environment.containsKey('FLUTTER_TEST');
+
   static bool get _isMobileRuntime =>
       !kIsWeb &&
       (Platform.isAndroid || Platform.isIOS) &&
@@ -235,7 +240,7 @@ class _NsfwCfChallengeBrowserBodyState
     if (widget.webViewBuilderOverride == null) {
       if (_isWindowsRuntime) {
         unawaited(_initWindowsWebView());
-      } else if (_isMobileRuntime) {
+      } else if (_isEmbeddedWebViewRuntime) {
         unawaited(_initMobileWebView());
       } else {
         _webviewUnavailable = true;
@@ -317,7 +322,9 @@ class _NsfwCfChallengeBrowserBodyState
     try {
       final ctrl = WebViewController();
       await ctrl.setJavaScriptMode(JavaScriptMode.unrestricted);
-      await ctrl.setBackgroundColor(FiraPalette.oledBackground);
+      if (!Platform.isMacOS) {
+        await ctrl.setBackgroundColor(FiraPalette.oledBackground);
+      }
       await ctrl.setUserAgent(_effectiveUserAgent);
       await ctrl.setNavigationDelegate(
         NavigationDelegate(
@@ -631,7 +638,7 @@ class _NsfwCfChallengeBrowserBodyState
     if (_mobileReady && _mobileController != null) {
       return WebViewWidget(controller: _mobileController!);
     }
-    // Clean fallback for Linux / macOS / headless environments
+    // Clean fallback for Linux / headless environments
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     return ListView(

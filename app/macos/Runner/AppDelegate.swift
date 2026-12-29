@@ -14,6 +14,13 @@ class AppDelegate: FlutterAppDelegate {
     return true
   }
 
+  override func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    if !flag {
+      MainFlutterWindow.activeWindow?.makeKeyAndOrderFront(nil)
+    }
+    return true
+  }
+
   override func application(_ application: NSApplication, open urls: [URL]) {
     var openedFiles: [String] = []
     for url in urls {

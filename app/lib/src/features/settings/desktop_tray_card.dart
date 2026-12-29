@@ -1,4 +1,4 @@
-// 设置页 · 桌面托盘卡片（软件更新入口统一收口在「关于」卡片中，避免重复）。
+// 设置页 · 桌面端（Windows / macOS / Linux）系统托盘卡片（软件更新入口统一收口在「关于」卡片中，避免重复）。
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';

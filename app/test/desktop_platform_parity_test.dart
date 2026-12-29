@@ -70,8 +70,12 @@ void main() {
           .setMockMethodCallHandler(channel, null);
     });
 
-    test('Windows & macOS apply AFR, deduplicate same fps, and restore on disable', () async {
-      for (final platform in [TargetPlatform.windows, TargetPlatform.macOS]) {
+    test('Windows, macOS & Linux apply AFR, deduplicate same fps, and restore on disable', () async {
+      for (final platform in [
+        TargetPlatform.windows,
+        TargetPlatform.macOS,
+        TargetPlatform.linux,
+      ]) {
         calls.clear();
         final bridge = DesktopPlatformBridge.forTesting(
           channel: channel,
@@ -103,8 +107,8 @@ void main() {
       }
     });
 
-    test('Linux and Android report AFR unsupported and do not invoke channel', () async {
-      for (final platform in [TargetPlatform.linux, TargetPlatform.android]) {
+    test('Android and iOS report AFR unsupported and do not invoke channel', () async {
+      for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
         final bridge = DesktopPlatformBridge.forTesting(
           channel: channel,
           platformOverride: platform,
@@ -116,6 +120,59 @@ void main() {
         expect(res.matched, isFalse);
         expect(calls, isEmpty);
       }
+    });
+
+    test('macOS & Linux setKeepScreenOn deduplicates and releases cleanly', () async {
+      final keepChannel = const MethodChannel('test.fira/desktop_platform_wakelock');
+      final keepCalls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(keepChannel, (call) async {
+            keepCalls.add(call);
+            return true;
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(keepChannel, null);
+      });
+
+      for (final platform in [TargetPlatform.macOS, TargetPlatform.linux]) {
+        keepCalls.clear();
+        final bridge = DesktopPlatformBridge.forTesting(
+          channel: keepChannel,
+          platformOverride: platform,
+        );
+        addTearDown(bridge.disposeForTesting);
+
+        expect(bridge.isKeepScreenOnSupported, isTrue);
+        expect(bridge.isKeepScreenOnActive, isFalse);
+
+        expect(await bridge.setKeepScreenOn(true), isTrue);
+        expect(bridge.isKeepScreenOnActive, isTrue);
+        expect(keepCalls.length, 1);
+        expect(keepCalls.last.method, 'setKeepScreenOn');
+        expect((keepCalls.last.arguments as Map)['keepOn'], isTrue);
+
+        // Duplicate enable is deduplicated.
+        expect(await bridge.setKeepScreenOn(true), isTrue);
+        expect(keepCalls.length, 1);
+
+        // Release transitions back to false.
+        expect(await bridge.setKeepScreenOn(false), isTrue);
+        expect(bridge.isKeepScreenOnActive, isFalse);
+        expect(keepCalls.length, 2);
+        expect((keepCalls.last.arguments as Map)['keepOn'], isFalse);
+      }
+
+      // Windows handles keep-screen-on directly via Win32 SetThreadExecutionState.
+      keepCalls.clear();
+      final winBridge = DesktopPlatformBridge.forTesting(
+        channel: keepChannel,
+        platformOverride: TargetPlatform.windows,
+      );
+      addTearDown(winBridge.disposeForTesting);
+      expect(winBridge.isKeepScreenOnSupported, isFalse);
+      expect(await winBridge.setKeepScreenOn(true), isFalse);
+      expect(keepCalls, isEmpty);
     });
   });
 
@@ -292,20 +349,28 @@ void main() {
       expect(calls.last.method, 'startWindowDrag');
 
       await bridge.maybeApplyAfr(videoFps: 24.0, enabled: true);
+      await bridge.setKeepScreenOn(true);
       await bridge.startMediaSession(title: 'Test Movie');
 
-      // Handoff preserves active PiP/AFR/media across seamless episode switch.
+      // Handoff preserves active PiP/AFR/wakelock/media across seamless episode switch.
       calls.clear();
       await bridge.restoreAll(handoffToNextPlayer: true);
       expect(calls, isEmpty);
       expect(bridge.isPipActive, isTrue);
+      expect(bridge.isKeepScreenOnActive, isTrue);
 
-      // Full dispose ALWAYS exits PiP, restores display mode, and stops media session.
+      // Full dispose ALWAYS exits PiP, restores display mode, releases wakelock, and stops media session.
       await bridge.restoreAll(handoffToNextPlayer: false);
       expect(bridge.isPipActive, isFalse);
+      expect(bridge.isKeepScreenOnActive, isFalse);
       expect(
         calls.map((c) => c.method),
-        containsAll(['exitDesktopPip', 'restoreDisplayMode', 'stopMediaSession']),
+        containsAll([
+          'exitDesktopPip',
+          'restoreDisplayMode',
+          'setKeepScreenOn',
+          'stopMediaSession',
+        ]),
       );
     });
 

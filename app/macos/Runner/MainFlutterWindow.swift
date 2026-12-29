@@ -1,8 +1,10 @@
 import Cocoa
 import CoreGraphics
 import FlutterMacOS
+import IOKit.pwr_mgt
 import MediaPlayer
 import QuartzCore
+import WebKit
 
 /// Metal-backed HDR/EDR NSView placed beneath Flutter's transparent view so
 /// libmpv (`vo=gpu-next`, `target-colorspace-hint=yes`) renders true 10-bit
@@ -148,6 +150,475 @@ private final class FiraArtworkUrlSessionDelegate: NSObject, URLSessionDataDeleg
   }
 }
 
+/// Weak proxy so `WKUserContentController` never strongly retains the sniffer.
+private final class FiraWeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
+  weak var delegate: WKScriptMessageHandler?
+
+  init(delegate: WKScriptMessageHandler) {
+    self.delegate = delegate
+  }
+
+  func userContentController(
+    _ userContentController: WKUserContentController,
+    didReceive message: WKScriptMessage
+  ) {
+    delegate?.userContentController(userContentController, didReceive: message)
+  }
+}
+
+/// Headless offscreen `WKWebView` stream sniffer for macOS (`dev.fira.player/kazumi_sniffer`).
+/// Intercepts `fetch`, `XMLHttpRequest`, `<video>`/`<source>` elements, and navigation
+/// responses to extract HLS/MP4/FLV/MKV/WebM playback URLs without popping up UI.
+private final class FiraKazumiWebViewSniffer: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+  private static let handlerName = "firaSniffer"
+
+  private static let adHostKeywords: [String] = [
+    "doubleclick.net",
+    "googlesyndication.com",
+    "google-analytics.com",
+    "googletagmanager.com",
+    "adservice.google",
+    "popads.net",
+    "exoclick.com",
+    "juicyads.com",
+    "propellerads.com",
+    "adnxs.com",
+    "taboola.com",
+    "outbrain.com",
+    "mgid.com",
+    "criteo.com",
+    "pubmatic.com",
+    "adsterra.com",
+    "clickadu.com",
+    "hilltopads.net",
+    "trafficjunky.net",
+    "admarvel.com",
+    "baidustatic.com",
+    "pos.baidu.com",
+    "cnzz.com",
+    "umeng.com",
+  ]
+
+  private static let adPathKeywords: [String] = [
+    "/ads/",
+    "/adserver/",
+    "/ad_video",
+    "preroll",
+    "banner_ad",
+    "vast.xml",
+    "vpaid",
+  ]
+
+  private static let videoExtensions: Set<String> = [
+    "m3u8", "mp4", "flv", "mkv", "webm",
+  ]
+
+  private static let nonVideoExtensions: Set<String> = [
+    "ts", "m4s", "js", "css", "png", "jpg", "jpeg", "gif",
+    "webp", "svg", "ico", "woff", "woff2", "ttf", "otf",
+    "html", "htm", "json", "xml", "vtt", "srt",
+  ]
+
+  private static let hookScript: String = """
+  (function() {
+    if (window.__firaMacSniffHooked) return;
+    window.__firaMacSniffHooked = true;
+
+    function resolveUrl(raw) {
+      if (typeof raw !== 'string') return '';
+      var trimmed = raw.trim();
+      if (!trimmed || trimmed.indexOf('blob:') === 0 || trimmed.indexOf('data:') === 0) return '';
+      try {
+        return new URL(trimmed, location.href).href;
+      } catch (_) {
+        return trimmed;
+      }
+    }
+
+    function report(raw, mime) {
+      try {
+        var resolved = resolveUrl(raw);
+        if (!resolved) return;
+        if (resolved.indexOf('http://') !== 0 && resolved.indexOf('https://') !== 0) return;
+        if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.firaSniffer) {
+          window.webkit.messageHandlers.firaSniffer.postMessage({
+            url: resolved,
+            referer: document.referrer || location.href || '',
+            mime: typeof mime === 'string' ? mime : ''
+          });
+        }
+      } catch (_) {}
+    }
+
+    if (typeof window.fetch === 'function') {
+      var origFetch = window.fetch;
+      window.fetch = function(input, init) {
+        var reqUrl = '';
+        try {
+          if (typeof input === 'string') {
+            reqUrl = input;
+          } else if (input && typeof input.url === 'string') {
+            reqUrl = input.url;
+          } else if (input && typeof input.href === 'string') {
+            reqUrl = input.href;
+          }
+          if (reqUrl) report(reqUrl, '');
+        } catch (_) {}
+        var promise = origFetch.apply(this, arguments);
+        if (promise && typeof promise.then === 'function') {
+          promise.then(function(resp) {
+            try {
+              if (!resp) return;
+              var ct = (resp.headers && resp.headers.get) ? (resp.headers.get('content-type') || '') : '';
+              var finalUrl = resp.url || reqUrl;
+              if (finalUrl) report(finalUrl, ct);
+            } catch (_) {}
+          }).catch(function() {});
+        }
+        return promise;
+      };
+    }
+
+    if (window.XMLHttpRequest && window.XMLHttpRequest.prototype) {
+      var origOpen = window.XMLHttpRequest.prototype.open;
+      window.XMLHttpRequest.prototype.open = function(method, url) {
+        try {
+          if (typeof url === 'string') {
+            this.__firaReqUrl = url;
+            report(url, '');
+          }
+        } catch (_) {}
+        return origOpen.apply(this, arguments);
+      };
+      var origSend = window.XMLHttpRequest.prototype.send;
+      window.XMLHttpRequest.prototype.send = function() {
+        try {
+          this.addEventListener('readystatechange', function() {
+            try {
+              if (this.readyState >= 2) {
+                var ct = this.getResponseHeader('content-type') || '';
+                var u = this.responseURL || this.__firaReqUrl || '';
+                if (u) report(u, ct);
+              }
+            } catch (_) {}
+          });
+        } catch (_) {}
+        return origSend.apply(this, arguments);
+      };
+    }
+
+    function scanMediaElements() {
+      try {
+        var videos = document.querySelectorAll('video');
+        for (var i = 0; i < videos.length; i++) {
+          var v = videos[i];
+          try {
+            v.muted = true;
+            v.volume = 0;
+          } catch (_) {}
+          var vSrc = v.currentSrc || v.src || v.getAttribute('src') || '';
+          if (vSrc) report(vSrc, '');
+          var sources = v.querySelectorAll('source');
+          for (var j = 0; j < sources.length; j++) {
+            var sSrc = sources[j].src || sources[j].getAttribute('src') || '';
+            var sType = sources[j].type || sources[j].getAttribute('type') || '';
+            if (sSrc) report(sSrc, sType);
+          }
+        }
+        var loose = document.querySelectorAll('source');
+        for (var k = 0; k < loose.length; k++) {
+          var lSrc = loose[k].src || loose[k].getAttribute('src') || '';
+          var lType = loose[k].type || loose[k].getAttribute('type') || '';
+          if (lSrc) report(lSrc, lType);
+        }
+      } catch (_) {}
+    }
+
+    document.addEventListener('DOMContentLoaded', scanMediaElements, true);
+    document.addEventListener('loadedmetadata', scanMediaElements, true);
+    document.addEventListener('loadstart', scanMediaElements, true);
+    setInterval(scanMediaElements, 350);
+  })();
+  """
+
+  private var webView: WKWebView?
+  private var timeoutWorkItem: DispatchWorkItem?
+  private var activeCompletion: (([String: Any]) -> Void)?
+  private var adBlockerEnabled: Bool = true
+  private var currentPageUrl: String = ""
+  private var currentReferer: String = ""
+  private var currentUserAgent: String = ""
+  private var isFinished: Bool = true
+
+  func sniff(
+    url rawUrl: String,
+    userAgent: String?,
+    referer: String?,
+    adBlocker: Bool,
+    timeoutMs: Int,
+    completion: @escaping ([String: Any]) -> Void
+  ) {
+    cancel()
+
+    guard let targetUrl = URL(string: rawUrl), Self.isHttpUrl(targetUrl) else {
+      completion(["error": "INVALID_URL", "usedNativeWebView": true])
+      return
+    }
+
+    isFinished = false
+    activeCompletion = completion
+    adBlockerEnabled = adBlocker
+    currentPageUrl = rawUrl
+    currentReferer = (referer ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    currentUserAgent = (userAgent ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
+    let clampedTimeoutMs = min(max(timeoutMs, 1_500), 45_000)
+
+    let userContent = WKUserContentController()
+    let script = WKUserScript(
+      source: Self.hookScript,
+      injectionTime: .atDocumentStart,
+      forMainFrameOnly: false
+    )
+    userContent.addUserScript(script)
+    userContent.add(FiraWeakScriptMessageHandler(delegate: self), name: Self.handlerName)
+
+    let config = WKWebViewConfiguration()
+    config.userContentController = userContent
+    config.websiteDataStore = .nonPersistent()
+    config.mediaTypesRequiringUserActionForPlayback = []
+    config.suppressesIncrementalRendering = true
+
+    let wv = WKWebView(frame: NSRect(x: 0, y: 0, width: 1280, height: 720), configuration: config)
+    wv.navigationDelegate = self
+    if !currentUserAgent.isEmpty {
+      wv.customUserAgent = currentUserAgent
+    }
+    self.webView = wv
+
+    let timeoutItem = DispatchWorkItem { [weak self] in
+      self?.finish(with: [
+        "error": "TIMEOUT",
+        "usedNativeWebView": true,
+      ])
+    }
+    self.timeoutWorkItem = timeoutItem
+    DispatchQueue.main.asyncAfter(
+      deadline: .now() + .milliseconds(clampedTimeoutMs),
+      execute: timeoutItem
+    )
+
+    var request = URLRequest(
+      url: targetUrl,
+      cachePolicy: .reloadIgnoringLocalCacheData,
+      timeoutInterval: Double(clampedTimeoutMs) / 1000.0
+    )
+    if !currentReferer.isEmpty,
+       let refUrl = URL(string: currentReferer),
+       Self.isHttpUrl(refUrl) {
+      request.setValue(currentReferer, forHTTPHeaderField: "Referer")
+    }
+    wv.load(request)
+  }
+
+  func cancel() {
+    if !isFinished {
+      finish(with: [
+        "error": "CANCELLED",
+        "usedNativeWebView": true,
+      ])
+    } else {
+      teardownWebView()
+    }
+  }
+
+  private func finish(with payload: [String: Any]) {
+    guard !isFinished else { return }
+    isFinished = true
+    timeoutWorkItem?.cancel()
+    timeoutWorkItem = nil
+    let completion = activeCompletion
+    activeCompletion = nil
+    teardownWebView()
+    completion?(payload)
+  }
+
+  private func teardownWebView() {
+    timeoutWorkItem?.cancel()
+    timeoutWorkItem = nil
+    if let wv = webView {
+      wv.stopLoading()
+      wv.navigationDelegate = nil
+      wv.configuration.userContentController.removeScriptMessageHandler(forName: Self.handlerName)
+      wv.configuration.userContentController.removeAllUserScripts()
+      wv.loadHTMLString("", baseURL: nil)
+      webView = nil
+    }
+  }
+
+  private static func isHttpUrl(_ url: URL) -> Bool {
+    guard let scheme = url.scheme?.lowercased(),
+          scheme == "http" || scheme == "https",
+          let host = url.host,
+          !host.isEmpty else {
+      return false
+    }
+    return true
+  }
+
+  private func isAdUrl(_ url: URL) -> Bool {
+    guard adBlockerEnabled else { return false }
+    let host = (url.host ?? "").lowercased()
+    for kw in Self.adHostKeywords {
+      if host == kw || host.hasSuffix(".\(kw)") || host.contains(kw) {
+        return true
+      }
+    }
+    let full = url.absoluteString.lowercased()
+    for kw in Self.adPathKeywords {
+      if full.contains(kw) {
+        return true
+      }
+    }
+    return false
+  }
+
+  private static func isVideoMimeType(_ rawMime: String?) -> Bool {
+    guard let raw = rawMime?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+          !raw.isEmpty else {
+      return false
+    }
+    let mime = raw.split(separator: ";").first.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? raw
+    if mime == "application/vnd.apple.mpegurl" || mime == "application/x-mpegurl" {
+      return true
+    }
+    if mime.hasPrefix("video/") && mime != "video/mp2t" {
+      return true
+    }
+    return false
+  }
+
+  private func isCandidateStream(url: URL, mimeType: String?) -> Bool {
+    guard Self.isHttpUrl(url) else { return false }
+    if isAdUrl(url) { return false }
+
+    let ext = url.pathExtension.lowercased()
+    if Self.nonVideoExtensions.contains(ext) {
+      return false
+    }
+    if Self.videoExtensions.contains(ext) {
+      return true
+    }
+    let lower = url.absoluteString.lowercased()
+    if lower.contains(".m3u8?") || lower.contains(".m3u8#") ||
+       lower.contains(".mp4?") || lower.contains(".flv?") ||
+       lower.contains(".mkv?") || lower.contains(".webm?") {
+      return true
+    }
+    if Self.isVideoMimeType(mimeType) {
+      return true
+    }
+    return false
+  }
+
+  private func completeWithStream(_ streamUrl: String, referer candidateReferer: String?) {
+    var resolvedReferer = currentReferer
+    if let candidate = candidateReferer?.trimmingCharacters(in: .whitespacesAndNewlines),
+       !candidate.isEmpty,
+       let refUrl = URL(string: candidate),
+       Self.isHttpUrl(refUrl) {
+      resolvedReferer = candidate
+    }
+    if resolvedReferer.isEmpty {
+      resolvedReferer = currentPageUrl
+    }
+    finish(with: [
+      "streamUrl": streamUrl,
+      "referer": resolvedReferer,
+      "userAgent": currentUserAgent,
+      "usedNativeWebView": true,
+    ])
+  }
+
+  // MARK: - WKScriptMessageHandler
+
+  func userContentController(
+    _ userContentController: WKUserContentController,
+    didReceive message: WKScriptMessage
+  ) {
+    guard !isFinished, message.name == Self.handlerName else { return }
+    guard let dict = message.body as? [String: Any],
+          let rawUrl = dict["url"] as? String,
+          let url = URL(string: rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+      return
+    }
+    let mime = dict["mime"] as? String
+    if isCandidateStream(url: url, mimeType: mime) {
+      completeWithStream(url.absoluteString, referer: dict["referer"] as? String)
+    }
+  }
+
+  // MARK: - WKNavigationDelegate
+
+  func webView(
+    _ webView: WKWebView,
+    decidePolicyFor navigationAction: WKNavigationAction,
+    decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+  ) {
+    guard !isFinished else {
+      decisionHandler(.cancel)
+      return
+    }
+    guard let url = navigationAction.request.url else {
+      decisionHandler(.cancel)
+      return
+    }
+    let scheme = (url.scheme ?? "").lowercased()
+    if scheme != "http" && scheme != "https" &&
+       scheme != "about" && scheme != "blob" && scheme != "data" {
+      decisionHandler(.cancel)
+      return
+    }
+    if Self.isHttpUrl(url) {
+      if adBlockerEnabled && navigationAction.targetFrame?.isMainFrame == false && isAdUrl(url) {
+        decisionHandler(.cancel)
+        return
+      }
+      if isCandidateStream(url: url, mimeType: nil) {
+        decisionHandler(.cancel)
+        completeWithStream(
+          url.absoluteString,
+          referer: navigationAction.request.value(forHTTPHeaderField: "Referer")
+        )
+        return
+      }
+    }
+    decisionHandler(.allow)
+  }
+
+  func webView(
+    _ webView: WKWebView,
+    decidePolicyFor navigationResponse: WKNavigationResponse,
+    decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+  ) {
+    guard !isFinished else {
+      decisionHandler(.cancel)
+      return
+    }
+    if let url = navigationResponse.response.url {
+      let headerContentType = (navigationResponse.response as? HTTPURLResponse)?
+        .value(forHTTPHeaderField: "Content-Type")
+      let mime = headerContentType ?? navigationResponse.response.mimeType
+      if isCandidateStream(url: url, mimeType: mime) {
+        decisionHandler(.cancel)
+        completeWithStream(url.absoluteString, referer: nil)
+        return
+      }
+    }
+    decisionHandler(.allow)
+  }
+}
+
 class MainFlutterWindow: NSWindow, NSDraggingDestination {
   static weak var activeWindow: MainFlutterWindow?
 
@@ -155,8 +626,10 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
   private var hdrSurfaceView: FiraMetalHdrView?
   private weak var flutterVC: FlutterViewController?
 
-  // "dev.fira.player/desktop_platform": macOS AFR, Now Playing, and Desktop PiP.
+  // "dev.fira.player/desktop_platform": macOS AFR, Now Playing, Desktop PiP, and Wakelock.
   private var desktopPlatformChannel: FlutterMethodChannel?
+  private var kazumiSnifferChannel: FlutterMethodChannel?
+  private var kazumiSniffer: FiraKazumiWebViewSniffer?
   private var deepLinkChannel: FlutterMethodChannel?
   private var fileDropChannel: FlutterMethodChannel?
   private var launchChannelsReady: Bool = false
@@ -165,6 +638,9 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
   private var pendingInitialOpenedFiles: [String] = []
   private var pendingFileDropFlushScheduled: Bool = false
   private var pendingFileDropFlushAttempts: Int = 0
+
+  // IOKit display sleep wakelock assertion ID (kIOPMNullAssertionID == 0).
+  private var keepScreenOnAssertionID: IOPMAssertionID = IOPMAssertionID(kIOPMNullAssertionID)
 
   // Auto Frame-Rate (AFR) saved CGDisplayMode for guaranteed restore.
   private var savedDisplayID: CGDirectDisplayID?
@@ -219,11 +695,13 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
     self.titleVisibility = .hidden
     self.isMovableByWindowBackground = false
     self.title = "Fira Player"
+    self.minSize = NSSize(width: 960, height: 620)
 
     MainFlutterWindow.activeWindow = self
     RegisterGeneratedPlugins(registry: flutterViewController)
     setupNativeHdrSurfaceChannel(flutterViewController: flutterViewController)
     setupDesktopPlatformChannel(flutterViewController: flutterViewController)
+    setupKazumiSnifferChannel(flutterViewController: flutterViewController)
     setupLaunchChannels(flutterViewController: flutterViewController)
 
     super.awakeFromNib()
@@ -238,12 +716,15 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
     if Thread.isMainThread {
       cleanupDesktopPlatformState()
     } else {
+      _ = setKeepScreenOn(false)
       _ = restoreDisplayMode()
     }
   }
 
   func cleanupDesktopPlatformState() {
     if Thread.isMainThread {
+      _ = setKeepScreenOn(false)
+      kazumiSniffer?.cancel()
       cancelPendingFullScreenPip()
       _ = exitDesktopPip()
       _ = restoreDisplayMode()
@@ -251,6 +732,8 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
       invalidateArtworkSession()
     } else {
       DispatchQueue.main.sync {
+        _ = self.setKeepScreenOn(false)
+        self.kazumiSniffer?.cancel()
         self.cancelPendingFullScreenPip()
         _ = self.exitDesktopPip()
         _ = self.restoreDisplayMode()
@@ -556,6 +1039,11 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
         DispatchQueue.main.async {
           result(self.restoreDisplayMode())
         }
+      case "setKeepScreenOn":
+        let keepOn = (args["keepOn"] as? Bool) ?? false
+        DispatchQueue.main.async {
+          result(self.setKeepScreenOn(keepOn))
+        }
       case "startMediaSession":
         DispatchQueue.main.async {
           result(self.startMediaSession(args: args))
@@ -589,6 +1077,94 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
           } else {
             result(false)
           }
+        }
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  // MARK: - Display Wakelock (IOKit IOPMAssertion)
+
+  private func setKeepScreenOn(_ keepOn: Bool) -> Bool {
+    if keepOn {
+      if keepScreenOnAssertionID != IOPMAssertionID(kIOPMNullAssertionID) {
+        return true
+      }
+      var assertionID: IOPMAssertionID = IOPMAssertionID(kIOPMNullAssertionID)
+      let status = IOPMAssertionCreateWithName(
+        kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+        IOPMAssertionLevel(kIOPMAssertionLevelOn),
+        "Fira Player video playback" as CFString,
+        &assertionID
+      )
+      if status == kIOReturnSuccess {
+        keepScreenOnAssertionID = assertionID
+        return true
+      }
+      return false
+    } else {
+      if keepScreenOnAssertionID == IOPMAssertionID(kIOPMNullAssertionID) {
+        return true
+      }
+      let id = keepScreenOnAssertionID
+      keepScreenOnAssertionID = IOPMAssertionID(kIOPMNullAssertionID)
+      let status = IOPMAssertionRelease(id)
+      return status == kIOReturnSuccess
+    }
+  }
+
+  // MARK: - Headless WKWebView Kazumi Sniffer Channel
+
+  private func setupKazumiSnifferChannel(flutterViewController: FlutterViewController) {
+    let sniffer = FiraKazumiWebViewSniffer()
+    self.kazumiSniffer = sniffer
+    let channel = FlutterMethodChannel(
+      name: "dev.fira.player/kazumi_sniffer",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    self.kazumiSnifferChannel = channel
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else {
+        result(["error": "WINDOW_RELEASED", "usedNativeWebView": true])
+        return
+      }
+      let args = call.arguments as? [String: Any] ?? [:]
+      switch call.method {
+      case "sniffVideoUrl", "sniffUrl":
+        let rawUrl = (args["url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !rawUrl.isEmpty,
+              let parsed = URL(string: rawUrl),
+              let scheme = parsed.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+          result(
+            FlutterError(
+              code: "INVALID_URL",
+              message: "Valid http(s) URL is required",
+              details: nil
+            )
+          )
+          return
+        }
+        let userAgent = args["userAgent"] as? String
+        let referer = args["referer"] as? String
+        let adBlocker = (args["adBlocker"] as? Bool) ?? true
+        let timeoutMs = (args["timeoutMs"] as? NSNumber)?.intValue ?? 15_000
+        DispatchQueue.main.async {
+          self.kazumiSniffer?.sniff(
+            url: rawUrl,
+            userAgent: userAgent,
+            referer: referer,
+            adBlocker: adBlocker,
+            timeoutMs: timeoutMs
+          ) { payload in
+            result(payload)
+          }
+        }
+      case "cancelSniff":
+        DispatchQueue.main.async {
+          self.kazumiSniffer?.cancel()
+          result(true)
         }
       default:
         result(FlutterMethodNotImplemented)

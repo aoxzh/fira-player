@@ -1,4 +1,4 @@
-// Windows 系统托盘控制器（使用 assets/brand/tray_icon.ico，测试环境自动跳过）。
+// 桌面端（Windows / macOS / Linux）系统托盘控制器（Windows 使用 tray_icon.ico，macOS/Linux 使用 mark.png，测试环境自动跳过）。
 
 import 'dart:io';
 
@@ -9,9 +9,30 @@ import 'package:window_manager/window_manager.dart';
 
 import 'desktop_tray_settings.dart';
 
-const String _trayIconAsset = 'assets/brand/tray_icon.ico';
+const String _winTrayIconAsset = 'assets/brand/tray_icon.ico';
+const String _unixTrayIconAsset = 'assets/brand/mark.png';
 
-bool get isDesktopTraySupported => !kIsWeb && Platform.isWindows;
+/// Pure platform capability check for desktop system tray support.
+bool isDesktopTraySupportedForPlatform({
+  required bool isWeb,
+  required bool isWindows,
+  required bool isMacOS,
+  required bool isLinux,
+}) => !isWeb && (isWindows || isMacOS || isLinux);
+
+/// Returns the tray icon asset path appropriate for the host desktop OS
+/// (`.ico` on Windows; `.png` on macOS/Linux where `.ico` is unreliable).
+String desktopTrayIconAssetForPlatform({required bool isWindows}) =>
+    isWindows ? _winTrayIconAsset : _unixTrayIconAsset;
+
+bool get isDesktopTraySupported => isDesktopTraySupportedForPlatform(
+  isWeb: kIsWeb,
+  isWindows: Platform.isWindows,
+  isMacOS: Platform.isMacOS,
+  isLinux: Platform.isLinux,
+);
+
+bool get _isFlutterTest => Platform.environment.containsKey('FLUTTER_TEST');
 
 class DesktopTrayController {
   DesktopTrayController(this._ref);
@@ -24,7 +45,7 @@ class DesktopTrayController {
   bool _quitting = false;
 
   Future<void> applySettings(DesktopTraySettings settings) async {
-    if (!isDesktopTraySupported) return;
+    if (!isDesktopTraySupported || _isFlutterTest) return;
     if (!settings.trayEnabled) {
       _disposeTray();
       return;
@@ -33,11 +54,15 @@ class DesktopTrayController {
     if (_trayIcon != null) return;
     try {
       final icon = TrayIcon.create();
-      final image = ImageAsset.fromAsset(_trayIconAsset);
+      final asset = desktopTrayIconAssetForPlatform(
+        isWindows: Platform.isWindows,
+      );
+      final image = ImageAsset.fromAsset(asset);
       final menu = Menu.create();
       if (icon == null || image == null || menu == null) {
         icon?.dispose();
         image?.dispose();
+        menu?.dispose();
         return;
       }
       final showItem = MenuItem.createWithLabelAndType(
@@ -61,11 +86,22 @@ class DesktopTrayController {
       icon.icon = image;
       icon.setTooltip('Fira Player');
       icon.setContextMenu(menu);
-      icon.setContextMenuTrigger(ContextMenuTrigger.rightClicked);
+      if (Platform.isMacOS) {
+        icon.setContextMenuTrigger(ContextMenuTrigger.clicked);
+      } else if (Platform.isWindows) {
+        icon.setContextMenuTrigger(ContextMenuTrigger.rightClicked);
+        icon.addListener((event) {
+          if (event is TrayIconDoubleClickedEvent) _showWindow();
+        });
+      } else if (Platform.isLinux) {
+        icon.addListener((event) {
+          if (event is TrayIconClickedEvent ||
+              event is TrayIconDoubleClickedEvent) {
+            _showWindow();
+          }
+        });
+      }
       icon.setVisible(true);
-      icon.addListener((event) {
-        if (event is TrayIconDoubleClickedEvent) _showWindow();
-      });
       _trayIcon = icon;
       _trayImage = image;
     } catch (e) {
@@ -75,7 +111,9 @@ class DesktopTrayController {
   }
 
   void _installCloseHandler() {
-    if (_closeListener != null || !isDesktopTraySupported) return;
+    if (_closeListener != null || !isDesktopTraySupported || _isFlutterTest) {
+      return;
+    }
     try {
       final win = WindowManager.instance.getCurrent();
       if (win == null) return;

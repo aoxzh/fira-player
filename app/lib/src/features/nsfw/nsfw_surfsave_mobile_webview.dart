@@ -1,5 +1,5 @@
-// Interactive embedded mobile WebView (`webview_flutter`) for SurfSave on
-// Android & iOS, sharing the exact same `SurfSaveCandidateSession`,
+// Interactive embedded WebView (`webview_flutter`) for SurfSave on
+// Android, iOS & macOS, sharing the exact same `SurfSaveCandidateSession`,
 // JS sniffer injection (`buildWebViewSnifferJs()`), origin-scoped cookie jar,
 // and tab-hide disposal hygiene as Windows WebView2.
 
@@ -74,9 +74,10 @@ SurfSaveWebMessageEvent? parseSurfSaveWebMessage(Object? raw) {
   }
 }
 
-/// Manages a lazily-created `webview_flutter` [WebViewController] for Android
-/// and iOS with JS sniffer injection, navigation tracking, SSRF/ad-block guards,
-/// and deterministic teardown when the SurfSave tab is hidden or disposed.
+/// Manages a lazily-created `webview_flutter` [WebViewController] for Android,
+/// iOS, and macOS with JS sniffer injection, navigation tracking, SSRF/ad-block
+/// guards, and deterministic teardown when the SurfSave tab is hidden or
+/// disposed.
 class SurfSaveMobileWebViewBridge {
   SurfSaveMobileWebViewBridge({
     required this.onPageNavigation,
@@ -121,7 +122,7 @@ class SurfSaveMobileWebViewBridge {
 
   static bool get isSupported =>
       !kIsWeb &&
-      (Platform.isAndroid || Platform.isIOS) &&
+      (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) &&
       !Platform.environment.containsKey('FLUTTER_TEST');
 
   static bool isBlockedAdUrl(String rawUrl) {
@@ -164,9 +165,11 @@ class SurfSaveMobileWebViewBridge {
     try {
       ctrl = WebViewController();
       await ctrl.setJavaScriptMode(JavaScriptMode.unrestricted);
-      await ctrl.setBackgroundColor(Colors.black);
+      if (!Platform.isMacOS) {
+        await ctrl.setBackgroundColor(Colors.black);
+      }
       await ctrl.setUserAgent(
-        prefs.desktopUserAgent
+        (Platform.isMacOS || prefs.desktopUserAgent)
             ? SurfSaveMediaSniffer.desktopUserAgent
             : SurfSaveMediaSniffer.mobileUserAgent,
       );

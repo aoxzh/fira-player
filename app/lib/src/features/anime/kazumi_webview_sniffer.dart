@@ -1,5 +1,6 @@
-// Native Android offscreen WebView video sniffer bridge (`dev.fira.player/sniffer`)
-// with clean desktop JS/iframe extraction fallback for Kazumi `useWebview: true` rules.
+// Native Android (`dev.fira.player/sniffer`) & macOS (`dev.fira.player/kazumi_sniffer`)
+// offscreen WebView video sniffer bridge with clean desktop JS/iframe extraction
+// fallback for Kazumi `useWebview: true` rules.
 //
 // Compliance: Clean-room MPL-2.0; zero third-party URLs or pirate rules bundled.
 
@@ -17,6 +18,9 @@ export 'kazumi_stream_extractor.dart' show ExtractedWebStream, isDirectPlayableM
 
 /// MethodChannel shared with `WebViewSniffer.kt` on Android.
 const String kKazumiSnifferChannelName = 'dev.fira.player/sniffer';
+
+/// MethodChannel shared with `MainFlutterWindow.swift` headless WKWebView sniffer on macOS.
+const String kKazumiMacOsSnifferChannelName = 'dev.fira.player/kazumi_sniffer';
 
 const List<String> _kAdHostKeywords = [
   'doubleclick.net',
@@ -111,24 +115,40 @@ class KazumiSniffResult {
 
 /// Video stream sniffer for Kazumi `useWebview: true` rules:
 /// - Fast-path HTML/JS/iframe extraction resolves direct/player_aaaa pages instantaneously.
-/// - On Android: falls back to hidden offscreen `WebViewSniffer` via `MethodChannel`.
+/// - On Android: falls back to hidden offscreen `WebViewSniffer` via `dev.fira.player/sniffer`.
+/// - On macOS: falls back to hidden offscreen `WKWebView` sniffer via `dev.fira.player/kazumi_sniffer`.
 /// - On Windows: falls back to Kazumi's ported `HeadlessWebview` (Edge WebView2) sniffer.
 class KazumiWebViewSniffer {
   KazumiWebViewSniffer({
     MethodChannel? channel,
+    MethodChannel? macOsChannel,
     KazumiHttpFetcher? fetcher,
     this.isAndroidOverride,
     this.isWindowsOverride,
+    this.isMacOSOverride,
   }) : _channel = channel ?? const MethodChannel(kKazumiSnifferChannelName),
+       _macOsChannel =
+           macOsChannel ??
+           channel ??
+           const MethodChannel(kKazumiMacOsSnifferChannelName),
        _fetcher = fetcher ?? defaultKazumiHttpFetch;
 
   final MethodChannel _channel;
+  final MethodChannel _macOsChannel;
   final KazumiHttpFetcher _fetcher;
   final bool? isAndroidOverride;
   final bool? isWindowsOverride;
+  final bool? isMacOSOverride;
 
-  bool get _useAndroidNative => isAndroidOverride ?? (!kIsWeb && Platform.isAndroid);
-  bool get _useWindowsWebView => isWindowsOverride ?? (!kIsWeb && Platform.isWindows);
+  bool get _useAndroidNative =>
+      isAndroidOverride ?? (!kIsWeb && Platform.isAndroid);
+  bool get _useMacOSNative =>
+      isMacOSOverride ??
+      (!kIsWeb &&
+          Platform.isMacOS &&
+          !Platform.environment.containsKey('FLUTTER_TEST'));
+  bool get _useWindowsWebView =>
+      isWindowsOverride ?? (!kIsWeb && Platform.isWindows);
 
   /// Sniffs a direct playable stream URL from [pageUrl] using [rule] headers
   /// plus any origin-scoped verified session cookies/UA.
@@ -155,7 +175,9 @@ class KazumiWebViewSniffer {
       rule: rule,
       pageUrl: pageUrl,
       headers: headers,
-      maxDepth: (_useAndroidNative || _useWindowsWebView) ? 2 : 3,
+      maxDepth: (_useAndroidNative || _useMacOSNative || _useWindowsWebView)
+          ? 2
+          : 3,
     );
     if (fastHit.isPlayable) return fastHit;
 
@@ -167,7 +189,18 @@ class KazumiWebViewSniffer {
     }
 
     if (_useAndroidNative) {
-      return _sniffViaAndroidMethodChannel(
+      return _sniffViaNativeMethodChannel(
+        channel: _channel,
+        rule: rule,
+        pageUrl: pageUrl,
+        headers: headers,
+        timeout: timeout,
+      );
+    }
+
+    if (_useMacOSNative) {
+      return _sniffViaNativeMethodChannel(
+        channel: _macOsChannel,
         rule: rule,
         pageUrl: pageUrl,
         headers: headers,
@@ -199,25 +232,30 @@ class KazumiWebViewSniffer {
     return fastHit;
   }
 
-  /// Cancels any active native WebView sniff session (Android or Windows).
+  /// Cancels any active native WebView sniff session (Android, macOS, or Windows).
   Future<void> cancel() async {
     if (_useAndroidNative) {
       try {
         await _channel.invokeMethod<bool>('cancelSniff');
+      } catch (_) {}
+    } else if (_useMacOSNative) {
+      try {
+        await _macOsChannel.invokeMethod<bool>('cancelSniff');
       } catch (_) {}
     } else if (_useWindowsWebView) {
       await KazumiWindowsWebViewSniffer.instance.cancel();
     }
   }
 
-  Future<KazumiSniffResult> _sniffViaAndroidMethodChannel({
+  Future<KazumiSniffResult> _sniffViaNativeMethodChannel({
+    required MethodChannel channel,
     required KazumiRuleModel rule,
     required String pageUrl,
     required Map<String, String> headers,
     required Duration timeout,
   }) async {
     try {
-      final resp = await _channel.invokeMapMethod<String, dynamic>(
+      final resp = await channel.invokeMapMethod<String, dynamic>(
         'sniffVideoUrl',
         <String, dynamic>{
           'url': pageUrl,

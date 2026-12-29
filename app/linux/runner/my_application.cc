@@ -8,9 +8,11 @@
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
+  gchar* initial_deep_link;
   DesktopPlatformLinux* desktop_platform;
   FlMethodChannel* hdr_channel;
   FlMethodChannel* file_drop_channel;
+  FlMethodChannel* deep_link_channel;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -81,6 +83,26 @@ static void hdr_surface_method_call_cb(FlMethodChannel* channel,
   fl_method_call_respond(method_call, response, nullptr);
 }
 
+static void deep_link_method_call_cb(FlMethodChannel* channel,
+                                     FlMethodCall* method_call,
+                                     gpointer user_data) {
+  (void)channel;
+  MyApplication* self = MY_APPLICATION(user_data);
+  const gchar* method = fl_method_call_get_name(method_call);
+  g_autoptr(FlMethodResponse) response = nullptr;
+  if (strcmp(method, "getInitialDeepLink") == 0) {
+    g_autoptr(FlValue) result =
+        (self->initial_deep_link != nullptr && *self->initial_deep_link != '\0')
+            ? fl_value_new_string(self->initial_deep_link)
+            : fl_value_new_null();
+    g_clear_pointer(&self->initial_deep_link, g_free);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+  } else {
+    response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
+  }
+  fl_method_call_respond(method_call, response, nullptr);
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
@@ -88,6 +110,10 @@ static void my_application_activate(GApplication* application) {
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
   gtk_window_set_default_size(window, 1280, 720);
+  GdkGeometry min_geom{};
+  min_geom.min_width = 960;
+  min_geom.min_height = 620;
+  gtk_window_set_geometry_hints(window, nullptr, &min_geom, GDK_HINT_MIN_SIZE);
 
   // If you want to use a header bar, uncomment the following lines.
   // Header bars are commonly used in GNOME based desktop environments and
@@ -139,6 +165,19 @@ static void my_application_activate(GApplication* application) {
       fl_engine_get_binary_messenger(fl_view_get_engine(view)),
       "dev.fira.player/file_drop", FL_METHOD_CODEC(drop_codec));
 
+  if (self->deep_link_channel != nullptr) {
+    fl_method_channel_set_method_call_handler(self->deep_link_channel, nullptr,
+                                              nullptr, nullptr);
+    g_clear_object(&self->deep_link_channel);
+  }
+  g_autoptr(FlStandardMethodCodec) deep_link_codec =
+      fl_standard_method_codec_new();
+  self->deep_link_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "dev.fira.player/deep_link", FL_METHOD_CODEC(deep_link_codec));
+  fl_method_channel_set_method_call_handler(
+      self->deep_link_channel, deep_link_method_call_cb, self, nullptr);
+
   static GtkTargetEntry drop_targets[] = {
       {const_cast<gchar*>("text/uri-list"), 0, 0},
   };
@@ -165,10 +204,17 @@ static gboolean my_application_local_command_line(GApplication* application,
   // Strip out the first argument as it is the binary name and normalize any
   // file:// CLI launch arguments so desktop "Open With" works seamlessly.
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
+  g_clear_pointer(&self->initial_deep_link, g_free);
   if (*arguments != nullptr && (*arguments)[0] != nullptr) {
     GPtrArray* forwarded = g_ptr_array_new();
     for (gchar** arg = *arguments + 1; *arg != nullptr; ++arg) {
       if (**arg == '\0') continue;
+      if (g_ascii_strncasecmp(*arg, "fira://", 7) == 0) {
+        if (self->initial_deep_link == nullptr) {
+          self->initial_deep_link = g_strdup(*arg);
+        }
+        continue;
+      }
       if (g_str_has_prefix(*arg, "file://")) {
         gchar* local_path = g_filename_from_uri(*arg, nullptr, nullptr);
         if (local_path != nullptr && *local_path != '\0') {
@@ -214,6 +260,12 @@ static void my_application_shutdown(GApplication* application) {
                                               nullptr, nullptr);
     g_clear_object(&self->hdr_channel);
   }
+  if (self->deep_link_channel != nullptr) {
+    fl_method_channel_set_method_call_handler(self->deep_link_channel, nullptr,
+                                              nullptr, nullptr);
+    g_clear_object(&self->deep_link_channel);
+  }
+  g_clear_pointer(&self->initial_deep_link, g_free);
   g_clear_object(&self->file_drop_channel);
   if (self->desktop_platform != nullptr) {
     self->desktop_platform->Shutdown();
@@ -232,6 +284,12 @@ static void my_application_dispose(GObject* object) {
                                               nullptr, nullptr);
     g_clear_object(&self->hdr_channel);
   }
+  if (self->deep_link_channel != nullptr) {
+    fl_method_channel_set_method_call_handler(self->deep_link_channel, nullptr,
+                                              nullptr, nullptr);
+    g_clear_object(&self->deep_link_channel);
+  }
+  g_clear_pointer(&self->initial_deep_link, g_free);
   g_clear_object(&self->file_drop_channel);
   if (self->desktop_platform != nullptr) {
     self->desktop_platform->Shutdown();

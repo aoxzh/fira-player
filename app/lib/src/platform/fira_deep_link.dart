@@ -470,9 +470,33 @@ class FiraDeepLinkListener {
 
   final MethodChannel _channel;
   late final StreamController<String> _controller;
+  String? _initialLaunchDeepLink;
   bool _attached = false;
 
   Stream<String> get stream => _controller.stream;
+
+  /// Unconsumed `fira://` URI captured from desktop CLI launch arguments.
+  String? get pendingInitialLaunchDeepLink => _initialLaunchDeepLink;
+
+  /// Stores the first `fira://` URI passed via desktop CLI launch arguments
+  /// (`main(List<String> args)`) so cold-start deep links on Linux & Windows
+  /// work seamlessly even when the native channel returns `null`.
+  String? setInitialLaunchArgs(List<String> args) {
+    _initialLaunchDeepLink = null;
+    for (final arg in args) {
+      var candidate = arg.trim();
+      if (candidate.length >= 2 &&
+          ((candidate.startsWith('"') && candidate.endsWith('"')) ||
+              (candidate.startsWith("'") && candidate.endsWith("'")))) {
+        candidate = candidate.substring(1, candidate.length - 1).trim();
+      }
+      if (looksLikeFiraDeepLink(candidate)) {
+        _initialLaunchDeepLink = candidate;
+        return candidate;
+      }
+    }
+    return null;
+  }
 
   void _attach() {
     if (_attached) return;
@@ -486,14 +510,21 @@ class FiraDeepLinkListener {
     _attached = false;
   }
 
-  /// 查询原生层冷启动时携带的初始深度链接（纯 Dart 测试环境静默返回 null）。
+  /// 查询原生层冷启动时携带的初始深度链接（纯 Dart 测试环境静默返回 null）；
+  /// 若原生层未返回，则消费一次通过 `main(args)` 捕获的 CLI `fira://` 参数。
   Future<String?> fetchInitialDeepLink() async {
     try {
       final raw = await _channel.invokeMethod<String>(getInitialDeepLinkMethod);
       if (raw != null && looksLikeFiraDeepLink(raw)) {
+        _initialLaunchDeepLink = null;
         return raw.trim();
       }
     } catch (_) {}
+    final cliLink = _initialLaunchDeepLink;
+    _initialLaunchDeepLink = null;
+    if (cliLink != null && looksLikeFiraDeepLink(cliLink)) {
+      return cliLink.trim();
+    }
     return null;
   }
 
@@ -514,6 +545,7 @@ class FiraDeepLinkListener {
   }
 
   Future<void> dispose() async {
+    _initialLaunchDeepLink = null;
     if (_attached) {
       _channel.setMethodCallHandler(null);
       _attached = false;
