@@ -659,12 +659,18 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       final previousKernel = _activeKernel;
       _androidKernelHandedOff = true;
       final resumePos = _positionVN.value;
+      final desiredBeforeSwitch = _isMedia3Active
+          ? (_androidMedia3?.playWhenReady ?? _desiredPlaying)
+          : _desiredPlaying;
+      final shouldResumePlayback = resolveBackendSwitchAutoPlay(
+        isPlaying: _playing,
+        isBuffering: _bufferingVN.value,
+        desiredPlaying: desiredBeforeSwitch,
+      );
       final handoffPlan = FiraKernelHandoffPlan.capture(
         isPlaying: _playing,
         isBuffering: _bufferingVN.value,
-        desiredPlaying: _isMedia3Active
-            ? (_androidMedia3?.playWhenReady ?? _desiredPlaying)
-            : _desiredPlaying,
+        desiredPlaying: desiredBeforeSwitch,
         activeTrack: _activeTrack,
         availableTracks: _tracks,
         userChangedAudio: _userChangedAudioTrack,
@@ -673,7 +679,6 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         fallbackInitialAudioIndex: widget.initialAudioIndex,
         fallbackInitialSubtitleIndex: widget.initialSubtitleIndex,
       );
-      final shouldResumePlayback = handoffPlan.shouldAutoPlay;
       _desiredPlaying = shouldResumePlayback;
       final baseSettings = ref.read(playerEngineSettingsProvider);
       final engineSettings =
