@@ -727,7 +727,10 @@ void main() {
 
         expect(find.byKey(const Key('poster_select_badge_7')), findsOneWidget);
         final cornerBadge = tester.widget<DecoratedBox>(
-          find.byKey(const Key('poster_corner_badge_7')),
+          find.descendant(
+            of: find.byKey(const Key('poster_corner_badge_7')),
+            matching: find.byType(DecoratedBox),
+          ),
         );
         final deco = cornerBadge.decoration as BoxDecoration;
         expect(deco.color!.r, lessThan(0.1));
