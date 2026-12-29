@@ -6,7 +6,7 @@
 
 **开源跨平台 NAS / 本地全能 4K HDR 影音播放器与个人海报墙 · 无需部署服务端，开箱即看**
 
-[![最新版本](https://img.shields.io/badge/Release-v0.5.6-FF6B1A.svg)](https://github.com/aoxzh/fira-player/releases)
+[![最新版本](https://img.shields.io/badge/Release-v0.5.7-FF6B1A.svg)](https://github.com/aoxzh/fira-player/releases)
 [![CI 状态](https://img.shields.io/github/actions/workflow/status/aoxzh/fira-player/ci.yml?branch=main&label=CI&color=5CE1FF)](https://github.com/aoxzh/fira-player/actions/workflows/ci.yml)
 [![开源协议: MPL-2.0](https://img.shields.io/badge/License-MPL--2.0-FFB838.svg)](LICENSE)
 [![核心: Rust](https://img.shields.io/badge/Core-Rust-FF6B1A.svg)](core/)
@@ -28,7 +28,7 @@
 <td width="50%" valign="top">
 
 ### 双内核 4K HDR / 杜比视界（`libmpv` + Android Media3）与蓝光原盘菜单
-桌面端采用 LGPL 动态链接 **`libmpv`**（Windows / Linux 原生 `gpu-next` 10-bit HDR、macOS Metal EDR、`libplacebo` 色调映射、完整 `libass`、实时 **Anime4K** 超分）；Android 与 Android TV 搭载 **Media3（ExoPlayer）SurfaceView 硬件杜比视界 / HDR10 内核**（`OkHttp` HTTP/2、HDMI/eARC 音频直通、API 28+ `DynamicsProcessing` 夜间 DRC 与人声增强、音画/字幕延迟、逐帧步进、1 Hz 实时统计浮层与章节/跳过片头）。内置**杜比视界 Profile（`P5`/`P7`/`P8.1`/`P8.4`/`P10`）与输出路径角标**、**4 路流水线预取 `127.0.0.1` Rust Range 代理**（`moka` SMB/NFS/WebDAV 缓存 + 8 深度流水线 SFTP），以及 **Kodi 级蓝光 BDMV / DVD / ISO 交互式原盘菜单**（HDMV / BD-J，支持远程 NAS BDMV 目录与纯 Rust UDF/ISO-9660 远程 `.iso` 原盘直连串流）。
+桌面端采用 LGPL 动态链接 **`libmpv`**（Windows / Linux 原生 `gpu-next` 10-bit HDR、macOS Metal EDR、`libplacebo` 色调映射、完整 `libass`、实时 **Anime4K** 超分）；Android 与 Android TV 搭载 **Media3（ExoPlayer）SurfaceView 硬件杜比视界 / HDR10 内核**（`OkHttp` HTTP/2、HDMI/eARC 音频直通、API 28+ `DynamicsProcessing` 夜间 DRC 与人声增强、音画/字幕延迟、逐帧步进、1 Hz 实时统计浮层与章节/跳过片头）。内置**杜比视界 Profile（`P5`/`P7`/`P8.1`/`P8.4`/`P10`）与输出路径角标**、**4 路流水线预取 `127.0.0.1` Rust Range 代理**（`moka` SMB/NFS/WebDAV 缓存 + 8 深度流水线 SFTP），以及**蓝光 BDMV / DVD / ISO 交互式原盘菜单**（基于 `libbluray` 的 HDMV / BD-J，支持远程 NAS BDMV 目录与纯 Rust UDF/ISO-9660 远程 `.iso` 原盘直连串流）。
 
 </td>
 <td width="50%" valign="top">
@@ -89,8 +89,8 @@
 <br /><sub><strong>移动端首页、影片详情与零片源在线追番</strong></sub>
 </td>
 <td width="50%" align="center">
-<img src="docs/screenshots/desktop-bluray-menu.jpg" alt="焰狮影院 Kodi 级交互式蓝光 BDMV HDMV 与 BD-J 原盘菜单" width="100%" />
-<br /><sub><strong>Kodi 级交互式蓝光原盘菜单（BDMV / HDMV / BD-J）</strong></sub>
+<img src="docs/screenshots/desktop-bluray-menu.jpg" alt="焰狮影院交互式蓝光 BDMV HDMV 与 BD-J 原盘菜单" width="100%" />
+<br /><sub><strong>交互式蓝光原盘菜单（BDMV / HDMV / BD-J · libbluray）</strong></sub>
 </td>
 </tr>
 </table>
@@ -128,17 +128,17 @@
 
 <a id="安装与下载"></a>
 
-## 安装与下载（v0.5.6）
+## 安装与下载（v0.5.7）
 
 所有安装包与便携包均由 GitHub Actions 自动构建，并附带可供校验的 [`SHA256SUMS.txt`](https://github.com/aoxzh/fira-player/releases)。
 
 | 平台 | 当前版本 | 下载包与说明 |
 |---|---|---|
-| **Windows**（10/11 x64） | **v0.5.6** | [`fira-player-0.5.6-windows-x64-setup.exe`](https://github.com/aoxzh/fira-player/releases) *（免管理员安装器）* · [`fira-player-0.5.6-windows-x64.zip`](https://github.com/aoxzh/fira-player/releases) *（绿色便携 ZIP）* |
-| **Android 与 Android TV**（8.0+ arm64 · 手机 / 平板 / 折叠屏 / 电视） | **v0.5.6** | [`fira-player-0.5.6-android-arm64.apk`](https://github.com/aoxzh/fira-player/releases) *（正式签名 APK，内置 SHA-256 校验自动更新；无需 Google 服务）* |
-| **Linux**（x86_64） | **v0.5.6** | [`fira-player-0.5.6-linux-x64.AppImage`](https://github.com/aoxzh/fira-player/releases) *（AppImage 单文件）* · [`fira-player-0.5.6-linux-x64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *（便携压缩包）* |
-| **macOS**（Apple Silicon arm64） | **v0.5.6** | [`fira-player-0.5.6-macos-arm64.dmg`](https://github.com/aoxzh/fira-player/releases) *（DMG 安装镜像）* · [`fira-player-0.5.6-macos-arm64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *（压缩归档）* |
-| **`fira-node`**（可选无头 NAS 节点） | **v0.5.6** | [Linux / Windows / macOS 单二进制](https://github.com/aoxzh/fira-player/releases) · `ghcr.io/aoxzh/fira-node:latest`（`amd64` / `arm64`） |
+| **Windows**（10/11 x64） | **v0.5.7** | [`fira-player-0.5.7-windows-x64-setup.exe`](https://github.com/aoxzh/fira-player/releases) *（免管理员安装器）* · [`fira-player-0.5.7-windows-x64.zip`](https://github.com/aoxzh/fira-player/releases) *（绿色便携 ZIP）* |
+| **Android 与 Android TV**（8.0+ arm64 · 手机 / 平板 / 折叠屏 / 电视） | **v0.5.7** | [`fira-player-0.5.7-android-arm64.apk`](https://github.com/aoxzh/fira-player/releases) *（正式签名 APK，内置 SHA-256 校验自动更新；无需 Google 服务）* |
+| **Linux**（x86_64） | **v0.5.7** | [`fira-player-0.5.7-linux-x64.AppImage`](https://github.com/aoxzh/fira-player/releases) *（AppImage 单文件）* · [`fira-player-0.5.7-linux-x64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *（便携压缩包）* |
+| **macOS**（Apple Silicon arm64） | **v0.5.7** | [`fira-player-0.5.7-macos-arm64.dmg`](https://github.com/aoxzh/fira-player/releases) *（DMG 安装镜像）* · [`fira-player-0.5.7-macos-arm64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *（压缩归档）* |
+| **`fira-node`**（可选无头 NAS 节点） | **v0.5.7** | [Linux / Windows / macOS 单二进制](https://github.com/aoxzh/fira-player/releases) · `ghcr.io/aoxzh/fira-node:latest`（`amd64` / `arm64`） |
 
 ### 可选：在 NAS 上一行部署 `fira-node`（Docker）
 
@@ -157,7 +157,7 @@ docker compose -f docker/docker-compose.yml up -d
 
 | 类别 | 支持详情 |
 |---|---|
-| **视频、HDR/DV 与蓝光原盘** | MKV、MP4、M4V、MOV、TS / M2TS、WebM、AVI、FLV、**蓝光 BDMV 原盘（`index.bdmv` / `MovieObject.bdmv` / `*.mpls` / `STN_table`）**、本地与**远程 NAS 蓝光/DVD `.iso` 原盘直连串流**（纯 Rust UDF 1.02–2.60 / ISO-9660 `Vfs`，无需下载整盘）与 **`.strm`**；H.264、HEVC（H.265）、AV1、VP9；4K **杜比视界（`P5`/`P7`/`P8.1`/`P8.4`/`P10`）/ HDR10+ / HDR10 / HLG**（Android Media3 硬件 SurfaceView、PC 原生 `gpu-next` 10-bit HDR、macOS Metal EDR 与 `libplacebo` 色调映射）；Kodi 级 HDMV / BD-J 交互式蓝光菜单与原生 `bd://` `discnav` 遥控 |
+| **视频、HDR/DV 与蓝光原盘** | MKV、MP4、M4V、MOV、TS / M2TS、WebM、AVI、FLV、**蓝光 BDMV 原盘（`index.bdmv` / `MovieObject.bdmv` / `*.mpls` / `STN_table`）**、本地与**远程 NAS 蓝光/DVD `.iso` 原盘直连串流**（纯 Rust UDF 1.02–2.60 / ISO-9660 `Vfs`，无需下载整盘）与 **`.strm`**；H.264、HEVC（H.265）、AV1、VP9；4K **杜比视界（`P5`/`P7`/`P8.1`/`P8.4`/`P10`）/ HDR10+ / HDR10 / HLG**（Android Media3 硬件 SurfaceView、PC 原生 `gpu-next` 10-bit HDR、macOS Metal EDR 与 `libplacebo` 色调映射）；基于 `libbluray` 的 HDMV / BD-J 交互式蓝光菜单与原生 `bd://` `discnav` 遥控 |
 | **本地、NAS 与网络协议** | 本地目录、**SMB 2/3**、**OpenList / Alist 原生 REST API v3**、**WebDAV**（含 Digest 鉴权轮换）、**NFSv3**、**SFTP**、**DLNA/UPnP `ContentDirectory:1`**、家庭/外出地址自动故障转移、**自签名 / 非受信任 TLS 证书显式确认**（默认关闭）、**网络共享测速**、可选 **IPTV 电视直播**（Extended M3U/M3U8 + XMLTV EPG + 多线路切换，零内置源） |
 | **媒体服务器与观影同步** | **Jellyfin / Emby / Plex** 原生接入，支持**零扫库直连模式**、联合搜索与**双向**已看/进度/`MediaSegments` 同步；**Trakt.tv 双向播放进度（`/sync/playback`）、历史与实时 Scrobble**（OAuth2 设备码 + 自动同步）、**Bangumi.tv** 与 **Simkl**（系统钥匙串加密） |
 | **播放内核与专业播控** | 双内核 **LGPL `libmpv`** + **Android Media3**（硬件 HDR/解码/音频直通自动探测 + 手动 SDR/HDR/DV 切换）；`127.0.0.1` 一次性 Token Rust 回环 Range 代理；**可配置磁盘预读缓存**（`libmpv` + Media3 `SimpleCache`）；运行时 **HW→SW 硬解回退提示**；**移动网络流量保护弹窗**；**0.1× 精细倍速（`0.2×–4.0×`）**、Anime4K 超分、画质 EQ、双指捏合缩放、A-B 循环、旋转翻转、音频增益/夜间 DRC/响度均衡/人声增强/延迟、章节刻度条、BIF/WebVTT 与实时缩略图、片头片尾自动跳过（一键标记当前位置）、分类错误恢复与播放结束页、**TV 双击返回防误退**、Android 后台音频/`MediaSession`/24p AFR、**Windows/macOS 桌面 AFR**、**Windows SMTC / macOS 正在播放 / Linux MPRIS2**、**桌面无边框比例锁定 PiP 置顶小窗**、**Fira Connect 手机遥控器**、外部播放器启动器（`mpv` / `IINA` / `PotPlayer` / `VLC` / `MX Player`） |
@@ -244,7 +244,7 @@ cd app && flutter build linux --release
 <details>
 <summary><strong>是否支持杜比视界（Dolby Vision）、HDR10 与蓝光 BDMV / DVD / ISO 导航菜单？</strong></summary>
 
-**全部支持。** 在 **Android / Android TV** 上，焰狮影院会自动探测屏幕 HDR、视频编解码器与 HDMI/eARC 音频直通能力，将 HDR10 / HLG / 杜比视界片源路由至原生 **Android Media3 SurfaceView 硬件解码**（不支持时自动通过 `libmpv` `gpu-next` + `libplacebo` 色调映射或杜比视界 Profile 5 重塑），并清晰展示 DV Profile（`P5`/`P7`/`P8.1`/`P8.4`/`P10`）与实际输出路径。在 **Windows / Linux / macOS** 上通过 `libmpv` 原生 10-bit `gpu-next` / Metal EDR 输出 HDR。光盘方面支持 Kodi 级 **HDMV 与 BD-J 蓝光 BDMV 交互菜单**、本地 **DVD / `.iso`** 导航（桌面端内置隔离精简 OpenJDK 21 LTS），以及远程 NAS **BDMV 目录**与基于纯 Rust UDF/ISO-9660 `Vfs` 的**远程 `.iso` 蓝光/DVD 原盘**直接串流播放（无需下载完整镜像）。
+**全部支持。** 在 **Android / Android TV** 上，焰狮影院会自动探测屏幕 HDR、视频编解码器与 HDMI/eARC 音频直通能力，将 HDR10 / HLG / 杜比视界片源路由至原生 **Android Media3 SurfaceView 硬件解码**（不支持时自动通过 `libmpv` `gpu-next` + `libplacebo` 色调映射或杜比视界 Profile 5 重塑），并清晰展示 DV Profile（`P5`/`P7`/`P8.1`/`P8.4`/`P10`）与实际输出路径。在 **Windows / Linux / macOS** 上通过 `libmpv` 原生 10-bit `gpu-next` / Metal EDR 输出 HDR。光盘方面支持基于 `libbluray` 的交互式 **HDMV 与 BD-J 蓝光 BDMV 菜单**、本地 **DVD / `.iso`** 导航（桌面端内置隔离精简 OpenJDK 21 LTS），以及远程 NAS **BDMV 目录**与基于纯 Rust UDF/ISO-9660 `Vfs` 的**远程 `.iso` 蓝光/DVD 原盘**直接串流播放（无需下载完整镜像）。
 
 </details>
 

@@ -2,6 +2,19 @@
 
 All notable changes to **Fira Player (焰狮影院)** are documented in this file.
 
+## [0.5.7] - 2026-12-29
+
+### Rust Core, Subtitles, Family Profiles, Blu-ray & LAN Sync
+- **Unified Strict Sidecar Subtitle Matching**: Replaced prefix `starts_with` matching in `fira-scanner` directory and single-file sidecar scans with a canonical delimiter-aware matcher (`sidecar_subtitle_matches_stem` / `sidecar_subtitle_matches_video`) shared across `fira-scanner`, `fira-core` live playback discovery, and `fira-node` local subtitle discovery. Enforces exact-stem or standard delimiter boundaries (`.`, `_`, `-`, space, `(`, `[`), case-insensitive matching, and longest-stem sibling disambiguation so `Movie2.srt`, `MovieExtra.srt`, and `Movie.2024.zh.srt` never bleed into `Movie.mkv`; fixed `detect_subtitle_language` compound BCP-47 tag parsing (`zh-Hans`, `zh-CN`, `zh-Hant`, `zh-TW`) and case-insensitive prefix stripping.
+- **Consistent Family Profile Enforcement Across Person, Versions & Blu-ray Entrypoints**: Added `list_item_versions_for_profile` and `select_best_version_for_profile` in `fira-library` and wired active/explicit profile gating into `fira-core` (`list_item_versions`, `select_best_version`, `resolve_playback_for_file_and_profile`, offline download target resolution) and `fira-node` (`GET /api/v1/people/{id}` via `X-Fira-Profile` → `get_person_detail_for_profile`, and `GET /api/v1/items/{id}/versions`).
+- **Blu-ray Playback Family Profile Context Preservation**: Added `resolve_playback_for_bluray_title_for_profile` and shared `resolve_bluray_playback_with_detail` so BDMV main-feature playback, title switching, and multi-version selection all retain active/requested family profile restrictions and per-profile resume progress.
+- **Cross-Platform LAN Sync & SSDP UDP Port Sharing**: Added `SO_REUSEPORT` alongside `SO_REUSEADDR` on Unix/macOS in `lan_sync::bind_udp_reuse` and `dlna_receiver::bind_ssdp_socket` (fixing macOS UDP port-sharing failure in `udp_reuse_bind_allows_port_sharing_and_status_surfaces_warning`), clarified ephemeral fallback-port warnings with outbound-beacon discovery verification, and surfaced `LanSyncStatus.warning` as a dedicated warning banner in `LanSyncCard`.
+
+### Companion Server (`fira-node`) & Player Backend Hardening
+- **`fira-node` Proxy Stream MIME Fallback**: Fixed `content_type_for_video_path` and added `content_type_for_video_ext` / `content_type_for_playback_target` to resolve bare container strings (`mkv`, `mp4`, `m2ts`, `webm`, `mov`, ffprobe multi-format names) and URI extensions; updated loopback proxy relay to fall back cleanly to inferred `video/*` MIME types whenever an upstream Range response omits `Content-Type` or sends generic `application/octet-stream`.
+- **Android Dual-Kernel (`libmpv` ↔ `Media3`) Handoff & Teardown Guards**: Added `FiraKernelHandoffPlan` and `matchAudioTrackAfterKernelSwitch` to preserve explicit "Subtitles Off" (`SubtitleTrack.no()`), external subtitle URIs, active embedded subtitle/audio tracks, and paused state across live `libmpv` ↔ `Media3` transitions and fallbacks; guarded position, error, completion, and live-progress listeners against stale Media3 instances, active kernel handoffs, and episode replacements.
+- **Documentation Accuracy**: Refined Blu-ray menu wording in `README.md`, `README.zh-CN.md`, `llms.txt`, and `website/index.html` to accurately reflect `libbluray`-based HDMV/BD-J implementation scope.
+
 ## [0.5.6] - 2026-12-29
 
 ### Rust Core, Media Servers, VFS, Security & Cast

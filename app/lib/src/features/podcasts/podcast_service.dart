@@ -252,7 +252,7 @@ Future<String> defaultPodcastHttpFetch(
       final req = await client.getUrl(currentUri);
       req.followRedirects = false;
       req.persistentConnection = false;
-      req.headers.set('User-Agent', 'FiraPlayer/0.5.6 (Podcast RSS Reader)');
+      req.headers.set('User-Agent', 'FiraPlayer/0.5.7 (Podcast RSS Reader)');
       req.headers.set(
         'Accept',
         'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5',

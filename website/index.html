@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Fira Player · 焰狮影院 — Open-Source 4K HDR NAS &amp; Local Cinema Player</title>
-  <meta name="description" content="Fira Player (焰狮影院) v0.5.6 — Open-source (MPL-2.0), cross-platform 4K HDR / Dolby Vision media player and NAS poster wall built with Rust and Flutter. Zero server required: stream SMB 2/3, WebDAV, NFSv3, SFTP, OpenList/Alist, DLNA, Jellyfin/Emby/Plex Direct Mode, Kodi-grade Blu-ray BDMV &amp; remote NAS .iso disc menus, dual subtitles with AI translation, Trakt.tv bidirectional sync, Family Profiles, and optional fira-node Docker hub." />
-  <meta name="keywords" content="Fira Player, 焰狮影院, v0.5.6, NAS video player, 4K HDR player, Dolby Vision, poster wall, libmpv, Android Media3, Blu-ray BDMV menu, BD-J, remote ISO streaming, SMB, WebDAV, NFS, SFTP, OpenList, Alist, Jellyfin, Emby, Plex Direct Mode, dual subtitles, libass, Anime4K, Trakt sync, Family Profiles, Android TV, Rust, Flutter, Lekis Music, fira-node" />
+  <meta name="description" content="Fira Player (焰狮影院) v0.5.7 — Open-source (MPL-2.0), cross-platform 4K HDR / Dolby Vision media player and NAS poster wall built with Rust and Flutter. Zero server required: stream SMB 2/3, WebDAV, NFSv3, SFTP, OpenList/Alist, DLNA, Jellyfin/Emby/Plex Direct Mode, interactive Blu-ray BDMV &amp; remote NAS .iso disc menus, dual subtitles with AI translation, Trakt.tv bidirectional sync, Family Profiles, and optional fira-node Docker hub." />
+  <meta name="keywords" content="Fira Player, 焰狮影院, v0.5.7, NAS video player, 4K HDR player, Dolby Vision, poster wall, libmpv, Android Media3, Blu-ray BDMV menu, BD-J, remote ISO streaming, SMB, WebDAV, NFS, SFTP, OpenList, Alist, Jellyfin, Emby, Plex Direct Mode, dual subtitles, libass, Anime4K, Trakt sync, Family Profiles, Android TV, Rust, Flutter, Lekis Music, fira-node" />
   <meta name="color-scheme" content="light dark" />
   <meta name="theme-color" content="#07070A" />
   <script>
@@ -51,8 +51,8 @@
     "operatingSystem": "Windows, Android, Android TV, Linux, macOS",
     "license": "https://www.mozilla.org/en-US/MPL/2.0/",
     "url": "https://fira.aoxzh.org/",
-    "downloadUrl": "https://github.com/aoxzh/fira-player/releases/tag/v0.5.6",
-    "softwareVersion": "0.5.6",
+    "downloadUrl": "https://github.com/aoxzh/fira-player/releases/tag/v0.5.7",
+    "softwareVersion": "0.5.7",
     "isAccessibleForFree": true,
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
     "author": { "@type": "Person", "name": "aoxzh", "url": "https://x.com/aoxzh" },
@@ -1461,9 +1461,9 @@
   </svg>
 
   <div class="announce">
-    <span class="en">🔥 Fira Player v0.5.6 is out — 5-Band Audio EQ &amp; Passthrough DSP Fix, Hardened fira-node HLS &amp; Native Runners, Direct-Mode Trickplay &amp; Connect Handoff, Scan/Enrich Cancel, Source Diagnostics &amp; Bulk Downloads!</span>
-    <span class="zh">🔥 焰狮影院 v0.5.6 发布——5 段音频均衡器与直通防冲突、fira-node HLS 鉴权与全端原生加固、直连模式缩略图与投屏续播、扫描/刮削随时取消、片源深度诊断与批量离线管理！</span>
-    <a href="#download"><span class="en">Download v0.5.6 →</span><span class="zh">下载 v0.5.6 →</span></a>
+    <span class="en">🔥 Fira Player v0.5.7 is out — Strict Unified Sidecar Subtitle Matching, Consistent Family Profile Gating (People, Versions &amp; Blu-ray), fira-node Proxy MIME Fallback, macOS/Unix UDP Port Sharing + UI Warning, and Dual-Kernel Track Handoff Hardening!</span>
+    <span class="zh">🔥 焰狮影院 v0.5.7 发布——扫库与播放统一外挂字幕严格匹配、演职员/多版本/蓝光全链路家庭档案一致过滤、fira-node 代理 MIME 回退修复、macOS/Unix LAN 同步端口复用与 UI 提示，以及 Android 双内核切换状态加固！</span>
+    <a href="#download"><span class="en">Download v0.5.7 →</span><span class="zh">下载 v0.5.7 →</span></a>
   </div>
 
   <header>
@@ -1509,14 +1509,14 @@
             <span class="zh"><span class="grad-text">本地与 NAS 4K HDR 私人影院</span><br/><span class="soft">无需部署服务端，开箱即看</span></span>
           </h1>
           <p class="lead">
-            <span class="en">Stream 4K HDR / Dolby Vision movies, TV series, anime, and Kodi-grade interactive Blu-ray BDMV &amp; remote NAS <code>.iso</code> disc menus directly from local drives, SMB 2/3, WebDAV, NFSv3, SFTP, OpenList/Alist, and DLNA — or connect Jellyfin, Emby, and Plex in Zero-Index Direct Mode. Dual subtitles, AI translation, Trakt.tv bidirectional sync, and Family Profiles built in.</span>
+            <span class="en">Stream 4K HDR / Dolby Vision movies, TV series, anime, and interactive Blu-ray BDMV &amp; remote NAS <code>.iso</code> disc menus directly from local drives, SMB 2/3, WebDAV, NFSv3, SFTP, OpenList/Alist, and DLNA — or connect Jellyfin, Emby, and Plex in Zero-Index Direct Mode. Dual subtitles, AI translation, Trakt.tv bidirectional sync, and Family Profiles built in.</span>
             <span class="zh">无需在 NAS 上部署任何服务端，直连本机目录与 SMB 2/3、WebDAV、NFSv3、SFTP、OpenList / Alist、DLNA 自动构建 4K 海报墙，流畅播放 4K HDR / 杜比视界、特效番剧与交互式蓝光 BDMV / 远程 <code>.iso</code> 原盘菜单；同时原生聚合 Jellyfin / Emby / Plex 零扫库直连、双字幕、AI 双语翻译、Trakt.tv 双向进度同步与家庭多用户家长控制。</span>
           </p>
           <div class="cta-row">
             <a class="btn btn-flame" href="#download">
               <svg aria-hidden="true"><use href="#i-download"/></svg>
-              <span class="en">Download v0.5.6</span>
-              <span class="zh">立即下载 v0.5.6</span>
+              <span class="en">Download v0.5.7</span>
+              <span class="zh">立即下载 v0.5.7</span>
             </a>
             <a class="btn btn-glass" href="https://github.com/aoxzh/fira-player" target="_blank" rel="noopener">
               <svg aria-hidden="true"><use href="#i-github"/></svg>
@@ -1555,7 +1555,7 @@
 
       <div class="container">
         <div class="stats lg-surface">
-          <div class="stat"><strong class="grad-text">v0.5.6</strong><span class="en">latest release</span><span class="zh">最新正式版</span></div>
+          <div class="stat"><strong class="grad-text">v0.5.7</strong><span class="en">latest release</span><span class="zh">最新正式版</span></div>
           <div class="stat"><strong class="grad-text">4K DV</strong><span class="en">libmpv + Media3 HDR</span><span class="zh">双内核杜比视界</span></div>
           <div class="stat"><strong class="grad-text">4</strong><span class="en">languages · 4 OS &amp; TV</span><span class="zh">四语 · 全桌面与 TV</span></div>
           <div class="stat"><strong class="grad-text">0</strong><span class="en">telemetry, accounts or ads</span><span class="zh">遥测、账号与广告</span></div>
@@ -1583,8 +1583,8 @@
               </button>
               <button type="button" class="shot-tab" role="tab" aria-selected="false" aria-controls="shotPanel"
                       data-src="assets/shots/desktop-bluray-menu.webp" data-w="1344" data-h="756"
-                      data-cap-en="Kodi-Grade Interactive Blu-ray Disc Menu — Native bd:// HDMV &amp; BD-J navigation (isolated JRE 21), plus remote NAS .iso streaming."
-                      data-cap-zh="Kodi 级交互式蓝光原盘菜单——原生 bd:// HDMV 与 BD-J 导航（内置隔离 JRE 21），支持远程 NAS .iso 原盘直连串流。">
+                      data-cap-en="Interactive Blu-ray Disc Menu — Native bd:// HDMV &amp; BD-J navigation via libbluray (isolated JRE 21), plus remote NAS .iso streaming."
+                      data-cap-zh="交互式蓝光原盘菜单——基于 libbluray 的原生 bd:// HDMV 与 BD-J 导航（内置隔离 JRE 21），支持远程 NAS .iso 原盘直连串流。">
                 <span class="en">Blu-ray BDMV Menu</span><span class="zh">蓝光原盘菜单</span>
               </button>
               <button type="button" class="shot-tab" role="tab" aria-selected="false" aria-controls="shotPanel"
@@ -1596,7 +1596,7 @@
             </div>
           </div>
           <div class="shot-stage" id="shotPanel" role="tabpanel">
-            <img id="shotImg" src="assets/shots/desktop-poster-wall.webp" width="1344" height="756" alt="Fira Player v0.5.6 — 4K Poster Wall" decoding="async" />
+            <img id="shotImg" src="assets/shots/desktop-poster-wall.webp" width="1344" height="756" alt="Fira Player v0.5.7 — 4K Poster Wall" decoding="async" />
           </div>
           <p class="shot-caption" id="shotCaption">
             <span class="en">Desktop Home &amp; 4K NAS Poster Wall — Custom Libraries, 16:9 Backdrop Wall, Ctrl+K federated search, and Continue Watching.</span>
@@ -1674,7 +1674,7 @@
         </div>
 
         <div class="new-strip lg-surface">
-          <span class="label"><span class="en">Highlights in v0.3.7–v0.5.6</span><span class="zh">v0.3.7–v0.5.6 重磅新特性</span></span>
+          <span class="label"><span class="en">Highlights in v0.3.7–v0.5.7</span><span class="zh">v0.3.7–v0.5.7 重磅新特性</span></span>
           <span class="chip"><span class="en">Android Media3 Hardware Dolby Vision</span><span class="zh">Android Media3 硬件杜比视界</span></span>
           <span class="chip"><span class="en">Remote NAS .iso Direct Streaming</span><span class="zh">远程 NAS .iso 原盘直连串流</span></span>
           <span class="chip"><span class="en">Custom Media Libraries &amp; 2×2 Shelf</span><span class="zh">自定义分类影库与 2×2 拼图货架</span></span>
@@ -1701,14 +1701,14 @@
 
         <div class="compare-wrap lg-surface">
           <p class="compare-lead">
-            <span class="en">Feature comparison between Fira Player v0.5.6, Infuse, Nova Video Player, Kodi, and official Jellyfin / Emby clients.</span>
-            <span class="zh">焰狮影院（Fira Player v0.5.6）与 Infuse、Nova Video Player、Kodi 及 Jellyfin / Emby 客户端核心能力对比。</span>
+            <span class="en">Feature comparison between Fira Player v0.5.7, Infuse, Nova Video Player, Kodi, and official Jellyfin / Emby clients.</span>
+            <span class="zh">焰狮影院（Fira Player v0.5.7）与 Infuse、Nova Video Player、Kodi 及 Jellyfin / Emby 客户端核心能力对比。</span>
           </p>
           <div class="compare-scroll">
             <table class="cmp-table">
               <caption class="visually-hidden">
-                <span class="en">Feature comparison between Fira Player v0.5.6, Infuse, Nova Video Player, Kodi, and official Jellyfin / Emby clients.</span>
-                <span class="zh">焰狮影院（Fira Player v0.5.6）与 Infuse、Nova Video Player、Kodi 及 Jellyfin / Emby 客户端核心能力对比。</span>
+                <span class="en">Feature comparison between Fira Player v0.5.7, Infuse, Nova Video Player, Kodi, and official Jellyfin / Emby clients.</span>
+                <span class="zh">焰狮影院（Fira Player v0.5.7）与 Infuse、Nova Video Player、Kodi 及 Jellyfin / Emby 客户端核心能力对比。</span>
               </caption>
               <thead>
                 <tr>
@@ -1864,34 +1864,34 @@ docker compose -f docker/docker-compose.yml up -d</code>
           <div class="sec-head">
             <div class="eyebrow"><span class="en">Download</span><span class="zh">安装与下载</span></div>
             <h2><span class="en">Download Fira Player</span><span class="zh">下载焰狮影院</span></h2>
-            <p><span class="en">Latest: <strong>v0.5.6</strong> (2026-12-29). Built automatically by GitHub Actions with verifiable SHA-256 checksums.</span><span class="zh">最新版本：<strong>v0.5.6</strong>（2026-12-29），由 GitHub Actions 自动构建并附带可供校验的 SHA-256 校验和。</span></p>
+            <p><span class="en">Latest: <strong>v0.5.7</strong> (2026-12-29). Built automatically by GitHub Actions with verifiable SHA-256 checksums.</span><span class="zh">最新版本：<strong>v0.5.7</strong>（2026-12-29），由 GitHub Actions 自动构建并附带可供校验的 SHA-256 校验和。</span></p>
           </div>
 
           <p class="whats-new lg-surface">
-            <span class="en">New in v0.5.6: Rust core &amp; security upgrades (split image/stream LoopbackStreamProxy, Jellyfin/Emby transcode session cleanup &amp; Plex subtitle proxy, RFC 7616 WebDAV SHA-256 Digest, SFTP cert &amp; NFS short-write fixes, shared SSRF protection across plugins/DLNA/Connect, DirectPlay offline queue concurrency &amp; Chromecast/DLNA cast subtitles); hardened fira-node &amp; native runners (session-scoped HLS tokens, FFmpeg HW→SW fallback, zero-CDN WebUI MSE HLS, PIN rate limiting, Android external player &amp; fira:// deep links, Media3 5.1/7.1 surround fix, Windows SMTC artwork &amp; Linux MPRIS2 Seeked); 5-band Audio EQ + presets, MPV pitch/passthrough DSP fix, Direct Connect handoff, subtitle sidecar persistence, Direct-Mode &amp; swipe-to-seek trickplay, and SyncPlay auto-reconnect; bulk Downloads controls, cooperative Scan/Enrich cancel, Source Diagnostics modal, Metadata external ID prefill + .nfo write-back, Bangumi/Simkl sync &amp; 1,566-key 5-locale parity.</span>
-            <span class="zh">v0.5.6 亮点：Rust 核心与安全升级（流/图分离回环代理、Jellyfin/Emby 转码会话回收与 Plex 外挂字幕代理、WebDAV SHA-256 摘要认证、SFTP 证书与 NFS 短写修复、插件/DLNA/Connect 统一防 SSRF、离线直连并发管控与 Chromecast/DLNA 投屏字幕）；fira-node 与全端原生加固（会话级签名 HLS 令牌、FFmpeg 硬解失败自动回退软解、零 CDN WebUI MSE 播放、PIN 限流、Android 外部播放器与 fira:// 深度链接、Media3 多声道直通修复、Windows SMTC 封面与 Linux MPRIS2 Seeked）；新增 5 段音频均衡器与预设、MPV 变调/直通防冲突、直连模式 Fira Connect 投屏、在线字幕落盘、直连与滑动预览缩略图及 SyncPlay 断线自动重连；新增离线批量控制、扫描/刮削随时取消、片源深度诊断、元数据 ID 预填与 .nfo 回写、Bangumi/Simkl 同步及 1,566 项五语言 100% 校验。</span>
+            <span class="en">New in v0.5.7: Unified delimiter-aware sidecar subtitle matching with longest-stem sibling disambiguation &amp; accurate BCP-47 zh-Hans/zh-Hant language detection across scanner, live playback, and fira-node; consistent Family Profile gating across fira-node person detail (/api/v1/people/{id}), item versions (/api/v1/items/{id}/versions), version-specific playback, offline downloads, and Blu-ray title resolution (preserving per-profile resume progress); fixed fira-node proxy stream MIME fallback for bare containers (mkv/mp4/m2ts) when upstream omits Content-Type or returns application/octet-stream; enabled SO_REUSEPORT on Unix/macOS for LAN Sync &amp; SSDP UDP port sharing with fallback-port UI warning banner; hardened Android dual-kernel (libmpv ↔ Media3) handoff to preserve Subtitles Off, external/embedded tracks, paused state, and guard against stale callbacks.</span>
+            <span class="zh">v0.5.7 亮点：扫库、实时播放与 fira-node 全面统一严格分隔符外挂字幕匹配与同目录相似片名最长主干消歧，修复 zh-Hans/zh-Hant 复合语言识别；全面统一演职员详情、多版本列表、指定版本播放、离线下载与蓝光标题切换的家庭档案内容分级门禁及分档案续播进度；修复 fira-node 代理流裸容器名（mkv/mp4/m2ts）与无 Content-Type 上游响应的 MIME 回退；为 Unix/macOS 启用 LAN 同步与 SSDP 的 SO_REUSEPORT 端口复用并在 UI 展示回退端口告警；加固 Android 双内核（libmpv ↔ Media3）切换的关闭字幕、外挂/内封音字幕轨、暂停状态保留与防旧回调守卫。</span>
           </p>
 
           <div class="dl-grid">
-            <a class="dl-card lg-surface" href="https://github.com/aoxzh/fira-player/releases/download/v0.5.6/fira-player-0.5.6-windows-x64-setup.exe" rel="noopener">
+            <a class="dl-card lg-surface" href="https://github.com/aoxzh/fira-player/releases/download/v0.5.7/fira-player-0.5.7-windows-x64-setup.exe" rel="noopener">
               <div class="plat"><svg aria-hidden="true"><use href="#i-windows"/></svg>Windows</div>
               <div class="sub"><span class="en">Windows 10/11 x64 Per-User Installer · Bundled LGPL Blu-ray libmpv &amp; JRE 21</span><span class="zh">Windows 10/11 x64 免管理员安装器 · 内置 LGPL 蓝光 libmpv 与 JRE 21</span></div>
               <div class="tag"><span class="en">Get Windows Setup →</span><span class="zh">下载 Windows 安装器 →</span></div>
             </a>
 
-            <a class="dl-card lg-surface" href="https://github.com/aoxzh/fira-player/releases/download/v0.5.6/fira-player-0.5.6-android-arm64.apk" rel="noopener">
+            <a class="dl-card lg-surface" href="https://github.com/aoxzh/fira-player/releases/download/v0.5.7/fira-player-0.5.7-android-arm64.apk" rel="noopener">
               <div class="plat"><svg aria-hidden="true"><use href="#i-android"/></svg>Android &amp; Android TV</div>
               <div class="sub"><span class="en">Android 8.0+ arm64 Signed APK · Phone / Tablet / Foldable / TV · Zero GMS</span><span class="zh">Android 8.0+ arm64 正式签名 APK · 手机 / 平板 / 折叠屏 / 电视 · 零 Google 服务</span></div>
               <div class="tag"><span class="en">Get APK →</span><span class="zh">下载 APK →</span></div>
             </a>
 
-            <a class="dl-card lg-surface" href="https://github.com/aoxzh/fira-player/releases/download/v0.5.6/fira-player-0.5.6-linux-x64.AppImage" rel="noopener">
+            <a class="dl-card lg-surface" href="https://github.com/aoxzh/fira-player/releases/download/v0.5.7/fira-player-0.5.7-linux-x64.AppImage" rel="noopener">
               <div class="plat"><svg aria-hidden="true"><use href="#i-linux"/></svg>Linux</div>
               <div class="sub"><span class="en">x86_64 AppImage (GLIBC ≤ 2.35) · Portable tar.gz &amp; BD-J JRE 21 bundled</span><span class="zh">x86_64 AppImage 单文件（GLIBC ≤ 2.35）· 另提供便携 tar.gz</span></div>
               <div class="tag"><span class="en">Get AppImage →</span><span class="zh">下载 AppImage →</span></div>
             </a>
 
-            <a class="dl-card lg-surface" href="https://github.com/aoxzh/fira-player/releases/download/v0.5.6/fira-player-0.5.6-macos-arm64.dmg" rel="noopener">
+            <a class="dl-card lg-surface" href="https://github.com/aoxzh/fira-player/releases/download/v0.5.7/fira-player-0.5.7-macos-arm64.dmg" rel="noopener">
               <div class="plat"><svg aria-hidden="true"><use href="#i-apple"/></svg>macOS</div>
               <div class="sub"><span class="en">Apple Silicon (arm64) · DMG Installer · Metal EDR HDR &amp; Desktop AFR</span><span class="zh">Apple Silicon（arm64）· DMG 安装镜像 · Metal EDR HDR 与桌面 AFR</span></div>
               <div class="note"><span class="en">Drag Fira Player into Applications. Unsigned: right-click → Open the first time.</span><span class="zh">拖入 Applications 即可。未签名应用首次请右键 → 打开。</span></div>
@@ -1900,15 +1900,15 @@ docker compose -f docker/docker-compose.yml up -d</code>
           </div>
 
           <p class="dl-meta">
-            <a href="https://github.com/aoxzh/fira-player/releases/download/v0.5.6/fira-player-0.5.6-windows-x64.zip">Windows Portable ZIP</a>
+            <a href="https://github.com/aoxzh/fira-player/releases/download/v0.5.7/fira-player-0.5.7-windows-x64.zip">Windows Portable ZIP</a>
             <span class="sep">·</span>
-            <a href="https://github.com/aoxzh/fira-player/releases/download/v0.5.6/fira-player-0.5.6-linux-x64.tar.gz">Linux tar.gz</a>
+            <a href="https://github.com/aoxzh/fira-player/releases/download/v0.5.7/fira-player-0.5.7-linux-x64.tar.gz">Linux tar.gz</a>
             <span class="sep">·</span>
-            <a href="https://github.com/aoxzh/fira-player/releases/download/v0.5.6/fira-player-0.5.6-macos-arm64.tar.gz">macOS tar.gz</a>
+            <a href="https://github.com/aoxzh/fira-player/releases/download/v0.5.7/fira-player-0.5.7-macos-arm64.tar.gz">macOS tar.gz</a>
             <span class="sep">·</span>
             <a href="https://github.com/aoxzh/fira-player/blob/main/docker/README.md" target="_blank" rel="noopener"><span class="en">fira-node Docker Guide</span><span class="zh">fira-node Docker 指南</span></a>
             <span class="sep">·</span>
-            <a href="https://github.com/aoxzh/fira-player/releases/tag/v0.5.6" target="_blank" rel="noopener"><span class="en">Release notes &amp; SHA256SUMS →</span><span class="zh">更新说明与校验和 →</span></a>
+            <a href="https://github.com/aoxzh/fira-player/releases/tag/v0.5.7" target="_blank" rel="noopener"><span class="en">Release notes &amp; SHA256SUMS →</span><span class="zh">更新说明与校验和 →</span></a>
             <span class="sep">·</span>
             <a href="https://github.com/aoxzh/fira-player/releases" target="_blank" rel="noopener"><span class="en">All releases</span><span class="zh">全部版本</span></a>
           </p>

@@ -6,7 +6,7 @@
 
 **Open-Source Cross-Platform NAS & Local 4K HDR Media Player & Poster Wall — Zero Server Required**
 
-[![Release](https://img.shields.io/badge/Release-v0.5.6-FF6B1A.svg)](https://github.com/aoxzh/fira-player/releases)
+[![Release](https://img.shields.io/badge/Release-v0.5.7-FF6B1A.svg)](https://github.com/aoxzh/fira-player/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/aoxzh/fira-player/ci.yml?branch=main&label=CI&color=5CE1FF)](https://github.com/aoxzh/fira-player/actions/workflows/ci.yml)
 [![License: MPL-2.0](https://img.shields.io/badge/License-MPL--2.0-FFB838.svg)](LICENSE)
 [![Core: Rust](https://img.shields.io/badge/Core-Rust-FF6B1A.svg)](core/)
@@ -28,7 +28,7 @@
 <td width="50%" valign="top">
 
 ### Dual-Engine 4K HDR / Dolby Vision (`libmpv` + Android Media3) & Blu-ray Menus
-Dynamically linked **LGPL `libmpv`** (`gpu-next` native 10-bit HDR on Windows/Linux, macOS Metal EDR, `libplacebo` HDR/DV tone-mapping, `libass`, real-time **Anime4K** shaders) paired with **Android Media3 (ExoPlayer) SurfaceView hardware Dolby Vision / HDR10** (`OkHttp` HTTP/2, HDMI/eARC passthrough, API 28+ `DynamicsProcessing` Night DRC & Dialogue Boost, audio/subtitle delay, frame-step, 1 Hz live Stats HUD, chapters & Skip Intro). Displays explicit **Dolby Vision Profile (`P5`/`P7`/`P8.1`/`P8.4`/`P10`) & Output Path** badges, detects runtime **HW→SW decode fallback**, streams 4K REMUX via a **4-way pipelined `127.0.0.1`-only Rust Range proxy** (`moka` SMB/NFS/WebDAV caches + 8-deep pipelined SFTP), and plays **Kodi-grade interactive Blu-ray BDMV / DVD / ISO disc menus** (HDMV & BD-J with isolated JRE 21 on desktop, plus remote NAS BDMV folders and direct **remote NAS `.iso` Blu-ray/DVD streaming** via a pure-Rust UDF/ISO-9660 `Vfs`).
+Dynamically linked **LGPL `libmpv`** (`gpu-next` native 10-bit HDR on Windows/Linux, macOS Metal EDR, `libplacebo` HDR/DV tone-mapping, `libass`, real-time **Anime4K** shaders) paired with **Android Media3 (ExoPlayer) SurfaceView hardware Dolby Vision / HDR10** (`OkHttp` HTTP/2, HDMI/eARC passthrough, API 28+ `DynamicsProcessing` Night DRC & Dialogue Boost, audio/subtitle delay, frame-step, 1 Hz live Stats HUD, chapters & Skip Intro). Displays explicit **Dolby Vision Profile (`P5`/`P7`/`P8.1`/`P8.4`/`P10`) & Output Path** badges, detects runtime **HW→SW decode fallback**, streams 4K REMUX via a **4-way pipelined `127.0.0.1`-only Rust Range proxy** (`moka` SMB/NFS/WebDAV caches + 8-deep pipelined SFTP), and plays **interactive Blu-ray BDMV / DVD / ISO disc menus** (HDMV & BD-J via `libbluray` with isolated JRE 21 on desktop, plus remote NAS BDMV folders and direct **remote NAS `.iso` Blu-ray/DVD streaming** via a pure-Rust UDF/ISO-9660 `Vfs`).
 
 </td>
 <td width="50%" valign="top">
@@ -90,7 +90,7 @@ Ships as a pure Local & NAS Cinema Core out of the box. All three **Official Mod
 </td>
 <td width="50%" align="center">
 <img src="docs/screenshots/desktop-bluray-menu.jpg" alt="Fira Player Interactive Blu-ray BDMV HDMV and BD-J Disc Menu" width="100%" />
-<br /><sub><strong>Kodi-Grade Interactive Blu-ray Disc Menu (BDMV / HDMV / BD-J)</strong></sub>
+<br /><sub><strong>Interactive Blu-ray Disc Menu (BDMV / HDMV / BD-J via libbluray)</strong></sub>
 </td>
 </tr>
 </table>
@@ -128,17 +128,17 @@ How does **Fira Player** compare to **Infuse**, **Nova Video Player**, **Kodi**,
 
 <a id="installation"></a>
 
-## Installation (v0.5.6)
+## Installation (v0.5.7)
 
 All release binaries and installers are built automatically by GitHub Actions and published with a verifiable [`SHA256SUMS.txt`](https://github.com/aoxzh/fira-player/releases).
 
 | Platform | Version | Download / Package |
 |---|---|---|
-| **Windows** (10/11 x64) | **v0.5.6** | [`fira-player-0.5.6-windows-x64-setup.exe`](https://github.com/aoxzh/fira-player/releases) *(Per-User Installer)* · [`fira-player-0.5.6-windows-x64.zip`](https://github.com/aoxzh/fira-player/releases) *(Portable ZIP)* |
-| **Android & Android TV** (8.0+, arm64 · Phone / Tablet / Foldable / TV) | **v0.5.6** | [`fira-player-0.5.6-android-arm64.apk`](https://github.com/aoxzh/fira-player/releases) *(Signed APK with in-app SHA-256 auto-updater; zero Google Play Services)* |
-| **Linux** (x86_64) | **v0.5.6** | [`fira-player-0.5.6-linux-x64.AppImage`](https://github.com/aoxzh/fira-player/releases) *(AppImage)* · [`fira-player-0.5.6-linux-x64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *(Portable Tarball)* |
-| **macOS** (Apple Silicon arm64) | **v0.5.6** | [`fira-player-0.5.6-macos-arm64.dmg`](https://github.com/aoxzh/fira-player/releases) *(DMG Installer)* · [`fira-player-0.5.6-macos-arm64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *(Archive)* |
-| **`fira-node`** (Optional Headless NAS Hub) | **v0.5.6** | [Linux / Windows / macOS binaries](https://github.com/aoxzh/fira-player/releases) · `ghcr.io/aoxzh/fira-node:latest` (`amd64` / `arm64`) |
+| **Windows** (10/11 x64) | **v0.5.7** | [`fira-player-0.5.7-windows-x64-setup.exe`](https://github.com/aoxzh/fira-player/releases) *(Per-User Installer)* · [`fira-player-0.5.7-windows-x64.zip`](https://github.com/aoxzh/fira-player/releases) *(Portable ZIP)* |
+| **Android & Android TV** (8.0+, arm64 · Phone / Tablet / Foldable / TV) | **v0.5.7** | [`fira-player-0.5.7-android-arm64.apk`](https://github.com/aoxzh/fira-player/releases) *(Signed APK with in-app SHA-256 auto-updater; zero Google Play Services)* |
+| **Linux** (x86_64) | **v0.5.7** | [`fira-player-0.5.7-linux-x64.AppImage`](https://github.com/aoxzh/fira-player/releases) *(AppImage)* · [`fira-player-0.5.7-linux-x64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *(Portable Tarball)* |
+| **macOS** (Apple Silicon arm64) | **v0.5.7** | [`fira-player-0.5.7-macos-arm64.dmg`](https://github.com/aoxzh/fira-player/releases) *(DMG Installer)* · [`fira-player-0.5.7-macos-arm64.tar.gz`](https://github.com/aoxzh/fira-player/releases) *(Archive)* |
+| **`fira-node`** (Optional Headless NAS Hub) | **v0.5.7** | [Linux / Windows / macOS binaries](https://github.com/aoxzh/fira-player/releases) · `ghcr.io/aoxzh/fira-node:latest` (`amd64` / `arm64`) |
 
 ### Optional: Deploy `fira-node` on Your NAS (Docker 1-Liner)
 
@@ -157,7 +157,7 @@ See the full **[`fira-node` Docker Deployment Guide](docker/README.md)** and **[
 
 | Category | Details |
 |---|---|
-| **Video, HDR/DV & Optical Discs** | MKV, MP4, M4V, MOV, TS / M2TS, WebM, AVI, FLV, **Blu-ray BDMV (`index.bdmv` / `MovieObject.bdmv` / `*.mpls` / `STN_table`)**, local & **remote NAS Blu-ray/DVD `.iso` direct streaming** (pure-Rust UDF 1.02–2.60 / ISO-9660 `Vfs`, zero full-ISO download), and **`.strm`**; H.264, HEVC (H.265), AV1, VP9; 4K **Dolby Vision (`P5`/`P7`/`P8.1`/`P8.4`/`P10`) / HDR10+ / HDR10 / HLG** via Android Media3 hardware SurfaceView, PC `gpu-next` 10-bit HDR, macOS Metal EDR, and `libplacebo` tone-mapping; Kodi-grade HDMV / BD-J disc menus & native `bd://` `discnav` remote |
+| **Video, HDR/DV & Optical Discs** | MKV, MP4, M4V, MOV, TS / M2TS, WebM, AVI, FLV, **Blu-ray BDMV (`index.bdmv` / `MovieObject.bdmv` / `*.mpls` / `STN_table`)**, local & **remote NAS Blu-ray/DVD `.iso` direct streaming** (pure-Rust UDF 1.02–2.60 / ISO-9660 `Vfs`, zero full-ISO download), and **`.strm`**; H.264, HEVC (H.265), AV1, VP9; 4K **Dolby Vision (`P5`/`P7`/`P8.1`/`P8.4`/`P10`) / HDR10+ / HDR10 / HLG** via Android Media3 hardware SurfaceView, PC `gpu-next` 10-bit HDR, macOS Metal EDR, and `libplacebo` tone-mapping; `libbluray` HDMV / BD-J disc menus & native `bd://` `discnav` remote |
 | **Local, NAS & Network Protocols** | Local folders, **SMB 2/3**, **OpenList / Alist native REST API v3**, **WebDAV** (including Digest auth nonce rotation), **NFSv3**, **SFTP**, **DLNA/UPnP `ContentDirectory:1`**, Home/Away failover, **opt-in Self-Signed / Untrusted TLS confirmation** (strictly off by default), **Network Share Speed Test**, optional **IPTV Live TV** (Extended M3U/M3U8 + XMLTV EPG + multi-line switcher, zero bundled streams) |
 | **Media Servers & Scrobbling** | **Jellyfin, Emby, and Plex** native integration with **Zero-Index Direct Mode**, federated search, and **2-way** watched/progress/`MediaSegments` sync; **Trakt.tv bidirectional playback progress (`/sync/playback`), watched history & scrobbling** (OAuth2 Device Code + auto-sync), **Bangumi.tv**, and **Simkl** (OS keychain encrypted) |
 | **Playback Engines & Pro Controls** | Dual-engine **LGPL `libmpv`** + **Android Media3** with hardware display/codec/audio passthrough probing & manual SDR/HDR/DV override; `127.0.0.1` one-time-token Rust Range proxy; **configurable disk read-ahead playback cache** (`libmpv` + Media3 `SimpleCache`); runtime **HW→SW decode fallback toast**; **Mobile Cellular Data Guard**; **0.1× fine speed (`0.2×–4.0×`)**, Anime4K shaders, Video EQ, pinch-zoom, A-B loop, rotation/flip, audio boost/Night DRC/loudnorm/voice boost/delay, chapter seekbar ticks, BIF/WebVTT & live trickplay, Intro/Outro auto-skip ("Mark Intro/Outro Here"), categorized error recovery & end screen, **TV Double-Back-to-Exit guard**, Android Background Audio/`MediaSession`/24p AFR, **Windows/macOS Desktop AFR**, **Windows SMTC / macOS Now Playing / Linux MPRIS2**, **aspect-locked frameless Desktop PiP mini window**, **Fira Connect Phone-as-Remote**, external player launcher (`mpv`, `IINA`, `PotPlayer`, `VLC`, `MX Player`) |
@@ -245,7 +245,7 @@ Fira Player officially builds and ships releases for **Windows 10/11 (x64)**, **
 <details>
 <summary><strong>Does Fira Player support Dolby Vision, HDR10, and Blu-ray BDMV / DVD / ISO menus?</strong></summary>
 
-**Yes.** On **Android & Android TV**, Fira probes your display, codecs, and HDMI/eARC audio capabilities to route HDR10/HLG/Dolby Vision content to native **Android Media3 SurfaceView hardware decoding** (falling back cleanly to `libmpv` `gpu-next` + `libplacebo` tone-mapping or Dolby Vision Profile 5 reshaping when needed) and displays exact DV profile (`P5`/`P7`/`P8.1`/`P8.4`/`P10`) and output badges. On **Windows, Linux, and macOS**, `libmpv` renders native 10-bit `gpu-next` / Metal EDR HDR. For optical discs, Fira supports Kodi-grade interactive **HDMV & BD-J Blu-ray BDMV menus** and local **DVD / `.iso`** disc navigation (with an isolated minimal OpenJDK 21 LTS runtime on desktop), plus remote NAS **BDMV folder** and **remote `.iso` Blu-ray/DVD** direct streaming via a pure-Rust UDF/ISO-9660 `Vfs` without downloading the full disc image.
+**Yes.** On **Android & Android TV**, Fira probes your display, codecs, and HDMI/eARC audio capabilities to route HDR10/HLG/Dolby Vision content to native **Android Media3 SurfaceView hardware decoding** (falling back cleanly to `libmpv` `gpu-next` + `libplacebo` tone-mapping or Dolby Vision Profile 5 reshaping when needed) and displays exact DV profile (`P5`/`P7`/`P8.1`/`P8.4`/`P10`) and output badges. On **Windows, Linux, and macOS**, `libmpv` renders native 10-bit `gpu-next` / Metal EDR HDR. For optical discs, Fira supports interactive **HDMV & BD-J Blu-ray BDMV menus** (via `libbluray`) and local **DVD / `.iso`** disc navigation (with an isolated minimal OpenJDK 21 LTS runtime on desktop), plus remote NAS **BDMV folder** and **remote `.iso` Blu-ray/DVD** direct streaming via a pure-Rust UDF/ISO-9660 `Vfs` without downloading the full disc image.
 
 </details>
 
