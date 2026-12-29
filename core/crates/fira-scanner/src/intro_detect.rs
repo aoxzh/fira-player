@@ -172,35 +172,31 @@ pub struct PropagatedIntroSegment {
 }
 
 struct ChapterMatchers {
-    preview_ascii: Regex,
-    recap_ascii: Regex,
-    intro_ascii: Regex,
-    outro_ascii: Regex,
+    preview_ascii: Option<Regex>,
+    recap_ascii: Option<Regex>,
+    intro_ascii: Option<Regex>,
+    outro_ascii: Option<Regex>,
 }
 
 fn matchers() -> &'static ChapterMatchers {
     static MATCHERS: OnceLock<ChapterMatchers> = OnceLock::new();
-    MATCHERS.get_or_init(|| {
-        // 全部静态正则表达式，在单元测试中验证无误。
-        #[allow(clippy::expect_used)]
-        ChapterMatchers {
-            preview_ascii: Regex::new(
-                r"(?i)(?:^|[^a-z0-9])(?:next\s+episode|next\s+time(?:\s+on)?|next\s+week|sneak\s+peek|preview|coming\s+up|epilogue\s+preview)(?:$|[^a-z0-9])",
-            )
-            .expect("valid preview regex"),
-            recap_ascii: Regex::new(
-                r"(?i)(?:^|[^a-z0-9])(?:previously(?:\s+on)?|last\s+time(?:\s+on)?|recap|story\s+so\s+far)(?:$|[^a-z0-9])",
-            )
-            .expect("valid recap regex"),
-            intro_ascii: Regex::new(
-                r"(?i)(?:^|[^a-z0-9])(?:opening(?:\s+(?:credits|theme|song|sequence|title|titles))?|intro|main\s+titles?|title\s+sequence|op(?:\s*[0-9]{1,2})?)(?:$|[^a-z0-9])",
-            )
-            .expect("valid intro regex"),
-            outro_ascii: Regex::new(
-                r"(?i)(?:^|[^a-z0-9])(?:ending(?:\s+(?:credits|theme|song|sequence))?|end\s+credits|closing(?:\s+(?:credits|theme))?|outro|staff\s+roll|credits|ed(?:\s*[0-9]{1,2})?)(?:$|[^a-z0-9])",
-            )
-            .expect("valid outro regex"),
-        }
+    MATCHERS.get_or_init(|| ChapterMatchers {
+        preview_ascii: Regex::new(
+            r"(?i)(?:^|[^a-z0-9])(?:next\s+episode|next\s+time(?:\s+on)?|next\s+week|sneak\s+peek|preview|coming\s+up|epilogue\s+preview)(?:$|[^a-z0-9])",
+        )
+        .ok(),
+        recap_ascii: Regex::new(
+            r"(?i)(?:^|[^a-z0-9])(?:previously(?:\s+on)?|last\s+time(?:\s+on)?|recap|story\s+so\s+far)(?:$|[^a-z0-9])",
+        )
+        .ok(),
+        intro_ascii: Regex::new(
+            r"(?i)(?:^|[^a-z0-9])(?:opening(?:\s+(?:credits|theme|song|sequence|title|titles))?|intro|main\s+titles?|title\s+sequence|op(?:\s*[0-9]{1,2})?)(?:$|[^a-z0-9])",
+        )
+        .ok(),
+        outro_ascii: Regex::new(
+            r"(?i)(?:^|[^a-z0-9])(?:ending(?:\s+(?:credits|theme|song|sequence))?|end\s+credits|closing(?:\s+(?:credits|theme))?|outro|staff\s+roll|credits|ed(?:\s*[0-9]{1,2})?)(?:$|[^a-z0-9])",
+        )
+        .ok(),
     })
 }
 
@@ -268,22 +264,38 @@ pub fn classify_chapter_title(title: &str) -> Option<IntroSegmentKind> {
     let m = matchers();
 
     // 1. 下集预告优先于片尾（例如 "Next Episode Preview"）
-    if PREVIEW_CJK.iter().any(|kw| trimmed.contains(kw)) || m.preview_ascii.is_match(trimmed) {
+    if PREVIEW_CJK.iter().any(|kw| trimmed.contains(kw))
+        || m.preview_ascii
+            .as_ref()
+            .is_some_and(|re| re.is_match(trimmed))
+    {
         return Some(IntroSegmentKind::Preview);
     }
 
     // 2. 前情提要优先于片头（例如 "Previously On..."）
-    if RECAP_CJK.iter().any(|kw| trimmed.contains(kw)) || m.recap_ascii.is_match(trimmed) {
+    if RECAP_CJK.iter().any(|kw| trimmed.contains(kw))
+        || m.recap_ascii
+            .as_ref()
+            .is_some_and(|re| re.is_match(trimmed))
+    {
         return Some(IntroSegmentKind::Recap);
     }
 
     // 3. 片头优先于片尾（例如 "Opening Credits" 必须识别为 Intro 而非 Outro）
-    if INTRO_CJK.iter().any(|kw| trimmed.contains(kw)) || m.intro_ascii.is_match(trimmed) {
+    if INTRO_CJK.iter().any(|kw| trimmed.contains(kw))
+        || m.intro_ascii
+            .as_ref()
+            .is_some_and(|re| re.is_match(trimmed))
+    {
         return Some(IntroSegmentKind::Intro);
     }
 
     // 4. 片尾 / 演职员表
-    if OUTRO_CJK.iter().any(|kw| trimmed.contains(kw)) || m.outro_ascii.is_match(trimmed) {
+    if OUTRO_CJK.iter().any(|kw| trimmed.contains(kw))
+        || m.outro_ascii
+            .as_ref()
+            .is_some_and(|re| re.is_match(trimmed))
+    {
         return Some(IntroSegmentKind::Outro);
     }
 
@@ -838,5 +850,14 @@ mod tests {
         assert_eq!(propagated[2].item_stable_id, "tmdb:tv:100:s1e5");
         assert_eq!(propagated[2].segment.start_ms, 1_320_000);
         assert_eq!(propagated[2].segment.end_ms, 1_410_000);
+    }
+
+    #[test]
+    fn static_chapter_regexes_all_compile() {
+        let m = matchers();
+        assert!(m.preview_ascii.is_some());
+        assert!(m.recap_ascii.is_some());
+        assert!(m.intro_ascii.is_some());
+        assert!(m.outro_ascii.is_some());
     }
 }

@@ -20,6 +20,7 @@ use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 const APP_NAME: &str = "Fira Player";
@@ -121,23 +122,42 @@ impl MediaServerConfig {
     }
 }
 
-pub(crate) fn http_client() -> Result<reqwest::Client> {
-    http_client_with_tls(false)
-}
+static POOLED_STRICT_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static POOLED_INSECURE_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
-pub(crate) fn http_client_with_tls(allow_insecure_tls: bool) -> Result<reqwest::Client> {
+fn build_media_server_client(allow_insecure_tls: bool) -> Result<reqwest::Client> {
     let mut builder = reqwest::Client::builder()
         .user_agent(format!("{APP_NAME}/{}", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(6))
         .timeout(Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none())
-        .pool_max_idle_per_host(4);
+        .pool_max_idle_per_host(8)
+        .pool_idle_timeout(Duration::from_secs(90))
+        .tcp_nodelay(true)
+        .tcp_keepalive(Duration::from_secs(30));
     if allow_insecure_tls {
         builder = builder.danger_accept_invalid_certs(true);
     }
     builder
         .build()
         .map_err(|e| FiraError::internal(format!("build HTTP client: {e}")))
+}
+
+pub(crate) fn http_client() -> Result<reqwest::Client> {
+    http_client_with_tls(false)
+}
+
+pub(crate) fn http_client_with_tls(allow_insecure_tls: bool) -> Result<reqwest::Client> {
+    let slot = if allow_insecure_tls {
+        &POOLED_INSECURE_CLIENT
+    } else {
+        &POOLED_STRICT_CLIENT
+    };
+    if let Some(existing) = slot.get() {
+        return Ok(existing.clone());
+    }
+    let built = build_media_server_client(allow_insecure_tls)?;
+    Ok(slot.get_or_init(|| built).clone())
 }
 
 pub(crate) fn normalize_base_url(address: &str) -> Result<String> {
@@ -168,12 +188,22 @@ pub(crate) fn encode_segment(segment: &str) -> String {
 // Jellyfin / Emby
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct JellyfinClient {
     kind: SourceKind,
     base_url: String,
     token: String,
     client: reqwest::Client,
+}
+
+impl std::fmt::Debug for JellyfinClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JellyfinClient")
+            .field("kind", &self.kind)
+            .field("base_url", &self.base_url)
+            .field("token", &"[REDACTED]")
+            .finish_non_exhaustive()
+    }
 }
 
 impl JellyfinClient {
@@ -1226,12 +1256,22 @@ pub async fn jellyfin_negotiate_playback_stream_with_quality_and_tls(
 // Plex
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct PlexClient {
     base_url: String,
     token: String,
     client: reqwest::Client,
     client_id: String,
+}
+
+impl std::fmt::Debug for PlexClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PlexClient")
+            .field("base_url", &self.base_url)
+            .field("token", &"[REDACTED]")
+            .field("client_id", &self.client_id)
+            .finish_non_exhaustive()
+    }
 }
 
 impl PlexClient {

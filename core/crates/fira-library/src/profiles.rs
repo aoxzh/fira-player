@@ -443,12 +443,66 @@ pub(crate) fn collect_profile_candidates(
     Ok(out)
 }
 
+pub(crate) fn resolve_profile_in_db(
+    conn: &rusqlite::Connection,
+    selector: &str,
+) -> Result<UserProfile> {
+    let trimmed = selector.trim();
+    if trimmed.is_empty() {
+        return Err(FiraError::invalid("profile selector must not be empty"));
+    }
+    if let Ok(id) = trimmed.parse::<i64>() {
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT id, uid, name, avatar_color, is_kids, max_rating, pin_hash, created_at, updated_at
+                 FROM user_profile WHERE id = ?1",
+            )
+            .db()?;
+        if let Some(profile) = stmt
+            .query_row(params![id], row_to_profile)
+            .optional()
+            .db()?
+        {
+            return Ok(profile);
+        }
+    }
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT id, uid, name, avatar_color, is_kids, max_rating, pin_hash, created_at, updated_at
+             FROM user_profile WHERE uid = ?1",
+        )
+        .db()?;
+    stmt.query_row(params![trimmed], row_to_profile)
+        .optional()
+        .db()?
+        .ok_or_else(|| FiraError::not_found(format!("user profile '{trimmed}' not found")))
+}
+
+pub(crate) fn load_active_profile_in_db(
+    conn: &rusqlite::Connection,
+    active_profile_setting_key: &str,
+) -> Result<UserProfile> {
+    let mut stmt = conn
+        .prepare_cached("SELECT value FROM setting WHERE key = ?1")
+        .db()?;
+    let active_raw: Option<String> = stmt
+        .query_row(params![active_profile_setting_key], |r| r.get(0))
+        .optional()
+        .db()?;
+    if let Some(raw) = active_raw.filter(|s| !s.trim().is_empty()) {
+        if let Ok(profile) = resolve_profile_in_db(conn, &raw) {
+            return Ok(profile);
+        }
+    }
+    resolve_profile_in_db(conn, DEFAULT_OWNER_PROFILE_UID)
+}
+
 impl Library {
     /// 列出全部家庭用户档案（默认主档案排在最前）。
     pub async fn list_profiles(&self) -> Result<Vec<UserProfile>> {
         self.read(|conn| {
             let mut stmt = conn
-                .prepare(
+                .prepare_cached(
                     "SELECT id, uid, name, avatar_color, is_kids, max_rating, pin_hash, created_at, updated_at
                      FROM user_profile
                      ORDER BY CASE WHEN uid = 'owner' THEN 0 ELSE 1 END ASC, id ASC",
@@ -475,32 +529,8 @@ impl Library {
         if trimmed.is_empty() {
             return Err(FiraError::invalid("profile selector must not be empty"));
         }
-        self.read(move |conn| {
-            if let Ok(id) = trimmed.parse::<i64>() {
-                if let Some(profile) = conn
-                    .query_row(
-                        "SELECT id, uid, name, avatar_color, is_kids, max_rating, pin_hash, created_at, updated_at
-                         FROM user_profile WHERE id = ?1",
-                        params![id],
-                        row_to_profile,
-                    )
-                    .optional()
-                    .db()?
-                {
-                    return Ok(profile);
-                }
-            }
-            conn.query_row(
-                "SELECT id, uid, name, avatar_color, is_kids, max_rating, pin_hash, created_at, updated_at
-                 FROM user_profile WHERE uid = ?1",
-                params![trimmed],
-                row_to_profile,
-            )
-            .optional()
-            .db()?
-            .ok_or_else(|| FiraError::not_found(format!("user profile '{trimmed}' not found")))
-        })
-        .await
+        self.read(move |conn| resolve_profile_in_db(conn, &trimmed))
+            .await
     }
 
     /// 新建用户档案并返回完整记录。
@@ -1156,6 +1186,12 @@ impl Library {
         self.read(move |conn| {
             let profile = load_profile_by_id(conn, profile_id)?;
             let is_owner = profile.uid == DEFAULT_OWNER_PROFILE_UID;
+            let needs_filter = profile.is_kids || profile.max_rating.is_some();
+            let overlay_col = if needs_filter {
+                "COALESCE(m.overlay_json, '')"
+            } else {
+                "''"
+            };
             let progress_cols = if is_owner {
                 "CASE
                    WHEN p.media_uid IS NOT NULL AND (w.item_uid IS NULL OR p.last_played_at > w.last_played_at)
@@ -1182,103 +1218,146 @@ impl Library {
 
             let candidates = if let Some(fts) = search_fts {
                 if let Some(k) = kind {
+                    let limit_clause = if needs_filter { "" } else { " LIMIT ?4 OFFSET ?5" };
                     let sql = format!(
                         "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
-                                m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
+                                m.title, m.original_title, m.year,
+                                CASE WHEN LENGTH(m.overview) > 240 THEN SUBSTR(m.overview, 1, 240) ELSE m.overview END,
+                                m.rating, m.duration_ms,
                                 m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
-                                {progress_cols}, m.is_favorite,
-                                (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
-                                COALESCE(m.overlay_json, '')
+                                {progress_cols}, m.is_favorite, 0, {overlay_col}
                          FROM search_index s
                          INNER JOIN media_item m ON m.id = s.item_id
                          {progress_join}
                          WHERE search_index MATCH ?2 AND m.kind = ?3
                            AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
-                           AND COALESCE(m.is_nsfw, 0) = 0
-                         ORDER BY bm25(search_index) ASC"
+                           AND m.is_nsfw = 0
+                         ORDER BY bm25(search_index) ASC{limit_clause}"
                     );
-                    let mut stmt = conn.prepare(&sql).db()?;
-                    collect_profile_candidates(&mut stmt, params![profile_id, fts, k.as_str()])?
+                    let mut stmt = conn.prepare_cached(&sql).db()?;
+                    if needs_filter {
+                        collect_profile_candidates(&mut stmt, params![profile_id, fts, k.as_str()])?
+                    } else {
+                        collect_profile_candidates(
+                            &mut stmt,
+                            params![profile_id, fts, k.as_str(), i64::from(limit), i64::from(offset)],
+                        )?
+                    }
                 } else {
+                    let limit_clause = if needs_filter { "" } else { " LIMIT ?3 OFFSET ?4" };
                     let sql = format!(
                         "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
-                                m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
+                                m.title, m.original_title, m.year,
+                                CASE WHEN LENGTH(m.overview) > 240 THEN SUBSTR(m.overview, 1, 240) ELSE m.overview END,
+                                m.rating, m.duration_ms,
                                 m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
-                                {progress_cols}, m.is_favorite,
-                                (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
-                                COALESCE(m.overlay_json, '')
+                                {progress_cols}, m.is_favorite, 0, {overlay_col}
                          FROM search_index s
                          INNER JOIN media_item m ON m.id = s.item_id
                          {progress_join}
                          WHERE search_index MATCH ?2
                            AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
-                           AND COALESCE(m.is_nsfw, 0) = 0
-                         ORDER BY bm25(search_index) ASC"
+                           AND m.is_nsfw = 0
+                         ORDER BY bm25(search_index) ASC{limit_clause}"
                     );
-                    let mut stmt = conn.prepare(&sql).db()?;
-                    collect_profile_candidates(&mut stmt, params![profile_id, fts])?
+                    let mut stmt = conn.prepare_cached(&sql).db()?;
+                    if needs_filter {
+                        collect_profile_candidates(&mut stmt, params![profile_id, fts])?
+                    } else {
+                        collect_profile_candidates(
+                            &mut stmt,
+                            params![profile_id, fts, i64::from(limit), i64::from(offset)],
+                        )?
+                    }
                 }
             } else if let Some(k) = kind {
+                let top_predicate = match k {
+                    MediaKind::Movie | MediaKind::Series => "AND m.parent_id IS NULL",
+                    MediaKind::Other => {
+                        "AND m.parent_id IS NULL AND COALESCE(m.extra_type, '') = ''"
+                    }
+                    MediaKind::Season | MediaKind::Episode => "",
+                };
+                let limit_clause = if needs_filter { "" } else { " LIMIT ?3 OFFSET ?4" };
                 let sql = format!(
                     "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
-                            m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
+                            m.title, m.original_title, m.year,
+                            CASE WHEN LENGTH(m.overview) > 240 THEN SUBSTR(m.overview, 1, 240) ELSE m.overview END,
+                            m.rating, m.duration_ms,
                             m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
-                            {progress_cols}, m.is_favorite,
-                            (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
-                            COALESCE(m.overlay_json, '')
+                            {progress_cols}, m.is_favorite, 0, {overlay_col}
                      FROM media_item m
                      {progress_join}
                      WHERE m.kind = ?2
-                       AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
-                       AND COALESCE(m.is_nsfw, 0) = 0
-                     ORDER BY m.added_at DESC, m.sort_title ASC"
+                       {top_predicate}
+                       AND m.is_nsfw = 0
+                     ORDER BY m.added_at DESC, m.sort_title ASC, m.id DESC{limit_clause}"
                 );
-                let mut stmt = conn.prepare(&sql).db()?;
-                collect_profile_candidates(&mut stmt, params![profile_id, k.as_str()])?
+                let mut stmt = conn.prepare_cached(&sql).db()?;
+                if needs_filter {
+                    collect_profile_candidates(&mut stmt, params![profile_id, k.as_str()])?
+                } else {
+                    collect_profile_candidates(
+                        &mut stmt,
+                        params![profile_id, k.as_str(), i64::from(limit), i64::from(offset)],
+                    )?
+                }
             } else {
+                let limit_clause = if needs_filter { "" } else { " LIMIT ?2 OFFSET ?3" };
                 let sql = format!(
                     "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
-                            m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
+                            m.title, m.original_title, m.year,
+                            CASE WHEN LENGTH(m.overview) > 240 THEN SUBSTR(m.overview, 1, 240) ELSE m.overview END,
+                            m.rating, m.duration_ms,
                             m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
-                            {progress_cols}, m.is_favorite,
-                            (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
-                            COALESCE(m.overlay_json, '')
+                            {progress_cols}, m.is_favorite, 0, {overlay_col}
                      FROM media_item m
                      {progress_join}
                      WHERE m.kind IN ('movie', 'series', 'other')
                        AND m.parent_id IS NULL
                        AND COALESCE(m.extra_type, '') = ''
-                       AND COALESCE(m.is_nsfw, 0) = 0
-                     ORDER BY m.added_at DESC, m.sort_title ASC"
+                       AND m.is_nsfw = 0
+                     ORDER BY m.added_at DESC, m.sort_title ASC, m.id DESC{limit_clause}"
                 );
-                let mut stmt = conn.prepare(&sql).db()?;
-                collect_profile_candidates(&mut stmt, params![profile_id])?
+                let mut stmt = conn.prepare_cached(&sql).db()?;
+                if needs_filter {
+                    collect_profile_candidates(&mut stmt, params![profile_id])?
+                } else {
+                    collect_profile_candidates(
+                        &mut stmt,
+                        params![profile_id, i64::from(limit), i64::from(offset)],
+                    )?
+                }
             };
 
-            let needs_filter = profile.is_kids || profile.max_rating.is_some();
-            let mut filtered = Vec::new();
-            let mut skipped = 0u32;
-            for cand in candidates {
-                if needs_filter
-                    && !item_allowed_for_profile_in_db(
+            let mut filtered = Vec::with_capacity(candidates.len().min(limit as usize));
+            if !needs_filter {
+                for cand in candidates {
+                    filtered.push(cand.summary);
+                }
+            } else {
+                let mut skipped = 0u32;
+                for cand in candidates {
+                    if !item_allowed_for_profile_in_db(
                         conn,
                         &profile,
                         cand.summary.id.0,
                         cand.summary.parent_id.map(|p| p.0),
                         &cand.overlay_json,
-                    )?
-                {
-                    continue;
-                }
-                if skipped < offset {
-                    skipped += 1;
-                    continue;
-                }
-                filtered.push(cand.summary);
-                if filtered.len() >= limit as usize {
-                    break;
+                    )? {
+                        continue;
+                    }
+                    if skipped < offset {
+                        skipped += 1;
+                        continue;
+                    }
+                    filtered.push(cand.summary);
+                    if filtered.len() >= limit as usize {
+                        break;
+                    }
                 }
             }
+            crate::populate_episode_counts(conn, &mut filtered)?;
             Ok(filtered)
         })
         .await
@@ -1293,55 +1372,69 @@ impl Library {
         self.read(move |conn| {
             let profile = load_profile_by_id(conn, profile_id)?;
             let is_owner = profile.uid == DEFAULT_OWNER_PROFILE_UID;
-            let sql = if is_owner {
-                "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
-                        m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
-                        COALESCE(NULLIF(TRIM(m.poster_path), ''), parent.poster_path),
-                        COALESCE(NULLIF(TRIM(m.backdrop_path), ''), parent.backdrop_path),
-                        m.resolution_badge, m.hdr_badge, m.video_codec,
-                        eff.position_ms, eff.is_watched, m.is_favorite,
-                        (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
-                        COALESCE(m.overlay_json, '')
-                 FROM media_item m
-                 LEFT JOIN media_item parent ON parent.id = m.parent_id
-                 INNER JOIN (
-                   SELECT media_uid AS item_uid, position_ms, is_watched, last_played_at
-                   FROM profile_watch_progress
-                   WHERE profile_id = ?1
-                   UNION ALL
-                   SELECT w.item_uid, w.position_ms, w.is_watched, w.last_played_at
-                   FROM watch_progress w
-                   WHERE NOT EXISTS (
-                     SELECT 1 FROM profile_watch_progress p
-                     WHERE p.profile_id = ?1 AND p.media_uid = w.item_uid
-                   )
-                 ) eff ON eff.item_uid = m.uid
-                 WHERE eff.position_ms > 0 AND eff.is_watched = 0
-                   AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
-                   AND COALESCE(m.is_nsfw, 0) = 0
-                 ORDER BY eff.last_played_at DESC"
-            } else {
-                "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
-                        m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
-                        COALESCE(NULLIF(TRIM(m.poster_path), ''), parent.poster_path),
-                        COALESCE(NULLIF(TRIM(m.backdrop_path), ''), parent.backdrop_path),
-                        m.resolution_badge, m.hdr_badge, m.video_codec,
-                        COALESCE(p.position_ms, 0), COALESCE(p.is_watched, 0), m.is_favorite,
-                        (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
-                        COALESCE(m.overlay_json, '')
-                 FROM media_item m
-                 LEFT JOIN media_item parent ON parent.id = m.parent_id
-                 INNER JOIN profile_watch_progress p
-                   ON p.media_uid = m.uid AND p.profile_id = ?1
-                 WHERE p.position_ms > 0 AND p.is_watched = 0
-                   AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
-                   AND COALESCE(m.is_nsfw, 0) = 0
-                 ORDER BY p.last_played_at DESC"
-            };
-            let mut stmt = conn.prepare(sql).db()?;
-            let candidates = collect_profile_candidates(&mut stmt, params![profile_id])?;
             let needs_filter = profile.is_kids || profile.max_rating.is_some();
-            let mut out = Vec::new();
+            let overlay_col = if needs_filter {
+                "COALESCE(m.overlay_json, '')"
+            } else {
+                "''"
+            };
+            let limit_clause = if needs_filter { "" } else { " LIMIT ?2" };
+            let sql = if is_owner {
+                format!(
+                    "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
+                            m.title, m.original_title, m.year,
+                            CASE WHEN LENGTH(m.overview) > 240 THEN SUBSTR(m.overview, 1, 240) ELSE m.overview END,
+                            m.rating, m.duration_ms,
+                            COALESCE(NULLIF(TRIM(m.poster_path), ''), parent.poster_path),
+                            COALESCE(NULLIF(TRIM(m.backdrop_path), ''), parent.backdrop_path),
+                            m.resolution_badge, m.hdr_badge, m.video_codec,
+                            eff.position_ms, eff.is_watched, m.is_favorite, 0, {overlay_col}
+                     FROM media_item m
+                     LEFT JOIN media_item parent ON parent.id = m.parent_id
+                     INNER JOIN (
+                       SELECT media_uid AS item_uid, position_ms, is_watched, last_played_at
+                       FROM profile_watch_progress
+                       WHERE profile_id = ?1
+                       UNION ALL
+                       SELECT w.item_uid, w.position_ms, w.is_watched, w.last_played_at
+                       FROM watch_progress w
+                       WHERE NOT EXISTS (
+                         SELECT 1 FROM profile_watch_progress p
+                         WHERE p.profile_id = ?1 AND p.media_uid = w.item_uid
+                       )
+                     ) eff ON eff.item_uid = m.uid
+                     WHERE eff.position_ms > 0 AND eff.is_watched = 0
+                       AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
+                       AND m.is_nsfw = 0
+                     ORDER BY eff.last_played_at DESC{limit_clause}"
+                )
+            } else {
+                format!(
+                    "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
+                            m.title, m.original_title, m.year,
+                            CASE WHEN LENGTH(m.overview) > 240 THEN SUBSTR(m.overview, 1, 240) ELSE m.overview END,
+                            m.rating, m.duration_ms,
+                            COALESCE(NULLIF(TRIM(m.poster_path), ''), parent.poster_path),
+                            COALESCE(NULLIF(TRIM(m.backdrop_path), ''), parent.backdrop_path),
+                            m.resolution_badge, m.hdr_badge, m.video_codec,
+                            COALESCE(p.position_ms, 0), COALESCE(p.is_watched, 0), m.is_favorite, 0, {overlay_col}
+                     FROM media_item m
+                     LEFT JOIN media_item parent ON parent.id = m.parent_id
+                     INNER JOIN profile_watch_progress p
+                       ON p.media_uid = m.uid AND p.profile_id = ?1
+                     WHERE p.position_ms > 0 AND p.is_watched = 0
+                       AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
+                       AND m.is_nsfw = 0
+                     ORDER BY p.last_played_at DESC{limit_clause}"
+                )
+            };
+            let mut stmt = conn.prepare_cached(&sql).db()?;
+            let candidates = if needs_filter {
+                collect_profile_candidates(&mut stmt, params![profile_id])?
+            } else {
+                collect_profile_candidates(&mut stmt, params![profile_id, i64::from(limit)])?
+            };
+            let mut out = Vec::with_capacity(candidates.len().min(limit as usize));
             for cand in candidates {
                 if needs_filter
                     && !item_allowed_for_profile_in_db(
@@ -1359,6 +1452,7 @@ impl Library {
                     break;
                 }
             }
+            crate::populate_episode_counts(conn, &mut out)?;
             Ok(out)
         })
         .await

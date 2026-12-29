@@ -1098,7 +1098,7 @@ impl Library {
                 .is_some_and(|p| p.is_kids || p.max_rating.is_some());
             if !needs_filter {
                 let mut stmt = conn
-                    .prepare(
+                    .prepare_cached(
                         "SELECT g.id, g.name, COUNT(mg.item_id) AS cnt
                          FROM genre g
                          INNER JOIN media_genre mg ON mg.genre_id = g.id
@@ -1132,7 +1132,7 @@ impl Library {
                 return Ok(Vec::new());
             };
             let mut stmt = conn
-                .prepare(
+                .prepare_cached(
                     "SELECT g.id, g.name, mi.id, mi.parent_id, COALESCE(mi.overlay_json, '')
                      FROM genre g
                      INNER JOIN media_genre mg ON mg.genre_id = g.id
@@ -1210,6 +1210,13 @@ impl Library {
                 Some(pid) => Some(load_profile_by_id(conn, pid)?),
                 None => None,
             };
+            let needs_rating_filter =
+                profile.as_ref().is_some_and(|p| p.is_kids || p.max_rating.is_some());
+            let overlay_col = if needs_rating_filter {
+                "COALESCE(mi.overlay_json, '')"
+            } else {
+                "''"
+            };
             let mut values: Vec<Value> = Vec::new();
             let (pos_expr, watched_expr, progress_join) =
                 credits_progress_exprs(profile.as_ref(), &mut values);
@@ -1219,7 +1226,7 @@ impl Library {
                         CASE WHEN LENGTH(mi.overview) > 240 THEN SUBSTR(mi.overview, 1, 240) ELSE mi.overview END,
                         mi.rating, mi.duration_ms, mi.poster_path, mi.backdrop_path, mi.resolution_badge,
                         mi.hdr_badge, mi.video_codec, {pos_expr}, {watched_expr}, mi.is_favorite, 0,
-                        COALESCE(mi.overlay_json, '')
+                        {overlay_col}
                  FROM media_item mi
                  {progress_join}
                  WHERE mi.is_nsfw = 0"
@@ -1232,10 +1239,10 @@ impl Library {
                     );
                 }
                 LibraryKindFilter::Movie => {
-                    sql.push_str(" AND mi.kind = 'movie'");
+                    sql.push_str(" AND mi.kind = 'movie' AND mi.parent_id IS NULL");
                 }
                 LibraryKindFilter::Series => {
-                    sql.push_str(" AND mi.kind = 'series'");
+                    sql.push_str(" AND mi.kind = 'series' AND mi.parent_id IS NULL");
                 }
                 LibraryKindFilter::Other => {
                     sql.push_str(
@@ -1243,7 +1250,7 @@ impl Library {
                     );
                 }
                 LibraryKindFilter::Anime => {
-                    sql.push_str(" AND mi.kind IN ('movie', 'series') AND (mi.bangumi_id IS NOT NULL OR EXISTS (SELECT 1 FROM media_genre mg INNER JOIN genre g ON g.id = mg.genre_id WHERE mg.item_id = mi.id AND g.norm_name IN (");
+                    sql.push_str(" AND mi.kind IN ('movie', 'series') AND mi.parent_id IS NULL AND (mi.bangumi_id IS NOT NULL OR EXISTS (SELECT 1 FROM media_genre mg INNER JOIN genre g ON g.id = mg.genre_id WHERE mg.item_id = mi.id AND g.norm_name IN (");
                     for (idx, kw) in ANIME_GENRE_KEYS.iter().enumerate() {
                         if idx > 0 {
                             sql.push_str(", ");
@@ -1358,8 +1365,6 @@ impl Library {
 
             let limit = if filter.limit == 0 { 120 } else { filter.limit } as usize;
             let offset = filter.offset as usize;
-            let needs_rating_filter =
-                profile.as_ref().is_some_and(|p| p.is_kids || p.max_rating.is_some());
 
             if !needs_rating_filter {
                 values.push(Value::Integer(limit as i64));
@@ -1369,7 +1374,7 @@ impl Library {
                 sql.push_str(&format!(" LIMIT ?{limit_param} OFFSET ?{offset_param}"));
             }
 
-            let mut stmt = conn.prepare(&sql).db()?;
+            let mut stmt = conn.prepare_cached(&sql).db()?;
             let rows = stmt
                 .query_map(rusqlite::params_from_iter(values.iter()), |r| {
                     Ok((map_summary_row(r)?, r.get::<_, String>(21)?))
@@ -1953,6 +1958,81 @@ mod tests {
         let mut combined_added = added_p1.clone();
         combined_added.extend(added_p2);
         assert_eq!(combined_added[0].id, added_p1[0].id);
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[tokio::test]
+    async fn hot_first_screen_queries_hit_partial_sort_indexes_without_temp_btree() {
+        let db_path = temp_db("eqp_hot_indexes");
+        let lib = Library::open(&db_path).expect("open db");
+        let _ = seed_library(&lib).await;
+
+        let plans: Vec<(String, Vec<String>)> = lib
+            .read(|conn| {
+                let cases = [
+                    (
+                        "movie_added_desc",
+                        "EXPLAIN QUERY PLAN
+                         SELECT mi.id FROM media_item mi
+                         WHERE mi.is_nsfw = 0 AND mi.kind = 'movie' AND mi.parent_id IS NULL
+                         ORDER BY mi.added_at DESC, mi.sort_title ASC, mi.id DESC
+                         LIMIT 60 OFFSET 0",
+                    ),
+                    (
+                        "movie_year_desc",
+                        "EXPLAIN QUERY PLAN
+                         SELECT mi.id FROM media_item mi
+                         WHERE mi.is_nsfw = 0 AND mi.kind = 'movie' AND mi.parent_id IS NULL
+                         ORDER BY COALESCE(mi.year, 0) DESC, mi.sort_title ASC, mi.id DESC
+                         LIMIT 60 OFFSET 0",
+                    ),
+                    (
+                        "movie_rating_desc",
+                        "EXPLAIN QUERY PLAN
+                         SELECT mi.id FROM media_item mi
+                         WHERE mi.is_nsfw = 0 AND mi.kind = 'movie' AND mi.parent_id IS NULL
+                         ORDER BY COALESCE(mi.rating, 0.0) DESC, mi.sort_title ASC, mi.id DESC
+                         LIMIT 60 OFFSET 0",
+                    ),
+                    (
+                        "all_added_desc",
+                        "EXPLAIN QUERY PLAN
+                         SELECT mi.id FROM media_item mi
+                         WHERE mi.is_nsfw = 0
+                           AND mi.kind IN ('movie', 'series', 'other')
+                           AND mi.parent_id IS NULL
+                           AND COALESCE(mi.extra_type, '') = ''
+                         ORDER BY mi.added_at DESC, mi.sort_title ASC, mi.id DESC
+                         LIMIT 60 OFFSET 0",
+                    ),
+                ];
+                let mut out = Vec::new();
+                for (name, sql) in cases {
+                    let mut stmt = conn.prepare(sql).db()?;
+                    let details: Vec<String> = stmt
+                        .query_map([], |r| r.get::<_, String>(3))
+                        .db()?
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                        .db()?;
+                    out.push((name.to_string(), details));
+                }
+                Ok(out)
+            })
+            .await
+            .expect("explain query plans");
+
+        for (name, details) in plans {
+            let joined = details.join(" | ");
+            assert!(
+                !joined.contains("TEMP B-TREE FOR ORDER BY"),
+                "query `{name}` unexpectedly spilled to temp B-tree sort: {joined}"
+            );
+            assert!(
+                joined.contains("_v2"),
+                "query `{name}` did not use Migration 17 partial index: {joined}"
+            );
+        }
 
         let _ = std::fs::remove_file(&db_path);
     }

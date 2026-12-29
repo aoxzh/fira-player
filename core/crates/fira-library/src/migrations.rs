@@ -362,6 +362,27 @@ CREATE INDEX IF NOT EXISTS idx_video_bookmark_item_profile
     ON video_bookmark(item_uid, profile_id, position_ms);
 "#;
 
+const MIGRATION_0017_HOT_SORT_INDEXES: &str = r#"
+-- Fira Player（焰狮影院）与确定性排序子句完全对齐的热点部分索引（Migration 0017，v0.5.5）
+-- 消除大库首屏分页查询中的 TEMP B-TREE FOR ORDER BY（SQLite 隐式 rowid 为 ASC，与 id DESC 排序不匹配）。
+
+CREATE INDEX IF NOT EXISTS idx_media_item_sfw_top_added_v2
+    ON media_item(is_nsfw, kind, added_at DESC, sort_title ASC, id DESC)
+    WHERE is_nsfw = 0 AND parent_id IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_media_item_sfw_all_added_v2
+    ON media_item(is_nsfw, added_at DESC, sort_title ASC, id DESC)
+    WHERE is_nsfw = 0 AND parent_id IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_media_item_sfw_top_year_v2
+    ON media_item(is_nsfw, kind, COALESCE(year, 0) DESC, sort_title ASC, id DESC)
+    WHERE is_nsfw = 0 AND parent_id IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_media_item_sfw_top_rating_v2
+    ON media_item(is_nsfw, kind, COALESCE(rating, 0.0) DESC, sort_title ASC, id DESC)
+    WHERE is_nsfw = 0 AND parent_id IS NULL;
+"#;
+
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_initial.sql")),
     (2, include_str!("../migrations/0002_enrich.sql")),
@@ -379,6 +400,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (14, MIGRATION_0014_SYNC_PENDING_AND_TOMBSTONES),
     (15, MIGRATION_0015_OFFLINE_RELIABILITY),
     (16, MIGRATION_0016_VIDEO_BOOKMARKS),
+    (17, MIGRATION_0017_HOT_SORT_INDEXES),
 ];
 
 /// 执行所有未应用的 SQL 迁移，返回是否发生了结构变更。
@@ -743,6 +765,23 @@ mod tests {
                 )
                 .expect("check video_bookmark column");
             assert_eq!(exists, 1, "missing video_bookmark column {col}");
+        }
+
+        // 验证 Migration 17 的热点确定性排序部分索引已创建
+        for idx in [
+            "idx_media_item_sfw_top_added_v2",
+            "idx_media_item_sfw_all_added_v2",
+            "idx_media_item_sfw_top_year_v2",
+            "idx_media_item_sfw_top_rating_v2",
+        ] {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?1",
+                    rusqlite::params![idx],
+                    |r| r.get(0),
+                )
+                .expect("check migration 17 index");
+            assert_eq!(exists, 1, "missing index {idx}");
         }
     }
 }

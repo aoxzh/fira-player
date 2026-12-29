@@ -189,6 +189,389 @@ pub struct DeletedSourceReport {
     pub orphan_credential_ref: Option<String>,
 }
 
+/// 单次数据库连接中打包返回的起播解析上下文（将原先 8 次串行 DB 往返合并为 1 次）。
+#[derive(Debug, Clone)]
+pub struct PlaybackResolutionBundle {
+    /// 生效的用户档案。
+    pub profile: UserProfile,
+    /// 已解析到可播放实体（若入参为剧集已自动选定续播/下一集正片）的条目详情。
+    pub detail: MediaItemDetail,
+    /// `detail.streams` 对应的主文件 ID（当选路命中同一文件时直接复用，无需二次查轨）。
+    pub primary_file_id: Option<i64>,
+    /// 该条目的本地离线缓存记录（若有）。
+    pub offline_download: Option<OfflineDownloadRecord>,
+    /// 该条目所有已启用源的文件版本列表。
+    pub versions: Vec<MediaVersionEntry>,
+    /// 本次起播涉及的全部媒体源记录映射（含 `detail.source_id` 与所有 `versions` 引用的源）。
+    pub sources: HashMap<SourceId, SourceRecord>,
+}
+
+type SourceRowTuple = (
+    SourceId,
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    String,
+    bool,
+    Option<String>,
+    bool,
+    Option<i64>,
+    Option<String>,
+);
+
+fn map_source_row_tuple(row: &rusqlite::Row<'_>) -> rusqlite::Result<SourceRowTuple> {
+    let id = SourceId(row.get(0)?);
+    let kind_str: String = row.get(1)?;
+    let name: String = row.get(2)?;
+    let addresses_json: String = row.get(3)?;
+    let root_path: String = row.get(4)?;
+    let credential_ref: Option<String> = row.get(5)?;
+    let options_json: String = row.get(6)?;
+    let enabled: i32 = row.get(7)?;
+    let scan_mode_raw: Option<String> = row.get(8)?;
+    let is_nsfw: i32 = row.get(9)?;
+    let last_scanned_at: Option<i64> = row.get(10)?;
+    let last_scan_error: Option<String> = row.get(11)?;
+    Ok((
+        id,
+        kind_str,
+        name,
+        addresses_json,
+        root_path,
+        credential_ref,
+        options_json,
+        enabled != 0,
+        scan_mode_raw,
+        is_nsfw != 0,
+        last_scanned_at,
+        last_scan_error,
+    ))
+}
+
+fn build_source_record(t: SourceRowTuple) -> SourceRecord {
+    let (
+        id,
+        kind_str,
+        name,
+        addresses_json,
+        root_path,
+        credential_ref,
+        options_json,
+        enabled,
+        scan_mode_raw,
+        is_nsfw,
+        last_scanned_at,
+        last_scan_error,
+    ) = t;
+    let kind = SourceKind::parse(&kind_str).unwrap_or(SourceKind::Local);
+    let addresses: Vec<String> = serde_json::from_str(&addresses_json).unwrap_or_default();
+    let mut options: BTreeMap<String, String> =
+        serde_json::from_str(&options_json).unwrap_or_default();
+    let mode = scan_mode_raw
+        .as_deref()
+        .and_then(SourceScanMode::parse)
+        .or_else(|| {
+            options
+                .get(SCAN_MODE_OPTION_KEY)
+                .and_then(|raw| SourceScanMode::parse(raw))
+        })
+        .unwrap_or(SourceScanMode::All);
+    options.insert(SCAN_MODE_OPTION_KEY.to_string(), mode.as_str().to_string());
+    if is_nsfw {
+        options.insert(IS_NSFW_OPTION_KEY.to_string(), "true".to_string());
+    } else {
+        options.remove(IS_NSFW_OPTION_KEY);
+    }
+    let allow_insecure_tls = options
+        .get(ALLOW_INSECURE_TLS_OPTION_KEY)
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("true") || v.trim() == "1");
+    SourceRecord {
+        config: SourceConfig {
+            id: Some(id),
+            kind,
+            name,
+            addresses,
+            root_path,
+            credential_ref,
+            options,
+            enabled,
+            allow_insecure_tls,
+        },
+        last_scanned_at,
+        last_scan_error,
+    }
+}
+
+fn load_source_by_id_in_db(
+    conn: &rusqlite::Connection,
+    id: SourceId,
+) -> Result<Option<SourceRecord>> {
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT id, kind, name, addresses_json, root_path, credential_ref, options_json, enabled, scan_mode, COALESCE(is_nsfw, 0), last_scanned_at, last_scan_error
+             FROM source WHERE id = ?1",
+        )
+        .db()?;
+    let row = stmt
+        .query_row(params![id.0], map_source_row_tuple)
+        .optional()
+        .db()?;
+    Ok(row.map(build_source_record))
+}
+
+fn load_file_streams_in_db(
+    conn: &rusqlite::Connection,
+    file_id: i64,
+) -> Result<Vec<MediaStreamInfo>> {
+    let mut st = conn
+        .prepare_cached(
+            "SELECT stream_index, kind, codec, language, title, width, height, channels, is_default, is_forced, is_external, external_path
+             FROM media_stream WHERE file_id = ?1 ORDER BY is_external ASC, stream_index ASC",
+        )
+        .db()?;
+    let mapped = st
+        .query_map(params![file_id], |r| {
+            let kind_str: String = r.get(1)?;
+            Ok(MediaStreamInfo {
+                index: r.get(0)?,
+                kind: StreamKind::parse(&kind_str).unwrap_or(StreamKind::Video),
+                codec: r.get(2)?,
+                language: r.get(3)?,
+                title: r.get(4)?,
+                width: r.get::<_, Option<i64>>(5)?.map(|v| v as u32),
+                height: r.get::<_, Option<i64>>(6)?.map(|v| v as u32),
+                channels: r.get::<_, Option<i64>>(7)?.map(|v| v as u16),
+                is_default: r.get::<_, i32>(8)? != 0,
+                is_forced: r.get::<_, i32>(9)? != 0,
+                is_external: r.get::<_, i32>(10)? != 0,
+                external_path: r.get(11)?,
+            })
+        })
+        .db()?;
+    let mut streams = Vec::new();
+    for item in mapped {
+        streams.push(item.db()?);
+    }
+    Ok(streams)
+}
+
+fn load_media_detail_for_profile_in_db(
+    conn: &rusqlite::Connection,
+    id: MediaItemId,
+    profile: &UserProfile,
+) -> Result<(MediaItemDetail, Option<i64>)> {
+    let is_owner = profile.uid == DEFAULT_OWNER_PROFILE_UID;
+    let profile_id = profile.id;
+
+    let summary_sql = if is_owner {
+        "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
+                m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
+                m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
+                CASE
+                  WHEN p.media_uid IS NOT NULL AND (w.item_uid IS NULL OR p.last_played_at > w.last_played_at)
+                  THEN p.position_ms
+                  ELSE COALESCE(w.position_ms, 0)
+                END,
+                CASE
+                  WHEN p.media_uid IS NOT NULL AND (w.item_uid IS NULL OR p.last_played_at > w.last_played_at)
+                  THEN p.is_watched
+                  ELSE COALESCE(w.is_watched, 0)
+                END,
+                m.is_favorite,
+                (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
+                COALESCE(m.overlay_json, '')
+         FROM media_item m
+         LEFT JOIN profile_watch_progress p
+           ON p.media_uid = m.uid AND p.profile_id = ?2
+         LEFT JOIN watch_progress w
+           ON w.item_uid = m.uid
+         WHERE m.id = ?1"
+    } else {
+        "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
+                m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
+                m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
+                COALESCE(p.position_ms, 0), COALESCE(p.is_watched, 0), m.is_favorite,
+                (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
+                COALESCE(m.overlay_json, '')
+         FROM media_item m
+         LEFT JOIN profile_watch_progress p
+           ON p.media_uid = m.uid AND p.profile_id = ?2
+         WHERE m.id = ?1"
+    };
+
+    let mut stmt = conn.prepare_cached(summary_sql).db()?;
+    let mut candidates =
+        profiles::collect_profile_candidates(&mut stmt, params![id.0, profile_id])?;
+    let cand = candidates
+        .pop()
+        .ok_or_else(|| FiraError::not_found(format!("media item {id} not found")))?;
+
+    if !profiles::item_allowed_for_profile_in_db(
+        conn,
+        profile,
+        cand.summary.id.0,
+        cand.summary.parent_id.map(|p| p.0),
+        &cand.overlay_json,
+    )? {
+        return Err(FiraError::new(
+            ErrorCode::PermissionDenied,
+            format!(
+                "media item {id} is restricted for profile '{}'",
+                profile.name
+            ),
+        ));
+    }
+    let summary = cand.summary;
+
+    let ep_sql = if is_owner {
+        "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
+                m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
+                m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
+                CASE
+                  WHEN p.media_uid IS NOT NULL AND (w.item_uid IS NULL OR p.last_played_at > w.last_played_at)
+                  THEN p.position_ms
+                  ELSE COALESCE(w.position_ms, 0)
+                END,
+                CASE
+                  WHEN p.media_uid IS NOT NULL AND (w.item_uid IS NULL OR p.last_played_at > w.last_played_at)
+                  THEN p.is_watched
+                  ELSE COALESCE(w.is_watched, 0)
+                END,
+                m.is_favorite,
+                0,
+                COALESCE(m.overlay_json, '')
+         FROM media_item m
+         LEFT JOIN profile_watch_progress p
+           ON p.media_uid = m.uid AND p.profile_id = ?2
+         LEFT JOIN watch_progress w
+           ON w.item_uid = m.uid
+         WHERE m.parent_id = ?1
+         ORDER BY CASE WHEN m.kind = 'other' THEN 1 ELSE 0 END ASC,
+                  COALESCE(m.season_no, 0) ASC,
+                  COALESCE(m.episode_no, 0) ASC,
+                  m.sort_title ASC"
+    } else {
+        "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
+                m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
+                m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
+                COALESCE(p.position_ms, 0), COALESCE(p.is_watched, 0), m.is_favorite,
+                0,
+                COALESCE(m.overlay_json, '')
+         FROM media_item m
+         LEFT JOIN profile_watch_progress p
+           ON p.media_uid = m.uid AND p.profile_id = ?2
+         WHERE m.parent_id = ?1
+         ORDER BY CASE WHEN m.kind = 'other' THEN 1 ELSE 0 END ASC,
+                  COALESCE(m.season_no, 0) ASC,
+                  COALESCE(m.episode_no, 0) ASC,
+                  m.sort_title ASC"
+    };
+
+    let mut ep_stmt = conn.prepare_cached(ep_sql).db()?;
+    let ep_candidates =
+        profiles::collect_profile_candidates(&mut ep_stmt, params![id.0, profile_id])?;
+    let needs_filter = profile.is_kids || profile.max_rating.is_some();
+    let mut episodes = Vec::with_capacity(ep_candidates.len());
+    for ep_cand in ep_candidates {
+        if needs_filter
+            && !profiles::item_allowed_for_profile_in_db(
+                conn,
+                profile,
+                ep_cand.summary.id.0,
+                ep_cand.summary.parent_id.map(|p| p.0),
+                &ep_cand.overlay_json,
+            )?
+        {
+            continue;
+        }
+        episodes.push(ep_cand.summary);
+    }
+
+    let mut file_stmt = conn
+        .prepare_cached(
+            "SELECT mf.id, mf.source_id, mf.path, mf.size, mf.container
+             FROM media_item_file mif
+             INNER JOIN media_file mf ON mf.id = mif.file_id
+             WHERE mif.item_id = ?1
+             ORDER BY mif.quality_score DESC, mf.size DESC
+             LIMIT 1",
+        )
+        .db()?;
+    let file_row: Option<(i64, i64, String, i64, String)> = file_stmt
+        .query_row(params![id.0], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })
+        .optional()
+        .db()?;
+
+    let (primary_file_id, source_id, file_path, file_size, container, streams) =
+        if let Some((fid, sid, path, size, container)) = file_row {
+            let streams = load_file_streams_in_db(conn, fid)?;
+            (
+                Some(fid),
+                Some(SourceId(sid)),
+                Some(path),
+                size.max(0) as u64,
+                container,
+                streams,
+            )
+        } else {
+            (None, None, None, 0, String::new(), Vec::new())
+        };
+
+    Ok((
+        MediaItemDetail {
+            summary,
+            episodes,
+            source_id,
+            file_path,
+            file_size,
+            container,
+            streams,
+        },
+        primary_file_id,
+    ))
+}
+
+/// 为剧集自动选定起播正片单集（跳过特典，优先常规季续播中 → 最高已看下一集 → 首个未看 → 第 1 集）。
+pub fn pick_series_playback_episode(episodes: &[MediaItemSummary]) -> Option<&MediaItemSummary> {
+    let all_eps: Vec<&MediaItemSummary> = episodes
+        .iter()
+        .filter(|e| e.kind == MediaKind::Episode)
+        .collect();
+    if all_eps.is_empty() {
+        return None;
+    }
+    let regular: Vec<&MediaItemSummary> = all_eps
+        .iter()
+        .copied()
+        .filter(|e| e.season_no.unwrap_or(1) > 0)
+        .collect();
+    let pool = if !regular.is_empty() {
+        &regular
+    } else {
+        &all_eps
+    };
+
+    if let Some(&in_progress) = pool.iter().find(|e| e.position_ms > 0 && !e.is_watched) {
+        return Some(in_progress);
+    }
+    if let Some(highest_watched_idx) = pool.iter().rposition(|e| e.is_watched) {
+        if let Some(&next_after_watched) = pool[highest_watched_idx + 1..]
+            .iter()
+            .find(|e| !e.is_watched)
+        {
+            return Some(next_after_watched);
+        }
+    }
+    if let Some(&first_unwatched) = pool.iter().find(|e| !e.is_watched) {
+        return Some(first_unwatched);
+    }
+    pool.first().copied()
+}
+
 impl Library {
     /// 新增媒体源并返回自增 [`SourceId`]。
     pub async fn add_source(&self, mut config: SourceConfig) -> Result<SourceId> {
@@ -228,107 +611,101 @@ impl Library {
     pub async fn list_sources(&self) -> Result<Vec<SourceRecord>> {
         self.read(|conn| {
             let mut stmt = conn
-                .prepare(
+                .prepare_cached(
                     "SELECT id, kind, name, addresses_json, root_path, credential_ref, options_json, enabled, scan_mode, COALESCE(is_nsfw, 0), last_scanned_at, last_scan_error
                      FROM source ORDER BY id ASC",
                 )
                 .db()?;
-            let rows = stmt
-                .query_map([], |row| {
-                    let id = SourceId(row.get(0)?);
-                    let kind_str: String = row.get(1)?;
-                    let name: String = row.get(2)?;
-                    let addresses_json: String = row.get(3)?;
-                    let root_path: String = row.get(4)?;
-                    let credential_ref: Option<String> = row.get(5)?;
-                    let options_json: String = row.get(6)?;
-                    let enabled: i32 = row.get(7)?;
-                    let scan_mode_raw: Option<String> = row.get(8)?;
-                    let is_nsfw: i32 = row.get(9)?;
-                    let last_scanned_at: Option<i64> = row.get(10)?;
-                    let last_scan_error: Option<String> = row.get(11)?;
-                    Ok((
-                        id,
-                        kind_str,
-                        name,
-                        addresses_json,
-                        root_path,
-                        credential_ref,
-                        options_json,
-                        enabled != 0,
-                        scan_mode_raw,
-                        is_nsfw != 0,
-                        last_scanned_at,
-                        last_scan_error,
-                    ))
-                })
-                .db()?;
+            let rows = stmt.query_map([], map_source_row_tuple).db()?;
             let mut out = Vec::new();
             for row in rows {
-                let (
-                    id,
-                    kind_str,
-                    name,
-                    addresses_json,
-                    root_path,
-                    credential_ref,
-                    options_json,
-                    enabled,
-                    scan_mode_raw,
-                    is_nsfw,
-                    last_scanned_at,
-                    last_scan_error,
-                ) = row.db()?;
-                let kind = SourceKind::parse(&kind_str).unwrap_or(SourceKind::Local);
-                let addresses: Vec<String> =
-                    serde_json::from_str(&addresses_json).unwrap_or_default();
-                let mut options: BTreeMap<String, String> =
-                    serde_json::from_str(&options_json).unwrap_or_default();
-                let mode = scan_mode_raw
-                    .as_deref()
-                    .and_then(SourceScanMode::parse)
-                    .or_else(|| {
-                        options
-                            .get(SCAN_MODE_OPTION_KEY)
-                            .and_then(|raw| SourceScanMode::parse(raw))
-                    })
-                    .unwrap_or(SourceScanMode::All);
-                options.insert(SCAN_MODE_OPTION_KEY.to_string(), mode.as_str().to_string());
-                if is_nsfw {
-                    options.insert(IS_NSFW_OPTION_KEY.to_string(), "true".to_string());
-                } else {
-                    options.remove(IS_NSFW_OPTION_KEY);
-                }
-                let allow_insecure_tls = options
-                    .get(ALLOW_INSECURE_TLS_OPTION_KEY)
-                    .is_some_and(|v| v.trim().eq_ignore_ascii_case("true") || v.trim() == "1");
-                out.push(SourceRecord {
-                    config: SourceConfig {
-                        id: Some(id),
-                        kind,
-                        name,
-                        addresses,
-                        root_path,
-                        credential_ref,
-                        options,
-                        enabled,
-                        allow_insecure_tls,
-                    },
-                    last_scanned_at,
-                    last_scan_error,
-                });
+                out.push(build_source_record(row.db()?));
             }
             Ok(out)
         })
         .await
     }
 
-    /// 读取单个媒体源。
+    /// 按主键直接读取单个媒体源（走主键索引，避免全表反序列化）。
     pub async fn get_source(&self, id: SourceId) -> Result<SourceRecord> {
-        let all = self.list_sources().await?;
-        all.into_iter()
-            .find(|s| s.config.id == Some(id))
-            .ok_or_else(|| FiraError::not_found(format!("source {id} not found")))
+        self.read(move |conn| {
+            load_source_by_id_in_db(conn, id)?
+                .ok_or_else(|| FiraError::not_found(format!("source {id} not found")))
+        })
+        .await
+    }
+
+    /// 在单次只读数据库连接内解析当前激活档案（若未配置或已删除则回退 `"owner"`）。
+    pub async fn get_active_or_owner_profile(
+        &self,
+        active_profile_setting_key: &str,
+    ) -> Result<UserProfile> {
+        let key = active_profile_setting_key.to_string();
+        self.read(move |conn| profiles::load_active_profile_in_db(conn, &key))
+            .await
+    }
+
+    /// 单次只读数据库连接内打包加载起播所需的档案、条目详情、离线缓存记录、版本与媒体源。
+    pub async fn load_playback_resolution_bundle(
+        &self,
+        item_id: MediaItemId,
+        profile_id: Option<i64>,
+        active_profile_setting_key: &str,
+        include_offline_check: bool,
+    ) -> Result<PlaybackResolutionBundle> {
+        let key = active_profile_setting_key.to_string();
+        self.read(move |conn| {
+            let profile = match profile_id {
+                Some(pid) => profiles::load_profile_by_id(conn, pid)?,
+                None => profiles::load_active_profile_in_db(conn, &key)?,
+            };
+            let (mut detail, mut primary_file_id) =
+                load_media_detail_for_profile_in_db(conn, item_id, &profile)?;
+            if detail.summary.kind == MediaKind::Series {
+                if let Some(next_ep) = pick_series_playback_episode(&detail.episodes) {
+                    let (ep_detail, ep_fid) =
+                        load_media_detail_for_profile_in_db(conn, next_ep.id, &profile)?;
+                    detail = ep_detail;
+                    primary_file_id = ep_fid;
+                } else {
+                    return Err(FiraError::not_found("series has no playable episodes"));
+                }
+            }
+            let offline_download = if include_offline_check {
+                offline::load_offline_download_in_db(conn, detail.summary.id)
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
+            let versions = versions::list_item_versions_in_db(conn, detail.summary.id)
+                .unwrap_or_default();
+            let mut sources: HashMap<SourceId, SourceRecord> = HashMap::new();
+            for v in &versions {
+                if let std::collections::hash_map::Entry::Vacant(slot) = sources.entry(v.source_id)
+                {
+                    if let Ok(Some(rec)) = load_source_by_id_in_db(conn, v.source_id) {
+                        slot.insert(rec);
+                    }
+                }
+            }
+            if let Some(sid) = detail.source_id {
+                if let std::collections::hash_map::Entry::Vacant(slot) = sources.entry(sid) {
+                    if let Ok(Some(rec)) = load_source_by_id_in_db(conn, sid) {
+                        slot.insert(rec);
+                    }
+                }
+            }
+            Ok(PlaybackResolutionBundle {
+                profile,
+                detail,
+                primary_file_id,
+                offline_download,
+                versions,
+                sources,
+            })
+        })
+        .await
     }
 
     /// 更新已保存媒体源的名称、地址、根路径、凭据引用、选项、扫描模式与启用状态。
@@ -1683,7 +2060,7 @@ impl Library {
     pub async fn list_continue_watching(&self, limit: u32) -> Result<Vec<MediaItemSummary>> {
         self.read(move |conn| {
             let mut stmt = conn
-                .prepare(
+                .prepare_cached(
                     "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
                             m.title, m.original_title, m.year,
                             CASE WHEN LENGTH(m.overview) > 240 THEN SUBSTR(m.overview, 1, 240) ELSE m.overview END,
@@ -1719,8 +2096,8 @@ impl Library {
     ) -> Result<Vec<MediaItemSummary>> {
         self.read(move |conn| {
             let mut items = if let Some(k) = kind {
-                let mut stmt = conn
-                    .prepare(
+                let sql = match k {
+                    MediaKind::Movie | MediaKind::Series => {
                         "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
                                 m.title, m.original_title, m.year,
                                 CASE WHEN LENGTH(m.overview) > 240 THEN SUBSTR(m.overview, 1, 240) ELSE m.overview END,
@@ -1731,16 +2108,49 @@ impl Library {
                          FROM media_item m
                          LEFT JOIN watch_progress w ON w.item_uid = m.uid
                          WHERE m.kind = ?1
-                           AND NOT (m.kind = 'other' AND (m.parent_id IS NOT NULL OR COALESCE(m.extra_type, '') != ''))
+                           AND m.parent_id IS NULL
                            AND m.is_nsfw = 0
-                         ORDER BY m.added_at DESC, m.sort_title ASC
-                         LIMIT ?2 OFFSET ?3",
-                    )
-                    .db()?;
+                         ORDER BY m.added_at DESC, m.sort_title ASC, m.id DESC
+                         LIMIT ?2 OFFSET ?3"
+                    }
+                    MediaKind::Other => {
+                        "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
+                                m.title, m.original_title, m.year,
+                                CASE WHEN LENGTH(m.overview) > 240 THEN SUBSTR(m.overview, 1, 240) ELSE m.overview END,
+                                m.rating, m.duration_ms,
+                                m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
+                                COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
+                                0
+                         FROM media_item m
+                         LEFT JOIN watch_progress w ON w.item_uid = m.uid
+                         WHERE m.kind = ?1
+                           AND m.parent_id IS NULL
+                           AND COALESCE(m.extra_type, '') = ''
+                           AND m.is_nsfw = 0
+                         ORDER BY m.added_at DESC, m.sort_title ASC, m.id DESC
+                         LIMIT ?2 OFFSET ?3"
+                    }
+                    MediaKind::Season | MediaKind::Episode => {
+                        "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
+                                m.title, m.original_title, m.year,
+                                CASE WHEN LENGTH(m.overview) > 240 THEN SUBSTR(m.overview, 1, 240) ELSE m.overview END,
+                                m.rating, m.duration_ms,
+                                m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
+                                COALESCE(w.position_ms, 0), COALESCE(w.is_watched, 0), m.is_favorite,
+                                0
+                         FROM media_item m
+                         LEFT JOIN watch_progress w ON w.item_uid = m.uid
+                         WHERE m.kind = ?1
+                           AND m.is_nsfw = 0
+                         ORDER BY m.added_at DESC, m.sort_title ASC, m.id DESC
+                         LIMIT ?2 OFFSET ?3"
+                    }
+                };
+                let mut stmt = conn.prepare_cached(sql).db()?;
                 collect_summaries(&mut stmt, params![k.as_str(), i64::from(limit), i64::from(offset)])?
             } else {
                 let mut stmt = conn
-                    .prepare(
+                    .prepare_cached(
                         "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
                                 m.title, m.original_title, m.year,
                                 CASE WHEN LENGTH(m.overview) > 240 THEN SUBSTR(m.overview, 1, 240) ELSE m.overview END,
@@ -1754,7 +2164,7 @@ impl Library {
                            AND m.parent_id IS NULL
                            AND COALESCE(m.extra_type, '') = ''
                            AND m.is_nsfw = 0
-                         ORDER BY m.added_at DESC, m.sort_title ASC
+                         ORDER BY m.added_at DESC, m.sort_title ASC, m.id DESC
                          LIMIT ?1 OFFSET ?2",
                     )
                     .db()?;
@@ -1899,197 +2309,7 @@ impl Library {
     ) -> Result<MediaItemDetail> {
         self.read(move |conn| {
             let profile = profiles::load_profile_by_id(conn, profile_id)?;
-            let is_owner = profile.uid == DEFAULT_OWNER_PROFILE_UID;
-
-            let summary_sql = if is_owner {
-                "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
-                        m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
-                        m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
-                        CASE
-                          WHEN p.media_uid IS NOT NULL AND (w.item_uid IS NULL OR p.last_played_at > w.last_played_at)
-                          THEN p.position_ms
-                          ELSE COALESCE(w.position_ms, 0)
-                        END,
-                        CASE
-                          WHEN p.media_uid IS NOT NULL AND (w.item_uid IS NULL OR p.last_played_at > w.last_played_at)
-                          THEN p.is_watched
-                          ELSE COALESCE(w.is_watched, 0)
-                        END,
-                        m.is_favorite,
-                        (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
-                        COALESCE(m.overlay_json, '')
-                 FROM media_item m
-                 LEFT JOIN profile_watch_progress p
-                   ON p.media_uid = m.uid AND p.profile_id = ?2
-                 LEFT JOIN watch_progress w
-                   ON w.item_uid = m.uid
-                 WHERE m.id = ?1"
-            } else {
-                "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
-                        m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
-                        m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
-                        COALESCE(p.position_ms, 0), COALESCE(p.is_watched, 0), m.is_favorite,
-                        (SELECT COUNT(*) FROM media_item c WHERE c.parent_id = m.id AND c.kind = 'episode'),
-                        COALESCE(m.overlay_json, '')
-                 FROM media_item m
-                 LEFT JOIN profile_watch_progress p
-                   ON p.media_uid = m.uid AND p.profile_id = ?2
-                 WHERE m.id = ?1"
-            };
-
-            let mut stmt = conn.prepare(summary_sql).db()?;
-            let mut candidates =
-                profiles::collect_profile_candidates(&mut stmt, params![id.0, profile_id])?;
-            let cand = candidates
-                .pop()
-                .ok_or_else(|| FiraError::not_found(format!("media item {id} not found")))?;
-
-            if !profiles::item_allowed_for_profile_in_db(
-                conn,
-                &profile,
-                cand.summary.id.0,
-                cand.summary.parent_id.map(|p| p.0),
-                &cand.overlay_json,
-            )? {
-                return Err(FiraError::new(
-                    ErrorCode::PermissionDenied,
-                    format!(
-                        "media item {id} is restricted for profile '{}'",
-                        profile.name
-                    ),
-                ));
-            }
-            let summary = cand.summary;
-
-            let ep_sql = if is_owner {
-                "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
-                        m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
-                        m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
-                        CASE
-                          WHEN p.media_uid IS NOT NULL AND (w.item_uid IS NULL OR p.last_played_at > w.last_played_at)
-                          THEN p.position_ms
-                          ELSE COALESCE(w.position_ms, 0)
-                        END,
-                        CASE
-                          WHEN p.media_uid IS NOT NULL AND (w.item_uid IS NULL OR p.last_played_at > w.last_played_at)
-                          THEN p.is_watched
-                          ELSE COALESCE(w.is_watched, 0)
-                        END,
-                        m.is_favorite,
-                        0,
-                        COALESCE(m.overlay_json, '')
-                 FROM media_item m
-                 LEFT JOIN profile_watch_progress p
-                   ON p.media_uid = m.uid AND p.profile_id = ?2
-                 LEFT JOIN watch_progress w
-                   ON w.item_uid = m.uid
-                 WHERE m.parent_id = ?1
-                 ORDER BY CASE WHEN m.kind = 'other' THEN 1 ELSE 0 END ASC,
-                          COALESCE(m.season_no, 0) ASC,
-                          COALESCE(m.episode_no, 0) ASC,
-                          m.sort_title ASC"
-            } else {
-                "SELECT m.id, m.uid, m.kind, m.parent_id, m.season_no, m.episode_no,
-                        m.title, m.original_title, m.year, m.overview, m.rating, m.duration_ms,
-                        m.poster_path, m.backdrop_path, m.resolution_badge, m.hdr_badge, m.video_codec,
-                        COALESCE(p.position_ms, 0), COALESCE(p.is_watched, 0), m.is_favorite,
-                        0,
-                        COALESCE(m.overlay_json, '')
-                 FROM media_item m
-                 LEFT JOIN profile_watch_progress p
-                   ON p.media_uid = m.uid AND p.profile_id = ?2
-                 WHERE m.parent_id = ?1
-                 ORDER BY CASE WHEN m.kind = 'other' THEN 1 ELSE 0 END ASC,
-                          COALESCE(m.season_no, 0) ASC,
-                          COALESCE(m.episode_no, 0) ASC,
-                          m.sort_title ASC"
-            };
-
-            let mut ep_stmt = conn.prepare(ep_sql).db()?;
-            let ep_candidates =
-                profiles::collect_profile_candidates(&mut ep_stmt, params![id.0, profile_id])?;
-            let needs_filter = profile.is_kids || profile.max_rating.is_some();
-            let mut episodes = Vec::with_capacity(ep_candidates.len());
-            for ep_cand in ep_candidates {
-                if needs_filter
-                    && !profiles::item_allowed_for_profile_in_db(
-                        conn,
-                        &profile,
-                        ep_cand.summary.id.0,
-                        ep_cand.summary.parent_id.map(|p| p.0),
-                        &ep_cand.overlay_json,
-                    )?
-                {
-                    continue;
-                }
-                episodes.push(ep_cand.summary);
-            }
-
-            let file_row: Option<(i64, i64, String, i64, String)> = conn
-                .query_row(
-                    "SELECT mf.id, mf.source_id, mf.path, mf.size, mf.container
-                     FROM media_item_file mif
-                     INNER JOIN media_file mf ON mf.id = mif.file_id
-                     WHERE mif.item_id = ?1
-                     ORDER BY mif.quality_score DESC, mf.size DESC
-                     LIMIT 1",
-                    params![id.0],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-                )
-                .optional()
-                .db()?;
-
-            let (source_id, file_path, file_size, container, streams) =
-                if let Some((fid, sid, path, size, container)) = file_row {
-                    let mut st = conn
-                        .prepare(
-                            "SELECT stream_index, kind, codec, language, title, width, height, channels, is_default, is_forced, is_external, external_path
-                             FROM media_stream WHERE file_id = ?1 ORDER BY is_external ASC, stream_index ASC",
-                        )
-                        .db()?;
-                    let mapped = st
-                        .query_map(params![fid], |r| {
-                            let kind_str: String = r.get(1)?;
-                            Ok(MediaStreamInfo {
-                                index: r.get(0)?,
-                                kind: StreamKind::parse(&kind_str).unwrap_or(StreamKind::Video),
-                                codec: r.get(2)?,
-                                language: r.get(3)?,
-                                title: r.get(4)?,
-                                width: r.get::<_, Option<i64>>(5)?.map(|v| v as u32),
-                                height: r.get::<_, Option<i64>>(6)?.map(|v| v as u32),
-                                channels: r.get::<_, Option<i64>>(7)?.map(|v| v as u16),
-                                is_default: r.get::<_, i32>(8)? != 0,
-                                is_forced: r.get::<_, i32>(9)? != 0,
-                                is_external: r.get::<_, i32>(10)? != 0,
-                                external_path: r.get(11)?,
-                            })
-                        })
-                        .db()?;
-                    let mut streams = Vec::new();
-                    for item in mapped {
-                        streams.push(item.db()?);
-                    }
-                    (
-                        Some(SourceId(sid)),
-                        Some(path),
-                        size.max(0) as u64,
-                        container,
-                        streams,
-                    )
-                } else {
-                    (None, None, 0, String::new(), Vec::new())
-                };
-
-            Ok(MediaItemDetail {
-                summary,
-                episodes,
-                source_id,
-                file_path,
-                file_size,
-                container,
-                streams,
-            })
+            load_media_detail_for_profile_in_db(conn, id, &profile).map(|(detail, _)| detail)
         })
         .await
     }
@@ -2756,39 +2976,8 @@ impl Library {
 
     /// 查询指定媒体文件记录的全部内封及外挂音视频/字幕轨道。
     pub async fn list_file_streams(&self, file_id: i64) -> Result<Vec<MediaStreamInfo>> {
-        self.read(move |conn| {
-            let mut st = conn
-                .prepare(
-                    "SELECT stream_index, kind, codec, language, title, width, height, channels, is_default, is_forced, is_external, external_path
-                     FROM media_stream WHERE file_id = ?1 ORDER BY is_external ASC, stream_index ASC",
-                )
-                .db()?;
-            let mapped = st
-                .query_map(params![file_id], |r| {
-                    let kind_str: String = r.get(1)?;
-                    Ok(MediaStreamInfo {
-                        index: r.get(0)?,
-                        kind: StreamKind::parse(&kind_str).unwrap_or(StreamKind::Video),
-                        codec: r.get(2)?,
-                        language: r.get(3)?,
-                        title: r.get(4)?,
-                        width: r.get::<_, Option<i64>>(5)?.map(|v| v as u32),
-                        height: r.get::<_, Option<i64>>(6)?.map(|v| v as u32),
-                        channels: r.get::<_, Option<i64>>(7)?.map(|v| v as u16),
-                        is_default: r.get::<_, i32>(8)? != 0,
-                        is_forced: r.get::<_, i32>(9)? != 0,
-                        is_external: r.get::<_, i32>(10)? != 0,
-                        external_path: r.get(11)?,
-                    })
-                })
-                .db()?;
-            let mut streams = Vec::new();
-            for item in mapped {
-                streams.push(item.db()?);
-            }
-            Ok(streams)
-        })
-        .await
+        self.read(move |conn| load_file_streams_in_db(conn, file_id))
+            .await
     }
 
     /// 立即向 SQLite `media_stream` 注册一条新保存的外挂字幕（去重幂等），

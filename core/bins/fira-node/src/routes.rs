@@ -621,7 +621,15 @@ async fn stream_item_direct(
     AxumPath(item_id): AxumPath<i64>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let target = state.core.resolve_playback(MediaItemId(item_id)).await?;
+    let profile = resolve_optional_profile(&state, &headers).await?;
+    let target = if let Some(prof) = profile {
+        state
+            .core
+            .resolve_playback_for_profile(MediaItemId(item_id), prof.id)
+            .await?
+    } else {
+        state.core.resolve_playback(MediaItemId(item_id)).await?
+    };
     let clean_path =
         validate_media_input_path(&PathBuf::from(&target.uri), &state.config.media_dirs)?;
     let mut file = tokio::fs::File::open(&clean_path)
@@ -706,8 +714,16 @@ struct GenresResponse {
     count: usize,
 }
 
-async fn list_genres(State(state): State<AppState>) -> Result<Json<GenresResponse>, ApiError> {
-    let genres = state.core.library().list_genres().await?;
+async fn list_genres(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<GenresResponse>, ApiError> {
+    let profile = resolve_optional_profile(&state, &headers).await?;
+    let genres = state
+        .core
+        .library()
+        .list_genres_for_profile(profile.map(|p| p.id))
+        .await?;
     let count = genres.len();
     Ok(Json(GenresResponse { genres, count }))
 }
@@ -847,6 +863,7 @@ struct CreateTranscodeRequest {
 
 async fn create_transcode_session(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(req): Json<CreateTranscodeRequest>,
 ) -> Result<(StatusCode, Json<TranscodeSessionInfo>), ApiError> {
     let preset = match req.quality.as_deref() {
@@ -862,12 +879,31 @@ async fn create_transcode_session(
         }
     }
 
+    let profile = resolve_optional_profile(&state, &headers).await?;
+    let mut proxy_uri_to_release_on_err: Option<String> = None;
     let input = match (req.item_id, req.file_path.as_deref()) {
         (Some(item_id), _) => {
-            let target = state.core.resolve_playback(MediaItemId(item_id)).await?;
+            let target = if let Some(prof) = profile {
+                state
+                    .core
+                    .resolve_playback_for_profile(MediaItemId(item_id), prof.id)
+                    .await?
+            } else {
+                state.core.resolve_playback(MediaItemId(item_id)).await?
+            };
+            if target.via_proxy {
+                proxy_uri_to_release_on_err = Some(target.uri.clone());
+            }
             target.uri
         }
         (None, Some(path_str)) => {
+            if profile.as_ref().is_some_and(|p| p.is_kids || p.max_rating.is_some()) {
+                return Err(ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "permission_denied",
+                    "restricted profiles must transcode via catalog item_id",
+                ));
+            }
             let clean =
                 validate_media_input_path(&PathBuf::from(path_str), &state.config.media_dirs)?;
             clean.to_string_lossy().to_string()
@@ -879,10 +915,19 @@ async fn create_transcode_session(
         }
     };
 
-    let info = state
+    let info = match state
         .transcoder
         .create_session(input, preset, req.start_secs)
-        .await?;
+        .await
+    {
+        Ok(info) => info,
+        Err(err) => {
+            if let Some(uri) = proxy_uri_to_release_on_err {
+                let _ = state.core.proxy().release_stream_url(&uri);
+            }
+            return Err(err.into());
+        }
+    };
     Ok((StatusCode::CREATED, Json(info)))
 }
 
@@ -913,9 +958,20 @@ async fn get_transcode_segment(
         .transcoder
         .resolve_artifact(&session_id, &segment)
         .await?;
-    let bytes = tokio::fs::read(&file_path)
+    let file = tokio::fs::File::open(&file_path)
         .await
         .map_err(|_| ApiError::not_found("HLS segment not available"))?;
+    let total = file
+        .metadata()
+        .await
+        .map_err(|e| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                e.to_string(),
+            )
+        })?
+        .len();
 
     let content_type = content_type_for_segment(&segment);
     let cache_control = if segment.ends_with(".m3u8") {
@@ -924,11 +980,13 @@ async fn get_transcode_segment(
         "public, max-age=300"
     };
 
+    let stream = ReaderStream::new(file);
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, content_type)
+        .header(header::CONTENT_LENGTH, total.to_string())
         .header(header::CACHE_CONTROL, cache_control)
-        .body(Body::from(bytes))
+        .body(Body::from_stream(stream))
         .map_err(|e| {
             ApiError::new(
                 StatusCode::INTERNAL_SERVER_ERROR,

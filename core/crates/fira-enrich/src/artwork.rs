@@ -192,7 +192,12 @@ impl ArtworkCache {
     async fn download_bytes(&self, url: &str) -> Result<Vec<u8>> {
         let parsed = url::Url::parse(url.trim())
             .map_err(|e| FiraError::invalid(format!("invalid artwork URL: {e}")))?;
-        let resp = self.client.get(parsed).send().await.map_err(|e| {
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(FiraError::invalid(
+                "artwork URL must use http or https scheme",
+            ));
+        }
+        let mut resp = self.client.get(parsed).send().await.map_err(|e| {
             FiraError::new(
                 ErrorCode::Network,
                 format!("artwork fetch failed: {}", e.without_url()),
@@ -213,8 +218,9 @@ impl ArtworkCache {
             ));
         }
 
-        if let Some(len) = resp.content_length() {
-            if len as usize > MAX_IMAGE_BYTES {
+        let declared_len = resp.content_length();
+        if let Some(len) = declared_len {
+            if len > MAX_IMAGE_BYTES as u64 {
                 return Err(FiraError::invalid(format!(
                     "artwork exceeds size limit ({len} > {MAX_IMAGE_BYTES})"
                 )));
@@ -234,12 +240,24 @@ impl ArtworkCache {
             }
         }
 
-        let bytes = resp.bytes().await.map_err(|e| {
+        let initial_cap = declared_len
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(0)
+            .min(256 * 1024);
+        let mut bytes = Vec::with_capacity(initial_cap);
+        while let Some(chunk) = resp.chunk().await.map_err(|e| {
             FiraError::new(
                 ErrorCode::Network,
                 format!("artwork body read failed: {}", e.without_url()),
             )
-        })?;
+        })? {
+            if bytes.len().saturating_add(chunk.len()) > MAX_IMAGE_BYTES {
+                return Err(FiraError::invalid(format!(
+                    "artwork exceeds size limit (> {MAX_IMAGE_BYTES})"
+                )));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
 
         if bytes.is_empty() {
             return Err(FiraError::new(
@@ -247,13 +265,7 @@ impl ArtworkCache {
                 "artwork response body is empty",
             ));
         }
-        if bytes.len() > MAX_IMAGE_BYTES {
-            return Err(FiraError::invalid(format!(
-                "artwork exceeds size limit ({} > {MAX_IMAGE_BYTES})",
-                bytes.len()
-            )));
-        }
-        Ok(bytes.to_vec())
+        Ok(bytes)
     }
 
     async fn encode_and_write_atomic(

@@ -11,7 +11,7 @@
 use crate::connect::protocol::{LocalCommand, PlayerState};
 use crate::connect::ConnectHub;
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
@@ -168,6 +168,7 @@ fn build_router(state: ReceiverState) -> Router {
             "/upnp/control/connectionmanager",
             post(handle_connection_manager_soap),
         )
+        .layer(DefaultBodyLimit::max(256 * 1024))
         .with_state(state)
 }
 
@@ -454,8 +455,23 @@ async fn handle_connection_manager_soap(headers: HeaderMap) -> impl IntoResponse
     soap_ok(svc, &action, inner)
 }
 
+fn sanitize_soap_action_name(action: &str) -> &str {
+    let trimmed = action.trim();
+    if !trimmed.is_empty()
+        && trimmed.len() <= 64
+        && trimmed.bytes().next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    {
+        trimmed
+    } else {
+        "Action"
+    }
+}
+
 fn soap_ok(service: &str, action: &str, inner: &str) -> impl IntoResponse {
-    let act = if action.is_empty() { "Action" } else { action };
+    let act = sanitize_soap_action_name(action);
     let body = format!(
         concat!(
             r#"<?xml version="1.0" encoding="utf-8"?>"#,
@@ -546,10 +562,13 @@ fn parse_hms_ms(raw: &str) -> Option<u64> {
     let h: u64 = parts[0].parse().ok()?;
     let m: u64 = parts[1].parse().ok()?;
     let s: f64 = parts[2].parse().ok()?;
-    if !s.is_finite() || s < 0.0 {
+    if !s.is_finite() || s < 0.0 || s > 86_400.0 {
         return None;
     }
-    Some(((h * 3600 + m * 60) as f64 * 1000.0 + s * 1000.0).round() as u64)
+    let base_secs = h.checked_mul(3600)?.checked_add(m.checked_mul(60)?)?;
+    let base_ms = base_secs.checked_mul(1000)?;
+    let frac_ms = (s * 1000.0).round() as u64;
+    base_ms.checked_add(frac_ms)
 }
 
 fn format_hms_ms(ms: u64) -> String {
@@ -690,6 +709,13 @@ mod tests {
         assert_eq!(title, "Dune");
         assert_eq!(sub.as_deref(), Some("2021"));
         assert_eq!(dur, 9_300_000);
+
+        // Overflowing timestamps and injected SOAPAction values must not panic or inject XML.
+        assert_eq!(parse_hms_ms("99999999999999999:00:00"), None);
+        assert_eq!(parse_hms_ms("00:00:NaN"), None);
+        assert_eq!(sanitize_soap_action_name("SetAVTransportURI"), "SetAVTransportURI");
+        assert_eq!(sanitize_soap_action_name("Play><evil/>"), "Action");
+        assert_eq!(sanitize_soap_action_name(""), "Action");
     }
 
     #[tokio::test]

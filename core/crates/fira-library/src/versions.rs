@@ -285,38 +285,43 @@ pub fn pick_best_version_for_network(
     })
 }
 
+pub(crate) fn list_item_versions_in_db(
+    conn: &rusqlite::Connection,
+    item_id: MediaItemId,
+) -> Result<Vec<MediaVersionEntry>> {
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT mif.item_id, mf.id, s.id, s.name, s.kind, mf.path,
+                    mif.version_label, mif.quality_score, mf.container,
+                    mf.width, mf.height, mf.hdr_type, mf.video_codec,
+                    mf.size, mf.duration_ms, mf.bitrate_bps
+             FROM media_item_file mif
+             INNER JOIN media_file mf ON mf.id = mif.file_id
+             INNER JOIN source s ON s.id = mf.source_id
+             WHERE mif.item_id = ?1
+               AND s.enabled = 1
+             ORDER BY mif.quality_score DESC, mf.size DESC, mf.id ASC",
+        )
+        .db()?;
+    let rows = stmt.query_map(params![item_id.0], map_version_row).db()?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.db()?);
+    }
+    out.sort_by(|a, b| {
+        b.selection_score(false)
+            .cmp(&a.selection_score(false))
+            .then_with(|| b.size_bytes.cmp(&a.size_bytes))
+            .then_with(|| a.file_id.cmp(&b.file_id))
+    });
+    Ok(out)
+}
+
 impl Library {
     /// 列出指定影视条目关联的全部已启用媒体文件版本（按画质与文件大小降序）。
     pub async fn list_item_versions(&self, item_id: MediaItemId) -> Result<Vec<MediaVersionEntry>> {
-        self.read(move |conn| {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT mif.item_id, mf.id, s.id, s.name, s.kind, mf.path,
-                            mif.version_label, mif.quality_score, mf.container,
-                            mf.width, mf.height, mf.hdr_type, mf.video_codec,
-                            mf.size, mf.duration_ms, mf.bitrate_bps
-                     FROM media_item_file mif
-                     INNER JOIN media_file mf ON mf.id = mif.file_id
-                     INNER JOIN source s ON s.id = mf.source_id
-                     WHERE mif.item_id = ?1
-                       AND s.enabled = 1
-                     ORDER BY mif.quality_score DESC, mf.size DESC, mf.id ASC",
-                )
-                .db()?;
-            let rows = stmt.query_map(params![item_id.0], map_version_row).db()?;
-            let mut out = Vec::new();
-            for row in rows {
-                out.push(row.db()?);
-            }
-            out.sort_by(|a, b| {
-                b.selection_score(false)
-                    .cmp(&a.selection_score(false))
-                    .then_with(|| b.size_bytes.cmp(&a.size_bytes))
-                    .then_with(|| a.file_id.cmp(&b.file_id))
-            });
-            Ok(out)
-        })
-        .await
+        self.read(move |conn| list_item_versions_in_db(conn, item_id))
+            .await
     }
 
     /// 为指定影视条目智能选出最佳播放版本（`prefer_local` 控制优先本机/局域网直连或画质优先）。

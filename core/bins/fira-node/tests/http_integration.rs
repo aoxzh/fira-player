@@ -1855,3 +1855,143 @@ async fn sync_hub_issue5_offline_rename_vs_delete_converges_both_orders_and_dupl
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+#[tokio::test]
+async fn kids_profile_enforces_parental_gate_on_stream_transcode_and_genres() {
+    let root = temp_workspace("kids_parental_routes");
+    let media_dir = root.join("media");
+    std::fs::create_dir_all(&media_dir).unwrap();
+    let movie_path = media_dir.join("Restricted.Film.2024.1080p.mkv");
+    std::fs::write(&movie_path, b"0123456789abcdef").unwrap();
+    let nfo_path = media_dir.join("Restricted.Film.2024.1080p.nfo");
+    std::fs::write(
+        &nfo_path,
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<movie>
+  <title>Restricted Film</title>
+  <year>2024</year>
+  <mpaa>R</mpaa>
+  <genre>Horror</genre>
+</movie>"#,
+    )
+    .unwrap();
+
+    let cfg = test_config(root.join("data"), vec![media_dir.clone()], None);
+    let (state, router) = init_app_with_mode(cfg, true).await.unwrap();
+    let _ = state.scanner.scan_all(false).await.unwrap();
+
+    let items = state.core.library().list_media(None, 20, 0).await.unwrap();
+    let restricted_id = items[0].id.0;
+
+    // Create a Kids profile (blocks R-rated content).
+    let kids = state
+        .core
+        .library()
+        .create_profile(fira_library::CreateProfileInput {
+            name: "Kids".to_string(),
+            avatar_color: None,
+            is_kids: true,
+            max_rating: None,
+            pin: None,
+        })
+        .await
+        .unwrap();
+
+    // 1. Direct stream blocked for Kids profile (403), allowed for default Owner (200).
+    let kids_stream = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/v1/items/{restricted_id}/stream"))
+                .header(fira_node::routes::PROFILE_HEADER, kids.uid.as_str())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(kids_stream.status(), StatusCode::FORBIDDEN);
+
+    let owner_stream = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/v1/items/{restricted_id}/stream"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(owner_stream.status(), StatusCode::OK);
+
+    // 2. Transcode session blocked for Kids profile (both by item_id and direct file_path).
+    let kids_tx_item = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/transcode/sessions")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(fira_node::routes::PROFILE_HEADER, kids.uid.as_str())
+                .body(Body::from(
+                    json!({"item_id": restricted_id, "quality": "720p"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(kids_tx_item.status(), StatusCode::FORBIDDEN);
+
+    let kids_tx_file = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/transcode/sessions")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(fira_node::routes::PROFILE_HEADER, kids.uid.as_str())
+                .body(Body::from(
+                    json!({"file_path": movie_path.to_string_lossy(), "quality": "720p"})
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(kids_tx_file.status(), StatusCode::FORBIDDEN);
+
+    // 3. Genres endpoint filters out restricted genres for Kids profile while Owner sees "Horror".
+    let owner_genres = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/v1/genres")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(owner_genres.status(), StatusCode::OK);
+    let owner_json = read_json(owner_genres).await;
+    assert_eq!(owner_json["count"], 1);
+
+    let kids_genres = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/v1/genres")
+                .header(fira_node::routes::PROFILE_HEADER, kids.uid.as_str())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(kids_genres.status(), StatusCode::OK);
+    let kids_json = read_json(kids_genres).await;
+    assert_eq!(kids_json["count"], 0);
+
+    let _ = std::fs::remove_dir_all(&root);
+}

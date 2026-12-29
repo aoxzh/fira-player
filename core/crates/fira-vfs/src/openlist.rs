@@ -10,8 +10,9 @@
 
 use crate::{DirEntry, EntryKind, FileMeta, Vfs, VfsCapabilities, VfsPath};
 use async_trait::async_trait;
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use fira_types::{ErrorCode, FiraError, Result, SourceKind};
+use futures_util::StreamExt;
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use reqwest::header::{HeaderName, HeaderValue, AUTHORIZATION, RANGE};
 use reqwest::StatusCode;
@@ -201,7 +202,11 @@ impl OpenListVfs {
         let mut builder = reqwest::Client::builder()
             .user_agent(concat!("FiraPlayer/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(30));
+            .read_timeout(Duration::from_secs(30))
+            .pool_max_idle_per_host(16)
+            .pool_idle_timeout(Duration::from_secs(90))
+            .tcp_nodelay(true)
+            .tcp_keepalive(Duration::from_secs(30));
         if config.allow_insecure_tls {
             builder = builder.danger_accept_invalid_certs(true);
         }
@@ -343,7 +348,13 @@ impl OpenListVfs {
                     .unwrap_or_default()
                     .trim()
                     .to_string();
-                if name.is_empty() || name == "." || name == ".." {
+                if name.is_empty()
+                    || name == "."
+                    || name == ".."
+                    || name.contains('/')
+                    || name.contains('\\')
+                    || name.contains('\0')
+                {
                     continue;
                 }
                 let is_dir = item.get("is_dir").and_then(Value::as_bool).unwrap_or(false);
@@ -464,8 +475,17 @@ impl OpenListVfs {
 
     async fn cache_direct_link(&self, key: &str, link: OpenListDirectLink) {
         let mut guard = self.direct_cache.write().await;
-        if guard.len() >= DIRECT_LINK_CACHE_CAP {
-            guard.clear();
+        if guard.len() >= DIRECT_LINK_CACHE_CAP && !guard.contains_key(key) {
+            guard.retain(|_, v| v.fetched_at.elapsed() < DIRECT_LINK_CACHE_TTL);
+            if guard.len() >= DIRECT_LINK_CACHE_CAP {
+                if let Some(oldest_key) = guard
+                    .iter()
+                    .min_by_key(|(_, v)| v.fetched_at)
+                    .map(|(k, _)| k.clone())
+                {
+                    guard.remove(&oldest_key);
+                }
+            }
         }
         guard.insert(
             key.to_string(),
@@ -594,32 +614,13 @@ impl OpenListVfs {
             ));
         }
 
-        let body = resp.bytes().await.map_err(|e| {
-            (
-                status,
-                FiraError::new(
-                    ErrorCode::Network,
-                    format!(
-                        "openlist read body failed: {}",
-                        crate::redact_url_credentials(&e.to_string())
-                    ),
-                ),
-            )
-        })?;
-
-        if status == StatusCode::OK {
-            // 源站忽略 Range 头返回完整内容时，按请求区间安全裁剪
-            let start = usize::try_from(range.start).unwrap_or(usize::MAX);
-            if start >= body.len() {
-                return Ok(Bytes::new());
-            }
-            let end = usize::try_from(range.end)
-                .unwrap_or(body.len())
-                .min(body.len());
-            return Ok(body.slice(start..end));
-        }
-
-        Ok(body)
+        let want = range.end.saturating_sub(range.start);
+        let skip = if status == StatusCode::OK {
+            range.start
+        } else {
+            0
+        };
+        read_openlist_body_capped(resp, want, skip).await.map_err(|e| (status, e))
     }
 
     fn remote_path(&self, path: &VfsPath) -> String {
@@ -703,15 +704,19 @@ impl Vfs for OpenListVfs {
     }
 
     async fn read_range(&self, path: &VfsPath, range: Range<u64>) -> Result<Bytes> {
-        if range.start >= range.end {
+        if range.end < range.start {
+            return Err(FiraError::invalid("openlist: range end < start"));
+        }
+        if range.start == range.end {
             return Ok(Bytes::new());
         }
         let link = self.get_or_resolve_direct_link(path).await?;
         match self.fetch_range_once(&link, &range).await {
             Ok(bytes) => Ok(bytes),
-            Err((status, _))
-                if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN =>
-            {
+            Err((
+                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::GONE,
+                _,
+            )) => {
                 // 直链签名过期：清除缓存、重新调用 `/api/fs/get` 刷新直链并重试一次
                 self.evict_direct_link(path.as_str()).await;
                 let fresh = self.resolve_direct_stream(path).await?;
@@ -734,6 +739,51 @@ impl Vfs for OpenListVfs {
             "OpenList native VFS backend is read-only",
         ))
     }
+}
+
+async fn read_openlist_body_capped(
+    resp: reqwest::Response,
+    want: u64,
+    skip: u64,
+) -> Result<Bytes> {
+    let cap = usize::try_from(want)
+        .map_err(|_| FiraError::invalid("openlist: requested range exceeds memory limit"))?;
+    let mut out = BytesMut::with_capacity(cap.min(2 * 1024 * 1024));
+    let mut to_skip = skip;
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk_res) = stream.next().await {
+        let chunk = chunk_res.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Network,
+                format!(
+                    "openlist read body failed: {}",
+                    crate::redact_url_credentials(&e.to_string())
+                ),
+            )
+        })?;
+        let slice = if to_skip > 0 {
+            let len = chunk.len() as u64;
+            if len <= to_skip {
+                to_skip -= len;
+                continue;
+            }
+            let offset = to_skip as usize;
+            to_skip = 0;
+            &chunk[offset..]
+        } else {
+            &chunk[..]
+        };
+        let need = cap.saturating_sub(out.len());
+        if need == 0 {
+            break;
+        }
+        let take = slice.len().min(need);
+        out.extend_from_slice(&slice[..take]);
+        if out.len() >= cap {
+            break;
+        }
+    }
+    Ok(out.freeze())
 }
 
 fn unwrap_api_envelope(http_status: StatusCode, body: &Value) -> Result<Value> {
@@ -1089,5 +1139,73 @@ mod tests {
         )
         .expect("insecure openlist vfs");
         assert!(insecure.allow_insecure_tls());
+    }
+
+    #[tokio::test]
+    async fn openlist_filters_traversal_names_and_caps_200_ok_range_reads() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+
+        let server = tokio::spawn(async move {
+            for _ in 0..4 {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = vec![0u8; 4096];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                if n == 0 {
+                    continue;
+                }
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req.lines().next().unwrap_or_default();
+                if first_line.starts_with("POST /api/fs/list") {
+                    let json_body = r#"{"code":200,"message":"success","data":{"total":3,"content":[{"name":"../escape.mkv","size":10,"is_dir":false},{"name":"a\\b.mkv","size":10,"is_dir":false},{"name":"safe.mkv","size":100,"is_dir":false}]}}"#;
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        json_body.len(),
+                        json_body
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                } else if first_line.starts_with("POST /api/fs/get") {
+                    let json_body = format!(
+                        r#"{{"code":200,"message":"success","data":{{"name":"safe.mkv","size":100,"is_dir":false,"raw_url":"http://{addr}/full-200"}}}}"#
+                    );
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        json_body.len(),
+                        json_body
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                } else if first_line.starts_with("GET /full-200") {
+                    // Server ignores Range header and returns a larger 200 OK payload.
+                    let payload: Vec<u8> = (0..100u8).collect();
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        payload.len()
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let _ = sock.write_all(&payload).await;
+                }
+            }
+        });
+
+        let vfs = OpenListVfs::new(OpenListConfig::new(format!("http://{addr}")))
+            .expect("openlist vfs");
+        let entries = vfs.list_dir(&VfsPath::root()).await.expect("list_dir");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].path.as_str(), "safe.mkv");
+
+        let safe_path = VfsPath::parse("safe.mkv").expect("path");
+        #[allow(clippy::reversed_empty_ranges)]
+        let invalid_range = 20..10;
+        assert!(vfs.read_range(&safe_path, invalid_range).await.is_err());
+
+        let slice = vfs
+            .read_range(&safe_path, 15..25)
+            .await
+            .expect("capped 200 OK read");
+        assert_eq!(slice.as_ref(), &(15u8..25u8).collect::<Vec<u8>>()[..]);
+
+        server.abort();
     }
 }

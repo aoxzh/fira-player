@@ -5,11 +5,14 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use fira_types::{FiraError, Result, SourceKind};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use std::io::{Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::mpsc;
+
+static LOCAL_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// 本地文件夹实时监听句柄（LIB-04）：drop 时自动停止监听。
 pub struct LocalFolderWatcher {
@@ -88,6 +91,7 @@ fn is_ignored_watch_path(path: &Path) -> bool {
                 || name == "@eaDir"
                 || name == ".fira-meta.json"
                 || name.ends_with(".fira-tmp")
+                || name.ends_with(".fira.tmp")
                 || name.ends_with(".fira-backup.json")
             {
                 return true;
@@ -164,21 +168,56 @@ impl Vfs for LocalVfs {
         if range.end < range.start {
             return Err(FiraError::invalid("range end < start"));
         }
-        let mut file = tokio::fs::File::open(self.resolve(path)).await?;
-        let len = file.metadata().await?.len();
-        let start = range.start.min(len);
-        let end = range.end.min(len);
-        file.seek(std::io::SeekFrom::Start(start)).await?;
-        let mut buf = vec![0u8; (end - start) as usize];
-        file.read_exact(&mut buf).await?;
-        Ok(Bytes::from(buf))
+        let want = range.end - range.start;
+        if want == 0 {
+            return Ok(Bytes::new());
+        }
+        let target = self.resolve(path);
+        let start_req = range.start;
+        let end_req = range.end;
+        tokio::task::spawn_blocking(move || -> Result<Bytes> {
+            let mut file = std::fs::File::open(&target)?;
+            let len = file.metadata()?.len();
+            let start = start_req.min(len);
+            let end = end_req.min(len);
+            let to_read = usize::try_from(end.saturating_sub(start))
+                .map_err(|_| FiraError::invalid("read range exceeds addressable memory"))?;
+            if to_read == 0 {
+                return Ok(Bytes::new());
+            }
+            file.seek(SeekFrom::Start(start))?;
+            let mut buf = vec![0u8; to_read];
+            let mut filled = 0usize;
+            while filled < to_read {
+                let n = file.read(&mut buf[filled..])?;
+                if n == 0 {
+                    break;
+                }
+                filled += n;
+            }
+            buf.truncate(filled);
+            Ok(Bytes::from(buf))
+        })
+        .await
+        .map_err(|e| FiraError::internal(format!("local read_range join error: {e}")))?
     }
 
     async fn write_atomic(&self, path: &VfsPath, data: Bytes) -> Result<()> {
         let target = self.resolve(path);
-        let tmp = target.with_extension("lekis-tmp");
-        tokio::fs::write(&tmp, &data).await?;
-        tokio::fs::rename(&tmp, &target).await?;
+        let seq = LOCAL_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let base_name = target
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("file");
+        let tmp = target.with_file_name(format!("{base_name}.{}.{seq}.fira-tmp", std::process::id()));
+        if let Err(err) = tokio::fs::write(&tmp, &data).await {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Err(err.into());
+        }
+        if let Err(err) = tokio::fs::rename(&tmp, &target).await {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Err(err.into());
+        }
         Ok(())
     }
 
@@ -259,5 +298,45 @@ mod tests {
         )));
         assert!(!is_ignored_watch_path(Path::new("/music/album/a.flac")));
         assert!(!is_ignored_watch_path(Path::new("/music/album/cover.jpg")));
+    }
+
+    #[tokio::test]
+    async fn write_atomic_handles_concurrent_same_stem_files_and_ignores_tmp() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "fira-vfs-atomic-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+        let vfs = LocalVfs::new(&dir)?;
+        let nfo = VfsPath::parse("movie.nfo").unwrap_or_default();
+        let jpg = VfsPath::parse("movie.jpg").unwrap_or_default();
+
+        let (r1, r2) = tokio::join!(
+            vfs.write_atomic(&nfo, Bytes::from_static(b"<movie/>")),
+            vfs.write_atomic(&jpg, Bytes::from_static(b"\xff\xd8\xff\xd9")),
+        );
+        r1?;
+        r2?;
+
+        assert_eq!(vfs.read_range(&nfo, 0..100).await?.as_ref(), b"<movie/>");
+        assert_eq!(
+            vfs.read_range(&jpg, 0..100).await?.as_ref(),
+            b"\xff\xd8\xff\xd9"
+        );
+        assert!(vfs.read_range(&nfo, 4..4).await?.is_empty());
+        #[allow(clippy::reversed_empty_ranges)]
+        let invalid_range = 8..4;
+        assert!(vfs.read_range(&nfo, invalid_range).await.is_err());
+
+        // No stray temp files remain in the directory.
+        let leftover: Vec<_> = std::fs::read_dir(&dir)?
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".fira-tmp"))
+            .collect();
+        assert!(leftover.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 }

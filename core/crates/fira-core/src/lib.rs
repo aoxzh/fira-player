@@ -1865,18 +1865,8 @@ impl FiraCore {
 
     /// 获取当前激活的家庭用户档案（若未配置或目标已被删除，自动回退到 `"owner"` 主档案）。
     pub async fn get_active_profile(&self) -> Result<UserProfile> {
-        if let Some(raw) = self
-            .library
-            .get_setting(SETTING_ACTIVE_PROFILE_ID.to_string())
-            .await?
-            .filter(|s| !s.trim().is_empty())
-        {
-            if let Ok(profile) = self.library.resolve_profile(&raw).await {
-                return Ok(profile);
-            }
-        }
         self.library
-            .resolve_profile(DEFAULT_OWNER_PROFILE_UID)
+            .get_active_or_owner_profile(SETTING_ACTIVE_PROFILE_ID)
             .await
     }
 
@@ -3519,8 +3509,7 @@ impl FiraCore {
     /// - `SMB / WebDAV / NFS / SFTP` 网络源签发 `127.0.0.1` 回环 HTTP Range 代理 URL（凭据隔离 + 预读缓冲）；
     /// - `Jellyfin / Emby / Plex` 由回环代理在服务端注入认证头并转发 Range。
     pub async fn resolve_playback(&self, item_id: MediaItemId) -> Result<PlaybackTarget> {
-        let active = self.get_active_profile().await?;
-        self.resolve_playback_for_profile(item_id, active.id).await
+        self.resolve_playback_bundle(item_id, None, true).await
     }
 
     /// 按指定家庭档案解析播放目标（遵守内容分级门禁，并读取该档案的独立续播位置与已看归零规则）。
@@ -3529,51 +3518,123 @@ impl FiraCore {
         item_id: MediaItemId,
         profile_id: i64,
     ) -> Result<PlaybackTarget> {
-        let mut detail = self
-            .library
-            .get_media_detail_for_profile(item_id, profile_id)
-            .await?;
-        if detail.summary.kind == MediaKind::Series {
-            if let Some(next_ep) = pick_series_playback_episode(&detail.episodes) {
-                detail = self
-                    .library
-                    .get_media_detail_for_profile(next_ep.id, profile_id)
-                    .await?;
-            } else {
-                return Err(FiraError::not_found("series has no playable episodes"));
-            }
-        }
-        // 优先命中本地已完成的离线缓存文件（断网也能直接本地播放）
-        if let Ok(Some(cached)) = self.library.get_offline_download(detail.summary.id).await {
-            if cached.status == OfflineStatus::Completed
-                && !cached.local_path.is_empty()
-                && Path::new(&cached.local_path).exists()
-            {
-                let size_bytes = std::fs::metadata(&cached.local_path)
-                    .map(|m| m.len())
-                    .unwrap_or(cached.bytes_done);
-                let bundled_subs = self.list_offline_bundled_subtitles(detail.summary.id);
-                return Ok(PlaybackTarget {
-                    item_id: detail.summary.id,
-                    item_uid: detail.summary.uid.0,
-                    title: detail.summary.title,
-                    subtitle: detail.summary.original_title,
-                    uri: cached.local_path,
-                    via_proxy: false,
-                    container: cached.container,
-                    size_bytes,
-                    resume_position_ms: compute_resume_position_ms(
-                        detail.summary.position_ms,
-                        detail.summary.is_watched,
-                        false,
-                    ),
-                    duration_ms: detail.summary.duration_ms,
-                    external_subtitles: bundled_subs,
-                });
-            }
-        }
-        self.resolve_playback_uncached_for_profile(detail.summary.id, profile_id)
+        self.resolve_playback_bundle(item_id, Some(profile_id), true)
             .await
+    }
+
+    async fn resolve_playback_bundle(
+        &self,
+        item_id: MediaItemId,
+        profile_id: Option<i64>,
+        prefer_offline_cache: bool,
+    ) -> Result<PlaybackTarget> {
+        let bundle = self
+            .library
+            .load_playback_resolution_bundle(
+                item_id,
+                profile_id,
+                SETTING_ACTIVE_PROFILE_ID,
+                prefer_offline_cache,
+            )
+            .await?;
+
+        let detail = bundle.detail;
+        // 优先命中本地已完成的离线缓存文件（断网也能直接本地播放）
+        if prefer_offline_cache {
+            if let Some(cached) = bundle.offline_download {
+                if cached.status == OfflineStatus::Completed
+                    && !cached.local_path.is_empty()
+                    && Path::new(&cached.local_path).exists()
+                {
+                    let size_bytes = std::fs::metadata(&cached.local_path)
+                        .map(|m| m.len())
+                        .unwrap_or(cached.bytes_done);
+                    let bundled_subs = self.list_offline_bundled_subtitles(detail.summary.id);
+                    return Ok(PlaybackTarget {
+                        item_id: detail.summary.id,
+                        item_uid: detail.summary.uid.0,
+                        title: detail.summary.title,
+                        subtitle: detail.summary.original_title,
+                        uri: cached.local_path,
+                        via_proxy: false,
+                        container: cached.container,
+                        size_bytes,
+                        resume_position_ms: compute_resume_position_ms(
+                            detail.summary.position_ms,
+                            detail.summary.is_watched,
+                            false,
+                        ),
+                        duration_ms: detail.summary.duration_ms,
+                        external_subtitles: bundled_subs,
+                    });
+                }
+            }
+        }
+
+        // 多版本聚合与网络感知选路（SRC-09 / SRC-10）：
+        // 结合 Home/Away 状态、多地址远端可达性与本机磁盘文件可用性，动态选出最佳播放版本。
+        let versions = bundle.versions;
+        let sources = bundle.sources;
+        if !versions.is_empty() {
+            let is_away = self.is_network_away();
+            if let Some(chosen) = pick_best_version_for_network(
+                &versions,
+                is_away,
+                |sid| {
+                    sources
+                        .get(&sid)
+                        .is_some_and(|rec| has_remote_address(&rec.config.addresses))
+                },
+                |entry| {
+                    sources
+                        .get(&entry.source_id)
+                        .and_then(|rec| rec.config.addresses.first())
+                        .is_some_and(|base| Path::new(&join_local_path(base, &entry.path)).exists())
+                },
+            )
+            .cloned()
+            {
+                let streams = if bundle.primary_file_id == Some(chosen.file_id) {
+                    detail.streams.clone()
+                } else {
+                    self.library.list_file_streams(chosen.file_id).await?
+                };
+                let preloaded_source = sources.get(&chosen.source_id).cloned();
+                return self
+                    .resolve_playback_with_selected_file_and_source(
+                        detail,
+                        chosen.source_id,
+                        preloaded_source,
+                        chosen.path,
+                        chosen.size_bytes,
+                        chosen.container,
+                        streams,
+                    )
+                    .await;
+            }
+        }
+
+        let source_id = detail
+            .source_id
+            .ok_or_else(|| FiraError::not_found("media item has no linked source file"))?;
+        let rel_path = detail
+            .file_path
+            .clone()
+            .ok_or_else(|| FiraError::not_found("media item has no file path"))?;
+        let file_size = detail.file_size;
+        let container = detail.container.clone();
+        let streams = detail.streams.clone();
+        let preloaded_source = sources.get(&source_id).cloned();
+        self.resolve_playback_with_selected_file_and_source(
+            detail,
+            source_id,
+            preloaded_source,
+            rel_path,
+            file_size,
+            container,
+            streams,
+        )
+        .await
     }
 
     /// 为指定影视条目的特定文件版本（`file_id`）解析播放目标（`SRC-09` 手动切换版本）。
@@ -3623,96 +3684,7 @@ impl FiraCore {
         &self,
         item_id: MediaItemId,
     ) -> Result<PlaybackTarget> {
-        let active = self.get_active_profile().await?;
-        self.resolve_playback_uncached_for_profile(item_id, active.id)
-            .await
-    }
-
-    pub(crate) async fn resolve_playback_uncached_for_profile(
-        &self,
-        item_id: MediaItemId,
-        profile_id: i64,
-    ) -> Result<PlaybackTarget> {
-        let mut detail = self
-            .library
-            .get_media_detail_for_profile(item_id, profile_id)
-            .await?;
-        // 如果点击的是剧集主条目，自动选择续播中或下一集正片播放（绝不误播特别篇或特典）
-        if detail.summary.kind == MediaKind::Series {
-            if let Some(next_ep) = pick_series_playback_episode(&detail.episodes) {
-                detail = self
-                    .library
-                    .get_media_detail_for_profile(next_ep.id, profile_id)
-                    .await?;
-            } else {
-                return Err(FiraError::not_found("series has no playable episodes"));
-            }
-        }
-
-        // 多版本聚合与网络感知选路（SRC-09 / SRC-10）：
-        // 结合 Home/Away 状态、多地址远端可达性与本机磁盘文件可用性，动态选出最佳播放版本。
-        let versions = self
-            .library
-            .list_item_versions(detail.summary.id)
-            .await
-            .unwrap_or_default();
-        if !versions.is_empty() {
-            let mut source_map: HashMap<SourceId, SourceConfig> = HashMap::new();
-            for v in &versions {
-                if let std::collections::hash_map::Entry::Vacant(slot) =
-                    source_map.entry(v.source_id)
-                {
-                    if let Ok(rec) = self.library.get_source(v.source_id).await {
-                        slot.insert(rec.config);
-                    }
-                }
-            }
-            let is_away = self.is_network_away();
-            if let Some(chosen) = pick_best_version_for_network(
-                &versions,
-                is_away,
-                |sid| {
-                    source_map
-                        .get(&sid)
-                        .is_some_and(|cfg| has_remote_address(&cfg.addresses))
-                },
-                |entry| {
-                    source_map
-                        .get(&entry.source_id)
-                        .and_then(|cfg| cfg.addresses.first())
-                        .is_some_and(|base| Path::new(&join_local_path(base, &entry.path)).exists())
-                },
-            )
-            .cloned()
-            {
-                let streams = self.library.list_file_streams(chosen.file_id).await?;
-                return self
-                    .resolve_playback_with_selected_file(
-                        detail,
-                        chosen.source_id,
-                        chosen.path,
-                        chosen.size_bytes,
-                        chosen.container,
-                        streams,
-                    )
-                    .await;
-            }
-        }
-
-        let source_id = detail
-            .source_id
-            .ok_or_else(|| FiraError::not_found("media item has no linked source file"))?;
-        let rel_path = detail
-            .file_path
-            .clone()
-            .ok_or_else(|| FiraError::not_found("media item has no file path"))?;
-        let file_size = detail.file_size;
-        let container = detail.container.clone();
-        let streams = detail.streams.clone();
-        self.resolve_playback_with_selected_file(
-            detail, source_id, rel_path, file_size, container, streams,
-        )
-        .await
+        self.resolve_playback_bundle(item_id, None, false).await
     }
 
     async fn resolve_playback_with_selected_file(
@@ -3724,7 +3696,27 @@ impl FiraCore {
         container: String,
         streams: Vec<MediaStreamInfo>,
     ) -> Result<PlaybackTarget> {
-        let source = self.library.get_source(source_id).await?;
+        self.resolve_playback_with_selected_file_and_source(
+            detail, source_id, None, rel_path, file_size, container, streams,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn resolve_playback_with_selected_file_and_source(
+        &self,
+        detail: MediaItemDetail,
+        source_id: SourceId,
+        preloaded_source: Option<SourceRecord>,
+        rel_path: String,
+        file_size: u64,
+        container: String,
+        streams: Vec<MediaStreamInfo>,
+    ) -> Result<PlaybackTarget> {
+        let source = match preloaded_source {
+            Some(rec) => rec,
+            None => self.library.get_source(source_id).await?,
+        };
 
         if source.config.kind.is_filesystem() {
             if bluray::is_disc_iso_path(&rel_path) {
@@ -4534,67 +4526,112 @@ impl FiraCore {
         let mut discovered: Vec<(String, String, String)> = Vec::new();
 
         if source_config.kind == SourceKind::Local {
-            let Some(base) = source_config.addresses.first() else {
+            let Some(base) = source_config.addresses.first().cloned() else {
                 return Vec::new();
             };
             let dir_fs = if search_dir_rel.is_empty() {
-                PathBuf::from(base)
+                PathBuf::from(&base)
             } else {
-                PathBuf::from(join_local_path(base, &search_dir_rel))
+                PathBuf::from(join_local_path(&base, &search_dir_rel))
             };
-            let mut dirs_to_scan = vec![(search_dir_rel.clone(), dir_fs)];
-            if let Ok(rd) = std::fs::read_dir(&dirs_to_scan[0].1) {
-                for entry in rd.flatten() {
-                    if let Ok(ft) = entry.file_type() {
+            let scan_res = tokio::task::spawn_blocking(move || {
+                let mut sub_dirs: Vec<(String, PathBuf)> = Vec::new();
+                let mut discovered: Vec<(String, String, String)> = Vec::new();
+                let check_sub = |sub_name: &str| -> Option<String> {
+                    if sub_name.starts_with('.') {
+                        return None;
+                    }
+                    let lower = sub_name.to_ascii_lowercase();
+                    let (sub_stem, ext) = lower.rsplit_once('.')?;
+                    if !PLAYABLE_SUB_EXTS.contains(&ext) {
+                        return None;
+                    }
+                    if is_disc {
+                        return Some(ext.to_string());
+                    }
+                    if sub_stem == match_stem_lower
+                        || sub_stem.starts_with(&format!("{match_stem_lower}."))
+                        || sub_stem.starts_with(&format!("{match_stem_lower}_"))
+                        || sub_stem.starts_with(&format!("{match_stem_lower}-"))
+                        || sub_stem.starts_with(&format!("{match_stem_lower} "))
+                    {
+                        return Some(ext.to_string());
+                    }
+                    None
+                };
+
+                // 单次遍历主目录，同时采集同级外挂字幕与 `subs`/`subtitles` 子目录（避免重复 `read_dir`）。
+                if let Ok(rd) = std::fs::read_dir(&dir_fs) {
+                    for entry in rd.flatten() {
+                        let Ok(ft) = entry.file_type() else {
+                            continue;
+                        };
+                        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                            continue;
+                        };
                         if ft.is_dir() {
-                            if let Some(dname) = entry.file_name().to_str() {
-                                let dl = dname.to_ascii_lowercase();
-                                if dl == "subs" || dl == "subtitles" {
-                                    let sub_rel = if search_dir_rel.is_empty() {
-                                        dname.to_string()
-                                    } else {
-                                        format!("{search_dir_rel}/{dname}")
-                                    };
-                                    dirs_to_scan.push((sub_rel, entry.path()));
+                            let dl = name.to_ascii_lowercase();
+                            if dl == "subs" || dl == "subtitles" {
+                                let sub_rel = if search_dir_rel.is_empty() {
+                                    name
+                                } else {
+                                    format!("{search_dir_rel}/{name}")
+                                };
+                                sub_dirs.push((sub_rel, entry.path()));
+                            }
+                        } else if ft.is_file() {
+                            if let Some(ext) = check_sub(&name) {
+                                let rel = if search_dir_rel.is_empty() {
+                                    name.clone()
+                                } else {
+                                    format!("{search_dir_rel}/{name}")
+                                };
+                                let norm_key = rel.trim_start_matches('/').to_ascii_lowercase();
+                                if seen.insert(norm_key) {
+                                    discovered.push((rel, name, ext));
                                 }
                             }
                         }
                     }
                 }
-            }
-            for (rel_prefix, fs_dir) in dirs_to_scan {
-                let Ok(rd) = std::fs::read_dir(&fs_dir) else {
-                    continue;
-                };
-                for entry in rd.flatten() {
-                    if !entry.file_type().is_ok_and(|ft| ft.is_file()) {
-                        continue;
-                    }
-                    let Some(fname) = entry.file_name().to_str().map(str::to_string) else {
+                for (rel_prefix, fs_dir) in sub_dirs {
+                    let Ok(rd) = std::fs::read_dir(&fs_dir) else {
                         continue;
                     };
-                    let Some(ext) = matches_video_sub(&fname) else {
-                        continue;
-                    };
-                    let rel = if rel_prefix.is_empty() {
-                        fname.clone()
-                    } else {
-                        format!("{rel_prefix}/{fname}")
-                    };
-                    let norm_key = rel.trim_start_matches('/').to_ascii_lowercase();
-                    if seen.insert(norm_key) {
-                        discovered.push((rel, fname, ext));
+                    for entry in rd.flatten() {
+                        if !entry.file_type().is_ok_and(|ft| ft.is_file()) {
+                            continue;
+                        }
+                        let Some(fname) = entry.file_name().to_str().map(str::to_string) else {
+                            continue;
+                        };
+                        let Some(ext) = check_sub(&fname) else {
+                            continue;
+                        };
+                        let rel = if rel_prefix.is_empty() {
+                            fname.clone()
+                        } else {
+                            format!("{rel_prefix}/{fname}")
+                        };
+                        let norm_key = rel.trim_start_matches('/').to_ascii_lowercase();
+                        if seen.insert(norm_key) {
+                            discovered.push((rel, fname, ext));
+                        }
                     }
                 }
-            }
-            discovered.sort_by(|a, b| a.0.cmp(&b.0));
-            return discovered
+                discovered.sort_by(|a, b| a.0.cmp(&b.0));
+                discovered
+            })
+            .await
+            .unwrap_or_default();
+
+            return scan_res
                 .into_iter()
                 .map(|(rel, fname, ext)| ExternalSubtitleTarget {
                     title: fname.clone(),
                     language: fira_scanner::detect_subtitle_language(&fname, &match_stem),
                     format: ext,
-                    uri: join_local_path(base, &rel),
+                    uri: join_local_path(&base, &rel),
                 })
                 .collect();
         }
@@ -5774,52 +5811,15 @@ async fn cache_remote_sidecar(
     }
 }
 
-/// 为剧集主条目「播放」操作挑选最合理的播放分集：
-///
-/// 1. 仅考虑 `MediaKind::Episode`（绝不自动播放 `MediaKind::Other` 预告片/特典）；
-/// 2. 优先常规正片季（`season_no.unwrap_or(1) > 0`），仅当整部剧集完全无常规分集时才回退至第 0 季特别篇；
-/// 3. 依次优先：正在续播中的分集 → 最高已看分集之后的下一集未看正片 → 首个未看正片 → 正片第 1 集。
-pub(crate) fn pick_series_playback_episode(
-    episodes: &[MediaItemSummary],
-) -> Option<&MediaItemSummary> {
-    let all_eps: Vec<&MediaItemSummary> = episodes
-        .iter()
-        .filter(|e| e.kind == MediaKind::Episode)
-        .collect();
-    if all_eps.is_empty() {
-        return None;
-    }
-    let regular: Vec<&MediaItemSummary> = all_eps
-        .iter()
-        .copied()
-        .filter(|e| e.season_no.unwrap_or(1) > 0)
-        .collect();
-    let pool = if !regular.is_empty() {
-        &regular
-    } else {
-        &all_eps
-    };
-
-    if let Some(&in_progress) = pool.iter().find(|e| e.position_ms > 0 && !e.is_watched) {
-        return Some(in_progress);
-    }
-    if let Some(highest_watched_idx) = pool.iter().rposition(|e| e.is_watched) {
-        if let Some(&next_after_watched) = pool[highest_watched_idx + 1..]
-            .iter()
-            .find(|e| !e.is_watched)
-        {
-            return Some(next_after_watched);
-        }
-    }
-    if let Some(&first_unwatched) = pool.iter().find(|e| !e.is_watched) {
-        return Some(first_unwatched);
-    }
-    pool.first().copied()
-}
+#[cfg(test)]
+use fira_library::pick_series_playback_episode;
 
 pub(crate) fn join_local_path(base: &str, rel: &str) -> String {
     let mut path = PathBuf::from(base);
-    for seg in rel.split(['/', '\\']).filter(|s| !s.is_empty()) {
+    for seg in rel
+        .split(['/', '\\'])
+        .filter(|s| !s.is_empty() && *s != "." && *s != "..")
+    {
         path.push(seg);
     }
     path.to_string_lossy().to_string()

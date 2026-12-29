@@ -122,6 +122,25 @@ const COMMITTED_BYTES_EXPR: &str = "COALESCE(SUM(
     END
 ), 0)";
 
+pub(crate) fn load_offline_download_in_db(
+    conn: &rusqlite::Connection,
+    item_id: MediaItemId,
+) -> Result<Option<OfflineDownloadRecord>> {
+    let sql = const_offline_by_item_sql();
+    let mut stmt = conn.prepare_cached(sql).db()?;
+    stmt.query_row(params![item_id.0], map_offline_row)
+        .optional()
+        .db()
+}
+
+fn const_offline_by_item_sql() -> &'static str {
+    "SELECT item_id, item_uid, title, subtitle, container, poster_path,
+            local_path, status, bytes_done, bytes_total, error, updated_at,
+            file_id, source_fingerprint, reserved_bytes
+     FROM offline_download
+     WHERE item_id = ?1"
+}
+
 impl Library {
     /// 列出全部离线缓存记录（按最近更新倒序）。
     pub async fn list_offline_downloads(&self) -> Result<Vec<OfflineDownloadRecord>> {
@@ -129,7 +148,7 @@ impl Library {
             let sql = format!(
                 "SELECT {OFFLINE_SELECT_COLS} FROM offline_download ORDER BY updated_at DESC"
             );
-            let mut stmt = conn.prepare(&sql).db()?;
+            let mut stmt = conn.prepare_cached(&sql).db()?;
             let rows = stmt.query_map([], map_offline_row).db()?;
             let mut out = Vec::new();
             for r in rows {
@@ -145,14 +164,8 @@ impl Library {
         &self,
         item_id: MediaItemId,
     ) -> Result<Option<OfflineDownloadRecord>> {
-        self.read(move |conn| {
-            let sql =
-                format!("SELECT {OFFLINE_SELECT_COLS} FROM offline_download WHERE item_id = ?1");
-            conn.query_row(&sql, params![item_id.0], map_offline_row)
-                .optional()
-                .db()
-        })
-        .await
+        self.read(move |conn| load_offline_download_in_db(conn, item_id))
+            .await
     }
 
     /// 新建或覆盖离线缓存记录。

@@ -1248,6 +1248,21 @@ async fn handle_stream(
         .await;
     }
 
+    if let StreamBacking::Vfs { .. } | StreamBacking::Concat { .. } = entry.backing {
+        if let Some(cached_bytes) = try_serve_cached_range(
+            &state.block_cache,
+            &state.metrics,
+            &token,
+            start,
+            end,
+            content_len,
+        ) {
+            return builder
+                .body(Body::from(cached_bytes))
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+        }
+    }
+
     let body = match entry.backing {
         StreamBacking::Vfs { vfs, path } => vfs_body(
             vfs,
@@ -1310,6 +1325,76 @@ fn is_hot_cache_offset(offset: u64, req_start: u64, total_size: u64, range_len: 
     offset < req_start.saturating_add(SEEK_HEAD_CACHE_BYTES)
 }
 
+/// 同步热块缓存快路径：当请求区间 ≤ 2 MiB 且覆盖的全部 256 KiB 对齐块均已命中无锁 `moka` 缓存时，
+/// 直接零 `tokio::spawn`、零 `mpsc` 通道、单块零拷贝返回 `Bytes`，大幅压低 Seek 与头尾探测 P95 延迟。
+fn try_serve_cached_range(
+    block_cache: &BlockCache,
+    metrics: &ProxyMetrics,
+    token: &str,
+    start: u64,
+    end: u64,
+    content_len: u64,
+) -> Option<Bytes> {
+    if content_len == 0 || content_len > CACHEABLE_RANGE_MAX_BYTES {
+        return None;
+    }
+    let first_block = start / CACHE_BLOCK_SIZE;
+    let last_block = end / CACHE_BLOCK_SIZE;
+
+    if first_block == last_block {
+        let block = block_cache.get(&(token.to_string(), first_block))?;
+        let block_start = first_block.saturating_mul(CACHE_BLOCK_SIZE);
+        let slice_start = usize::try_from(start.saturating_sub(block_start)).ok()?;
+        let take = usize::try_from(content_len).ok()?;
+        if slice_start.saturating_add(take) > block.len() {
+            return None;
+        }
+        metrics.cache_hits.fetch_add(1, Ordering::Relaxed);
+        metrics
+            .bytes_served
+            .fetch_add(take as u64, Ordering::Relaxed);
+        return Some(block.slice(slice_start..slice_start + take));
+    }
+
+    let num_blocks = usize::try_from(last_block.saturating_sub(first_block).saturating_add(1)).ok()?;
+    let mut hits: Vec<Bytes> = Vec::with_capacity(num_blocks);
+    for b in first_block..=last_block {
+        let block = block_cache.get(&(token.to_string(), b))?;
+        hits.push(block);
+    }
+
+    let total_len = usize::try_from(content_len).ok()?;
+    let mut out = bytes::BytesMut::with_capacity(total_len);
+    let stop_exclusive = end.saturating_add(1);
+    for (idx, block) in hits.iter().enumerate() {
+        let b_idx = first_block.saturating_add(idx as u64);
+        let b_start = b_idx.saturating_mul(CACHE_BLOCK_SIZE);
+        let b_end = b_start.saturating_add(block.len() as u64);
+        let seg_start = start.max(b_start);
+        let seg_end = stop_exclusive.min(b_end);
+        if seg_end <= seg_start {
+            return None;
+        }
+        let local_s = usize::try_from(seg_start.saturating_sub(b_start)).ok()?;
+        let local_e = usize::try_from(seg_end.saturating_sub(b_start)).ok()?;
+        if local_e > block.len() {
+            return None;
+        }
+        out.extend_from_slice(&block[local_s..local_e]);
+    }
+    if out.len() != total_len {
+        return None;
+    }
+
+    metrics
+        .cache_hits
+        .fetch_add(num_blocks as u64, Ordering::Relaxed);
+    metrics
+        .bytes_served
+        .fetch_add(total_len as u64, Ordering::Relaxed);
+    Some(out.freeze())
+}
+
 #[derive(Debug, Clone, Copy)]
 enum VfsPlanItem {
     CachedBlock {
@@ -1325,49 +1410,84 @@ enum VfsPlanItem {
     },
 }
 
-fn plan_vfs_chunks(start: u64, end: u64, total_size: u64) -> Vec<VfsPlanItem> {
-    let stop_exclusive = end.saturating_add(1);
-    let range_len = stop_exclusive.saturating_sub(start);
-    let tail_hot_start = total_size.saturating_sub(HOT_EDGE_BYTES);
-    let mut plan = Vec::new();
-    let mut cursor = start;
+/// 惰性 O(1) 内存分块规划迭代器（避免 60 GiB 4K REMUX 开放区间 Seek 时一次性分配数万条 `Vec`）。
+struct VfsChunkIter {
+    cursor: u64,
+    req_start: u64,
+    stop_exclusive: u64,
+    total_size: u64,
+    range_len: u64,
+    tail_hot_start: u64,
+}
 
-    while cursor < stop_exclusive {
-        if is_hot_cache_offset(cursor, start, total_size, range_len) {
-            let block_idx = cursor / CACHE_BLOCK_SIZE;
+impl VfsChunkIter {
+    fn new(start: u64, end: u64, total_size: u64) -> Self {
+        let stop_exclusive = end.saturating_add(1);
+        let range_len = stop_exclusive.saturating_sub(start);
+        let tail_hot_start = total_size.saturating_sub(HOT_EDGE_BYTES);
+        Self {
+            cursor: start,
+            req_start: start,
+            stop_exclusive,
+            total_size,
+            range_len,
+            tail_hot_start,
+        }
+    }
+}
+
+impl Iterator for VfsChunkIter {
+    type Item = VfsPlanItem;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.cursor >= self.stop_exclusive {
+            return None;
+        }
+        if is_hot_cache_offset(self.cursor, self.req_start, self.total_size, self.range_len) {
+            let block_idx = self.cursor / CACHE_BLOCK_SIZE;
             let block_start = block_idx.saturating_mul(CACHE_BLOCK_SIZE);
-            let block_end = block_start.saturating_add(CACHE_BLOCK_SIZE).min(total_size);
-            let slice_start = usize::try_from(cursor.saturating_sub(block_start)).unwrap_or(0);
-            let take_end = block_end.min(stop_exclusive);
-            let slice_len = usize::try_from(take_end.saturating_sub(cursor)).unwrap_or(0);
+            let block_end = block_start
+                .saturating_add(CACHE_BLOCK_SIZE)
+                .min(self.total_size);
+            let slice_start = usize::try_from(self.cursor.saturating_sub(block_start)).unwrap_or(0);
+            let take_end = block_end.min(self.stop_exclusive);
+            let slice_len = usize::try_from(take_end.saturating_sub(self.cursor)).unwrap_or(0);
             if slice_len == 0 {
-                break;
+                self.cursor = self.stop_exclusive;
+                return None;
             }
-            plan.push(VfsPlanItem::CachedBlock {
+            self.cursor = take_end;
+            Some(VfsPlanItem::CachedBlock {
                 block_idx,
                 block_start,
                 block_end,
                 slice_start,
                 slice_len,
-            });
-            cursor = take_end;
+            })
         } else {
-            let mut next_end = cursor.saturating_add(READ_CHUNK_SIZE).min(stop_exclusive);
-            if cursor < tail_hot_start && next_end > tail_hot_start {
-                next_end = tail_hot_start;
+            let mut next_end = self
+                .cursor
+                .saturating_add(READ_CHUNK_SIZE)
+                .min(self.stop_exclusive);
+            if self.cursor < self.tail_hot_start && next_end > self.tail_hot_start {
+                next_end = self.tail_hot_start;
             }
-            if next_end <= cursor {
-                break;
+            if next_end <= self.cursor {
+                self.cursor = self.stop_exclusive;
+                return None;
             }
-            plan.push(VfsPlanItem::Direct {
-                req_start: cursor,
+            let req_start = self.cursor;
+            self.cursor = next_end;
+            Some(VfsPlanItem::Direct {
+                req_start,
                 req_end: next_end,
-            });
-            cursor = next_end;
+            })
         }
     }
+}
 
-    plan
+fn plan_vfs_chunks(start: u64, end: u64, total_size: u64) -> VfsChunkIter {
+    VfsChunkIter::new(start, end, total_size)
 }
 
 /// 完整读取 `[start, end)`（遇到合法短读时自动循环补齐直到 `end` 或真实 EOF），
@@ -1458,7 +1578,15 @@ fn vfs_body(
                         (item, Ok(block.slice(slice_start..slice_start + take)))
                     }
                     VfsPlanItem::Direct { req_start, req_end } => {
-                        let res = vfs.read_range(&path, req_start..req_end).await;
+                        let expected = req_end.saturating_sub(req_start);
+                        let res = vfs.read_range(&path, req_start..req_end).await.map(|b| {
+                            if (b.len() as u64) > expected {
+                                let take = usize::try_from(expected).unwrap_or(b.len());
+                                b.slice(..take)
+                            } else {
+                                b
+                            }
+                        });
                         (item, res)
                     }
                 }
@@ -2093,11 +2221,11 @@ async fn handle_hls_sub(
     };
     let StreamBacking::Hls {
         client,
+        url: playlist_url,
         headers: upstream_headers,
         sub_urls,
         next_sub_id,
         sub_key,
-        ..
     } = entry.backing
     else {
         return StatusCode::NOT_FOUND.into_response();
@@ -2107,6 +2235,7 @@ async fn handle_hls_sub(
     let Some(target_url) = target_url else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    let forward_headers = filter_hls_sub_headers(&playlist_url, &target_url, &upstream_headers);
 
     if sub_id.ends_with(".m3u8") {
         if method == Method::HEAD {
@@ -2123,7 +2252,7 @@ async fn handle_hls_sub(
         return fetch_and_rewrite_hls(
             &client,
             &target_url,
-            &upstream_headers,
+            &forward_headers,
             &token,
             &sub_urls,
             &next_sub_id,
@@ -2140,7 +2269,7 @@ async fn handle_hls_sub(
     if let Some(range) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
         req = req.header(header::RANGE, range);
     }
-    for (name, value) in &upstream_headers {
+    for (name, value) in &forward_headers {
         req = req.header(name, value);
     }
     let resp = match req.send().await {
@@ -2483,19 +2612,23 @@ fn rewrite_hls_manifest(
         let is_playlist = expect_variant_playlist;
         expect_variant_playlist = false;
         if let Ok(resolved) = base_url.join(trimmed) {
-            let sub_path = register_hls_sub_url_with_opts(
-                &resolved,
-                base_url,
-                base_dir.as_deref(),
-                token,
-                sub_urls,
-                next_sub_id,
-                sub_key,
-                vod_base_id,
-                is_playlist,
-                false,
-            );
-            out.push_str(&sub_path);
+            if matches!(resolved.scheme(), "http" | "https") {
+                let sub_path = register_hls_sub_url_with_opts(
+                    &resolved,
+                    base_url,
+                    base_dir.as_deref(),
+                    token,
+                    sub_urls,
+                    next_sub_id,
+                    sub_key,
+                    vod_base_id,
+                    is_playlist,
+                    false,
+                );
+                out.push_str(&sub_path);
+            } else {
+                out.push_str(line);
+            }
         } else {
             out.push_str(line);
         }
@@ -2528,19 +2661,23 @@ fn rewrite_hls_uri_attrs(
         };
         let uri_val = &after[..end_quote];
         if let Ok(resolved) = base_url.join(uri_val) {
-            let proxied = register_hls_sub_url_with_opts(
-                &resolved,
-                base_url,
-                base_dir,
-                token,
-                sub_urls,
-                next_sub_id,
-                sub_key,
-                vod_base_id,
-                force_playlist,
-                force_key,
-            );
-            result.push_str(&proxied);
+            if matches!(resolved.scheme(), "http" | "https") {
+                let proxied = register_hls_sub_url_with_opts(
+                    &resolved,
+                    base_url,
+                    base_dir,
+                    token,
+                    sub_urls,
+                    next_sub_id,
+                    sub_key,
+                    vod_base_id,
+                    force_playlist,
+                    force_key,
+                );
+                result.push_str(&proxied);
+            } else {
+                result.push_str(uri_val);
+            }
         } else {
             result.push_str(uri_val);
         }
@@ -2736,12 +2873,54 @@ fn resolve_hls_sub_url(
                     table.get_base(base_id)?.to_string()
                 };
                 let base = reqwest::Url::parse(&base_str).ok()?;
-                return base.join(compact_ref).ok().map(|u| u.to_string());
+                let joined = base.join(compact_ref).ok()?;
+                return matches!(joined.scheme(), "http" | "https").then(|| joined.to_string());
             }
         }
     }
     let table = sub_urls.lock().ok()?;
-    table.get(sub_id).cloned()
+    let url = table.get(sub_id)?;
+    let parsed = reqwest::Url::parse(url).ok()?;
+    matches!(parsed.scheme(), "http" | "https").then(|| url.clone())
+}
+
+fn is_sensitive_auth_header(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "authorization"
+            | "proxy-authorization"
+            | "cookie"
+            | "x-emby-token"
+            | "x-emby-authorization"
+            | "x-mediabrowser-token"
+            | "x-plex-token"
+    )
+}
+
+fn same_origin_url(a: &str, b: &str) -> bool {
+    match (reqwest::Url::parse(a), reqwest::Url::parse(b)) {
+        (Ok(ua), Ok(ub)) => {
+            ua.scheme() == ub.scheme()
+                && ua.host_str() == ub.host_str()
+                && ua.port_or_known_default() == ub.port_or_known_default()
+        }
+        _ => false,
+    }
+}
+
+fn filter_hls_sub_headers(
+    playlist_url: &str,
+    target_url: &str,
+    upstream_headers: &[(String, String)],
+) -> Vec<(String, String)> {
+    if same_origin_url(playlist_url, target_url) {
+        return upstream_headers.to_vec();
+    }
+    upstream_headers
+        .iter()
+        .filter(|(k, _)| !is_sensitive_auth_header(k))
+        .cloned()
+        .collect()
 }
 
 fn base64url_encode(input: &[u8]) -> String {
@@ -4855,5 +5034,53 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lazy_vfs_chunk_planner_is_o1_memory_and_hls_blocks_non_http_and_cross_origin_auth() {
+        // 60 GiB remux open-ended seek produces chunks lazily without allocating a huge Vec.
+        let total = 60u64 * 1024 * 1024 * 1024;
+        let mut iter = plan_vfs_chunks(0, total - 1, total);
+        let first = iter.next().expect("first chunk");
+        assert!(matches!(first, VfsPlanItem::CachedBlock { block_idx: 0, .. }));
+
+        // Malicious non-http(s) URIs inside HLS manifests are never proxied.
+        let sub_urls = Arc::new(Mutex::new(HlsSubUrlTable::default()));
+        let next_sub_id = Arc::new(std::sync::atomic::AtomicU64::new(1));
+        let sub_key = [7u8; 16];
+        let base = reqwest::Url::parse("https://cdn.example.invalid/live/index.m3u8").unwrap();
+        let manifest = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"file:///etc/passwd\"\n#EXTINF:4.0,\nftp://evil.invalid/seg.ts\n#EXTINF:4.0,\nseg01.ts\n#EXT-X-ENDLIST\n";
+        let rewritten = rewrite_hls_manifest(
+            manifest,
+            &base,
+            "tok1",
+            &sub_urls,
+            &next_sub_id,
+            &sub_key,
+        );
+        assert!(rewritten.contains("URI=\"file:///etc/passwd\""));
+        assert!(rewritten.contains("ftp://evil.invalid/seg.ts"));
+        assert!(rewritten.contains("/hls/tok1/"));
+
+        // Cross-origin HLS segment requests strip auth tokens while keeping Referer/User-Agent.
+        let hdrs = vec![
+            ("X-Emby-Token".into(), "secret-token".into()),
+            ("Authorization".into(), "Bearer secret".into()),
+            ("Referer".into(), "https://cdn.example.invalid/".into()),
+            ("User-Agent".into(), "FiraPlayer".into()),
+        ];
+        let same = filter_hls_sub_headers(
+            "https://media.example.invalid/hls/index.m3u8",
+            "https://media.example.invalid/hls/seg0.ts",
+            &hdrs,
+        );
+        assert_eq!(same.len(), 4);
+        let cross = filter_hls_sub_headers(
+            "https://media.example.invalid/hls/index.m3u8",
+            "https://other-cdn.example.invalid/seg0.ts",
+            &hdrs,
+        );
+        assert_eq!(cross.len(), 2);
+        assert!(cross.iter().all(|(k, _)| !is_sensitive_auth_header(k)));
     }
 }

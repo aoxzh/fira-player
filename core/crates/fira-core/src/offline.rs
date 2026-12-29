@@ -32,6 +32,7 @@ use ring::digest;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
@@ -145,20 +146,27 @@ enum DownloadStopSignal {
     Cancel,
 }
 
+struct ActiveDownload {
+    generation: u64,
+    tx: watch::Sender<DownloadStopSignal>,
+}
+
 #[derive(Default)]
 pub(crate) struct OfflineHub {
-    signals: Mutex<HashMap<MediaItemId, watch::Sender<DownloadStopSignal>>>,
+    next_generation: AtomicU64,
+    signals: Mutex<HashMap<MediaItemId, ActiveDownload>>,
 }
 
 impl OfflineHub {
-    fn register(&self, id: MediaItemId) -> watch::Receiver<DownloadStopSignal> {
+    fn register(&self, id: MediaItemId) -> (u64, watch::Receiver<DownloadStopSignal>) {
+        let generation = self.next_generation.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = watch::channel(DownloadStopSignal::Running);
         if let Ok(mut guard) = self.signals.lock() {
-            if let Some(prev) = guard.insert(id, tx) {
-                let _ = prev.send(DownloadStopSignal::Pause);
+            if let Some(prev) = guard.insert(id, ActiveDownload { generation, tx }) {
+                let _ = prev.tx.send(DownloadStopSignal::Pause);
             }
         }
-        rx
+        (generation, rx)
     }
 
     fn is_active(&self, id: MediaItemId) -> bool {
@@ -170,8 +178,8 @@ impl OfflineHub {
 
     fn pause(&self, id: MediaItemId) {
         if let Ok(mut guard) = self.signals.lock() {
-            if let Some(tx) = guard.remove(&id) {
-                let _ = tx.send(DownloadStopSignal::Pause);
+            if let Some(active) = guard.remove(&id) {
+                let _ = active.tx.send(DownloadStopSignal::Pause);
             }
         }
     }
@@ -179,8 +187,8 @@ impl OfflineHub {
     fn pause_all_for_metered(&self) -> Vec<MediaItemId> {
         let mut paused = Vec::new();
         if let Ok(mut guard) = self.signals.lock() {
-            for (id, tx) in guard.drain() {
-                let _ = tx.send(DownloadStopSignal::PauseMetered);
+            for (id, active) in guard.drain() {
+                let _ = active.tx.send(DownloadStopSignal::PauseMetered);
                 paused.push(id);
             }
         }
@@ -189,15 +197,21 @@ impl OfflineHub {
 
     fn cancel(&self, id: MediaItemId) {
         if let Ok(mut guard) = self.signals.lock() {
-            if let Some(tx) = guard.remove(&id) {
-                let _ = tx.send(DownloadStopSignal::Cancel);
+            if let Some(active) = guard.remove(&id) {
+                let _ = active.tx.send(DownloadStopSignal::Cancel);
             }
         }
     }
 
-    fn finish(&self, id: MediaItemId) {
+    /// 仅当当前活跃槽位仍属于 `generation` 时移除，防止已退出的旧下载任务误删新重启任务的停止通道。
+    fn finish(&self, id: MediaItemId, generation: u64) {
         if let Ok(mut guard) = self.signals.lock() {
-            guard.remove(&id);
+            if guard
+                .get(&id)
+                .is_some_and(|active| active.generation == generation)
+            {
+                guard.remove(&id);
+            }
         }
     }
 }
@@ -685,7 +699,7 @@ impl FiraCore {
             )
             .await;
         let bundled_subs = target.external_subtitles.clone();
-        let cancel_rx = self.offline.register(item_id);
+        let (generation, cancel_rx) = self.offline.register(item_id);
         let core = self.clone();
         let expected_size = target.size_bytes;
         let prev_identity = OfflineSourceIdentity::from_json(prev_fingerprint.as_deref());
@@ -702,6 +716,7 @@ impl FiraCore {
                 expected_size,
                 prev_identity,
                 quota_bytes,
+                generation,
                 cancel_rx,
             )
             .await;
@@ -1136,6 +1151,7 @@ async fn run_download_task(
     expected_size: u64,
     prev_identity: Option<OfflineSourceIdentity>,
     quota_bytes: u64,
+    generation: u64,
     signal_rx: watch::Receiver<DownloadStopSignal>,
 ) {
     let part = part_path(&final_path);
@@ -1198,7 +1214,7 @@ async fn run_download_task(
     };
 
     let final_signal = *signal_rx.borrow();
-    core.offline.finish(item_id);
+    core.offline.finish(item_id, generation);
     match res {
         Ok((done, total, identity)) => {
             let on_disk = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
@@ -2832,7 +2848,7 @@ mod tests {
             .await
             .unwrap();
 
-        let signal_rx = core.offline.register(item_id);
+        let (generation, signal_rx) = core.offline.register(item_id);
         let core_bg = core.clone();
         let final_bg = final_path.clone();
         let payload_len = payload.len() as u64;
@@ -2853,6 +2869,7 @@ mod tests {
                 payload_len,
                 None,
                 0,
+                generation,
                 signal_rx,
             )
             .await;
@@ -3193,5 +3210,25 @@ mod tests {
         assert_eq!(std::fs::read(&final_path).unwrap(), payload);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn offline_hub_stale_finish_does_not_clobber_restarted_download_signal() {
+        let hub = OfflineHub::default();
+        let id = MediaItemId(42);
+        let (gen1, rx1) = hub.register(id);
+        let (gen2, rx2) = hub.register(id);
+        assert_ne!(gen1, gen2);
+        assert_eq!(*rx1.borrow(), DownloadStopSignal::Pause);
+        assert_eq!(*rx2.borrow(), DownloadStopSignal::Running);
+
+        // Stale task 1 finishes late: must NOT remove active task 2's channel.
+        hub.finish(id, gen1);
+        assert!(hub.is_active(id));
+
+        // Cancelling item 42 must still reach active task 2.
+        hub.cancel(id);
+        assert_eq!(*rx2.borrow(), DownloadStopSignal::Cancel);
+        assert!(!hub.is_active(id));
     }
 }

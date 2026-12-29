@@ -45,13 +45,24 @@ pub struct HttpPullResponse {
 }
 
 /// 对接 `lekis-node` `/api/sync/v1/*` 的 HTTP 同步通道。
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct HttpSyncChannel {
     channel_name: String,
     base_url: String,
     token: String,
     device_id: String,
     client: reqwest::Client,
+}
+
+impl std::fmt::Debug for HttpSyncChannel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpSyncChannel")
+            .field("channel_name", &self.channel_name)
+            .field("base_url", &self.base_url)
+            .field("token", &if self.token.is_empty() { "" } else { "[REDACTED]" })
+            .field("device_id", &self.device_id)
+            .finish_non_exhaustive()
+    }
 }
 
 impl HttpSyncChannel {
@@ -122,7 +133,12 @@ impl SyncChannel for HttpSyncChannel {
         let resp = req
             .send()
             .await
-            .map_err(|e| FiraError::new(ErrorCode::Network, format!("sync push error: {e}")))?;
+            .map_err(|e| {
+                FiraError::new(
+                    ErrorCode::Network,
+                    format!("sync push error: {}", e.without_url()),
+                )
+            })?;
         if !resp.status().is_success() {
             return Err(Self::map_status(resp.status(), "push"));
         }
@@ -142,14 +158,39 @@ impl SyncChannel for HttpSyncChannel {
         let resp = req
             .send()
             .await
-            .map_err(|e| FiraError::new(ErrorCode::Network, format!("sync pull error: {e}")))?;
+            .map_err(|e| {
+                FiraError::new(
+                    ErrorCode::Network,
+                    format!("sync pull error: {}", e.without_url()),
+                )
+            })?;
         if !resp.status().is_success() {
             return Err(Self::map_status(resp.status(), "pull"));
         }
         let payload: HttpPullResponse = resp
             .json()
             .await
-            .map_err(|e| FiraError::new(ErrorCode::Decode, format!("sync pull decode: {e}")))?;
+            .map_err(|e| {
+                FiraError::new(
+                    ErrorCode::Decode,
+                    format!("sync pull decode: {}", e.without_url()),
+                )
+            })?;
         Ok(payload.ops)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_impl_redacts_bearer_token() {
+        let ch = HttpSyncChannel::new("https://node.example.invalid", "super-secret-token", "dev1")
+            .expect("channel");
+        let rendered = format!("{ch:?}");
+        assert!(!rendered.contains("super-secret-token"));
+        assert!(rendered.contains("[REDACTED]"));
     }
 }
