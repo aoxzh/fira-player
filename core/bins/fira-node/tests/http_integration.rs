@@ -1995,3 +1995,805 @@ async fn kids_profile_enforces_parental_gate_on_stream_transcode_and_genres() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn authenticated_hls_master_and_variant_propagate_scoped_session_token_without_401() {
+    let root = temp_workspace("auth_hls_token_prop");
+    let media_dir = root.join("media");
+    std::fs::create_dir_all(&media_dir).unwrap();
+    let movie_path = media_dir.join("Dune (2021).mkv");
+    std::fs::write(&movie_path, b"synthetic-video").unwrap();
+
+    let secret = "hls+master/secret=42";
+    let cfg = test_config(root.join("data"), vec![media_dir], Some(secret));
+    let (state, router) = init_app_with_mode(cfg, true).await.unwrap();
+    let auth_header = format!("Bearer {secret}");
+    let enc_secret = fira_node::auth::percent_encode_query_value(secret);
+
+    // Create two transcode sessions.
+    let s1_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/transcode/sessions")
+                .header(header::AUTHORIZATION, &auth_header)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"file_path": movie_path.to_string_lossy(), "quality": "720p"})
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(s1_resp.status(), StatusCode::CREATED);
+    let s1_id = read_json(s1_resp).await["session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let s2_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/transcode/sessions")
+                .header(header::AUTHORIZATION, &auth_header)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"file_path": movie_path.to_string_lossy(), "quality": "480p"})
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(s2_resp.status(), StatusCode::CREATED);
+    let s2_id = read_json(s2_resp).await["session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Fetch master.m3u8 via ?token= ONLY (like browser <video> / hls.js).
+    let master_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!(
+                    "/api/v1/transcode/{s1_id}/master.m3u8?token={enc_secret}"
+                ))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(master_resp.status(), StatusCode::OK);
+    let master_text = String::from_utf8(
+        master_resp
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    let variant_uri = master_text
+        .lines()
+        .find(|l| !l.trim().is_empty() && !l.starts_with('#'))
+        .unwrap()
+        .trim()
+        .to_string();
+    assert!(variant_uri.starts_with("index.m3u8?token="));
+    // Must use a scoped session token rather than leaking raw master secret.
+    assert!(!variant_uri.contains(secret));
+    let scoped_tok = variant_uri
+        .strip_prefix("index.m3u8?token=")
+        .unwrap()
+        .to_string();
+
+    // Populate simulated FFmpeg variant playlist + init + segment files.
+    let s1_dir = state.config.data_dir.join("transcode").join(&s1_id);
+    std::fs::write(
+        s1_dir.join("index.m3u8"),
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4.0,\nseg_00000.ts\n#EXT-X-ENDLIST\n",
+    )
+    .unwrap();
+    std::fs::write(s1_dir.join("init.mp4"), b"fake-init-mp4").unwrap();
+    std::fs::write(s1_dir.join("seg_00000.ts"), b"fake-ts-bytes").unwrap();
+
+    // Fetch index.m3u8 using ONLY the URI from master.m3u8 (no Authorization header!).
+    let variant_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/v1/transcode/{s1_id}/{variant_uri}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(variant_resp.status(), StatusCode::OK);
+    let variant_text = String::from_utf8(
+        variant_resp
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(variant_text.contains(&format!("#EXT-X-MAP:URI=\"init.mp4?token={scoped_tok}\"")));
+    let seg_uri = variant_text
+        .lines()
+        .find(|l| l.starts_with("seg_00000.ts"))
+        .unwrap()
+        .trim()
+        .to_string();
+    assert_eq!(seg_uri, format!("seg_00000.ts?token={scoped_tok}"));
+
+    // Fetch segment using ONLY the rewritten URI from index.m3u8 (no Authorization header!).
+    let seg_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/v1/transcode/{s1_id}/{seg_uri}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(seg_resp.status(), StatusCode::OK);
+    let seg_bytes = seg_resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&seg_bytes[..], b"fake-ts-bytes");
+
+    // Cross-session replay and non-transcode API access with s1's scoped token must return 401!
+    let cross_session = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!(
+                    "/api/v1/transcode/{s2_id}/master.m3u8?token={scoped_tok}"
+                ))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cross_session.status(), StatusCode::UNAUTHORIZED);
+
+    let api_denied = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/v1/items?token={scoped_tok}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(api_denied.status(), StatusCode::UNAUTHORIZED);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn verify_pin_enforces_per_ip_rate_limit_and_clears_on_success() {
+    let root = temp_workspace("pin_rate_limit");
+    let cfg = test_config(root.join("data"), vec![], None);
+    let (state, router) = init_app_with_mode(cfg, true).await.unwrap();
+
+    let prof = state
+        .core
+        .library()
+        .create_profile(fira_library::CreateProfileInput {
+            name: "Parents".into(),
+            avatar_color: None,
+            is_kids: false,
+            max_rating: None,
+            pin: Some("4321".into()),
+        })
+        .await
+        .unwrap();
+
+    // First 5 wrong attempts from IP A return 200 { valid: false }.
+    for _ in 0..fira_node::routes::PIN_RATE_LIMIT_MAX_ATTEMPTS {
+        let resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/v1/profiles/{}/verify-pin", prof.id))
+                    .header("x-forwarded-for", "203.0.113.10")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"pin":"0000"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(read_json(resp).await["valid"], false);
+    }
+
+    // 6th attempt from IP A is rate-limited (429 + Retry-After).
+    let blocked = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/v1/profiles/{}/verify-pin", prof.id))
+                .header("x-forwarded-for", "203.0.113.10")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"pin":"4321"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(blocked.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(blocked.headers().contains_key(header::RETRY_AFTER));
+
+    // Distinct IP B is independent and succeeds with correct PIN (clearing its bucket).
+    let ok = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/v1/profiles/{}/verify-pin", prof.id))
+                .header("x-forwarded-for", "203.0.113.20")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"pin":"4321"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok.status(), StatusCode::OK);
+    assert_eq!(read_json(ok).await["valid"], true);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn syncplay_blocks_guest_control_hijack_and_enforces_room_cap_over_http() {
+    let root = temp_workspace("syncplay_guards");
+    let cfg = test_config(root.join("data"), vec![], None);
+    let (_state, router) = init_app_with_mode(cfg, true).await.unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_router = router.clone();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, server_router).await;
+    });
+
+    // Create room #1 and join as host (alice) + guest (bob).
+    let create = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/syncplay/v1/rooms")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"media_id":"ep1","title":"Ep 1"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create.status(), StatusCode::CREATED);
+    let code = read_json(create).await["room_code"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (mut ws_a, _) = tokio_tungstenite::connect_async(format!(
+        "ws://{addr}/api/syncplay/v1/ws/{code}?client_id=alice&name=Alice"
+    ))
+    .await
+    .unwrap();
+    let _ = next_syncplay_msg(&mut ws_a).await;
+
+    let (mut ws_b, _) = tokio_tungstenite::connect_async(format!(
+        "ws://{addr}/api/syncplay/v1/ws/{code}?client_id=bob&name=Bob"
+    ))
+    .await
+    .unwrap();
+    let _ = next_syncplay_msg(&mut ws_b).await;
+
+    // Guest attempts Play -> rejected with host_only Error, state untouched.
+    ws_b.send(WsMsg::Text(
+        json!({"type": "Play", "position_ms": 99_000})
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    let err_msg = recv_until(&mut ws_b, |m| {
+        matches!(m, SyncPlayServerMessage::Error { .. })
+    })
+    .await;
+    assert!(matches!(
+        err_msg,
+        SyncPlayServerMessage::Error { ref code, .. } if code == "host_only"
+    ));
+
+    // Room info confirms guest did not hijack playback.
+    let info_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/syncplay/v1/rooms/{code}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let info = read_json(info_resp).await;
+    assert_eq!(info["playing"], false);
+    assert_eq!(info["position_ms"], 0);
+
+    // Exhaust remaining room cap (DEFAULT_MAX_ROOMS = 64) -> 65th creation returns 429.
+    for _ in 1..fira_node::syncplay::DEFAULT_MAX_ROOMS {
+        let resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/syncplay/v1/rooms")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::CREATED);
+    }
+    let overflow = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/syncplay/v1/rooms")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(overflow.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    server.abort();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn companion_item_detail_subtitles_artwork_trickplay_and_webui_assets() {
+    let root = temp_workspace("companion_apis");
+    let media_dir = root.join("media");
+    std::fs::create_dir_all(&media_dir).unwrap();
+
+    // Family-safe movie with sidecar subtitle + trickplay BIF + local poster.
+    let safe_video = media_dir.join("Spirited.Away.2001.1080p.mkv");
+    std::fs::write(&safe_video, b"0123456789abcdef").unwrap();
+    std::fs::write(
+        media_dir.join("Spirited.Away.2001.1080p.en.srt"),
+        "1\n00:00:01,000 --> 00:00:03,000\nHello world\n",
+    )
+    .unwrap();
+    let bif_bytes = fira_media_probe::trickplay::encode_bif_from_frames(
+        10_000,
+        &[vec![0xFF, 0xD8, 0xFF, 0xD9]],
+    )
+    .unwrap();
+    std::fs::write(media_dir.join("Spirited.Away.2001.1080p.bif"), &bif_bytes).unwrap();
+    let poster_file = media_dir.join("Spirited.Away.2001.1080p-poster.jpg");
+    std::fs::write(&poster_file, b"\xFF\xD8\xFF\xE0FAKEJPG").unwrap();
+    std::fs::write(
+        media_dir.join("Spirited.Away.2001.1080p.nfo"),
+        r#"<?xml version="1.0" encoding="utf-8"?><movie><title>Spirited Away</title><mpaa>PG</mpaa></movie>"#,
+    )
+    .unwrap();
+
+    // Restricted movie for parental guard verification.
+    let r_video = media_dir.join("Mature.Thriller.2024.mkv");
+    std::fs::write(&r_video, b"fedcba9876543210").unwrap();
+    std::fs::write(
+        media_dir.join("Mature.Thriller.2024.en.srt"),
+        "1\n00:00:01,000 --> 00:00:02,000\nRestricted\n",
+    )
+    .unwrap();
+    std::fs::write(
+        media_dir.join("Mature.Thriller.2024.nfo"),
+        r#"<?xml version="1.0" encoding="utf-8"?><movie><title>Mature Thriller</title><mpaa>R</mpaa><genre>Horror</genre></movie>"#,
+    )
+    .unwrap();
+
+    let cfg = test_config(root.join("data"), vec![media_dir.clone()], Some("comp-tok"));
+    let (state, router) = init_app_with_mode(cfg, true).await.unwrap();
+    let _ = state.scanner.scan_all(false).await.unwrap();
+    let auth_header = "Bearer comp-tok";
+
+    let items = state.core.library().list_media(None, 20, 0).await.unwrap();
+    let safe_item = items.iter().find(|i| i.title == "Spirited Away").unwrap();
+    let r_item = items.iter().find(|i| i.title == "Mature Thriller").unwrap();
+
+    // Attach poster path inside data_dir artwork cache to verify artwork route.
+    let art_dir = state.config.data_dir.join("artwork");
+    std::fs::create_dir_all(&art_dir).unwrap();
+    let cached_poster = art_dir.join("spirited.jpg");
+    std::fs::write(&cached_poster, b"\xFF\xD8\xFF\xE0CACHEDJPG").unwrap();
+    state
+        .core
+        .library()
+        .update_item_poster_path(safe_item.id, cached_poster.to_string_lossy().to_string())
+        .await
+        .unwrap();
+
+    // 1. GET /api/v1/items/{id} returns full companion detail with URLs and zero raw internal paths.
+    let detail_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/v1/items/{}", safe_item.id.0))
+                .header(header::AUTHORIZATION, auth_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(detail_resp.status(), StatusCode::OK);
+    let detail = read_json(detail_resp).await;
+    assert_eq!(detail["item"]["title"], "Spirited Away");
+    assert_eq!(detail["has_poster"], true);
+    assert_eq!(detail["has_trickplay"], true);
+    assert_eq!(
+        detail["poster_url"],
+        format!("/api/v1/items/{}/artwork/poster", safe_item.id.0)
+    );
+    assert_eq!(
+        detail["trickplay_url"],
+        format!("/api/v1/items/{}/trickplay.bif", safe_item.id.0)
+    );
+    assert_eq!(detail["subtitles"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        detail["subtitles"][0]["url"],
+        format!("/api/v1/items/{}/subtitles/0", safe_item.id.0)
+    );
+    assert!(detail.get("file_path").is_none());
+
+    // 2. Subtitle delivery via ?token= works with correct MIME type.
+    let sub_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!(
+                    "/api/v1/items/{}/subtitles/0?token=comp-tok",
+                    safe_item.id.0
+                ))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sub_resp.status(), StatusCode::OK);
+    assert_eq!(
+        sub_resp.headers().get(header::CONTENT_TYPE).unwrap(),
+        "application/x-subrip; charset=utf-8"
+    );
+    let sub_text = String::from_utf8(
+        sub_resp
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(sub_text.contains("Hello world"));
+
+    // 3. Artwork delivery works for poster and rejects invalid kind (400).
+    let art_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!(
+                    "/api/v1/items/{}/artwork/poster?token=comp-tok",
+                    safe_item.id.0
+                ))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(art_resp.status(), StatusCode::OK);
+    assert_eq!(
+        art_resp.headers().get(header::CONTENT_TYPE).unwrap(),
+        "image/jpeg"
+    );
+    let art_bytes = art_resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&art_bytes[..], b"\xFF\xD8\xFF\xE0CACHEDJPG");
+
+    let bad_kind = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/v1/items/{}/artwork/secret", safe_item.id.0))
+                .header(header::AUTHORIZATION, auth_header)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_kind.status(), StatusCode::BAD_REQUEST);
+
+    // 4. Trickplay .bif delivery supports full GET and byte Range (206).
+    let bif_range = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!(
+                    "/api/v1/items/{}/trickplay.bif?token=comp-tok",
+                    safe_item.id.0
+                ))
+                .header(header::RANGE, "bytes=0-7")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bif_range.status(), StatusCode::PARTIAL_CONTENT);
+    let bif_head = bif_range.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&bif_head[..], &bif_bytes[..8]);
+
+    // 5. Kids profile is blocked (403) on restricted item detail, subtitles, and trickplay.
+    let kids = state
+        .core
+        .library()
+        .create_profile(fira_library::CreateProfileInput {
+            name: "Kids".into(),
+            avatar_color: None,
+            is_kids: true,
+            max_rating: None,
+            pin: None,
+        })
+        .await
+        .unwrap();
+
+    for path in [
+        format!("/api/v1/items/{}", r_item.id.0),
+        format!("/api/v1/items/{}/subtitles", r_item.id.0),
+        format!("/api/v1/items/{}/subtitles/0", r_item.id.0),
+        format!("/api/v1/items/{}/trickplay.bif", r_item.id.0),
+    ] {
+        let resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(&path)
+                    .header(header::AUTHORIZATION, auth_header)
+                    .header(fira_node::routes::PROFILE_HEADER, kids.uid.as_str())
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::FORBIDDEN,
+            "Kids profile should get 403 on {path}"
+        );
+    }
+
+    // 6. WebUI includes HLS loader & start_secs progress offset; optional /web/vendor/hls.min.js works without auth.
+    let ui_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let html = String::from_utf8(
+        ui_resp
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("ensureHlsJs"));
+    assert!(html.contains("activeHlsStartSecs"));
+    assert!(html.contains("startMseFmp4Hls"));
+    assert!(!html.contains("https://"));
+
+    let missing_hls_js = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/web/vendor/hls.min.js")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing_hls_js.status(), StatusCode::NOT_FOUND);
+
+    let web_dir = state.config.data_dir.join("web");
+    std::fs::create_dir_all(&web_dir).unwrap();
+    std::fs::write(web_dir.join("hls.min.js"), "/* local hls.js */").unwrap();
+    let ok_hls_js = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/web/vendor/hls.min.js")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok_hls_js.status(), StatusCode::OK);
+    assert_eq!(
+        ok_hls_js.headers().get(header::CONTENT_TYPE).unwrap(),
+        "application/javascript; charset=utf-8"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn proxied_remote_stream_and_transcode_release_loopback_proxy_tokens() {
+    use axum::routing::get as axum_get;
+    use fira_types::{SourceConfig, SourceKind};
+
+    let root = temp_workspace("remote_proxy_stream");
+    let cfg = test_config(root.join("data"), vec![], None);
+    let (state, router) = init_app_with_mode(cfg, true).await.unwrap();
+
+    // Stand up a tiny local WebDAV-compatible HTTP server serving a 16-byte video with Range support.
+    let payload: &'static [u8] = b"0123456789ABCDEF";
+    let dav_router = axum::Router::new().route(
+        "/movie.mp4",
+        axum_get(move |headers: axum::http::HeaderMap| async move {
+            if let Some(range) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
+                if range == "bytes=4-11" {
+                    return axum::response::Response::builder()
+                        .status(StatusCode::PARTIAL_CONTENT)
+                        .header(header::CONTENT_TYPE, "video/mp4")
+                        .header(header::ACCEPT_RANGES, "bytes")
+                        .header(header::CONTENT_RANGE, "bytes 4-11/16")
+                        .header(header::CONTENT_LENGTH, "8")
+                        .body(Body::from(&payload[4..12]))
+                        .unwrap();
+                }
+            }
+            axum::response::Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, "video/mp4")
+                .header(header::ACCEPT_RANGES, "bytes")
+                .header(header::CONTENT_LENGTH, "16")
+                .body(Body::from(payload))
+                .unwrap()
+        }),
+    );
+    let dav_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dav_addr = dav_listener.local_addr().unwrap();
+    let dav_server = tokio::spawn(async move {
+        let _ = axum::serve(dav_listener, dav_router).await;
+    });
+
+    // Register a WebDAV source & ingest a synthetic remote item so resolve_playback uses LoopbackStreamProxy.
+    let mut options = std::collections::BTreeMap::new();
+    options.insert("allow_loopback".into(), "true".into());
+    let src_cfg = SourceConfig {
+        id: None,
+        kind: SourceKind::WebDav,
+        name: "Mock DAV".into(),
+        addresses: vec![format!("http://{dav_addr}")],
+        root_path: String::new(),
+        credential_ref: None,
+        options,
+        enabled: true,
+        allow_insecure_tls: false,
+    };
+    let src_id = state.core.library().add_source(src_cfg).await.unwrap();
+    let scanned = fira_scanner::ScannedVideo {
+        path: fira_vfs::VfsPath::parse("/movie.mp4").unwrap(),
+        size: 16,
+        mtime_ms: 1000,
+        parsed: fira_scanner::filename::parse_video_filename("Remote.Movie.2024.mp4", None),
+        nfo: None,
+        series_nfo: None,
+        probe: None,
+        external_subtitles: vec![],
+        sidecar_poster: None,
+        sidecar_backdrop: None,
+        sidecar_episode_thumb: None,
+        season_nfo: None,
+        sidecar_clearlogo: None,
+        sidecar_season_poster: None,
+    };
+    state
+        .core
+        .library()
+        .ingest_scanned_videos(src_id, vec![scanned])
+        .await
+        .unwrap();
+    let item_id = state.core.library().list_media(None, 20, 0).await.unwrap()[0].id;
+
+    assert_eq!(state.core.proxy().active_token_count(), 0);
+
+    // 1. Direct stream on remote/proxied item relays Range bytes cleanly and releases proxy token after body drain!
+    let stream_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/v1/items/{}/stream", item_id.0))
+                .header(header::RANGE, "bytes=4-11")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stream_resp.status(), StatusCode::PARTIAL_CONTENT);
+    let body_bytes = stream_resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&body_bytes[..], b"456789AB");
+    assert_eq!(state.core.proxy().active_token_count(), 0);
+
+    // 2. Transcode session on remote/proxied item holds proxy token while active and releases on DELETE!
+    let tx_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/transcode/sessions")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({"item_id": item_id.0, "quality": "720p"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(tx_resp.status(), StatusCode::CREATED);
+    let sid = read_json(tx_resp).await["session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(state.core.proxy().active_token_count() >= 1);
+
+    let del_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri(format!("/api/v1/transcode/{sid}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(del_resp.status(), StatusCode::NO_CONTENT);
+    assert_eq!(state.core.proxy().active_token_count(), 0);
+
+    dav_server.abort();
+    let _ = std::fs::remove_dir_all(&root);
+}

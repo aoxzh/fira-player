@@ -97,9 +97,12 @@ async fn serve(config: NodeConfig) -> std::result::Result<(), Box<dyn std::error
     let listener = TcpListener::bind(bind).await?;
     info!(local_addr = %listener.local_addr()?, "fira-node listening");
 
-    axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
 
     info!("shutdown signal received, draining background tasks");
     let _ = shutdown_tx.send(true);

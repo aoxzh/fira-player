@@ -291,6 +291,7 @@ class FiraMedia3Controller(
     private var nightModeDrcEnabled: Boolean = false
     private var voiceBoostEnabled: Boolean = false
     private var audioPassthroughMode: String = FiraMedia3PassthroughHelper.MODE_OFF
+    private var sinkBuiltPassthroughMode: String = FiraMedia3PassthroughHelper.MODE_OFF
     private var audioChannelMode: String = FiraMedia3ChannelModeHelper.MODE_AUTO
     private var audioPitchCorrection: Boolean = true
     private var currentPlaybackSpeed: Float = 1.0f
@@ -495,12 +496,18 @@ class FiraMedia3Controller(
                         audioChannelMode,
                     )
                     applyAudioOffloadPreferencesInternal()
-                    if (needsReconfigure) {
-                        val exo = player
-                        if (exo != null && exo.playbackState != Player.STATE_IDLE) {
-                            // Nudge audio sink pipeline cleanly when output channel count changes (e.g. 5.1 <-> 2.0).
-                            exo.seekTo(exo.currentPosition.coerceAtLeast(0L))
-                        }
+                    val exo = player
+                    if (needsReconfigure &&
+                        exo != null &&
+                        exo.playbackState != Player.STATE_IDLE &&
+                        !currentMediaUri.isNullOrBlank()
+                    ) {
+                        // Rebuild DefaultAudioSink / ExoPlayer preserving position so the audio
+                        // processing pipeline re-runs onConfigure() with the new output channel
+                        // count (e.g. 2.0 downmix <-> 5.1/7.1 surround) without dropping channels.
+                        rebuildExoPlayerPreservingStateInternal(reloadCurrentMedia = true)
+                    } else {
+                        applyVolumeAndBoostInternal()
                     }
                     result.success(true)
                 }
@@ -543,8 +550,16 @@ class FiraMedia3Controller(
             "setAudioPassthroughMode" -> {
                 val mode = call.argument<String>("mode")
                 mainHandler.post {
-                    audioPassthroughMode = FiraMedia3PassthroughHelper.normalizeMode(mode)
-                    applyAudioOffloadPreferencesInternal()
+                    val normalized = FiraMedia3PassthroughHelper.normalizeMode(mode)
+                    val needsSinkRebuild = normalized != sinkBuiltPassthroughMode
+                    audioPassthroughMode = normalized
+                    if (isInitialized && player != null && needsSinkRebuild) {
+                        val hasActiveMedia = !currentMediaUri.isNullOrBlank() &&
+                            player?.playbackState != Player.STATE_IDLE
+                        rebuildExoPlayerPreservingStateInternal(reloadCurrentMedia = hasActiveMedia)
+                    } else {
+                        applyAudioOffloadPreferencesInternal()
+                    }
                     result.success(true)
                 }
             }
@@ -881,70 +896,16 @@ class FiraMedia3Controller(
             contentView.addView(container, 0)
             FiraFlutterOverlayHelper.ensureFlutterOverlayOnTop(contentView, container)
 
-            val audioAttributes = AudioAttributes.Builder()
-                .setUsage(C.USAGE_MEDIA)
-                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                .build()
-
-            val selector = DefaultTrackSelector(activity).apply {
-                setParameters(
-                    buildUponParameters()
-                        .setAllowVideoMixedMimeTypeAdaptiveness(true)
-                        .setAllowVideoNonSeamlessAdaptiveness(true)
-                        .setExceedRendererCapabilitiesIfNecessary(true)
-                        .setAudioOffloadPreferences(
-                            FiraMedia3PassthroughHelper.buildAudioOffloadPreferences(
-                                mode = audioPassthroughMode,
-                                hasPcmProcessing = hasActivePcmAudioProcessing(),
-                            ),
-                        ),
-                )
-            }
-
-            val renderersFactory = object : DefaultRenderersFactory(activity) {
-                override fun buildAudioSink(
-                    context: Context,
-                    enableFloatOutput: Boolean,
-                    enableAudioTrackPlaybackParams: Boolean,
-                ): AudioSink {
-                    val caps = FiraMedia3PassthroughHelper.resolveAudioCapabilities(
-                        context = context,
-                        mode = audioPassthroughMode,
-                        audioAttributes = audioAttributes,
-                    )
-                    @Suppress("DEPRECATION")
-                    val sinkBuilder = DefaultAudioSink.Builder(context)
-                        .setAudioCapabilities(caps)
-                    return sinkBuilder
-                        .setAudioProcessors(arrayOf(audioDelayProcessor, channelMixingProcessor))
-                        .setEnableFloatOutput(enableFloatOutput)
-                        .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                        .build()
-                }
-            }
-                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
-                .setEnableDecoderFallback(true)
-
-            val loadControl = buildAdaptiveLoadControl()
-            val bwMeter = DefaultBandwidthMeter.Builder(activity).build()
-
-            // FiraMediaPlaybackService owns system AudioFocus; pass handleAudioFocus = false
-            // here so ExoPlayer and FiraMediaPlaybackService do not self-evict each other.
-            val exo = ExoPlayer.Builder(activity, renderersFactory)
-                .setTrackSelector(selector)
-                .setLoadControl(loadControl)
-                .setBandwidthMeter(bwMeter)
-                .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
-                .build()
-
-            exo.setVideoSurfaceView(sv)
-            exo.addListener(playerListener)
-            exo.addAnalyticsListener(analyticsListener)
-
             surfaceContainer = container
             aspectContainer = arfl
             surfaceView = sv
             subtitleView = subView
+
+            val (exo, selector, bwMeter) = createConfiguredExoPlayerInternal()
+            exo.setVideoSurfaceView(sv)
+            exo.addListener(playerListener)
+            exo.addAnalyticsListener(analyticsListener)
+
             trackSelector = selector
             bandwidthMeter = bwMeter
             player = exo
@@ -976,6 +937,140 @@ class FiraMedia3Controller(
             Log.e(TAG, "initializeInternal failed", t)
             dispose()
             return false
+        }
+    }
+
+    private fun createConfiguredExoPlayerInternal(): Triple<ExoPlayer, DefaultTrackSelector, DefaultBandwidthMeter> {
+        val builtPassthroughMode = audioPassthroughMode
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+
+        val selector = DefaultTrackSelector(activity).apply {
+            setParameters(
+                buildUponParameters()
+                    .setAllowVideoMixedMimeTypeAdaptiveness(true)
+                    .setAllowVideoNonSeamlessAdaptiveness(true)
+                    .setExceedRendererCapabilitiesIfNecessary(true)
+                    .setAudioOffloadPreferences(
+                        FiraMedia3PassthroughHelper.buildAudioOffloadPreferences(
+                            mode = builtPassthroughMode,
+                            hasPcmProcessing = hasActivePcmAudioProcessing(),
+                        ),
+                    ),
+            )
+        }
+
+        val renderersFactory = object : DefaultRenderersFactory(activity) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink {
+                val caps = FiraMedia3PassthroughHelper.resolveAudioCapabilities(
+                    context = context,
+                    mode = builtPassthroughMode,
+                    audioAttributes = audioAttributes,
+                )
+                @Suppress("DEPRECATION")
+                val sinkBuilder = DefaultAudioSink.Builder(context)
+                    .setAudioCapabilities(caps)
+                return sinkBuilder
+                    .setAudioProcessors(arrayOf(audioDelayProcessor, channelMixingProcessor))
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .build()
+            }
+        }
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+            .setEnableDecoderFallback(true)
+
+        val loadControl = buildAdaptiveLoadControl()
+        val bwMeter = DefaultBandwidthMeter.Builder(activity).build()
+
+        // FiraMediaPlaybackService owns system AudioFocus; pass handleAudioFocus = false
+        // here so ExoPlayer and FiraMediaPlaybackService do not self-evict each other.
+        val exo = ExoPlayer.Builder(activity, renderersFactory)
+            .setTrackSelector(selector)
+            .setLoadControl(loadControl)
+            .setBandwidthMeter(bwMeter)
+            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
+            .build()
+
+        sinkBuiltPassthroughMode = builtPassthroughMode
+        return Triple(exo, selector, bwMeter)
+    }
+
+    /**
+     * Rebuilds the underlying [ExoPlayer] + [DefaultAudioSink] while keeping the native
+     * SurfaceView hierarchy, SimpleCache reference, subtitle style, and playback position
+     * intact so runtime passthrough (`AudioCapabilities`) and channel-count (`2ch <-> 5.1/7.1`)
+     * changes take effect immediately.
+     */
+    private fun rebuildExoPlayerPreservingStateInternal(reloadCurrentMedia: Boolean): Boolean {
+        val oldExo = player ?: return false
+        val sv = surfaceView ?: return false
+        return try {
+            val savedPositionMs = oldExo.currentPosition.coerceAtLeast(0L)
+            val wasPlaying = oldExo.playWhenReady
+            val savedParams = FiraMedia3ChannelModeHelper.buildPlaybackParameters(
+                currentPlaybackSpeed,
+                audioPitchCorrection,
+            )
+            val oldSelectorParams = trackSelector?.parameters
+
+            audioEffects.release()
+            try {
+                oldExo.removeListener(playerListener)
+                oldExo.removeAnalyticsListener(analyticsListener)
+                oldExo.clearVideoSurfaceView(sv)
+                oldExo.stop()
+                oldExo.release()
+            } catch (_: Throwable) {
+            }
+            player = null
+            trackSelector = null
+            bandwidthMeter = null
+
+            val (newExo, newSelector, newBwMeter) = createConfiguredExoPlayerInternal()
+            if (oldSelectorParams != null) {
+                newSelector.setParameters(
+                    oldSelectorParams.buildUpon()
+                        .setAudioOffloadPreferences(
+                            FiraMedia3PassthroughHelper.buildAudioOffloadPreferences(
+                                mode = audioPassthroughMode,
+                                hasPcmProcessing = hasActivePcmAudioProcessing(),
+                            ),
+                        ),
+                )
+            }
+            if (!surfaceDetached && sv.holder?.surface?.isValid == true) {
+                newExo.setVideoSurfaceView(sv)
+            }
+            newExo.addListener(playerListener)
+            newExo.addAnalyticsListener(analyticsListener)
+            newExo.playbackParameters = savedParams
+
+            trackSelector = newSelector
+            bandwidthMeter = newBwMeter
+            player = newExo
+            applyVolumeAndBoostInternal()
+
+            if (reloadCurrentMedia && !currentMediaUri.isNullOrBlank()) {
+                val mediaSource = buildCurrentMediaSource(selectedExternalSubId = pendingSelectExternalSubtitleId)
+                if (mediaSource != null) {
+                    hasEmittedCompleted = false
+                    subtitleDelayScheduler.clearPendingAndResetHistory(clearView = true)
+                    newExo.setMediaSource(mediaSource, savedPositionMs)
+                    newExo.playWhenReady = wasPlaying
+                    newExo.prepare()
+                }
+            }
+            true
+        } catch (t: Throwable) {
+            Log.e(TAG, "rebuildExoPlayerPreservingStateInternal failed", t)
+            false
         }
     }
 
@@ -1092,6 +1187,10 @@ class FiraMedia3Controller(
             if (audioPassthroughModeArg != null) {
                 audioPassthroughMode = FiraMedia3PassthroughHelper.normalizeMode(audioPassthroughModeArg)
             }
+            if (audioPassthroughMode != sinkBuiltPassthroughMode) {
+                rebuildExoPlayerPreservingStateInternal(reloadCurrentMedia = false)
+            }
+            val activeExo = player ?: return false
 
             val disableTextInitially = initialSubtitleIndex == -1
             trackSelector?.let { sel ->
@@ -1154,9 +1253,9 @@ class FiraMedia3Controller(
             }
 
             val mediaSource = buildCurrentMediaSource(selectedExternalSubId = initialSelectedSubId) ?: return false
-            exo.setMediaSource(mediaSource, startPositionMs.coerceAtLeast(0L))
-            exo.playWhenReady = autoPlay
-            exo.prepare()
+            activeExo.setMediaSource(mediaSource, startPositionMs.coerceAtLeast(0L))
+            activeExo.playWhenReady = autoPlay
+            activeExo.prepare()
             applyVolumeAndBoostInternal()
             launchBackgroundChapterProbe(rawUri, headers, allowInsecureTls)
             return true
@@ -1464,6 +1563,16 @@ class FiraMedia3Controller(
         )
     }
 
+    private fun resolveActiveAudioChannelCount(): Int {
+        val processorOut = channelMixingProcessor.getConfiguredOutputChannels()
+        if (processorOut in 1..8) return processorOut
+        val exoCh = player?.audioFormat?.channelCount
+        if (exoCh != null && exoCh in 1..8) return exoCh
+        val latestCh = latestAudioInputFormat?.channelCount
+        if (latestCh != null && latestCh in 1..8) return latestCh
+        return 2
+    }
+
     private fun applyVolumeAndBoostInternal() {
         val exo = player ?: return
         val gain = requestedVolumeGain.coerceIn(0f, 2f)
@@ -1473,6 +1582,7 @@ class FiraMedia3Controller(
             volumeGain = gain,
             nightModeDrc = nightModeDrcEnabled,
             voiceBoost = voiceBoostEnabled,
+            channelCount = resolveActiveAudioChannelCount(),
         )
     }
 
@@ -2043,6 +2153,7 @@ class FiraMedia3Controller(
             decoderReuseEvaluation: DecoderReuseEvaluation?,
         ) {
             latestAudioInputFormat = format
+            applyVolumeAndBoostInternal()
             emitTelemetrySnapshot()
         }
 

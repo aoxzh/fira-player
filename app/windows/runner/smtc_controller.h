@@ -25,6 +25,7 @@ class SmtcController {
   struct SessionParams {
     std::string title;
     std::string subtitle;
+    std::string artwork_path;
     int64_t duration_ms = 0;
     bool is_playing = true;
     int64_t position_ms = 0;
@@ -42,6 +43,7 @@ class SmtcController {
     std::optional<int64_t> duration_ms;
     std::optional<std::string> title;
     std::optional<std::string> subtitle;
+    std::optional<std::string> artwork_path;
   };
 
   SmtcController(HWND hwnd, UINT notify_message);
@@ -80,7 +82,10 @@ class SmtcController {
 
   struct Impl;
 
-  void PushMetadata(const std::string& title, const std::string& subtitle);
+  void PushMetadata(const std::string& title,
+                    const std::string& subtitle,
+                    const std::string& artwork_path,
+                    bool update_thumbnail);
   void PushPlaybackState(bool is_playing,
                          int64_t position_ms,
                          double speed,
@@ -93,6 +98,9 @@ class SmtcController {
   bool initialized_ = false;
   bool ro_initialized_ = false;
   int64_t cached_duration_ms_ = 0;
+  std::string cached_title_ = "Fira Player";
+  std::string cached_subtitle_;
+  std::string cached_artwork_path_;
   std::shared_ptr<SharedCallbackState> shared_state_;
   std::unique_ptr<Impl> impl_;
 };

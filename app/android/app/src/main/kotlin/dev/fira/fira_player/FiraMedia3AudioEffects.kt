@@ -400,6 +400,8 @@ internal class FiraLiveChannelMixingAudioProcessor(
 
     fun getChannelMode(): String = snapshot.mode
 
+    fun getConfiguredOutputChannels(): Int = configuredOutputChannels
+
     override fun isActive(): Boolean = inputAudioFormat != AudioFormat.NOT_SET
 
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
@@ -437,7 +439,19 @@ internal class FiraLiveChannelMixingAudioProcessor(
         }
 
         val current = snapshot
-        val matrix = current.matrixFor(inCh)
+        val desiredMatrix = current.matrixFor(inCh)
+        // If a transient buffer arrives before DefaultAudioSink completes channel-count
+        // reconfiguration (e.g. 2ch downmix -> 6ch surround), fold down safely instead of
+        // silently dropping center/LFE/surround channels 2..N.
+        val matrix = if (desiredMatrix.outputChannelCount > outCh) {
+            when (outCh) {
+                1 -> FiraMedia3ChannelModeHelper.buildMatrix(FiraMedia3ChannelModeHelper.MODE_MONO, inCh)
+                2 -> FiraMedia3ChannelModeHelper.buildMatrix(FiraMedia3ChannelModeHelper.MODE_STEREO_DOWNMIX, inCh)
+                else -> desiredMatrix
+            }
+        } else {
+            desiredMatrix
+        }
 
         // Zero-cost pass-through when identity routing matches the configured output channels.
         if (matrix.isIdentity && inCh == outCh) {
@@ -515,7 +529,9 @@ internal class FiraMedia3AudioEffects {
     companion object {
         private const val TAG = "FiraMedia3AudioFX"
         private const val MAX_LOUDNESS_GAIN_MB = 1200
-        private const val CHANNEL_COUNT = 2
+        private const val DEFAULT_CHANNEL_COUNT = 2
+        private const val MIN_CHANNEL_COUNT = 1
+        private const val MAX_CHANNEL_COUNT = 8
         private const val PRE_EQ_BANDS = 5
         private const val MBC_BANDS = 3
     }
@@ -525,15 +541,17 @@ internal class FiraMedia3AudioEffects {
 
     private var dynamicsProcessing: DynamicsProcessing? = null
     private var dynamicsSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+    private var dynamicsChannelCount: Int = 0
 
     fun update(
         audioSessionId: Int,
         volumeGain: Float,
         nightModeDrc: Boolean,
         voiceBoost: Boolean,
+        channelCount: Int = DEFAULT_CHANNEL_COUNT,
     ) {
         updateLoudnessEnhancer(audioSessionId, volumeGain)
-        updateDynamicsProcessing(audioSessionId, nightModeDrc, voiceBoost)
+        updateDynamicsProcessing(audioSessionId, nightModeDrc, voiceBoost, channelCount)
     }
 
     private fun updateLoudnessEnhancer(audioSessionId: Int, volumeGain: Float) {
@@ -580,6 +598,7 @@ internal class FiraMedia3AudioEffects {
         audioSessionId: Int,
         nightModeDrc: Boolean,
         voiceBoost: Boolean,
+        channelCount: Int,
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
             return
@@ -591,7 +610,43 @@ internal class FiraMedia3AudioEffects {
         if (audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId <= 0) {
             return
         }
-        applyDynamicsProcessingApi28(audioSessionId, nightModeDrc, voiceBoost)
+        val safeChannels = channelCount.coerceIn(MIN_CHANNEL_COUNT, MAX_CHANNEL_COUNT)
+        applyDynamicsProcessingApi28(audioSessionId, nightModeDrc, voiceBoost, safeChannels)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.P)
+    private fun createDynamicsProcessingInstance(
+        audioSessionId: Int,
+        channelCount: Int,
+    ): Pair<DynamicsProcessing, Int> {
+        fun buildForChannels(ch: Int): DynamicsProcessing {
+            val cfg = DynamicsProcessing.Config.Builder(
+                DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                ch,
+                /* preEqInUse = */ true,
+                /* preEqBandCount = */ PRE_EQ_BANDS,
+                /* mbcInUse = */ true,
+                /* mbcBandCount = */ MBC_BANDS,
+                /* postEqInUse = */ false,
+                /* postEqBandCount = */ 0,
+                /* limiterInUse = */ true,
+            ).build()
+            return DynamicsProcessing(0, audioSessionId, cfg)
+        }
+        return try {
+            buildForChannels(channelCount) to channelCount
+        } catch (t: Throwable) {
+            if (channelCount != DEFAULT_CHANNEL_COUNT) {
+                Log.w(
+                    TAG,
+                    "DynamicsProcessing ${channelCount}ch unsupported by HAL; falling back to ${DEFAULT_CHANNEL_COUNT}ch",
+                    t,
+                )
+                buildForChannels(DEFAULT_CHANNEL_COUNT) to DEFAULT_CHANNEL_COUNT
+            } else {
+                throw t
+            }
+        }
     }
 
     @RequiresApi(Build.VERSION_CODES.P)
@@ -599,27 +654,21 @@ internal class FiraMedia3AudioEffects {
         audioSessionId: Int,
         nightModeDrc: Boolean,
         voiceBoost: Boolean,
+        channelCount: Int,
     ) {
         try {
-            val dp = if (dynamicsProcessing != null && dynamicsSessionId == audioSessionId) {
+            val dp = if (dynamicsProcessing != null &&
+                dynamicsSessionId == audioSessionId &&
+                dynamicsChannelCount == channelCount
+            ) {
                 dynamicsProcessing!!
             } else {
                 releaseDynamicsProcessing()
-                val cfg = DynamicsProcessing.Config.Builder(
-                    DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
-                    CHANNEL_COUNT,
-                    /* preEqInUse = */ true,
-                    /* preEqBandCount = */ PRE_EQ_BANDS,
-                    /* mbcInUse = */ true,
-                    /* mbcBandCount = */ MBC_BANDS,
-                    /* postEqInUse = */ false,
-                    /* postEqBandCount = */ 0,
-                    /* limiterInUse = */ true,
-                ).build()
-                DynamicsProcessing(0, audioSessionId, cfg).also {
-                    dynamicsProcessing = it
-                    dynamicsSessionId = audioSessionId
-                }
+                val (created, effectiveCh) = createDynamicsProcessingInstance(audioSessionId, channelCount)
+                dynamicsProcessing = created
+                dynamicsSessionId = audioSessionId
+                dynamicsChannelCount = effectiveCh
+                created
             }
 
             // Pre-EQ (5 bands): 2.5 kHz Dialogue Boost + sub-bass rumble trim.
@@ -744,6 +793,7 @@ internal class FiraMedia3AudioEffects {
         val dp = dynamicsProcessing
         dynamicsProcessing = null
         dynamicsSessionId = C.AUDIO_SESSION_ID_UNSET
+        dynamicsChannelCount = 0
         if (dp != null) {
             try {
                 dp.enabled = false

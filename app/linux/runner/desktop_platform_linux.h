@@ -78,6 +78,8 @@ class DesktopPlatformLinux {
   void RegisterMprisOnBus(GDBusConnection* connection);
   void UnexportMpris();
   void EmitMprisPropertiesChanged();
+  void EmitMprisSeeked(int64_t position_ms);
+  int64_t CurrentEstimatedPositionMs() const;
   GVariant* BuildMetadataVariant() const;
   const char* PlaybackStatusString() const;
 
@@ -114,7 +116,11 @@ class DesktopPlatformLinux {
   std::string artwork_url_;
   int64_t duration_ms_ = 0;
   int64_t position_ms_ = 0;
+  gint64 last_position_monotonic_us_ = 0;
   double speed_ = 1.0;
+  double volume_ = 1.0;
+  bool can_seek_ = false;
+  bool explicit_can_seek_ = false;
   bool can_skip_next_ = false;
   bool can_skip_prev_ = false;
 

@@ -13,6 +13,7 @@
 //!   when the host disconnects, and an idle room reaper.
 
 use axum::extract::ws::{Message, WebSocket};
+use fira_types::{ErrorCode, FiraError};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -29,6 +30,12 @@ pub const ROOM_CODE_LEN: usize = 6;
 
 /// Default maximum idle duration for an empty room before the reaper removes it.
 pub const DEFAULT_ROOM_IDLE_SECS: u64 = 1800;
+
+/// Default maximum number of active SyncPlay rooms allowed simultaneously.
+pub const DEFAULT_MAX_ROOMS: usize = 64;
+
+/// Default maximum number of concurrent participants allowed in a single SyncPlay room.
+pub const DEFAULT_MAX_PARTICIPANTS_PER_ROOM: usize = 32;
 
 /// Broadcast channel capacity per room.
 const ROOM_CHANNEL_CAPACITY: usize = 128;
@@ -343,6 +350,7 @@ struct ParticipantState {
     client_id: String,
     name: String,
     joined_seq: u64,
+    conn_id: u64,
     buffering: bool,
 }
 
@@ -452,6 +460,9 @@ impl RoomState {
 pub struct SyncPlayHub {
     rooms: RwLock<HashMap<String, RoomState>>,
     join_seq: AtomicU64,
+    conn_seq: AtomicU64,
+    max_rooms: usize,
+    max_participants_per_room: usize,
 }
 
 impl Default for SyncPlayHub {
@@ -461,18 +472,46 @@ impl Default for SyncPlayHub {
 }
 
 impl SyncPlayHub {
-    /// Construct a fresh SyncPlay hub.
+    /// Construct a fresh SyncPlay hub with default room and participant limits.
     pub fn new() -> Self {
+        Self::with_limits(DEFAULT_MAX_ROOMS, DEFAULT_MAX_PARTICIPANTS_PER_ROOM)
+    }
+
+    /// Construct a SyncPlay hub with explicit room and per-room participant caps (clamped >= 1).
+    pub fn with_limits(max_rooms: usize, max_participants_per_room: usize) -> Self {
         Self {
             rooms: RwLock::new(HashMap::new()),
             join_seq: AtomicU64::new(1),
+            conn_seq: AtomicU64::new(1),
+            max_rooms: max_rooms.max(1),
+            max_participants_per_room: max_participants_per_room.max(1),
         }
     }
 
-    /// Create a new SyncPlay room with a unique 6-character uppercase code.
-    pub async fn create_room(&self, req: CreateRoomRequest) -> CreateRoomResponse {
+    /// Maximum number of concurrent rooms allowed on this hub.
+    pub fn max_rooms(&self) -> usize {
+        self.max_rooms
+    }
+
+    /// Maximum number of concurrent participants allowed in a single room.
+    pub fn max_participants_per_room(&self) -> usize {
+        self.max_participants_per_room
+    }
+
+    /// Create a new SyncPlay room enforcing the configured active room cap.
+    pub async fn try_create_room(
+        &self,
+        req: CreateRoomRequest,
+    ) -> fira_types::Result<CreateRoomResponse> {
         let now_ms = now_epoch_ms();
         let mut rooms = self.rooms.write().await;
+
+        if rooms.len() >= self.max_rooms {
+            return Err(FiraError::new(
+                ErrorCode::RateLimited,
+                format!("maximum SyncPlay rooms ({}) reached", self.max_rooms),
+            ));
+        }
 
         let mut code = generate_room_code();
         while rooms.contains_key(&code) {
@@ -488,7 +527,32 @@ impl SyncPlayHub {
         };
         rooms.insert(code.clone(), RoomState::new(code, req, now_ms));
         info!(room_code = %resp.room_code, "created SyncPlay room");
-        resp
+        Ok(resp)
+    }
+
+    /// Check whether a client can join `code` (validates room existence and participant capacity).
+    pub async fn check_join_allowed(&self, code: &str, client_id: &str) -> fira_types::Result<()> {
+        let Some(normalized) = normalize_room_code(code) else {
+            return Err(FiraError::invalid(
+                "invalid SyncPlay room code (expected 6 alphanumeric characters)",
+            ));
+        };
+        let rooms = self.rooms.read().await;
+        let Some(room) = rooms.get(&normalized) else {
+            return Err(FiraError::not_found("SyncPlay room not found"));
+        };
+        if room.participants.len() >= self.max_participants_per_room
+            && !room.participants.contains_key(client_id)
+        {
+            return Err(FiraError::new(
+                ErrorCode::RateLimited,
+                format!(
+                    "SyncPlay room is full (max {} participants)",
+                    self.max_participants_per_room
+                ),
+            ));
+        }
+        Ok(())
     }
 
     /// Fetch metadata and participant roster for an existing room.
@@ -513,25 +577,35 @@ impl SyncPlayHub {
         self.rooms.read().await.len()
     }
 
-    /// Join a room, returning a broadcast receiver and initial `StateSync` payload.
+    /// Join a room, returning a connection ID, broadcast receiver, and initial `StateSync` payload.
     async fn join_room(
         &self,
         code: &str,
         client_id: String,
         name: String,
-    ) -> Option<(broadcast::Receiver<String>, SyncPlayServerMessage)> {
+    ) -> Option<(u64, broadcast::Receiver<String>, SyncPlayServerMessage)> {
         let mut rooms = self.rooms.write().await;
         let room = rooms.get_mut(code)?;
+        if room.participants.len() >= self.max_participants_per_room
+            && !room.participants.contains_key(&client_id)
+        {
+            return None;
+        }
         let now_ms = now_epoch_ms();
-        let seq = self.join_seq.fetch_add(1, Ordering::Relaxed);
+        let seq = room
+            .participants
+            .get(&client_id)
+            .map(|p| p.joined_seq)
+            .unwrap_or_else(|| self.join_seq.fetch_add(1, Ordering::Relaxed));
+        let conn_id = self.conn_seq.fetch_add(1, Ordering::Relaxed);
 
-        let rx = room.tx.subscribe();
         room.participants.insert(
             client_id.clone(),
             ParticipantState {
                 client_id: client_id.clone(),
                 name: name.clone(),
                 joined_seq: seq,
+                conn_id,
                 buffering: false,
             },
         );
@@ -548,18 +622,29 @@ impl SyncPlayHub {
             participant_count: room.participants.len(),
             server_time_ms: now_ms,
         };
+        // Broadcast Join to existing members BEFORE subscribing so the joining client does
+        // not receive a redundant echo of its own Join immediately after StateSync.
         room.broadcast_msg(&join_event);
+        let rx = room.tx.subscribe();
 
         let sync_snapshot = room.state_sync_message(now_ms);
-        Some((rx, sync_snapshot))
+        Some((conn_id, rx, sync_snapshot))
     }
 
     /// Remove a participant from a room, promoting the earliest remaining member on host departure.
-    async fn leave_room(&self, code: &str, client_id: &str) {
+    async fn leave_room(&self, code: &str, client_id: &str, conn_id: u64) {
         let mut rooms = self.rooms.write().await;
         let Some(room) = rooms.get_mut(code) else {
             return;
         };
+        if room
+            .participants
+            .get(client_id)
+            .is_none_or(|p| p.conn_id != conn_id)
+        {
+            // A newer socket for the same client_id superseded this connection; do not evict it.
+            return;
+        }
         let Some(removed) = room.participants.remove(client_id) else {
             return;
         };
@@ -635,6 +720,12 @@ impl SyncPlayHub {
                 position_ms,
                 playback_rate,
             } => {
+                if room.host_client_id.as_deref() != Some(client_id) {
+                    return Ok(Some(SyncPlayServerMessage::Error {
+                        code: "host_only".to_string(),
+                        message: "only the room host can control playback".to_string(),
+                    }));
+                }
                 let rate = playback_rate
                     .filter(|r| r.is_finite() && *r > 0.0 && *r <= 4.0)
                     .unwrap_or(room.playback_rate);
@@ -653,6 +744,12 @@ impl SyncPlayHub {
                 Ok(None)
             }
             SyncPlayClientMessage::Pause { position_ms } => {
+                if room.host_client_id.as_deref() != Some(client_id) {
+                    return Ok(Some(SyncPlayServerMessage::Error {
+                        code: "host_only".to_string(),
+                        message: "only the room host can control playback".to_string(),
+                    }));
+                }
                 room.playing = false;
                 room.base_position_ms = position_ms;
                 room.state_updated_at_ms = now_ms;
@@ -666,6 +763,12 @@ impl SyncPlayHub {
                 Ok(None)
             }
             SyncPlayClientMessage::Seek { position_ms } => {
+                if room.host_client_id.as_deref() != Some(client_id) {
+                    return Ok(Some(SyncPlayServerMessage::Error {
+                        code: "host_only".to_string(),
+                        message: "only the room host can control playback".to_string(),
+                    }));
+                }
                 room.base_position_ms = position_ms;
                 room.state_updated_at_ms = now_ms;
 
@@ -699,6 +802,12 @@ impl SyncPlayHub {
                 title,
                 position_ms,
             } => {
+                if room.host_client_id.as_deref() != Some(client_id) {
+                    return Ok(Some(SyncPlayServerMessage::Error {
+                        code: "host_only".to_string(),
+                        message: "only the room host can change media".to_string(),
+                    }));
+                }
                 room.media_id = media_id.clone();
                 room.title = title.clone();
                 room.base_position_ms = position_ms;
@@ -745,7 +854,7 @@ impl SyncPlayHub {
         client_id: String,
         name: String,
     ) {
-        let Some((mut rx, initial_sync)) = self
+        let Some((conn_id, mut rx, initial_sync)) = self
             .join_room(&room_code, client_id.clone(), name.clone())
             .await
         else {
@@ -760,7 +869,7 @@ impl SyncPlayHub {
                 .await
                 .is_err()
             {
-                self.leave_room(&room_code, &client_id).await;
+                self.leave_room(&room_code, &client_id, conn_id).await;
                 return;
             }
         }
@@ -835,7 +944,7 @@ impl SyncPlayHub {
 
         drop(direct_tx);
         send_task.abort();
-        self.leave_room(&room_code, &client_id).await;
+        self.leave_room(&room_code, &client_id, conn_id).await;
     }
 
     /// Reap empty rooms idle for at least `max_idle` (or abandoned rooms idle for `max_idle * 6`).
@@ -909,12 +1018,13 @@ mod tests {
     async fn drift_correction_and_idle_room_reaper() {
         let hub = SyncPlayHub::new();
         let created = hub
-            .create_room(CreateRoomRequest {
+            .try_create_room(CreateRoomRequest {
                 media_id: "movie-42".into(),
                 title: "Interstellar".into(),
                 position_ms: 10_000,
             })
-            .await;
+            .await
+            .unwrap();
         assert_eq!(created.room_code.len(), ROOM_CODE_LEN);
         assert_eq!(hub.active_room_count().await, 1);
 
@@ -934,5 +1044,104 @@ mod tests {
         assert_eq!(reaped, 1);
         assert_eq!(hub.active_room_count().await, 0);
         assert!(hub.get_room(&created.room_code).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn enforces_room_limit_participant_limit_and_host_only_controls() {
+        let hub = SyncPlayHub::with_limits(2, 2);
+        let r1 = hub
+            .try_create_room(CreateRoomRequest::default())
+            .await
+            .unwrap();
+        let _r2 = hub
+            .try_create_room(CreateRoomRequest::default())
+            .await
+            .unwrap();
+        let overflow = hub.try_create_room(CreateRoomRequest::default()).await;
+        assert_eq!(overflow.unwrap_err().code, ErrorCode::RateLimited);
+
+        // Host (alice) and guest (bob) join; third participant (carol) rejected.
+        let (conn_a, _rx_a, _) = hub
+            .join_room(&r1.room_code, "alice".into(), "Alice".into())
+            .await
+            .unwrap();
+        let (_conn_b, _rx_b, _) = hub
+            .join_room(&r1.room_code, "bob".into(), "Bob".into())
+            .await
+            .unwrap();
+        assert_eq!(
+            hub.check_join_allowed(&r1.room_code, "carol")
+                .await
+                .unwrap_err()
+                .code,
+            ErrorCode::RateLimited
+        );
+        assert!(hub
+            .join_room(&r1.room_code, "carol".into(), "Carol".into())
+            .await
+            .is_none());
+
+        // Guest cannot execute Play / Pause / Seek / ChangeMedia.
+        for cmd in [
+            SyncPlayClientMessage::Play {
+                position_ms: 5_000,
+                playback_rate: None,
+            },
+            SyncPlayClientMessage::Pause { position_ms: 5_000 },
+            SyncPlayClientMessage::Seek { position_ms: 9_000 },
+            SyncPlayClientMessage::ChangeMedia {
+                media_id: "hijack".into(),
+                title: "Hijack".into(),
+                position_ms: 0,
+            },
+        ] {
+            let reply = hub
+                .handle_client_message(&r1.room_code, "bob", cmd)
+                .await
+                .unwrap();
+            assert!(matches!(
+                reply,
+                Some(SyncPlayServerMessage::Error { ref code, .. }) if code == "host_only"
+            ));
+        }
+
+        // Room state remains untouched by guest attempts.
+        let info = hub.get_room(&r1.room_code).await.unwrap();
+        assert!(!info.playing);
+        assert_eq!(info.position_ms, 0);
+        assert!(info.media_id.is_empty());
+
+        // Host succeeds.
+        let host_reply = hub
+            .handle_client_message(
+                &r1.room_code,
+                "alice",
+                SyncPlayClientMessage::Play {
+                    position_ms: 12_000,
+                    playback_rate: Some(1.0),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(host_reply.is_none());
+        assert!(hub.get_room(&r1.room_code).await.unwrap().playing);
+
+        // After host leaves, bob becomes host and gains control.
+        hub.leave_room(&r1.room_code, "alice", conn_a).await;
+        let promoted_reply = hub
+            .handle_client_message(
+                &r1.room_code,
+                "bob",
+                SyncPlayClientMessage::Pause {
+                    position_ms: 15_000,
+                },
+            )
+            .await
+            .unwrap();
+        assert!(promoted_reply.is_none());
+        let after = hub.get_room(&r1.room_code).await.unwrap();
+        assert_eq!(after.host_client_id.as_deref(), Some("bob"));
+        assert!(!after.playing);
+        assert_eq!(after.position_ms, 15_000);
     }
 }

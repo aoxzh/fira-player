@@ -8,6 +8,7 @@
 //! with hardware acceleration support for VAAPI, Intel QSV, NVIDIA NVENC, Apple
 //! VideoToolbox, and software fallback.
 
+use crate::auth::percent_encode_query_value;
 use fira_types::{ErrorCode, FiraError, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -17,6 +18,7 @@ use std::process::Stdio;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
 use tokio::sync::{watch, Mutex};
 use tracing::{info, warn};
@@ -27,8 +29,49 @@ pub const DEFAULT_RENDER_DEVICE: &str = "/dev/dri/renderD128";
 pub const DEFAULT_HLS_SEGMENT_SECS: u32 = 4;
 /// Default maximum concurrent FFmpeg transcode sessions allowed on a single node.
 pub const DEFAULT_MAX_CONCURRENT_SESSIONS: usize = 4;
+/// Default time to wait during session creation for FFmpeg to produce the initial `index.m3u8`.
+pub const DEFAULT_STARTUP_READY_TIMEOUT: Duration = Duration::from_secs(5);
+/// Polling interval while waiting for initial HLS playlist readiness.
+const STARTUP_POLL_INTERVAL: Duration = Duration::from_millis(50);
+/// Maximum FFmpeg stderr bytes retained per session for diagnostics (prevents unbounded growth).
+const MAX_STDERR_CAPTURE_BYTES: usize = 8 * 1024;
 /// Maximum time to wait for a terminated FFmpeg child process to exit before removing its temp dir.
 const CHILD_EXIT_WAIT_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// HLS container segment format (`mpegts` default, or `fmp4` for zero-CDN MSE browsers).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HlsSegmentFormat {
+    /// Classic MPEG-TS `.ts` segments (widest player compatibility).
+    #[default]
+    Ts,
+    /// Fragmented MP4 `init.mp4` + `.m4s` segments (playable directly via browser MSE).
+    Fmp4,
+}
+
+impl HlsSegmentFormat {
+    /// Stable lowercase identifier.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ts => "ts",
+            Self::Fmp4 => "fmp4",
+        }
+    }
+}
+
+impl FromStr for HlsSegmentFormat {
+    type Err = String;
+
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "" | "ts" | "mpegts" => Ok(Self::Ts),
+            "fmp4" | "m4s" | "mp4" => Ok(Self::Fmp4),
+            other => Err(format!(
+                "unsupported segment_format '{other}' (expected ts|fmp4)"
+            )),
+        }
+    }
+}
 
 /// Supported hardware acceleration backends.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -238,6 +281,8 @@ pub struct TranscodeJobSpec {
     pub start_secs: Option<f64>,
     /// HLS segment duration in seconds.
     pub segment_secs: u32,
+    /// HLS segment container format (`ts` default, or `fmp4`).
+    pub segment_format: HlsSegmentFormat,
 }
 
 /// Pure function selecting active hwaccel and software encoder from probed host info.
@@ -453,9 +498,11 @@ pub fn build_ffmpeg_hls_args(spec: &TranscodeJobSpec) -> Vec<String> {
                 HwAccelKind::Nvenc => {
                     args.extend([
                         "-vf".to_string(),
-                        format!("scale=-2:'min(ih,{height})'"),
+                        format!("scale=-2:'min(ih,{height})',format=yuv420p"),
                         "-c:v".to_string(),
                         "h264_nvenc".to_string(),
+                        "-pix_fmt".to_string(),
+                        "yuv420p".to_string(),
                         "-preset".to_string(),
                         "p4".to_string(),
                         "-rc".to_string(),
@@ -513,11 +560,18 @@ pub fn build_ffmpeg_hls_args(spec: &TranscodeJobSpec) -> Vec<String> {
     ]);
 
     // HLS output muxer.
-    let seg_pattern = spec
-        .output_dir
-        .join("seg_%05d.ts")
-        .to_string_lossy()
-        .to_string();
+    let seg_pattern = match spec.segment_format {
+        HlsSegmentFormat::Ts => spec
+            .output_dir
+            .join("seg_%05d.ts")
+            .to_string_lossy()
+            .to_string(),
+        HlsSegmentFormat::Fmp4 => spec
+            .output_dir
+            .join("seg_%05d.m4s")
+            .to_string_lossy()
+            .to_string(),
+    };
     let playlist_path = spec
         .output_dir
         .join("index.m3u8")
@@ -533,6 +587,16 @@ pub fn build_ffmpeg_hls_args(spec: &TranscodeJobSpec) -> Vec<String> {
         "event".to_string(),
         "-hls_flags".to_string(),
         "independent_segments+append_list".to_string(),
+    ]);
+    if spec.segment_format == HlsSegmentFormat::Fmp4 {
+        args.extend([
+            "-hls_segment_type".to_string(),
+            "fmp4".to_string(),
+            "-hls_fmp4_init_filename".to_string(),
+            "init.mp4".to_string(),
+        ]);
+    }
+    args.extend([
         "-hls_segment_filename".to_string(),
         seg_pattern,
         playlist_path,
@@ -541,8 +605,79 @@ pub fn build_ffmpeg_hls_args(spec: &TranscodeJobSpec) -> Vec<String> {
     args
 }
 
+fn append_token_query(uri: &str, encoded_token: &str) -> String {
+    if uri.is_empty() || encoded_token.is_empty() {
+        return uri.to_string();
+    }
+    if let Some((_, query)) = uri.split_once('?') {
+        if query
+            .split('&')
+            .any(|kv| kv.split_once('=').is_some_and(|(k, _)| k == "token"))
+        {
+            return uri.to_string();
+        }
+        return format!("{uri}&token={encoded_token}");
+    }
+    format!("{uri}?token={encoded_token}")
+}
+
+fn rewrite_tag_uri_attributes(line: &str, encoded_token: &str) -> String {
+    let mut out = String::with_capacity(line.len() + encoded_token.len() + 8);
+    let mut rest = line;
+    while let Some(idx) = rest.find("URI=\"") {
+        let prefix_end = idx + 5;
+        out.push_str(&rest[..prefix_end]);
+        let after_open = &rest[prefix_end..];
+        if let Some(close_idx) = after_open.find('"') {
+            let inner_uri = &after_open[..close_idx];
+            out.push_str(&append_token_query(inner_uri, encoded_token));
+            out.push('"');
+            rest = &after_open[close_idx + 1..];
+        } else {
+            out.push_str(after_open);
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Rewrite every relative playlist, segment, and `URI="..."` reference in an M3U8
+/// document so authenticated HLS clients do not hit 401 Unauthorized on child requests.
+pub fn rewrite_hls_playlist_uris(playlist: &str, token: &str) -> String {
+    let trimmed_tok = token.trim();
+    if trimmed_tok.is_empty() {
+        return playlist.to_string();
+    }
+    let encoded = percent_encode_query_value(trimmed_tok);
+    let mut out = String::with_capacity(playlist.len() + 256);
+    for line in playlist.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            out.push('\n');
+        } else if trimmed.starts_with('#') {
+            if line.contains("URI=\"") {
+                out.push_str(&rewrite_tag_uri_attributes(line, &encoded));
+            } else {
+                out.push_str(line);
+            }
+            out.push('\n');
+        } else {
+            out.push_str(&append_token_query(trimmed, &encoded));
+            out.push('\n');
+        }
+    }
+    out
+}
+
 /// Render the HLS `master.m3u8` playlist for a transcode session.
 pub fn render_master_playlist(preset: QualityPreset) -> String {
+    render_master_playlist_with_token(preset, None)
+}
+
+/// Render the HLS `master.m3u8` playlist, optionally propagating `?token=` into `index.m3u8`.
+pub fn render_master_playlist_with_token(preset: QualityPreset, token: Option<&str>) -> String {
     let bandwidth = preset.advertised_bandwidth_bps();
     let stream_inf = match preset.resolution_hint() {
         Some(res) => format!(
@@ -550,7 +685,11 @@ pub fn render_master_playlist(preset: QualityPreset) -> String {
         ),
         None => format!("#EXT-X-STREAM-INF:BANDWIDTH={bandwidth}"),
     };
-    format!("#EXTM3U\n#EXT-X-VERSION:3\n{stream_inf}\nindex.m3u8\n")
+    let raw = format!("#EXTM3U\n#EXT-X-VERSION:3\n{stream_inf}\nindex.m3u8\n");
+    match token.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(tok) => rewrite_hls_playlist_uris(&raw, tok),
+        None => raw,
+    }
 }
 
 /// Validate a transcode session ID (safe path component, no traversal).
@@ -678,10 +817,37 @@ struct TranscodeSession {
     work_dir: PathBuf,
     last_accessed: Instant,
     child: Option<Child>,
+    stderr_buf: Arc<Mutex<String>>,
+    stderr_task: Option<tokio::task::JoinHandle<()>>,
+    on_cleanup: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl Drop for TranscodeSession {
+    fn drop(&mut self) {
+        if let Some(cb) = self.on_cleanup.take() {
+            cb();
+        }
+        if let Some(task) = self.stderr_task.take() {
+            task.abort();
+        }
+        if let Some(mut child) = self.child.take() {
+            let _ = child.start_kill();
+        }
+    }
 }
 
 impl TranscodeSession {
+    fn has_exited(&mut self) -> bool {
+        let Some(child) = self.child.as_mut() else {
+            return false;
+        };
+        matches!(child.try_wait(), Ok(Some(_)))
+    }
+
     async fn terminate_and_cleanup(&mut self) {
+        if let Some(cb) = self.on_cleanup.take() {
+            cb();
+        }
         if let Some(mut child) = self.child.take() {
             let _ = child.start_kill();
             if tokio::time::timeout(CHILD_EXIT_WAIT_TIMEOUT, child.wait())
@@ -693,6 +859,9 @@ impl TranscodeSession {
                     "timed out waiting for ffmpeg child exit before cleanup"
                 );
             }
+        }
+        if let Some(task) = self.stderr_task.take() {
+            let _ = tokio::time::timeout(Duration::from_millis(250), task).await;
         }
         // Retry briefly on Windows where file handle release can lag child exit by a few ms.
         for attempt in 0..3 {
@@ -716,6 +885,72 @@ impl TranscodeSession {
     }
 }
 
+fn spawn_stderr_collector(
+    stderr: Option<tokio::process::ChildStderr>,
+) -> (Arc<Mutex<String>>, Option<tokio::task::JoinHandle<()>>) {
+    let buf = Arc::new(Mutex::new(String::new()));
+    let Some(mut stderr) = stderr else {
+        return (buf, None);
+    };
+    let buf_clone = Arc::clone(&buf);
+    let handle = tokio::spawn(async move {
+        let mut chunk = [0u8; 1024];
+        loop {
+            match stderr.read(&mut chunk).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    let text = String::from_utf8_lossy(&chunk[..n]);
+                    let mut guard = buf_clone.lock().await;
+                    guard.push_str(&text);
+                    if guard.len() > MAX_STDERR_CAPTURE_BYTES {
+                        let excess = guard.len() - MAX_STDERR_CAPTURE_BYTES;
+                        let mut cut = excess;
+                        while cut < guard.len() && !guard.is_char_boundary(cut) {
+                            cut += 1;
+                        }
+                        guard.drain(..cut);
+                    }
+                }
+            }
+        }
+    });
+    (buf, Some(handle))
+}
+
+fn playlist_ready(path: &Path) -> bool {
+    match std::fs::metadata(path) {
+        Ok(meta) => meta.is_file() && meta.len() > 0,
+        Err(_) => false,
+    }
+}
+
+fn summarize_stderr(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return "no stderr output".to_string();
+    }
+    let last_lines: Vec<&str> = trimmed
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .rev()
+        .take(4)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    let joined = last_lines.join(" | ");
+    if joined.len() > 400 {
+        let mut cut = joined.len() - 400;
+        while cut < joined.len() && !joined.is_char_boundary(cut) {
+            cut += 1;
+        }
+        joined[cut..].to_string()
+    } else {
+        joined
+    }
+}
+
 struct SessionsState {
     map: HashMap<String, TranscodeSession>,
     pending: usize,
@@ -727,8 +962,10 @@ pub struct TranscodeManager {
     ffmpeg_path: String,
     hwaccel: HwAccelKind,
     software_encoder: String,
+    detected_encoders: Vec<String>,
     spawn_process: bool,
     max_concurrent_sessions: usize,
+    startup_timeout: Duration,
     sessions: Mutex<SessionsState>,
 }
 
@@ -746,8 +983,10 @@ impl TranscodeManager {
             ffmpeg_path: ffmpeg_path.into(),
             hwaccel: caps.active,
             software_encoder: caps.software_encoder.clone(),
+            detected_encoders: caps.detected_encoders.clone(),
             spawn_process: true,
             max_concurrent_sessions: DEFAULT_MAX_CONCURRENT_SESSIONS,
+            startup_timeout: DEFAULT_STARTUP_READY_TIMEOUT,
             sessions: Mutex::new(SessionsState {
                 map: HashMap::new(),
                 pending: 0,
@@ -758,6 +997,12 @@ impl TranscodeManager {
     /// Override the maximum number of concurrent transcode sessions (clamped to `>= 1`).
     pub fn with_max_concurrent_sessions(mut self, max_sessions: usize) -> Self {
         self.max_concurrent_sessions = max_sessions.max(1);
+        self
+    }
+
+    /// Override how long `create_session` polls for initial `index.m3u8` readiness.
+    pub fn with_startup_timeout(mut self, timeout: Duration) -> Self {
+        self.startup_timeout = timeout;
         self
     }
 
@@ -774,6 +1019,16 @@ impl TranscodeManager {
         Ok(mgr)
     }
 
+    fn fallback_software_encoder(&self) -> String {
+        if self.detected_encoders.iter().any(|e| e == "libx264") {
+            "libx264".to_string()
+        } else if !self.software_encoder.trim().is_empty() {
+            self.software_encoder.clone()
+        } else {
+            "libx264".to_string()
+        }
+    }
+
     /// Start a new HLS transcode session for the given media input.
     pub async fn create_session(
         &self,
@@ -781,23 +1036,64 @@ impl TranscodeManager {
         preset: QualityPreset,
         start_secs: Option<f64>,
     ) -> Result<TranscodeSessionInfo> {
-        // Atomically reserve a concurrency slot before touching disk or spawning FFmpeg.
-        {
+        self.create_session_with_options(input, preset, start_secs, HlsSegmentFormat::Ts, None)
+            .await
+    }
+
+    /// Start a new HLS transcode session with explicit segment format and teardown cleanup hook
+    /// (e.g. releasing a `LoopbackStreamProxy` token on session delete, reap, failure, or drop).
+    pub async fn create_session_with_options(
+        &self,
+        input: String,
+        preset: QualityPreset,
+        start_secs: Option<f64>,
+        segment_format: HlsSegmentFormat,
+        on_cleanup: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<TranscodeSessionInfo> {
+        // Reap any crashed/exited zombie sessions if we are at capacity before rejecting.
+        let mut crashed_to_clean = Vec::new();
+        let reserved = {
             let mut guard = self.sessions.lock().await;
             if guard.map.len().saturating_add(guard.pending) >= self.max_concurrent_sessions {
-                return Err(FiraError::new(
-                    ErrorCode::RateLimited,
-                    format!(
-                        "maximum concurrent transcode sessions ({}) reached",
-                        self.max_concurrent_sessions
-                    ),
-                ));
+                let dead_ids: Vec<String> = guard
+                    .map
+                    .iter_mut()
+                    .filter_map(|(id, s)| s.has_exited().then(|| id.clone()))
+                    .collect();
+                for id in dead_ids {
+                    if let Some(dead) = guard.map.remove(&id) {
+                        crashed_to_clean.push(dead);
+                    }
+                }
             }
-            guard.pending = guard.pending.saturating_add(1);
+            if guard.map.len().saturating_add(guard.pending) >= self.max_concurrent_sessions {
+                false
+            } else {
+                guard.pending = guard.pending.saturating_add(1);
+                true
+            }
+        };
+
+        for mut dead in crashed_to_clean {
+            warn!(session_id = %dead.id, "reaping exited zombie transcode session");
+            dead.terminate_and_cleanup().await;
+        }
+
+        if !reserved {
+            if let Some(cb) = on_cleanup {
+                cb();
+            }
+            return Err(FiraError::new(
+                ErrorCode::RateLimited,
+                format!(
+                    "maximum concurrent transcode sessions ({}) reached",
+                    self.max_concurrent_sessions
+                ),
+            ));
         }
 
         let create_result = self
-            .spawn_and_register_session(input, preset, start_secs)
+            .spawn_and_register_session(input, preset, start_secs, segment_format, on_cleanup)
             .await;
 
         if create_result.is_err() {
@@ -807,29 +1103,108 @@ impl TranscodeManager {
         create_result
     }
 
+    async fn spawn_ffmpeg_and_wait_ready(
+        &self,
+        spec: &TranscodeJobSpec,
+        session_id: &str,
+    ) -> std::result::Result<
+        (
+            Child,
+            Arc<Mutex<String>>,
+            Option<tokio::task::JoinHandle<()>>,
+        ),
+        String,
+    > {
+        let args = build_ffmpeg_hls_args(spec);
+        let mut cmd = Command::new(&self.ffmpeg_path);
+        cmd.args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let mut child = cmd
+            .spawn()
+            .map_err(|err| format!("failed to spawn ffmpeg ('{}'): {err}", self.ffmpeg_path))?;
+        let (stderr_buf, stderr_task) = spawn_stderr_collector(child.stderr.take());
+
+        let index_path = spec.output_dir.join("index.m3u8");
+        let deadline = Instant::now() + self.startup_timeout;
+
+        loop {
+            if playlist_ready(&index_path) {
+                return Ok((child, stderr_buf, stderr_task));
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    if let Some(task) = stderr_task {
+                        let _ = tokio::time::timeout(Duration::from_millis(250), task).await;
+                    }
+                    // FFmpeg may have produced index.m3u8 right before exiting cleanly on very short clips.
+                    if status.success() && playlist_ready(&index_path) {
+                        return Ok((child, stderr_buf, None));
+                    }
+                    let stderr_text = stderr_buf.lock().await.clone();
+                    return Err(format!(
+                        "ffmpeg exited early ({status}): {}",
+                        summarize_stderr(&stderr_text)
+                    ));
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    let _ = child.start_kill();
+                    if let Some(task) = stderr_task {
+                        task.abort();
+                    }
+                    return Err(format!("failed to poll ffmpeg child process: {err}"));
+                }
+            }
+
+            if Instant::now() >= deadline {
+                warn!(
+                    session_id = %session_id,
+                    hwaccel = spec.hwaccel.as_str(),
+                    timeout_ms = self.startup_timeout.as_millis() as u64,
+                    "HLS index.m3u8 not yet ready after startup wait; returning active session"
+                );
+                return Ok((child, stderr_buf, stderr_task));
+            }
+            tokio::time::sleep(STARTUP_POLL_INTERVAL).await;
+        }
+    }
+
     async fn spawn_and_register_session(
         &self,
         input: String,
         preset: QualityPreset,
         start_secs: Option<f64>,
+        segment_format: HlsSegmentFormat,
+        mut on_cleanup: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<TranscodeSessionInfo> {
         let session_id = format!("hls-{}", uuid::Uuid::new_v4().simple());
         let work_dir = self.root_dir.join(&session_id);
-        std::fs::create_dir_all(&work_dir)?;
+        if let Err(err) = std::fs::create_dir_all(&work_dir) {
+            if let Some(cb) = on_cleanup.take() {
+                cb();
+            }
+            return Err(err.into());
+        }
 
         let master_content = render_master_playlist(preset);
         if let Err(err) = std::fs::write(work_dir.join("master.m3u8"), master_content) {
             let _ = std::fs::remove_dir_all(&work_dir);
+            if let Some(cb) = on_cleanup.take() {
+                cb();
+            }
             return Err(err.into());
         }
 
-        let effective_hw = if preset == QualityPreset::Original {
+        let mut effective_hw = if preset == QualityPreset::Original {
             HwAccelKind::None
         } else {
             self.hwaccel
         };
 
-        let spec = TranscodeJobSpec {
+        let mut spec = TranscodeJobSpec {
             input,
             output_dir: work_dir.clone(),
             preset,
@@ -838,28 +1213,55 @@ impl TranscodeManager {
             render_device: DEFAULT_RENDER_DEVICE.to_string(),
             start_secs,
             segment_secs: DEFAULT_HLS_SEGMENT_SECS,
+            segment_format,
         };
-        let args = build_ffmpeg_hls_args(&spec);
 
-        let child = if self.spawn_process {
-            let mut cmd = Command::new(&self.ffmpeg_path);
-            cmd.args(&args)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .kill_on_drop(true);
-            match cmd.spawn() {
-                Ok(child) => Some(child),
+        let (child, stderr_buf, stderr_task) = if self.spawn_process {
+            match self.spawn_ffmpeg_and_wait_ready(&spec, &session_id).await {
+                Ok((c, buf, task)) => (Some(c), buf, task),
+                Err(hw_err) if effective_hw != HwAccelKind::None => {
+                    let fallback_enc = self.fallback_software_encoder();
+                    warn!(
+                        session_id = %session_id,
+                        hwaccel = effective_hw.as_str(),
+                        software_encoder = %fallback_enc,
+                        error = %hw_err,
+                        "hardware transcode failed; retrying with software encoder fallback"
+                    );
+                    // Remove any partial segment artifacts before retrying on software encoder.
+                    if let Ok(entries) = std::fs::read_dir(&work_dir) {
+                        for entry in entries.flatten() {
+                            if entry.file_name() != "master.m3u8" {
+                                let _ = std::fs::remove_file(entry.path());
+                            }
+                        }
+                    }
+                    effective_hw = HwAccelKind::None;
+                    spec.hwaccel = HwAccelKind::None;
+                    spec.software_encoder = fallback_enc;
+                    match self.spawn_ffmpeg_and_wait_ready(&spec, &session_id).await {
+                        Ok((c, buf, task)) => (Some(c), buf, task),
+                        Err(sw_err) => {
+                            let _ = std::fs::remove_dir_all(&work_dir);
+                            if let Some(cb) = on_cleanup.take() {
+                                cb();
+                            }
+                            return Err(FiraError::internal(format!(
+                                "HLS transcode failed (hw: {hw_err}; sw fallback: {sw_err})"
+                            )));
+                        }
+                    }
+                }
                 Err(err) => {
                     let _ = std::fs::remove_dir_all(&work_dir);
-                    return Err(FiraError::internal(format!(
-                        "failed to spawn ffmpeg ('{}'): {err}",
-                        self.ffmpeg_path
-                    )));
+                    if let Some(cb) = on_cleanup.take() {
+                        cb();
+                    }
+                    return Err(FiraError::internal(err));
                 }
             }
         } else {
-            None
+            (None, Arc::new(Mutex::new(String::new())), None)
         };
 
         let now = Instant::now();
@@ -869,6 +1271,9 @@ impl TranscodeManager {
             work_dir,
             last_accessed: now,
             child,
+            stderr_buf,
+            stderr_task,
+            on_cleanup,
         };
 
         {
@@ -881,6 +1286,7 @@ impl TranscodeManager {
             session_id = %session_id,
             quality = preset.as_str(),
             hwaccel = effective_hw.as_str(),
+            segment_format = segment_format.as_str(),
             "created HLS transcode session"
         );
 
@@ -898,21 +1304,51 @@ impl TranscodeManager {
         let clean_id = validate_session_id(session_id)?;
         let clean_seg = validate_segment_name(segment)?;
 
-        let work_dir = {
+        let (work_dir, stderr_buf) = {
             let mut guard = self.sessions.lock().await;
             let session = guard
                 .map
                 .get_mut(clean_id)
                 .ok_or_else(|| FiraError::not_found("transcode session not found"))?;
             session.last_accessed = Instant::now();
-            session.work_dir.clone()
+            (session.work_dir.clone(), Arc::clone(&session.stderr_buf))
         };
 
-        resolve_session_file(&work_dir, clean_seg)
+        let work_dir_clone = work_dir.clone();
+        let seg_owned = clean_seg.to_string();
+        let resolved =
+            tokio::task::spawn_blocking(move || resolve_session_file(&work_dir_clone, &seg_owned))
+                .await
+                .map_err(|e| FiraError::internal(format!("resolve artifact task error: {e}")))?;
+
+        if let Err(err) = resolved {
+            // Surface diagnostic context when FFmpeg died before writing index.m3u8.
+            if clean_seg == "index.m3u8" {
+                let diag = stderr_buf.lock().await.clone();
+                if !diag.trim().is_empty() {
+                    warn!(
+                        session_id = %clean_id,
+                        stderr = %summarize_stderr(&diag),
+                        "index.m3u8 unavailable for transcode session"
+                    );
+                }
+            }
+            return Err(err);
+        }
+        resolved
     }
 
     /// Return the `master.m3u8` contents for an active session and refresh its idle timer.
     pub async fn master_playlist(&self, session_id: &str) -> Result<String> {
+        self.master_playlist_with_token(session_id, None).await
+    }
+
+    /// Return the `master.m3u8` contents for an active session with optional `?token=` propagation.
+    pub async fn master_playlist_with_token(
+        &self,
+        session_id: &str,
+        token: Option<&str>,
+    ) -> Result<String> {
         let clean_id = validate_session_id(session_id)?;
         let mut guard = self.sessions.lock().await;
         let session = guard
@@ -920,7 +1356,7 @@ impl TranscodeManager {
             .get_mut(clean_id)
             .ok_or_else(|| FiraError::not_found("transcode session not found"))?;
         session.last_accessed = Instant::now();
-        Ok(render_master_playlist(session.preset))
+        Ok(render_master_playlist_with_token(session.preset, token))
     }
 
     /// Terminate and clean up a single session. Returns `true` if the session existed.
@@ -1040,6 +1476,7 @@ mod tests {
             render_device: DEFAULT_RENDER_DEVICE.to_string(),
             start_secs: None,
             segment_secs: 4,
+            segment_format: HlsSegmentFormat::Ts,
         }
     }
 
@@ -1275,6 +1712,163 @@ mod tests {
 
         let _ = mgr.delete_session(&s2.session_id).await;
         let _ = mgr.delete_session(&s3.session_id).await;
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rewrites_master_and_variant_hls_playlists_with_token() {
+        let master = render_master_playlist_with_token(QualityPreset::P720, Some("tok+en/1="));
+        assert!(master.contains("index.m3u8?token=tok%2Ben%2F1%3D"));
+
+        let variant = concat!(
+            "#EXTM3U\n",
+            "#EXT-X-VERSION:7\n",
+            "#EXT-X-MAP:URI=\"init.mp4\"\n",
+            "#EXTINF:4.000,\n",
+            "seg_00000.m4s\n",
+            "#EXTINF:4.000,\n",
+            "seg_00001.m4s\n",
+            "#EXT-X-ENDLIST\n"
+        );
+        let rewritten = rewrite_hls_playlist_uris(variant, "abc123");
+        assert!(rewritten.contains("#EXT-X-MAP:URI=\"init.mp4?token=abc123\""));
+        assert!(rewritten.contains("\nseg_00000.m4s?token=abc123\n"));
+        assert!(rewritten.contains("\nseg_00001.m4s?token=abc123\n"));
+        // Idempotent when token is already present.
+        assert_eq!(rewrite_hls_playlist_uris(&rewritten, "abc123"), rewritten);
+    }
+
+    #[tokio::test]
+    async fn cleanup_callback_fires_on_delete_reap_and_drop() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let tmp = std::env::temp_dir().join(format!(
+            "fira_node_transcode_cleanup_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let caps = HwAccelCapabilities {
+            configured: HwAccelKind::None,
+            active: HwAccelKind::None,
+            ffmpeg_available: false,
+            detected_encoders: vec![],
+            software_encoder: "libx264".into(),
+        };
+
+        let released = Arc::new(AtomicUsize::new(0));
+        {
+            let mgr = TranscodeManager::new_dry_run(&tmp, &caps).unwrap();
+
+            let r1 = Arc::clone(&released);
+            let s1 = mgr
+                .create_session_with_options(
+                    "/media/a.mkv".into(),
+                    QualityPreset::P720,
+                    None,
+                    HlsSegmentFormat::Ts,
+                    Some(Box::new(move || {
+                        r1.fetch_add(1, Ordering::SeqCst);
+                    })),
+                )
+                .await
+                .unwrap();
+            assert!(mgr.delete_session(&s1.session_id).await.unwrap());
+            assert_eq!(released.load(Ordering::SeqCst), 1);
+
+            let r2 = Arc::clone(&released);
+            let _s2 = mgr
+                .create_session_with_options(
+                    "/media/b.mkv".into(),
+                    QualityPreset::P720,
+                    None,
+                    HlsSegmentFormat::Ts,
+                    Some(Box::new(move || {
+                        r2.fetch_add(1, Ordering::SeqCst);
+                    })),
+                )
+                .await
+                .unwrap();
+            // Dropping TranscodeManager without explicit delete must still fire cleanup once.
+        }
+        assert_eq!(released.load(Ordering::SeqCst), 2);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn waits_for_index_readiness_and_falls_back_from_hwaccel_to_libx264() {
+        let tmp = std::env::temp_dir().join(format!(
+            "fira_node_transcode_fallback_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        #[cfg(windows)]
+        let fake_ffmpeg = {
+            let p = tmp.join("fake_ffmpeg.cmd");
+            // Fail on h264_nvenc with stderr message; succeed on libx264 and write index.m3u8.
+            let script = "@echo off\r\n\
+echo %* | findstr /C:\"h264_nvenc\" >nul\r\n\
+if not errorlevel 1 (\r\n\
+  echo NVENC driver unavailable 1>&2\r\n\
+  exit /b 1\r\n\
+)\r\n\
+for %%A in (%*) do set LAST=%%~A\r\n\
+echo #EXTM3U> \"%LAST%\"\r\n\
+echo #EXTINF:4.0,>> \"%LAST%\"\r\n\
+echo seg_00000.ts>> \"%LAST%\"\r\n\
+exit /b 0\r\n";
+            std::fs::write(&p, script).unwrap();
+            p.to_string_lossy().to_string()
+        };
+
+        #[cfg(unix)]
+        let fake_ffmpeg = {
+            use std::os::unix::fs::PermissionsExt;
+            let p = tmp.join("fake_ffmpeg.sh");
+            let script = "#!/bin/sh\n\
+for arg in \"$@\"; do\n\
+  if [ \"$arg\" = \"h264_nvenc\" ]; then\n\
+    echo 'NVENC driver unavailable' >&2\n\
+    exit 1\n\
+  fi\n\
+  last=\"$arg\"\n\
+done\n\
+printf '#EXTM3U\\n#EXTINF:4.0,\\nseg_00000.ts\\n' > \"$last\"\n\
+exit 0\n";
+            std::fs::write(&p, script).unwrap();
+            let mut perms = std::fs::metadata(&p).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&p, perms).unwrap();
+            p.to_string_lossy().to_string()
+        };
+
+        let caps = HwAccelCapabilities {
+            configured: HwAccelKind::Nvenc,
+            active: HwAccelKind::Nvenc,
+            ffmpeg_available: true,
+            detected_encoders: vec!["h264_nvenc".into(), "libx264".into()],
+            software_encoder: "libx264".into(),
+        };
+        let mgr = TranscodeManager::new(&tmp, fake_ffmpeg, &caps)
+            .unwrap()
+            .with_startup_timeout(Duration::from_secs(3));
+
+        let info = mgr
+            .create_session("/media/hdr.mkv".into(), QualityPreset::P720, None)
+            .await
+            .unwrap();
+        // Confirmed automatic fallback to software encoder!
+        assert_eq!(info.hwaccel, HwAccelKind::None);
+        // index.m3u8 is already ready without immediate 404 race!
+        let idx_path = mgr
+            .resolve_artifact(&info.session_id, "index.m3u8")
+            .await
+            .unwrap();
+        assert!(std::fs::read_to_string(idx_path)
+            .unwrap()
+            .contains("seg_00000.ts"));
+
+        let _ = mgr.delete_session(&info.session_id).await;
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

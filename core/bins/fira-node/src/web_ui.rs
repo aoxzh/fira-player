@@ -829,6 +829,12 @@ button:disabled {
     info: null,
     activeItem: null,
     activeTranscodeSessionId: null,
+    activeHls: null,
+    activeMseAbort: null,
+    activeMseUrl: null,
+    activeStreamMode: "direct",
+    activeHlsStartSecs: 0,
+    hlsJsLoadPromise: null,
     lastProgressSentAt: 0,
     searchTimer: null
   };
@@ -1309,9 +1315,167 @@ button:disabled {
     }
   }
 
+  function destroyClientHlsPipelines() {
+    if (state.activeHls) {
+      try { state.activeHls.destroy(); } catch (_) {}
+      state.activeHls = null;
+    }
+    if (state.activeMseAbort) {
+      try { state.activeMseAbort.abort(); } catch (_) {}
+      state.activeMseAbort = null;
+    }
+    if (state.activeMseUrl) {
+      try { URL.revokeObjectURL(state.activeMseUrl); } catch (_) {}
+      state.activeMseUrl = null;
+    }
+  }
+
+  function ensureHlsJs() {
+    if (typeof window.Hls === "function") {
+      return Promise.resolve(window.Hls);
+    }
+    if (state.hlsJsLoadPromise) {
+      return state.hlsJsLoadPromise;
+    }
+    state.hlsJsLoadPromise = new Promise((resolve) => {
+      const script = document.createElement("script");
+      script.src = "/web/vendor/hls.min.js";
+      script.async = true;
+      script.onload = () => resolve(typeof window.Hls === "function" ? window.Hls : null);
+      script.onerror = () => resolve(null);
+      document.head.appendChild(script);
+    });
+    return state.hlsJsLoadPromise;
+  }
+
+  function resolveRelativeUrl(baseUrl, ref) {
+    try {
+      return new URL(ref, new URL(baseUrl, window.location.href)).pathname +
+        new URL(ref, new URL(baseUrl, window.location.href)).search;
+    } catch (_) {
+      return ref;
+    }
+  }
+
+  function parseM3u8Entries(text) {
+    let initUri = null;
+    const segments = [];
+    let ended = false;
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (line === "#EXT-X-ENDLIST") {
+        ended = true;
+      } else if (line.startsWith("#EXT-X-MAP:")) {
+        const match = line.match(/URI="([^"]+)"/);
+        if (match && match[1]) initUri = match[1];
+      } else if (!line.startsWith("#")) {
+        segments.push(line);
+      }
+    }
+    return { initUri, segments, ended };
+  }
+
+  async function startMseFmp4Hls(video, masterUrl, statusEl) {
+    const abort = new AbortController();
+    state.activeMseAbort = abort;
+    const mime = 'video/mp4; codecs="avc1.640028, mp4a.40.2"';
+    const mediaSource = new MediaSource();
+    const objUrl = URL.createObjectURL(mediaSource);
+    state.activeMseUrl = objUrl;
+    video.src = objUrl;
+
+    const token = getToken();
+    const fetchHeaders = token ? { "Authorization": "Bearer " + token } : {};
+
+    const masterResp = await fetch(masterUrl, { headers: fetchHeaders, signal: abort.signal });
+    if (!masterResp.ok) throw new Error("Master playlist HTTP " + masterResp.status);
+    const masterText = await masterResp.text();
+    const masterLines = masterText.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+    if (masterLines.length === 0) throw new Error("Empty HLS master playlist");
+    const variantUrl = resolveRelativeUrl(masterUrl, masterLines[0]);
+
+    await new Promise((resolve, reject) => {
+      if (mediaSource.readyState === "open") { resolve(); return; }
+      mediaSource.addEventListener("sourceopen", resolve, { once: true });
+      abort.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+    });
+
+    const sourceBuffer = mediaSource.addSourceBuffer(mime);
+    const appendChunk = (buf) => new Promise((resolve, reject) => {
+      if (abort.signal.aborted) { reject(new Error("aborted")); return; }
+      const onEnd = () => {
+        sourceBuffer.removeEventListener("error", onErr);
+        resolve();
+      };
+      const onErr = () => {
+        sourceBuffer.removeEventListener("updateend", onEnd);
+        reject(new Error("MSE append failed"));
+      };
+      sourceBuffer.addEventListener("updateend", onEnd, { once: true });
+      sourceBuffer.addEventListener("error", onErr, { once: true });
+      sourceBuffer.appendBuffer(buf);
+    });
+
+    let initAppended = false;
+    const seen = new Set();
+    let startedPlay = false;
+
+    const pollLoop = async () => {
+      let emptyPolls = 0;
+      while (!abort.signal.aborted) {
+        const plResp = await fetch(variantUrl, { headers: fetchHeaders, signal: abort.signal });
+        if (plResp.status === 404 && emptyPolls < 20) {
+          emptyPolls++;
+          await new Promise((r) => setTimeout(r, 300));
+          continue;
+        }
+        if (!plResp.ok) throw new Error("Variant playlist HTTP " + plResp.status);
+        const parsed = parseM3u8Entries(await plResp.text());
+        if (parsed.initUri && !initAppended) {
+          const initUrl = resolveRelativeUrl(variantUrl, parsed.initUri);
+          const initResp = await fetch(initUrl, { headers: fetchHeaders, signal: abort.signal });
+          if (!initResp.ok) throw new Error("Init segment HTTP " + initResp.status);
+          await appendChunk(await initResp.arrayBuffer());
+          initAppended = true;
+        }
+        let appendedAny = false;
+        for (const seg of parsed.segments) {
+          if (abort.signal.aborted) return;
+          if (seen.has(seg)) continue;
+          const segUrl = resolveRelativeUrl(variantUrl, seg);
+          const segResp = await fetch(segUrl, { headers: fetchHeaders, signal: abort.signal });
+          if (!segResp.ok) break;
+          await appendChunk(await segResp.arrayBuffer());
+          seen.add(seg);
+          appendedAny = true;
+          if (!startedPlay) {
+            startedPlay = true;
+            video.play().catch(() => {});
+          }
+        }
+        if (parsed.ended) {
+          if (mediaSource.readyState === "open" && !sourceBuffer.updating) {
+            try { mediaSource.endOfStream(); } catch (_) {}
+          }
+          return;
+        }
+        await new Promise((r) => setTimeout(r, appendedAny ? 400 : 1000));
+      }
+    };
+
+    pollLoop().catch((err) => {
+      if (!abort.signal.aborted) {
+        statusEl.textContent = "HLS playback error: " + err.message;
+      }
+    });
+  }
+
   async function cleanupTranscodeSession() {
+    destroyClientHlsPipelines();
     const sid = state.activeTranscodeSessionId;
     state.activeTranscodeSessionId = null;
+    state.activeHlsStartSecs = 0;
     if (!sid) return;
     try {
       await apiFetch("/api/v1/transcode/" + encodeURIComponent(sid), { method: "DELETE" });
@@ -1325,10 +1489,14 @@ button:disabled {
     if (!item || !profile || !video) return;
     const now = Date.now();
     if (!force && now - state.lastProgressSentAt < 10000) return;
-    const posMs = Math.floor((video.currentTime || 0) * 1000);
-    const durMs = Number.isFinite(video.duration) && video.duration > 0
-      ? Math.floor(video.duration * 1000)
-      : (item.duration_ms || 0);
+    const offsetSecs = state.activeStreamMode === "hls" ? (state.activeHlsStartSecs || 0) : 0;
+    const rawTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+    const posMs = Math.floor((rawTime + offsetSecs) * 1000);
+    const itemDurMs = item.duration_ms || 0;
+    const videoDurMs = Number.isFinite(video.duration) && video.duration > 0
+      ? Math.floor((video.duration + offsetSecs) * 1000)
+      : 0;
+    const durMs = itemDurMs > 0 ? Math.max(itemDurMs, videoDurMs) : videoDurMs;
     if (posMs <= 0 && !force) return;
     state.lastProgressSentAt = now;
     try {
@@ -1355,28 +1523,74 @@ button:disabled {
     const quality = document.getElementById("hlsQualitySelect").value;
     const token = getToken();
     const tokenSuffix = token ? "?token=" + encodeURIComponent(token) : "";
+    state.activeStreamMode = mode;
 
     if (mode === "hls") {
       status.textContent = "Starting HLS session (" + quality + ")...";
       try {
         const startSecs = item.position_ms > 0 ? Math.floor(item.position_ms / 1000) : 0;
+        const canNativeHls = Boolean(
+          video.canPlayType("application/vnd.apple.mpegurl") ||
+          video.canPlayType("application/x-mpegURL")
+        );
+        const HlsCtor = canNativeHls ? null : await ensureHlsJs();
+        const canHlsJs = Boolean(HlsCtor && typeof HlsCtor.isSupported === "function" && HlsCtor.isSupported());
+        const canMseFmp4 = !canNativeHls && !canHlsJs &&
+          typeof MediaSource !== "undefined" &&
+          typeof MediaSource.isTypeSupported === "function" &&
+          MediaSource.isTypeSupported('video/mp4; codecs="avc1.640028, mp4a.40.2"');
+
+        if (!canNativeHls && !canHlsJs && !canMseFmp4) {
+          status.textContent = "Browser lacks HLS/MSE support; switch to Direct Stream.";
+          return;
+        }
+
         const session = await apiFetch("/api/v1/transcode/sessions", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             item_id: item.id,
             quality: quality,
-            start_secs: startSecs > 0 ? startSecs : undefined
+            start_secs: startSecs > 0 ? startSecs : undefined,
+            segment_format: canMseFmp4 ? "fmp4" : "ts"
           })
         });
         state.activeTranscodeSessionId = session.session_id;
-        video.src = "/api/v1/transcode/" + encodeURIComponent(session.session_id) + "/master.m3u8" + tokenSuffix;
-        status.textContent = "HLS session " + session.session_id.slice(0, 8) + " (" + quality + ")";
-        video.play().catch(() => {});
+        state.activeHlsStartSecs = startSecs;
+        const masterUrl = "/api/v1/transcode/" + encodeURIComponent(session.session_id) + "/master.m3u8" + tokenSuffix;
+
+        if (canHlsJs) {
+          const hls = new HlsCtor({
+            enableWorker: false,
+            xhrSetup: (xhr) => {
+              if (token) xhr.setRequestHeader("Authorization", "Bearer " + token);
+            }
+          });
+          state.activeHls = hls;
+          hls.loadSource(masterUrl);
+          hls.attachMedia(video);
+          hls.on(HlsCtor.Events.MANIFEST_PARSED, () => {
+            video.play().catch(() => {});
+          });
+          hls.on(HlsCtor.Events.ERROR, (_ev, data) => {
+            if (data && data.fatal) {
+              status.textContent = "HLS error: " + (data.details || data.type || "fatal");
+            }
+          });
+          status.textContent = "HLS.js session " + session.session_id.slice(0, 8) + " (" + quality + ")";
+        } else if (canNativeHls) {
+          video.src = masterUrl;
+          status.textContent = "Native HLS session " + session.session_id.slice(0, 8) + " (" + quality + ")";
+          video.play().catch(() => {});
+        } else {
+          status.textContent = "MSE fMP4 HLS session " + session.session_id.slice(0, 8) + " (" + quality + ")";
+          await startMseFmp4Hls(video, masterUrl, status);
+        }
       } catch (err) {
         status.textContent = "HLS unavailable: " + err.message;
       }
     } else {
+      state.activeHlsStartSecs = 0;
       video.src = "/api/v1/items/" + item.id + "/stream" + tokenSuffix;
       status.textContent = "Direct stream ready";
       if (item.position_ms > 0) {

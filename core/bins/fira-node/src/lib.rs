@@ -20,8 +20,9 @@ pub mod syncplay;
 pub mod transcode;
 pub mod web_ui;
 
+use crate::auth::BearerAuth;
 use crate::config::NodeConfig;
-use crate::routes::{build_router, AppState};
+use crate::routes::{build_router, AppState, PinRateLimiter};
 use crate::scanner::{ScanManager, ScannerOptions};
 use crate::sync_hub::SyncHub;
 use crate::syncplay::SyncPlayHub;
@@ -128,6 +129,8 @@ pub async fn init_app_with_mode(
     };
 
     let syncplay = Arc::new(SyncPlayHub::new());
+    let auth = Arc::new(BearerAuth::new(config.token.as_deref()));
+    let pin_rate_limiter = Arc::new(PinRateLimiter::default());
 
     let state = AppState {
         config: Arc::new(config),
@@ -138,6 +141,8 @@ pub async fn init_app_with_mode(
         scanner,
         transcoder,
         hwaccel_caps,
+        auth,
+        pin_rate_limiter,
     };
     let router = build_router(state.clone());
     Ok((state, router))

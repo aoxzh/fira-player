@@ -581,6 +581,51 @@ pub fn trickplay_bif_path_for(video_path: &Path) -> PathBuf {
     video_path.with_extension("bif")
 }
 
+/// Compute the writable fallback `.bif` path under `<data_dir>/trickplay/` for read-only mounts.
+pub fn trickplay_fallback_bif_path(data_dir: &Path, key: &str) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(key.as_bytes());
+    let mut hex = String::with_capacity(32);
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    for &b in &digest[..16] {
+        hex.push(HEX[(b >> 4) as usize] as char);
+        hex.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    data_dir.join("trickplay").join(format!("{hex}.bif"))
+}
+
+/// Atomically write a BIF Trickplay archive next to `video_path`, falling back to
+/// `<data_dir>/trickplay/` when the media mount is read-only.
+pub fn write_trickplay_bif_with_fallback(
+    video_path: &Path,
+    data_dir: Option<&Path>,
+    fallback_key: &str,
+    interval_secs: u32,
+    jpeg_frames: &[Vec<u8>],
+) -> Result<PathBuf> {
+    match write_trickplay_bif_atomic(video_path, interval_secs, jpeg_frames) {
+        Ok(path) => Ok(path),
+        Err(sidecar_err) => {
+            let Some(root) = data_dir else {
+                return Err(sidecar_err);
+            };
+            let target = trickplay_fallback_bif_path(root, fallback_key);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let interval_ms = interval_secs.max(1).saturating_mul(1000);
+            let bytes = encode_bif_from_frames(interval_ms, jpeg_frames)?;
+            let tmp = target.with_extension(format!("bif.tmp.{}", uuid::Uuid::new_v4().simple()));
+            std::fs::write(&tmp, &bytes)?;
+            if let Err(err) = std::fs::rename(&tmp, &target) {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(err.into());
+            }
+            Ok(target)
+        }
+    }
+}
+
 /// Returns `true` if a `.bif` or `.trickplay.vtt` sidecar already exists next to `video_path`.
 pub fn has_existing_trickplay_sidecar(video_path: &Path) -> bool {
     if trickplay_bif_path_for(video_path).is_file() {

@@ -1,19 +1,25 @@
 #include "smtc_controller.h"
 
 #include <roapi.h>
+#include <shcore.h>
 #include <systemmediatransportcontrolsinterop.h>
 #include <windows.foundation.h>
 #include <windows.media.h>
+#include <windows.storage.h>
+#include <windows.storage.streams.h>
 #include <wrl/client.h>
 #include <wrl/event.h>
 #include <wrl/wrappers/corewrappers.h>
 
 #include <algorithm>
+#include <cctype>
 #include <utility>
 
 namespace {
 
 using ABI::Windows::Foundation::ITypedEventHandler;
+using ABI::Windows::Foundation::IUriRuntimeClass;
+using ABI::Windows::Foundation::IUriRuntimeClassFactory;
 using ABI::Windows::Foundation::TimeSpan;
 using ABI::Windows::Media::IPlaybackPositionChangeRequestedEventArgs;
 using ABI::Windows::Media::ISystemMediaTransportControls;
@@ -28,12 +34,18 @@ using ABI::Windows::Media::PlaybackPositionChangeRequestedEventArgs;
 using ABI::Windows::Media::SystemMediaTransportControls;
 using ABI::Windows::Media::SystemMediaTransportControlsButton;
 using ABI::Windows::Media::SystemMediaTransportControlsButtonPressedEventArgs;
+using ABI::Windows::Storage::FileAccessMode_Read;
+using ABI::Windows::Storage::Streams::IRandomAccessStream;
+using ABI::Windows::Storage::Streams::IRandomAccessStreamReference;
+using ABI::Windows::Storage::Streams::IRandomAccessStreamReferenceStatics;
 using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
 using Microsoft::WRL::Wrappers::HStringReference;
 
 constexpr int64_t kTicksPerMillisecond = 10000;
 constexpr int64_t kSeekStepMs = 10000;
+constexpr size_t kMaxArtworkSourceLength = 2048;
+constexpr uint64_t kMaxLocalArtworkBytes = 16ULL * 1024ULL * 1024ULL;
 
 std::wstring Utf8ToWide(const std::string& utf8) {
   if (utf8.empty()) return {};
@@ -44,6 +56,191 @@ std::wstring Utf8ToWide(const std::string& utf8) {
   ::MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), static_cast<int>(utf8.size()),
                         wide.data(), len);
   return wide;
+}
+
+std::string TrimAscii(const std::string& input) {
+  const auto first = input.find_first_not_of(" \t\r\n");
+  if (first == std::string::npos) return {};
+  const auto last = input.find_last_not_of(" \t\r\n");
+  return input.substr(first, last - first + 1);
+}
+
+bool HasControlChars(const std::string& s) {
+  for (unsigned char c : s) {
+    if (c < 0x20 || c == 0x7F) return true;
+  }
+  return false;
+}
+
+bool StartsWithCaseInsensitive(const std::string& s, const char* prefix) {
+  const size_t n = std::strlen(prefix);
+  if (s.size() < n) return false;
+  for (size_t i = 0; i < n; ++i) {
+    if (std::tolower(static_cast<unsigned char>(s[i])) !=
+        std::tolower(static_cast<unsigned char>(prefix[i]))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool IsSafeHttpArtworkUrl(const std::string& url) {
+  if (url.size() > kMaxArtworkSourceLength || HasControlChars(url)) {
+    return false;
+  }
+  size_t scheme_end = url.find("://");
+  if (scheme_end == std::string::npos) return false;
+  const size_t authority_start = scheme_end + 3;
+  const size_t authority_end = url.find_first_of("/?#", authority_start);
+  const std::string authority =
+      url.substr(authority_start, authority_end == std::string::npos
+                                      ? std::string::npos
+                                      : authority_end - authority_start);
+  if (authority.empty() || authority.find('@') != std::string::npos) {
+    return false;
+  }
+
+  std::string host = authority;
+  if (!host.empty() && host.front() == '[') {
+    const size_t close = host.find(']');
+    if (close == std::string::npos) return false;
+    host = host.substr(1, close - 1);
+  } else {
+    const size_t colon = host.rfind(':');
+    if (colon != std::string::npos) {
+      host = host.substr(0, colon);
+    }
+  }
+  std::transform(host.begin(), host.end(), host.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  if (host.empty() || host == "0.0.0.0" || host == "::" ||
+      host == "metadata.google.internal" || host == "metadata.goog" ||
+      host.rfind("169.254.", 0) == 0 || host.rfind("fe80", 0) == 0 ||
+      host.find("::ffff:169.254.") != std::string::npos) {
+    return false;
+  }
+  return true;
+}
+
+int HexNibble(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
+std::string DecodeFileUriToLocalPath(const std::string& uri) {
+  std::string body = uri.substr(7);  // strip "file://"
+  if (StartsWithCaseInsensitive(body, "localhost/")) {
+    body = body.substr(9);
+  }
+  // Windows file:///C:/... -> C:/...
+  if (body.size() >= 3 && body[0] == '/' &&
+      std::isalpha(static_cast<unsigned char>(body[1])) && body[2] == ':') {
+    body = body.substr(1);
+  }
+  std::string decoded;
+  decoded.reserve(body.size());
+  for (size_t i = 0; i < body.size(); ++i) {
+    if (body[i] == '%' && i + 2 < body.size()) {
+      int hi = HexNibble(body[i + 1]);
+      int lo = HexNibble(body[i + 2]);
+      if (hi >= 0 && lo >= 0) {
+        decoded.push_back(static_cast<char>((hi << 4) | lo));
+        i += 2;
+        continue;
+      }
+    }
+    decoded.push_back(body[i] == '/' ? '\\' : body[i]);
+  }
+  return decoded;
+}
+
+ComPtr<IRandomAccessStreamReference> CreateThumbnailReference(
+    const std::string& raw_artwork) {
+  const std::string trimmed = TrimAscii(raw_artwork);
+  if (trimmed.empty() || trimmed.size() > kMaxArtworkSourceLength ||
+      HasControlChars(trimmed)) {
+    return nullptr;
+  }
+
+  ComPtr<IRandomAccessStreamReferenceStatics> stream_ref_statics;
+  HStringReference stream_ref_class(
+      RuntimeClass_Windows_Storage_Streams_RandomAccessStreamReference);
+  if (FAILED(::RoGetActivationFactory(stream_ref_class.Get(),
+                                      IID_PPV_ARGS(&stream_ref_statics))) ||
+      !stream_ref_statics) {
+    return nullptr;
+  }
+
+  if (StartsWithCaseInsensitive(trimmed, "http://") ||
+      StartsWithCaseInsensitive(trimmed, "https://")) {
+    if (!IsSafeHttpArtworkUrl(trimmed)) {
+      return nullptr;
+    }
+    const std::wstring wide_url = Utf8ToWide(trimmed);
+    if (wide_url.empty()) return nullptr;
+
+    ComPtr<IUriRuntimeClassFactory> uri_factory;
+    HStringReference uri_class(RuntimeClass_Windows_Foundation_Uri);
+    if (FAILED(::RoGetActivationFactory(uri_class.Get(),
+                                        IID_PPV_ARGS(&uri_factory))) ||
+        !uri_factory) {
+      return nullptr;
+    }
+    ComPtr<IUriRuntimeClass> winrt_uri;
+    HStringReference url_ref(wide_url.c_str(),
+                             static_cast<UINT32>(wide_url.size()));
+    if (FAILED(uri_factory->CreateUri(url_ref.Get(), &winrt_uri)) ||
+        !winrt_uri) {
+      return nullptr;
+    }
+    ComPtr<IRandomAccessStreamReference> thumb_ref;
+    if (SUCCEEDED(stream_ref_statics->CreateFromUri(winrt_uri.Get(),
+                                                    &thumb_ref))) {
+      return thumb_ref;
+    }
+    return nullptr;
+  }
+
+  std::string local_path = trimmed;
+  if (StartsWithCaseInsensitive(trimmed, "file://")) {
+    local_path = DecodeFileUriToLocalPath(trimmed);
+  }
+  if (local_path.empty() || HasControlChars(local_path)) {
+    return nullptr;
+  }
+
+  const std::wstring wide_path = Utf8ToWide(local_path);
+  if (wide_path.empty()) return nullptr;
+
+  WIN32_FILE_ATTRIBUTE_DATA attr{};
+  if (!::GetFileAttributesExW(wide_path.c_str(), GetFileExInfoStandard,
+                              &attr)) {
+    return nullptr;
+  }
+  if ((attr.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+    return nullptr;
+  }
+  const uint64_t file_size =
+      (static_cast<uint64_t>(attr.nFileSizeHigh) << 32) | attr.nFileSizeLow;
+  if (file_size == 0 || file_size > kMaxLocalArtworkBytes) {
+    return nullptr;
+  }
+
+  ComPtr<IRandomAccessStream> file_stream;
+  if (FAILED(::CreateRandomAccessStreamOnFile(
+          wide_path.c_str(), static_cast<DWORD>(FileAccessMode_Read),
+          IID_PPV_ARGS(&file_stream))) ||
+      !file_stream) {
+    return nullptr;
+  }
+  ComPtr<IRandomAccessStreamReference> thumb_ref;
+  if (SUCCEEDED(stream_ref_statics->CreateFromStream(file_stream.Get(),
+                                                     &thumb_ref))) {
+    return thumb_ref;
+  }
+  return nullptr;
 }
 
 }  // namespace
@@ -229,6 +426,10 @@ bool SmtcController::StartSession(const SessionParams& params) {
   if (!impl_->smtc) return false;
 
   cached_duration_ms_ = std::max<int64_t>(0, params.duration_ms);
+  cached_title_ = params.title.empty() ? "Fira Player" : params.title;
+  cached_subtitle_ = params.subtitle;
+  cached_artwork_path_ = TrimAscii(params.artwork_path);
+
   impl_->smtc->put_IsEnabled(TRUE);
   impl_->smtc->put_IsPlayEnabled(TRUE);
   impl_->smtc->put_IsPauseEnabled(TRUE);
@@ -238,8 +439,8 @@ bool SmtcController::StartSession(const SessionParams& params) {
   impl_->smtc->put_IsNextEnabled(params.can_skip_next ? TRUE : FALSE);
   impl_->smtc->put_IsPreviousEnabled(params.can_skip_prev ? TRUE : FALSE);
 
-  PushMetadata(params.title.empty() ? "Fira Player" : params.title,
-               params.subtitle);
+  PushMetadata(cached_title_, cached_subtitle_, cached_artwork_path_,
+               /*update_thumbnail=*/true);
   PushPlaybackState(params.is_playing, params.position_ms, params.speed,
                     params.can_skip_next, params.can_skip_prev);
   PushTimeline(params.position_ms, cached_duration_ms_);
@@ -255,9 +456,31 @@ bool SmtcController::UpdatePlaybackState(const PlaybackStateParams& params) {
   if (params.duration_ms.has_value()) {
     cached_duration_ms_ = std::max<int64_t>(0, *params.duration_ms);
   }
-  if (params.title.has_value() || params.subtitle.has_value()) {
-    PushMetadata(params.title.value_or("Fira Player"),
-                 params.subtitle.value_or(""));
+  bool metadata_changed = false;
+  bool thumbnail_changed = false;
+  if (params.title.has_value()) {
+    const std::string next_title =
+        params.title->empty() ? "Fira Player" : *params.title;
+    if (next_title != cached_title_) {
+      cached_title_ = next_title;
+      metadata_changed = true;
+    }
+  }
+  if (params.subtitle.has_value() && *params.subtitle != cached_subtitle_) {
+    cached_subtitle_ = *params.subtitle;
+    metadata_changed = true;
+  }
+  if (params.artwork_path.has_value()) {
+    const std::string next_artwork = TrimAscii(*params.artwork_path);
+    if (next_artwork != cached_artwork_path_) {
+      cached_artwork_path_ = next_artwork;
+      metadata_changed = true;
+      thumbnail_changed = true;
+    }
+  }
+  if (metadata_changed) {
+    PushMetadata(cached_title_, cached_subtitle_, cached_artwork_path_,
+                 thumbnail_changed);
   }
   PushPlaybackState(params.is_playing, params.position_ms, params.speed,
                     params.can_skip_next, params.can_skip_prev);
@@ -267,6 +490,9 @@ bool SmtcController::UpdatePlaybackState(const PlaybackStateParams& params) {
 
 bool SmtcController::StopSession() {
   cached_duration_ms_ = 0;
+  cached_title_ = "Fira Player";
+  cached_subtitle_.clear();
+  cached_artwork_path_.clear();
   if (!initialized_ || !impl_->smtc) return true;
 
   impl_->smtc->put_PlaybackStatus(
@@ -321,7 +547,9 @@ std::vector<SmtcController::ActionEvent> SmtcController::DrainPendingEvents() {
 }
 
 void SmtcController::PushMetadata(const std::string& title,
-                                  const std::string& subtitle) {
+                                  const std::string& subtitle,
+                                  const std::string& artwork_path,
+                                  bool update_thumbnail) {
   if (!impl_->smtc) return;
   ComPtr<ISystemMediaTransportControlsDisplayUpdater> updater;
   if (FAILED(impl_->smtc->get_DisplayUpdater(&updater)) || !updater) {
@@ -339,6 +567,15 @@ void SmtcController::PushMetadata(const std::string& title,
                                   static_cast<UINT32>(wide_subtitle.size()));
     video_props->put_Title(title_ref.Get());
     video_props->put_Subtitle(subtitle_ref.Get());
+  }
+  if (update_thumbnail) {
+    if (artwork_path.empty()) {
+      updater->put_Thumbnail(nullptr);
+    } else {
+      ComPtr<IRandomAccessStreamReference> thumb =
+          CreateThumbnailReference(artwork_path);
+      updater->put_Thumbnail(thumb.Get());
+    }
   }
   updater->Update();
 }

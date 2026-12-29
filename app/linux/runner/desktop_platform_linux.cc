@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 namespace {
@@ -346,6 +347,14 @@ void DesktopPlatformLinux::OnRootMethodCall(
       }
     } else if (std::strcmp(method_name, "Quit") == 0) {
       self->EmitMediaAction("stop", false, 0, false, 0);
+      if (self->window_ != nullptr) {
+        GtkApplication* app = gtk_window_get_application(self->window_);
+        if (app != nullptr) {
+          g_application_quit(G_APPLICATION(app));
+        } else {
+          gtk_window_close(self->window_);
+        }
+      }
     }
   }
   g_dbus_method_invocation_return_value(invocation, nullptr);
@@ -410,17 +419,36 @@ void DesktopPlatformLinux::OnPlayerMethodCall(
     } else if (std::strcmp(method_name, "Previous") == 0) {
       self->EmitMediaAction("previous", false, 0, false, 0);
     } else if (std::strcmp(method_name, "Seek") == 0 && parameters != nullptr) {
-      gint64 offset_us = 0;
-      g_variant_get(parameters, "(x)", &offset_us);
-      self->EmitMediaAction("seekRelative", false, 0, true, offset_us / 1000);
+      if (self->can_seek_) {
+        gint64 offset_us = 0;
+        g_variant_get(parameters, "(x)", &offset_us);
+        const int64_t offset_ms = offset_us / 1000;
+        int64_t target_ms = self->CurrentEstimatedPositionMs() + offset_ms;
+        if (target_ms < 0) target_ms = 0;
+        if (self->duration_ms_ > 0 && target_ms > self->duration_ms_) {
+          target_ms = self->duration_ms_;
+        }
+        self->position_ms_ = target_ms;
+        self->last_position_monotonic_us_ = g_get_monotonic_time();
+        self->EmitMprisSeeked(target_ms);
+        self->EmitMediaAction("seekRelative", false, 0, true, offset_ms);
+      }
     } else if (std::strcmp(method_name, "SetPosition") == 0 &&
                parameters != nullptr) {
-      const gchar* track_id = nullptr;
-      gint64 pos_us = 0;
-      g_variant_get(parameters, "(&ox)", &track_id, &pos_us);
-      (void)track_id;
-      int64_t pos_ms = pos_us > 0 ? (pos_us / 1000) : 0;
-      self->EmitMediaAction("seekTo", true, pos_ms, false, 0);
+      if (self->can_seek_) {
+        const gchar* track_id = nullptr;
+        gint64 pos_us = 0;
+        g_variant_get(parameters, "(&ox)", &track_id, &pos_us);
+        (void)track_id;
+        int64_t pos_ms = pos_us > 0 ? (pos_us / 1000) : 0;
+        if (self->duration_ms_ > 0 && pos_ms > self->duration_ms_) {
+          pos_ms = self->duration_ms_;
+        }
+        self->position_ms_ = pos_ms;
+        self->last_position_monotonic_us_ = g_get_monotonic_time();
+        self->EmitMprisSeeked(pos_ms);
+        self->EmitMediaAction("seekTo", true, pos_ms, false, 0);
+      }
     }
   }
   g_dbus_method_invocation_return_value(invocation, nullptr);
@@ -447,11 +475,11 @@ GVariant* DesktopPlatformLinux::OnPlayerGetProperty(
     return self->BuildMetadataVariant();
   }
   if (std::strcmp(property_name, "Volume") == 0) {
-    return g_variant_new_double(1.0);
+    return g_variant_new_double(self->volume_);
   }
   if (std::strcmp(property_name, "Position") == 0) {
-    const gint64 pos_us =
-        self->position_ms_ > 0 ? (self->position_ms_ * 1000) : 0;
+    const int64_t est_ms = self->CurrentEstimatedPositionMs();
+    const gint64 pos_us = est_ms > 0 ? (est_ms * 1000) : 0;
     return g_variant_new_int64(pos_us);
   }
   if (std::strcmp(property_name, "MinimumRate") == 0) {
@@ -466,9 +494,11 @@ GVariant* DesktopPlatformLinux::OnPlayerGetProperty(
   if (std::strcmp(property_name, "CanGoPrevious") == 0) {
     return g_variant_new_boolean(self->can_skip_prev_ ? TRUE : FALSE);
   }
+  if (std::strcmp(property_name, "CanSeek") == 0) {
+    return g_variant_new_boolean(self->can_seek_ ? TRUE : FALSE);
+  }
   if (std::strcmp(property_name, "CanPlay") == 0 ||
       std::strcmp(property_name, "CanPause") == 0 ||
-      std::strcmp(property_name, "CanSeek") == 0 ||
       std::strcmp(property_name, "CanControl") == 0) {
     return g_variant_new_boolean(TRUE);
   }
@@ -515,7 +545,11 @@ void DesktopPlatformLinux::EmitMprisPropertiesChanged() {
                         g_variant_new_string(PlaybackStatusString()));
   g_variant_builder_add(&changed, "{sv}", "Rate",
                         g_variant_new_double(speed_));
+  g_variant_builder_add(&changed, "{sv}", "Volume",
+                        g_variant_new_double(volume_));
   g_variant_builder_add(&changed, "{sv}", "Metadata", BuildMetadataVariant());
+  g_variant_builder_add(&changed, "{sv}", "CanSeek",
+                        g_variant_new_boolean(can_seek_ ? TRUE : FALSE));
   g_variant_builder_add(&changed, "{sv}", "CanGoNext",
                         g_variant_new_boolean(can_skip_next_ ? TRUE : FALSE));
   g_variant_builder_add(&changed, "{sv}", "CanGoPrevious",
@@ -530,6 +564,32 @@ void DesktopPlatformLinux::EmitMprisPropertiesChanged() {
       g_variant_new("(sa{sv}as)", kMprisPlayerInterface, &changed,
                     &invalidated),
       nullptr);
+}
+
+void DesktopPlatformLinux::EmitMprisSeeked(int64_t position_ms) {
+  if (bus_connection_ == nullptr || player_registration_id_ == 0) return;
+  const gint64 pos_us = position_ms > 0 ? (position_ms * 1000) : 0;
+  g_dbus_connection_emit_signal(
+      bus_connection_, nullptr, kMprisObjectPath, kMprisPlayerInterface,
+      "Seeked", g_variant_new("(x)", pos_us), nullptr);
+}
+
+int64_t DesktopPlatformLinux::CurrentEstimatedPositionMs() const {
+  int64_t pos = position_ms_ > 0 ? position_ms_ : 0;
+  if (session_active_ && is_playing_ && last_position_monotonic_us_ > 0) {
+    const gint64 now_us = g_get_monotonic_time();
+    if (now_us > last_position_monotonic_us_) {
+      const double elapsed_ms =
+          static_cast<double>(now_us - last_position_monotonic_us_) / 1000.0;
+      const double rate =
+          (std::isfinite(speed_) && speed_ > 0.0) ? speed_ : 1.0;
+      pos += static_cast<int64_t>(elapsed_ms * rate);
+    }
+  }
+  if (duration_ms_ > 0 && pos > duration_ms_) {
+    pos = duration_ms_;
+  }
+  return pos < 0 ? 0 : pos;
 }
 
 void DesktopPlatformLinux::EmitMediaAction(const char* type,
@@ -570,6 +630,8 @@ bool DesktopPlatformLinux::StartMediaSession(FlValue* args) {
   GetMapInt64(args, "durationMs", &duration_ms_);
   position_ms_ = 0;
   GetMapInt64(args, "positionMs", &position_ms_);
+  if (position_ms_ < 0) position_ms_ = 0;
+  last_position_monotonic_us_ = g_get_monotonic_time();
   is_playing_ = true;
   GetMapBool(args, "isPlaying", &is_playing_);
   double spd = 1.0;
@@ -577,6 +639,18 @@ bool DesktopPlatformLinux::StartMediaSession(FlValue* args) {
     speed_ = spd;
   } else {
     speed_ = 1.0;
+  }
+  double vol = 1.0;
+  if (GetMapDouble(args, "volume", &vol) && std::isfinite(vol)) {
+    volume_ = std::max(0.0, std::min(2.0, vol));
+  }
+  bool explicit_seek = false;
+  if (GetMapBool(args, "canSeek", &explicit_seek)) {
+    explicit_can_seek_ = true;
+    can_seek_ = explicit_seek;
+  } else {
+    explicit_can_seek_ = false;
+    can_seek_ = duration_ms_ > 0;
   }
   can_skip_next_ = false;
   GetMapBool(args, "canSkipNext", &can_skip_next_);
@@ -589,6 +663,9 @@ bool DesktopPlatformLinux::StartMediaSession(FlValue* args) {
 }
 
 bool DesktopPlatformLinux::UpdateMediaSession(FlValue* args) {
+  const bool was_active = session_active_;
+  const int64_t expected_pos_ms = CurrentEstimatedPositionMs();
+
   std::string t;
   if (GetMapString(args, "title", &t) && !t.empty()) {
     title_ = t;
@@ -605,8 +682,25 @@ bool DesktopPlatformLinux::UpdateMediaSession(FlValue* args) {
   int64_t dur = 0;
   if (GetMapInt64(args, "durationMs", &dur)) {
     duration_ms_ = dur;
+    if (!explicit_can_seek_) {
+      can_seek_ = duration_ms_ > 0;
+    }
   }
-  GetMapInt64(args, "positionMs", &position_ms_);
+  bool explicit_seek = false;
+  if (GetMapBool(args, "canSeek", &explicit_seek)) {
+    explicit_can_seek_ = true;
+    can_seek_ = explicit_seek;
+  }
+  double vol = 1.0;
+  if (GetMapDouble(args, "volume", &vol) && std::isfinite(vol)) {
+    volume_ = std::max(0.0, std::min(2.0, vol));
+  }
+  int64_t new_pos_ms = position_ms_;
+  const bool has_new_pos = GetMapInt64(args, "positionMs", &new_pos_ms);
+  if (has_new_pos) {
+    position_ms_ = new_pos_ms < 0 ? 0 : new_pos_ms;
+    last_position_monotonic_us_ = g_get_monotonic_time();
+  }
   GetMapBool(args, "isPlaying", &is_playing_);
   double spd = 1.0;
   if (GetMapDouble(args, "speed", &spd) && std::isfinite(spd) && spd > 0.0) {
@@ -617,6 +711,10 @@ bool DesktopPlatformLinux::UpdateMediaSession(FlValue* args) {
   session_active_ = true;
 
   EmitMprisPropertiesChanged();
+  if (was_active && has_new_pos && can_seek_ &&
+      std::llabs(position_ms_ - expected_pos_ms) >= 2000) {
+    EmitMprisSeeked(position_ms_);
+  }
   return true;
 }
 
@@ -624,6 +722,9 @@ bool DesktopPlatformLinux::StopMediaSession() {
   session_active_ = false;
   is_playing_ = false;
   position_ms_ = 0;
+  last_position_monotonic_us_ = 0;
+  can_seek_ = false;
+  explicit_can_seek_ = false;
   artwork_url_.clear();
   EmitMprisPropertiesChanged();
   return true;

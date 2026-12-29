@@ -436,14 +436,29 @@ bool DesktopPlatformController::HandleSizing(HWND hwnd, WPARAM edge,
   }
 }
 
-bool DesktopPlatformController::HandleGetMinMaxInfo(MINMAXINFO* info) const {
+bool DesktopPlatformController::HandleGetMinMaxInfo(HWND hwnd,
+                                                    MINMAXINFO* info) const {
   if (!pip_active_ || info == nullptr) {
     return false;
   }
+  HWND target = (hwnd != nullptr && ::IsWindow(hwnd)) ? hwnd : pip_hwnd_;
   const double ratio = ClampAspectRatio(pip_aspect_ratio_);
-  info->ptMinTrackSize.x = kMinPipLogicalWidth;
-  info->ptMinTrackSize.y =
-      std::max<LONG>(120, static_cast<LONG>(std::llround(kMinPipLogicalWidth / ratio)));
+  const double scale =
+      (target != nullptr && ::IsWindow(target)) ? GetMonitorDpiScale(target)
+                                                : 1.0;
+  const LONG min_w =
+      std::max<LONG>(1, static_cast<LONG>(std::llround(kMinPipLogicalWidth * scale)));
+  const LONG min_h = std::max<LONG>(
+      static_cast<LONG>(std::llround(120.0 * scale)),
+      static_cast<LONG>(std::llround(min_w / ratio)));
+  const LONG max_w = std::max<LONG>(
+      min_w, static_cast<LONG>(std::llround(kMaxPipLogicalWidth * scale)));
+  const LONG max_h = std::max<LONG>(
+      min_h, static_cast<LONG>(std::llround(max_w / ratio)));
+  info->ptMinTrackSize.x = min_w;
+  info->ptMinTrackSize.y = min_h;
+  info->ptMaxTrackSize.x = max_w;
+  info->ptMaxTrackSize.y = max_h;
   return true;
 }
 

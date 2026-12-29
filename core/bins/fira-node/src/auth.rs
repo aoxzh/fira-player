@@ -54,6 +54,41 @@ impl BearerAuth {
         bool::from(expected.ct_eq(&actual))
     }
 
+    /// Derive a deterministic, session-scoped HMAC-like token bound strictly to
+    /// one HLS transcode `session_id` (returns `None` when auth is disabled).
+    ///
+    /// Embedding this scoped token in `master.m3u8` and `index.m3u8` allows
+    /// browsers and native media players to fetch child playlists and `.ts`/`.m4s`
+    /// segments without 401 errors while preventing master-token leakage or
+    /// cross-session replay.
+    pub fn hls_session_token(&self, session_id: &str) -> Option<String> {
+        let expected = self.expected_digest?;
+        let mut hasher = Sha256::new();
+        hasher.update(expected);
+        hasher.update(b":fira-hls-session-v1:");
+        hasher.update(session_id.as_bytes());
+        let digest = hasher.finalize();
+        // 24 bytes (192 bits) lowercase hex — URL-safe with zero percent-encoding needed.
+        let mut out = String::with_capacity(48);
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        for &b in &digest[..24] {
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0f) as usize] as char);
+        }
+        Some(out)
+    }
+
+    /// Constant-time verification of a session-scoped HLS token for `session_id`.
+    pub fn verify_hls_session_token(&self, session_id: &str, presented: &str) -> bool {
+        let Some(expected) = self.hls_session_token(session_id) else {
+            return true;
+        };
+        if presented.len() != expected.len() {
+            return false;
+        }
+        bool::from(expected.as_bytes().ct_eq(presented.as_bytes()))
+    }
+
     /// Extract and verify the `Authorization: Bearer <token>` header value.
     pub fn verify_authorization_header(&self, header_value: Option<&str>) -> bool {
         if !self.is_enabled() {
@@ -120,7 +155,24 @@ fn percent_decode_query_value(raw: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-fn extract_query_token(query: Option<&str>) -> Option<String> {
+/// RFC 3986 percent-encoder for query parameter values.
+pub fn percent_encode_query_value(raw: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(raw.len());
+    for &b in raw.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0f) as usize] as char);
+        }
+    }
+    out
+}
+
+/// Extract and percent-decode the `token` parameter from an HTTP query string.
+pub fn extract_query_token(query: Option<&str>) -> Option<String> {
     let query = query?;
     for pair in query.split('&') {
         if let Some((k, v)) = pair.split_once('=') {
@@ -136,8 +188,34 @@ fn extract_query_token(query: Option<&str>) -> Option<String> {
     None
 }
 
+fn extract_transcode_session_id(path: &str) -> Option<&str> {
+    let rest = path.strip_prefix("/api/v1/transcode/")?;
+    let (session_id, _) = rest.split_once('/')?;
+    if session_id.is_empty() || session_id == "sessions" {
+        None
+    } else {
+        Some(session_id)
+    }
+}
+
+fn is_item_media_asset_path(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("/api/v1/items/") else {
+        return false;
+    };
+    let Some((id_seg, tail)) = rest.split_once('/') else {
+        return false;
+    };
+    if id_seg.is_empty() || !id_seg.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    tail == "stream"
+        || tail == "trickplay.bif"
+        || tail.starts_with("artwork/")
+        || tail.starts_with("subtitles/")
+}
+
 /// Axum middleware enforcing Bearer authentication on all API paths except `/healthz`
-/// and the zero-data static Web UI shell (`GET /`, `GET /web`).
+/// and the zero-data static Web UI shell (`GET /`, `GET /web`, `GET /web/vendor/hls.min.js`).
 pub async fn bearer_auth_middleware(
     State(auth): State<Arc<BearerAuth>>,
     request: Request<Body>,
@@ -147,7 +225,9 @@ pub async fn bearer_auth_middleware(
     if path == "/healthz" {
         return next.run(request).await;
     }
-    if (path == "/" || path == "/web") && matches!(*request.method(), Method::GET | Method::HEAD) {
+    if (path == "/" || path == "/web" || path == "/web/vendor/hls.min.js")
+        && matches!(*request.method(), Method::GET | Method::HEAD)
+    {
         return next.run(request).await;
     }
     if !auth.is_enabled() {
@@ -163,16 +243,25 @@ pub async fn bearer_auth_middleware(
         return next.run(request).await;
     }
 
-    // Browser WebSocket and native HTML5 `<video>` / player probe requests cannot attach custom
-    // Authorization headers; accept `?token=<secret>` strictly on WS routes and
-    // read-only GET/HEAD media stream routes using constant-time SHA-256 verification.
+    // Browser WebSocket and native HTML5 `<video>`/`<img>`/`<track>`/HLS requests cannot attach
+    // custom Authorization headers; accept `?token=<secret>` strictly on WS routes and
+    // read-only GET/HEAD media/asset routes using constant-time SHA-256 verification.
+    // On HLS transcode artifact routes, also accept the session-scoped signed HLS token.
+    let is_read_method = matches!(*request.method(), Method::GET | Method::HEAD);
+    let transcode_session_id = if is_read_method {
+        extract_transcode_session_id(path)
+    } else {
+        None
+    };
     let allows_query_token = path.starts_with("/api/syncplay/v1/ws/")
-        || (matches!(*request.method(), Method::GET | Method::HEAD)
-            && (path.starts_with("/api/v1/transcode/")
-                || (path.starts_with("/api/v1/items/") && path.ends_with("/stream"))));
+        || transcode_session_id.is_some()
+        || (is_read_method && is_item_media_asset_path(path));
     if allows_query_token {
         if let Some(query_token) = extract_query_token(request.uri().query()) {
-            if auth.verify_token(&query_token) {
+            if auth.verify_token(&query_token)
+                || transcode_session_id
+                    .is_some_and(|sid| auth.verify_hls_session_token(sid, &query_token))
+            {
                 return next.run(request).await;
             }
         }
@@ -289,5 +378,140 @@ mod tests {
             .unwrap();
         let resp = app.oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn hls_session_token_is_scoped_to_single_session_and_read_only() {
+        use axum::middleware;
+        use axum::routing::get;
+        use axum::Router;
+        use tower::ServiceExt;
+
+        let auth = Arc::new(BearerAuth::new(Some("master+secret/token=")));
+        let s1_tok = auth.hls_session_token("hls-session-1").unwrap();
+        let s2_tok = auth.hls_session_token("hls-session-2").unwrap();
+        assert_ne!(s1_tok, s2_tok);
+        assert!(auth.verify_hls_session_token("hls-session-1", &s1_tok));
+        assert!(!auth.verify_hls_session_token("hls-session-2", &s1_tok));
+        assert!(!auth.verify_token(&s1_tok));
+        assert_eq!(percent_encode_query_value("a+b/c=d e"), "a%2Bb%2Fc%3Dd%20e");
+
+        let app = Router::new()
+            .route(
+                "/api/v1/transcode/{id}/{seg}",
+                get(|| async { StatusCode::OK }).delete(|| async { StatusCode::NO_CONTENT }),
+            )
+            .route(
+                "/api/v1/items/{id}/artwork/{kind}",
+                get(|| async { StatusCode::OK }),
+            )
+            .route(
+                "/api/v1/items/{id}/subtitles/{idx}",
+                get(|| async { StatusCode::OK }),
+            )
+            .route(
+                "/api/v1/items/{id}/trickplay.bif",
+                get(|| async { StatusCode::OK }),
+            )
+            .route("/api/v1/items/{id}", get(|| async { StatusCode::OK }))
+            .route_layer(middleware::from_fn_with_state(auth, bearer_auth_middleware));
+
+        // Scoped HLS session token works for matching session playlist & segment.
+        let ok = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(format!(
+                        "/api/v1/transcode/hls-session-1/seg_00000.ts?token={s1_tok}"
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok.status(), StatusCode::OK);
+
+        // Cross-session replay is rejected (401).
+        let wrong_session = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(format!(
+                        "/api/v1/transcode/hls-session-2/seg_00000.ts?token={s1_tok}"
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(wrong_session.status(), StatusCode::UNAUTHORIZED);
+
+        // DELETE with HLS session token is rejected (401).
+        let delete_denied = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::DELETE)
+                    .uri(format!(
+                        "/api/v1/transcode/hls-session-1/seg_00000.ts?token={s1_tok}"
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(delete_denied.status(), StatusCode::UNAUTHORIZED);
+
+        // Scoped HLS token cannot access item detail or asset endpoints.
+        let detail_denied = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(format!("/api/v1/items/1?token={s1_tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(detail_denied.status(), StatusCode::UNAUTHORIZED);
+
+        // Master query token works on artwork, subtitles, and trickplay asset routes, but not JSON item detail.
+        let enc_master = percent_encode_query_value("master+secret/token=");
+        for asset_path in [
+            "/api/v1/items/7/artwork/poster",
+            "/api/v1/items/7/subtitles/0",
+            "/api/v1/items/7/trickplay.bif",
+        ] {
+            let resp = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(Method::GET)
+                        .uri(format!("{asset_path}?token={enc_master}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::OK,
+                "asset {asset_path} should allow query token"
+            );
+        }
+        let json_denied = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(format!("/api/v1/items/7?token={enc_master}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(json_denied.status(), StatusCode::UNAUTHORIZED);
     }
 }

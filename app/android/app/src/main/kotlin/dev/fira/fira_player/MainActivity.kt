@@ -6,7 +6,9 @@ import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
 import android.app.UiModeManager
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -37,12 +39,16 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
 class MainActivity : FlutterActivity() {
     companion object {
         private const val UPDATER_CHANNEL = "dev.fira.player/updater"
         private const val FILE_DROP_CHANNEL = "dev.fira.player/file_drop"
+        private const val DEEP_LINK_CHANNEL = "dev.fira.player/deep_link"
+        private const val EXTERNAL_PLAYER_CHANNEL = "fira_player/external_player"
         private const val SNIFFER_CHANNEL = "dev.fira.player/sniffer"
         private const val STORAGE_CHANNEL = "dev.fira.player/storage"
         private const val PLATFORM_CHANNEL = "dev.fira.player/platform"
@@ -52,6 +58,10 @@ class MainActivity : FlutterActivity() {
         private const val DEVICE_CONTROLS_CHANNEL = "fira.player/android_device_controls"
         private const val MEDIA_PERMISSION_REQ_CODE = 9410
         private const val NOTIFICATION_PERMISSION_REQ_CODE = 9411
+
+        private val ALLOWED_EXTERNAL_PLAYER_SCHEMES = setOf(
+            "http", "https", "file", "content", "rtsp", "rtmp", "smb", "dav", "davs", "webdav",
+        )
 
         // Android PictureInPictureParams enforces aspect ratio strictly within
         // [1/2.39, 2.39] (~[0.41841004, 2.39]). Clamping slightly inside prevents
@@ -73,11 +83,19 @@ class MainActivity : FlutterActivity() {
     private var webViewSniffer: WebViewSniffer? = null
     private var pendingStoragePermissionResult: MethodChannel.Result? = null
     private var pendingNotificationPermissionResult: MethodChannel.Result? = null
-    private var notificationPermissionRequested: Boolean = false
     private var platformChannel: MethodChannel? = null
     private var fileDropChannel: MethodChannel? = null
     private val pendingOpenedFiles = ArrayList<String>()
     private var fileDropReady: Boolean = false
+    private var deepLinkChannel: MethodChannel? = null
+    private var pendingInitialDeepLink: String? = null
+    private var deepLinkReady: Boolean = false
+    private var externalPlayerChannel: MethodChannel? = null
+    private var updaterChannel: MethodChannel? = null
+    private var snifferChannel: MethodChannel? = null
+    private var storageChannel: MethodChannel? = null
+    private val intentIoExecutorLock = Any()
+    private var intentIoExecutor: ExecutorService? = null
     private var networkEventChannel: EventChannel? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var deviceControlsChannel: MethodChannel? = null
@@ -147,21 +165,101 @@ class MainActivity : FlutterActivity() {
         }
         if (uris.isEmpty()) return
 
-        val resolvedPaths = ArrayList<String>(uris.size)
+        val mediaUris = ArrayList<Uri>(uris.size)
         for (uri in uris) {
-            val resolved = resolveIncomingUri(uri, intent.type)
-            if (!resolved.isNullOrBlank()) {
-                resolvedPaths.add(resolved)
+            if (uri.scheme.equals("fira", ignoreCase = true)) {
+                dispatchIncomingDeepLink(uri.toString())
+            } else {
+                mediaUris.add(uri)
             }
         }
-        if (resolvedPaths.isEmpty()) return
+        if (mediaUris.isEmpty()) return
 
+        val intentMimeType = intent.type
+        val hasContentUri = mediaUris.any { it.scheme.equals("content", ignoreCase = true) }
+        if (hasContentUri) {
+            // Move ContentResolver queries and up-to-16 MiB sidecar file copies off the UI thread.
+            try {
+                getOrCreateIntentIoExecutor().execute {
+                    val resolvedPaths = ArrayList<String>(mediaUris.size)
+                    for (uri in mediaUris) {
+                        val resolved = resolveIncomingUri(uri, intentMimeType)
+                        if (!resolved.isNullOrBlank()) {
+                            resolvedPaths.add(resolved)
+                        }
+                    }
+                    if (resolvedPaths.isNotEmpty()) {
+                        deliverResolvedOpenedFiles(resolvedPaths)
+                    }
+                }
+            } catch (_: Throwable) {
+                // Executor shut down during Activity teardown.
+            }
+        } else {
+            val resolvedPaths = ArrayList<String>(mediaUris.size)
+            for (uri in mediaUris) {
+                val resolved = resolveIncomingUri(uri, intentMimeType)
+                if (!resolved.isNullOrBlank()) {
+                    resolvedPaths.add(resolved)
+                }
+            }
+            if (resolvedPaths.isNotEmpty()) {
+                deliverResolvedOpenedFiles(resolvedPaths)
+            }
+        }
+    }
+
+    private fun getOrCreateIntentIoExecutor(): ExecutorService =
+        synchronized(intentIoExecutorLock) {
+            val existing = intentIoExecutor
+            if (existing != null && !existing.isShutdown) {
+                existing
+            } else {
+                Executors.newSingleThreadExecutor { runnable ->
+                    Thread(runnable, "fira-intent-io").apply { isDaemon = true }
+                }.also { intentIoExecutor = it }
+            }
+        }
+
+    private fun shutdownIntentIoExecutor() {
+        synchronized(intentIoExecutorLock) {
+            intentIoExecutor?.shutdownNow()
+            intentIoExecutor = null
+        }
+    }
+
+    private fun dispatchIncomingDeepLink(rawUri: String) {
+        val trimmed = rawUri.trim()
+        if (trimmed.isEmpty()) return
+        val channel = deepLinkChannel
+        if (deepLinkReady && channel != null) {
+            runOnUiThread {
+                try {
+                    if (deepLinkChannel === channel) {
+                        channel.invokeMethod("onDeepLink", trimmed)
+                    } else {
+                        pendingInitialDeepLink = trimmed
+                    }
+                } catch (_: Throwable) {
+                    pendingInitialDeepLink = trimmed
+                }
+            }
+        } else {
+            pendingInitialDeepLink = trimmed
+        }
+    }
+
+    private fun deliverResolvedOpenedFiles(resolvedPaths: List<String>) {
         val channel = fileDropChannel
         if (fileDropReady && channel != null) {
             runOnUiThread {
                 try {
                     if (fileDropChannel === channel) {
                         channel.invokeMethod("onFilesDropped", resolvedPaths)
+                    } else {
+                        synchronized(pendingOpenedFiles) {
+                            pendingOpenedFiles.addAll(resolvedPaths)
+                        }
                     }
                 } catch (_: Throwable) {
                     synchronized(pendingOpenedFiles) {
@@ -354,10 +452,38 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
-        MethodChannel(
+        deepLinkChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            DEEP_LINK_CHANNEL,
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getInitialDeepLink" -> {
+                        deepLinkReady = true
+                        val initial = pendingInitialDeepLink
+                        pendingInitialDeepLink = null
+                        result.success(initial)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
+        externalPlayerChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            EXTERNAL_PLAYER_CHANNEL,
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "launchIntent" -> result.success(launchExternalPlayerIntent(call))
+                    else -> result.notImplemented()
+                }
+            }
+        }
+        updaterChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             UPDATER_CHANNEL,
-        ).setMethodCallHandler { call, result ->
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "canRequestPackageInstalls" -> {
                     val allowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -417,12 +543,14 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        }
 
         val sniffer = WebViewSniffer(this).also { webViewSniffer = it }
-        MethodChannel(
+        snifferChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             SNIFFER_CHANNEL,
-        ).setMethodCallHandler { call, result ->
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "sniffVideoUrl", "sniffUrl" -> {
                     val url = call.argument<String>("url")?.trim()
@@ -500,11 +628,13 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        }
 
-        MethodChannel(
+        storageChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             STORAGE_CHANNEL,
-        ).setMethodCallHandler { call, result ->
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "requestMediaPermission" -> {
                     val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -529,6 +659,7 @@ class MainActivity : FlutterActivity() {
 
                 else -> result.notImplemented()
             }
+        }
         }
 
         val channel = MethodChannel(
@@ -882,6 +1013,100 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun resolveExternalPlayerUri(rawTarget: String): Uri? {
+        val trimmed = rawTarget.trim()
+        if (trimmed.isEmpty() || trimmed.any { it == '\u0000' || it == '\r' || it == '\n' }) {
+            return null
+        }
+        val parsed = Uri.parse(trimmed)
+        val scheme = parsed.scheme?.lowercase()
+        if (scheme == null) {
+            val file = File(trimmed)
+            return try {
+                FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            } catch (_: Throwable) {
+                Uri.fromFile(file)
+            }
+        }
+        if (scheme !in ALLOWED_EXTERNAL_PLAYER_SCHEMES) {
+            return null
+        }
+        if (scheme == "file") {
+            val filePath = parsed.path?.takeIf { it.isNotBlank() }
+            if (filePath != null) {
+                val file = File(filePath)
+                return try {
+                    FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+                } catch (_: Throwable) {
+                    parsed
+                }
+            }
+        }
+        return parsed
+    }
+
+    private fun launchExternalPlayerIntent(call: MethodCall): Boolean {
+        val requestedAction = call.argument<String>("action")?.trim().orEmpty()
+        if (requestedAction.isNotEmpty() && requestedAction != Intent.ACTION_VIEW) {
+            return false
+        }
+        val rawUri = call.argument<String>("uri")?.trim().orEmpty()
+        val mediaUri = resolveExternalPlayerUri(rawUri) ?: return false
+
+        val rawMime = call.argument<String>("mimeType")?.trim().orEmpty()
+        if (rawMime.any { it == '\u0000' || it == '\r' || it == '\n' }) {
+            return false
+        }
+        val safeMime = rawMime.ifEmpty { "video/*" }
+
+        val targetPackage = call.argument<String>("packageName")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() && !it.any { c -> c == '\u0000' || c == '\r' || c == '\n' } }
+        val cleanTitle = call.argument<String>("title")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() && !it.any { c -> c == '\u0000' || c == '\r' || c == '\n' } }
+        val rawSubUri = call.argument<String>("subtitleUri")?.trim().orEmpty()
+        val subtitleUri = if (rawSubUri.isNotEmpty()) resolveExternalPlayerUri(rawSubUri) else null
+
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(mediaUri, safeMime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (cleanTitle != null) {
+                putExtra("title", cleanTitle)
+                putExtra(Intent.EXTRA_TITLE, cleanTitle)
+            }
+            if (subtitleUri != null) {
+                // MX Player (`subs`: Uri[]) and VLC (`subtitles_location`: String) conventions.
+                putExtra("subs", arrayOf(subtitleUri))
+                putExtra("subtitles_location", subtitleUri.toString())
+                val clip = ClipData.newRawUri("media", mediaUri)
+                clip.addItem(ClipData.Item(subtitleUri))
+                clipData = clip
+            }
+            if (targetPackage != null) {
+                setPackage(targetPackage)
+            }
+        }
+
+        return try {
+            if (targetPackage != null) {
+                startActivity(viewIntent)
+            } else {
+                val chooser = Intent.createChooser(viewIntent, cleanTitle ?: "Open with").apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(chooser)
+            }
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     private fun requestNotificationPermissionInternal(result: MethodChannel.Result) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             result.success(true)
@@ -892,11 +1117,6 @@ class MainActivity : FlutterActivity() {
             result.success(true)
             return
         }
-        if (notificationPermissionRequested) {
-            result.success(false)
-            return
-        }
-        notificationPermissionRequested = true
         pendingNotificationPermissionResult?.success(false)
         pendingNotificationPermissionResult = result
         try {
@@ -1078,6 +1298,22 @@ class MainActivity : FlutterActivity() {
         networkEventChannel = null
         platformChannel?.setMethodCallHandler(null)
         platformChannel = null
+        fileDropChannel?.setMethodCallHandler(null)
+        fileDropChannel = null
+        fileDropReady = false
+        deepLinkChannel?.setMethodCallHandler(null)
+        deepLinkChannel = null
+        deepLinkReady = false
+        externalPlayerChannel?.setMethodCallHandler(null)
+        externalPlayerChannel = null
+        updaterChannel?.setMethodCallHandler(null)
+        updaterChannel = null
+        snifferChannel?.setMethodCallHandler(null)
+        snifferChannel = null
+        storageChannel?.setMethodCallHandler(null)
+        storageChannel = null
+        webViewSniffer?.cancel()
+        webViewSniffer = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
@@ -1493,8 +1729,20 @@ class MainActivity : FlutterActivity() {
         fileDropChannel?.setMethodCallHandler(null)
         fileDropChannel = null
         fileDropReady = false
+        deepLinkChannel?.setMethodCallHandler(null)
+        deepLinkChannel = null
+        deepLinkReady = false
+        externalPlayerChannel?.setMethodCallHandler(null)
+        externalPlayerChannel = null
+        updaterChannel?.setMethodCallHandler(null)
+        updaterChannel = null
+        snifferChannel?.setMethodCallHandler(null)
+        snifferChannel = null
+        storageChannel?.setMethodCallHandler(null)
+        storageChannel = null
         webViewSniffer?.cancel()
         webViewSniffer = null
+        shutdownIntentIoExecutor()
         super.onDestroy()
     }
 }

@@ -160,8 +160,11 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
   private var deepLinkChannel: FlutterMethodChannel?
   private var fileDropChannel: FlutterMethodChannel?
   private var launchChannelsReady: Bool = false
+  private var fileDropChannelReady: Bool = false
   private var pendingInitialDeepLink: String?
   private var pendingInitialOpenedFiles: [String] = []
+  private var pendingFileDropFlushScheduled: Bool = false
+  private var pendingFileDropFlushAttempts: Int = 0
 
   // Auto Frame-Rate (AFR) saved CGDisplayMode for guaranteed restore.
   private var savedDisplayID: CGDirectDisplayID?
@@ -285,18 +288,35 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
         self.launchChannelsReady = true
         let initial = self.pendingInitialDeepLink
         self.pendingInitialDeepLink = nil
-        self.flushPendingOpenedFiles()
         result(initial)
       } else {
         result(FlutterMethodNotImplemented)
       }
     }
 
-    self.fileDropChannel = FlutterMethodChannel(
+    let fileDrop = FlutterMethodChannel(
       name: "dev.fira.player/file_drop",
       binaryMessenger: messenger
     )
+    self.fileDropChannel = fileDrop
+    fileDrop.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else {
+        result([])
+        return
+      }
+      if call.method == "getInitialFiles" {
+        self.fileDropChannelReady = true
+        let drained = self.pendingInitialOpenedFiles
+        self.pendingInitialOpenedFiles.removeAll()
+        result(drained)
+      } else {
+        result(FlutterMethodNotImplemented)
+      }
+    }
     self.registerForDraggedTypes([.fileURL])
+    if !self.pendingInitialOpenedFiles.isEmpty {
+      self.schedulePendingOpenedFilesFlush(delay: 0.25)
+    }
   }
 
   // MARK: - macOS Drag-and-Drop (`NSDraggingDestination`)
@@ -331,23 +351,76 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
     }
     DispatchQueue.main.async { [weak self] in
       guard let self = self else { return }
-      if self.launchChannelsReady, let channel = self.fileDropChannel {
-        channel.invokeMethod("onFilesDropped", arguments: paths)
-      } else {
-        self.pendingInitialOpenedFiles.append(contentsOf: paths)
-      }
+      self.deliverOrBufferOpenedFiles(paths)
       self.makeKeyAndOrderFront(nil)
       NSApp.activate(ignoringOtherApps: true)
     }
     return true
   }
 
+  private func deliverOrBufferOpenedFiles(_ paths: [String]) {
+    guard !paths.isEmpty else { return }
+    guard let channel = self.fileDropChannel else {
+      self.pendingInitialOpenedFiles.append(contentsOf: paths)
+      return
+    }
+    if self.fileDropChannelReady {
+      channel.invokeMethod("onFilesDropped", arguments: paths)
+      return
+    }
+    // Deliver directly over file_drop without waiting for deep_link.getInitialDeepLink;
+    // if Dart has not yet attached its file_drop handler, re-buffer and retry cleanly.
+    channel.invokeMethod("onFilesDropped", arguments: paths) { [weak self] response in
+      guard let self = self else { return }
+      let isNotImplemented: Bool = {
+        guard let respObj = response as? NSObject,
+              let sentinel = FlutterMethodNotImplemented as? NSObject else {
+          return false
+        }
+        return respObj === sentinel
+      }()
+      if isNotImplemented || response is FlutterError {
+        self.pendingInitialOpenedFiles.append(contentsOf: paths)
+        self.schedulePendingOpenedFilesFlush(delay: 0.3)
+      } else {
+        self.fileDropChannelReady = true
+      }
+    }
+  }
+
+  private func schedulePendingOpenedFilesFlush(delay: TimeInterval) {
+    guard !pendingFileDropFlushScheduled, !pendingInitialOpenedFiles.isEmpty else { return }
+    guard pendingFileDropFlushAttempts < 20 else { return }
+    pendingFileDropFlushScheduled = true
+    pendingFileDropFlushAttempts += 1
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+      guard let self = self else { return }
+      self.pendingFileDropFlushScheduled = false
+      self.flushPendingOpenedFiles()
+    }
+  }
+
   private func flushPendingOpenedFiles() {
-    guard launchChannelsReady, !pendingInitialOpenedFiles.isEmpty else { return }
+    guard !pendingInitialOpenedFiles.isEmpty else { return }
+    guard let channel = self.fileDropChannel else { return }
     let paths = pendingInitialOpenedFiles
     pendingInitialOpenedFiles.removeAll()
-    DispatchQueue.main.async { [weak self] in
-      self?.fileDropChannel?.invokeMethod("onFilesDropped", arguments: paths)
+    channel.invokeMethod("onFilesDropped", arguments: paths) { [weak self] response in
+      guard let self = self else { return }
+      let isNotImplemented: Bool = {
+        guard let respObj = response as? NSObject,
+              let sentinel = FlutterMethodNotImplemented as? NSObject else {
+          return false
+        }
+        return respObj === sentinel
+      }()
+      if isNotImplemented || response is FlutterError {
+        self.pendingInitialOpenedFiles.insert(contentsOf: paths, at: 0)
+        self.schedulePendingOpenedFilesFlush(delay: 0.35)
+      } else {
+        self.fileDropChannelReady = true
+        self.pendingFileDropFlushAttempts = 0
+      }
     }
   }
 
@@ -373,11 +446,7 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
     guard !validPaths.isEmpty else { return }
     DispatchQueue.main.async { [weak self] in
       guard let self = self else { return }
-      if self.launchChannelsReady, let channel = self.fileDropChannel {
-        channel.invokeMethod("onFilesDropped", arguments: validPaths)
-      } else {
-        self.pendingInitialOpenedFiles.append(contentsOf: validPaths)
-      }
+      self.deliverOrBufferOpenedFiles(validPaths)
       self.makeKeyAndOrderFront(nil)
       NSApp.activate(ignoringOtherApps: true)
     }

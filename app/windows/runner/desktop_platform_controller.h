@@ -50,8 +50,9 @@ class DesktopPlatformController {
   // Returns true if |rect| was adjusted.
   bool HandleSizing(HWND hwnd, WPARAM edge, RECT* rect) const;
 
-  // Relaxes minimum window track size during WM_GETMINMAXINFO in PiP mode.
-  bool HandleGetMinMaxInfo(MINMAXINFO* info) const;
+  // Relaxes minimum window track size during WM_GETMINMAXINFO in PiP mode
+  // using monitor DPI scaling consistent with HandleSizing.
+  bool HandleGetMinMaxInfo(HWND hwnd, MINMAXINFO* info) const;
 
   // Restores display mode and exits PiP cleanly during WM_DESTROY / teardown.
   void Shutdown(HWND hwnd);

@@ -18,19 +18,24 @@ use fira_sync::channel::{SyncLogHeader, COMPRESSION_LEVEL, FORMAT_VERSION};
 use fira_sync::{
     Hlc, HttpPullRequest, HttpPullResponse, HttpPushRequest, HttpPushResponse, SyncOp,
 };
-use fira_types::{FiraError, Result};
+use fira_types::{ErrorCode, FiraError, Result};
 use std::collections::{HashMap, HashSet};
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
-use tokio::sync::Mutex;
+use tokio::sync::RwLock;
 use tracing::warn;
 
 const DEVICE_LOG_FILENAME: &str = "ops.log.zst";
 
+/// Maximum permitted compressed sync log file size on disk (16 MiB).
+pub const MAX_SYNC_LOG_COMPRESSED_BYTES: u64 = 16 * 1024 * 1024;
+/// Maximum permitted decompressed sync log size in memory (32 MiB) to prevent zstd zip-bomb OOM.
+pub const MAX_SYNC_LOG_DECOMPRESSED_BYTES: usize = 32 * 1024 * 1024;
+
 /// Persistent HTTP sync hub serving `/api/sync/v1/*`.
 pub struct SyncHub {
     root_dir: PathBuf,
-    write_lock: Mutex<()>,
+    io_lock: RwLock<()>,
 }
 
 impl SyncHub {
@@ -40,7 +45,7 @@ impl SyncHub {
         std::fs::create_dir_all(&root_dir)?;
         Ok(Self {
             root_dir,
-            write_lock: Mutex::new(()),
+            io_lock: RwLock::new(()),
         })
     }
 
@@ -78,7 +83,7 @@ impl SyncHub {
             return Ok(HttpPushResponse { accepted: 0 });
         }
 
-        let _guard = self.write_lock.lock().await;
+        let _guard = self.io_lock.write().await;
         let root_dir = self.root_dir.clone();
         let ops = req.ops;
 
@@ -135,7 +140,7 @@ impl SyncHub {
         let cursors: HashMap<String, Hlc> = req.since.into_iter().collect();
         let root_dir = self.root_dir.clone();
 
-        let _guard = self.write_lock.lock().await;
+        let _guard = self.io_lock.read().await;
         let ops = tokio::task::spawn_blocking(move || -> Result<Vec<SyncOp>> {
             let mut collected = Vec::new();
             let entries = match std::fs::read_dir(&root_dir) {
@@ -198,7 +203,7 @@ impl SyncHub {
     /// List known device IDs that have pushed logs to this sync hub.
     pub async fn list_devices(&self) -> Result<Vec<String>> {
         let root_dir = self.root_dir.clone();
-        let _guard = self.write_lock.lock().await;
+        let _guard = self.io_lock.read().await;
         tokio::task::spawn_blocking(move || -> Result<Vec<String>> {
             let mut devices = Vec::new();
             let entries = match std::fs::read_dir(&root_dir) {
@@ -237,10 +242,37 @@ fn encode_log(header: &SyncLogHeader, ops: &[SyncOp]) -> Result<Vec<u8>> {
         .map_err(|e| FiraError::internal(format!("compress sync log: {e}")))
 }
 
-fn read_device_log(path: &Path) -> Result<(SyncLogHeader, Vec<SyncOp>)> {
-    let compressed = std::fs::read(path)?;
-    let raw = zstd::stream::decode_all(Cursor::new(&compressed))
+/// Decompress a zstd-encoded sync log with a strict output byte cap to prevent zip-bomb OOM.
+pub fn decode_zstd_bounded(compressed: &[u8], max_bytes: usize) -> Result<Vec<u8>> {
+    let decoder = zstd::stream::read::Decoder::new(Cursor::new(compressed))
+        .map_err(|e| FiraError::internal(format!("init zstd decoder: {e}")))?;
+    let limit = (max_bytes as u64).saturating_add(1);
+    let mut raw = Vec::new();
+    decoder
+        .take(limit)
+        .read_to_end(&mut raw)
         .map_err(|e| FiraError::internal(format!("decompress sync log: {e}")))?;
+    if raw.len() > max_bytes {
+        return Err(FiraError::new(
+            ErrorCode::InvalidArgument,
+            format!("sync log exceeds maximum decompressed size ({max_bytes} bytes)"),
+        ));
+    }
+    Ok(raw)
+}
+
+fn read_device_log(path: &Path) -> Result<(SyncLogHeader, Vec<SyncOp>)> {
+    let meta = std::fs::metadata(path)?;
+    if meta.len() > MAX_SYNC_LOG_COMPRESSED_BYTES {
+        return Err(FiraError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "compressed sync log exceeds maximum size ({MAX_SYNC_LOG_COMPRESSED_BYTES} bytes)"
+            ),
+        ));
+    }
+    let compressed = std::fs::read(path)?;
+    let raw = decode_zstd_bounded(&compressed, MAX_SYNC_LOG_DECOMPRESSED_BYTES)?;
     let mut cursor = Cursor::new(raw.as_slice());
     let header: SyncLogHeader = ciborium::from_reader(&mut cursor)
         .map_err(|e| FiraError::internal(format!("decode sync header: {e}")))?;
@@ -379,5 +411,22 @@ mod tests {
         assert_eq!(devices, vec!["dev-a".to_string()]);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn decode_zstd_bounded_rejects_oversized_payload_zip_bomb() {
+        // 2 MiB of zeros compresses to only a few dozen bytes with zstd.
+        let zeros = vec![0u8; 2 * 1024 * 1024];
+        let bomb = zstd::bulk::compress(&zeros, COMPRESSION_LEVEL).unwrap();
+        assert!(bomb.len() < 4096);
+
+        let err = decode_zstd_bounded(&bomb, 64 * 1024).unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidArgument);
+        assert!(err.message.contains("exceeds maximum decompressed size"));
+
+        // Payload within cap decompresses cleanly.
+        let small = vec![42u8; 4096];
+        let compressed = zstd::bulk::compress(&small, COMPRESSION_LEVEL).unwrap();
+        assert_eq!(decode_zstd_bounded(&compressed, 64 * 1024).unwrap(), small);
     }
 }

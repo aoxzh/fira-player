@@ -184,6 +184,13 @@ void FlutterWindow::SetupMediaSessionChannel() {
                   std::get_if<flutter::EncodableMap>(call.arguments())) {
             params.title = GetStringArg(*map, "title").value_or("Fira Player");
             params.subtitle = GetStringArg(*map, "subtitle").value_or("");
+            if (auto art = GetStringArg(*map, "artworkPath");
+                art.has_value() && !art->empty()) {
+              params.artwork_path = *art;
+            } else if (auto art_url = GetStringArg(*map, "artworkUrl");
+                       art_url.has_value() && !art_url->empty()) {
+              params.artwork_path = *art_url;
+            }
             params.duration_ms = GetInt64Arg(*map, "durationMs").value_or(0);
             params.is_playing = GetBoolArg(*map, "isPlaying").value_or(true);
             params.position_ms = GetInt64Arg(*map, "positionMs").value_or(0);
@@ -211,6 +218,12 @@ void FlutterWindow::SetupMediaSessionChannel() {
             params.duration_ms = GetInt64Arg(*map, "durationMs");
             params.title = GetStringArg(*map, "title");
             params.subtitle = GetStringArg(*map, "subtitle");
+            if (auto art = GetStringArg(*map, "artworkPath"); art.has_value()) {
+              params.artwork_path = art;
+            } else if (auto art_url = GetStringArg(*map, "artworkUrl");
+                       art_url.has_value()) {
+              params.artwork_path = art_url;
+            }
           }
           result->Success(flutter::EncodableValue(
               smtc_controller_->UpdatePlaybackState(params)));
@@ -448,7 +461,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   if (message == WM_GETMINMAXINFO &&
       desktop_platform_controller_.IsPipActive()) {
     desktop_platform_controller_.HandleGetMinMaxInfo(
-        reinterpret_cast<MINMAXINFO*>(lparam));
+        hwnd, reinterpret_cast<MINMAXINFO*>(lparam));
     return 0;
   }
 
