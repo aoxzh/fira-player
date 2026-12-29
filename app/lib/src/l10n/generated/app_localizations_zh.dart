@@ -4973,6 +4973,135 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get homeRemovedFromContinueWatching => '已从继续观看移除';
+
+  @override
+  String get downloadsAutoDownloadOff => '关闭';
+
+  @override
+  String get downloadsReservedLabel => '预留';
+
+  @override
+  String get downloadsSourceChangedNotice => '源文件已变更，已中止续传以避免文件损坏，请重新下载。';
+
+  @override
+  String get downloadsRedownloadBtn => '重新下载';
+
+  @override
+  String get downloadsPauseAllBtn => '全部暂停';
+
+  @override
+  String get downloadsResumeAllBtn => '全部继续';
+
+  @override
+  String get downloadsRetryFailedBtn => '重试失败';
+
+  @override
+  String get downloadsClearCompletedBtn => '清理已完成';
+
+  @override
+  String downloadsBulkPausedCount(int count) {
+    return '已暂停 $count 项下载';
+  }
+
+  @override
+  String downloadsBulkResumedCount(int count) {
+    return '已恢复 $count 项下载';
+  }
+
+  @override
+  String downloadsBulkRetriedCount(int count) {
+    return '已重新排队 $count 项失败任务';
+  }
+
+  @override
+  String downloadsBulkClearedCount(int count) {
+    return '已清理 $count 项已完成缓存';
+  }
+
+  @override
+  String get downloadsBulkNoneAffected => '队列中没有可操作的任务';
+
+  @override
+  String get sourcesCancelScanBtn => '取消扫描';
+
+  @override
+  String get sourcesScanCancelledSnack => '已取消扫描';
+
+  @override
+  String get sourcesDiagnoseBtn => '连接诊断';
+
+  @override
+  String get sourcesDiagnoseTitle => '连接诊断报告';
+
+  @override
+  String sourcesDiagnoseLatency(int ms) {
+    return '$ms ms';
+  }
+
+  @override
+  String sourcesDiagnoseStage(String stage) {
+    return '阶段：$stage';
+  }
+
+  @override
+  String sourcesDiagnoseEntryCount(int count) {
+    return '$count 项条目';
+  }
+
+  @override
+  String get sourcesDiagnoseWritable => '可写';
+
+  @override
+  String get sourcesDiagnoseReadOnly => '只读';
+
+  @override
+  String get taskBannerRetryBtn => '重试';
+
+  @override
+  String get taskBannerViewErrorBtn => '查看错误';
+
+  @override
+  String get taskBannerErrorDialogTitle => '后台任务错误详情';
+
+  @override
+  String get editMetaWriteNfoTitle => '保存时同步写入 .nfo 文件';
+
+  @override
+  String get editMetaWriteNfoSubtitle =>
+      '将修改后的标题、简介、评分及外部 ID 导出为本地或可写 NAS 的 .nfo 侧车文件。';
+
+  @override
+  String editMetaNfoWriteFailed(String error) {
+    return '元数据已保存，但写入 .nfo 失败：$error';
+  }
+
+  @override
+  String get scrobblerBangumiSyncWatchingBtn => '同步在看番剧';
+
+  @override
+  String scrobblerBangumiWatchingSummary(int count) {
+    return 'Bangumi 在看同步完成：共 $count 部在看番剧';
+  }
+
+  @override
+  String get scrobblerBangumiWatchingEmpty => 'Bangumi 已连通，当前暂无在看番剧';
+
+  @override
+  String get scrobblerSimklSyncHistoryBtn => '同步观看历史';
+
+  @override
+  String scrobblerSimklSyncSummary(int pulled, int matched, int updated) {
+    return 'Simkl 同步完成：拉取 $pulled 条，匹配 $matched 条，更新 $updated 条';
+  }
+
+  @override
+  String get scrobblerSimklSyncOk => 'Simkl 凭据验证通过，观看历史已同步';
+
+  @override
+  String get crashBlackboxPerfTelemetryTitle => '性能遥测（P95 延迟）';
+
+  @override
+  String get crashBlackboxPerfTelemetryEmpty => '本次会话暂未采集到延迟样本。';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -9948,6 +10077,135 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get homeRemovedFromContinueWatching => '已從繼續觀看移除';
+
+  @override
+  String get downloadsAutoDownloadOff => '關閉';
+
+  @override
+  String get downloadsReservedLabel => '預留';
+
+  @override
+  String get downloadsSourceChangedNotice => '來源檔案已變更，已中止續傳以避免檔案損壞，請重新下載。';
+
+  @override
+  String get downloadsRedownloadBtn => '重新下載';
+
+  @override
+  String get downloadsPauseAllBtn => '全部暫停';
+
+  @override
+  String get downloadsResumeAllBtn => '全部繼續';
+
+  @override
+  String get downloadsRetryFailedBtn => '重試失敗';
+
+  @override
+  String get downloadsClearCompletedBtn => '清理已完成';
+
+  @override
+  String downloadsBulkPausedCount(int count) {
+    return '已暫停 $count 項下載';
+  }
+
+  @override
+  String downloadsBulkResumedCount(int count) {
+    return '已恢復 $count 項下載';
+  }
+
+  @override
+  String downloadsBulkRetriedCount(int count) {
+    return '已重新排隊 $count 項失敗任務';
+  }
+
+  @override
+  String downloadsBulkClearedCount(int count) {
+    return '已清理 $count 項已完成快取';
+  }
+
+  @override
+  String get downloadsBulkNoneAffected => '佇列中沒有可操作的任務';
+
+  @override
+  String get sourcesCancelScanBtn => '取消掃描';
+
+  @override
+  String get sourcesScanCancelledSnack => '已取消掃描';
+
+  @override
+  String get sourcesDiagnoseBtn => '連線診斷';
+
+  @override
+  String get sourcesDiagnoseTitle => '連線診斷報告';
+
+  @override
+  String sourcesDiagnoseLatency(int ms) {
+    return '$ms ms';
+  }
+
+  @override
+  String sourcesDiagnoseStage(String stage) {
+    return '階段：$stage';
+  }
+
+  @override
+  String sourcesDiagnoseEntryCount(int count) {
+    return '$count 項條目';
+  }
+
+  @override
+  String get sourcesDiagnoseWritable => '可寫入';
+
+  @override
+  String get sourcesDiagnoseReadOnly => '唯讀';
+
+  @override
+  String get taskBannerRetryBtn => '重試';
+
+  @override
+  String get taskBannerViewErrorBtn => '檢視錯誤';
+
+  @override
+  String get taskBannerErrorDialogTitle => '背景任務錯誤詳情';
+
+  @override
+  String get editMetaWriteNfoTitle => '儲存時同步寫入 .nfo 檔案';
+
+  @override
+  String get editMetaWriteNfoSubtitle =>
+      '將修改後的標題、簡介、評分及外部 ID 匯出為本機或可寫入 NAS 的 .nfo 側車檔案。';
+
+  @override
+  String editMetaNfoWriteFailed(String error) {
+    return '中繼資料已儲存，但寫入 .nfo 失敗：$error';
+  }
+
+  @override
+  String get scrobblerBangumiSyncWatchingBtn => '同步在看番劇';
+
+  @override
+  String scrobblerBangumiWatchingSummary(int count) {
+    return 'Bangumi 在看同步完成：共 $count 部在看番劇';
+  }
+
+  @override
+  String get scrobblerBangumiWatchingEmpty => 'Bangumi 已連通，目前尚無在看番劇';
+
+  @override
+  String get scrobblerSimklSyncHistoryBtn => '同步觀看歷史';
+
+  @override
+  String scrobblerSimklSyncSummary(int pulled, int matched, int updated) {
+    return 'Simkl 同步完成：拉取 $pulled 筆，比對 $matched 筆，更新 $updated 筆';
+  }
+
+  @override
+  String get scrobblerSimklSyncOk => 'Simkl 憑證驗證通過，觀看歷史已同步';
+
+  @override
+  String get crashBlackboxPerfTelemetryTitle => '效能遙測（P95 延遲）';
+
+  @override
+  String get crashBlackboxPerfTelemetryEmpty => '本次工作階段尚未採集到延遲樣本。';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -14922,4 +15180,133 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get homeRemovedFromContinueWatching => '已從繼續觀看移除';
+
+  @override
+  String get downloadsAutoDownloadOff => '關閉';
+
+  @override
+  String get downloadsReservedLabel => '預留';
+
+  @override
+  String get downloadsSourceChangedNotice => '來源檔案已變更，已中止續傳以避免檔案損壞，請重新下載。';
+
+  @override
+  String get downloadsRedownloadBtn => '重新下載';
+
+  @override
+  String get downloadsPauseAllBtn => '全部暫停';
+
+  @override
+  String get downloadsResumeAllBtn => '全部再開';
+
+  @override
+  String get downloadsRetryFailedBtn => '重試失敗';
+
+  @override
+  String get downloadsClearCompletedBtn => '清理已完成';
+
+  @override
+  String downloadsBulkPausedCount(int count) {
+    return '已暫停 $count 項下載';
+  }
+
+  @override
+  String downloadsBulkResumedCount(int count) {
+    return '已恢復 $count 項下載';
+  }
+
+  @override
+  String downloadsBulkRetriedCount(int count) {
+    return '已重新排程 $count 項失敗任務';
+  }
+
+  @override
+  String downloadsBulkClearedCount(int count) {
+    return '已清理 $count 項已完成快取';
+  }
+
+  @override
+  String get downloadsBulkNoneAffected => '佇列中沒有可操作的任務';
+
+  @override
+  String get sourcesCancelScanBtn => '取消掃描';
+
+  @override
+  String get sourcesScanCancelledSnack => '已取消掃描';
+
+  @override
+  String get sourcesDiagnoseBtn => '連線診斷';
+
+  @override
+  String get sourcesDiagnoseTitle => '連線診斷報告';
+
+  @override
+  String sourcesDiagnoseLatency(int ms) {
+    return '$ms ms';
+  }
+
+  @override
+  String sourcesDiagnoseStage(String stage) {
+    return '階段：$stage';
+  }
+
+  @override
+  String sourcesDiagnoseEntryCount(int count) {
+    return '$count 項條目';
+  }
+
+  @override
+  String get sourcesDiagnoseWritable => '可寫入';
+
+  @override
+  String get sourcesDiagnoseReadOnly => '唯讀';
+
+  @override
+  String get taskBannerRetryBtn => '重試';
+
+  @override
+  String get taskBannerViewErrorBtn => '檢視錯誤';
+
+  @override
+  String get taskBannerErrorDialogTitle => '背景任務錯誤詳情';
+
+  @override
+  String get editMetaWriteNfoTitle => '儲存時同步寫入 .nfo 檔案';
+
+  @override
+  String get editMetaWriteNfoSubtitle =>
+      '將修改後的標題、簡介、評分及外部 ID 匯出為本機或可寫入 NAS 的 .nfo 側車檔案。';
+
+  @override
+  String editMetaNfoWriteFailed(String error) {
+    return '中繼資料已儲存，但寫入 .nfo 失敗：$error';
+  }
+
+  @override
+  String get scrobblerBangumiSyncWatchingBtn => '同步在看動畫';
+
+  @override
+  String scrobblerBangumiWatchingSummary(int count) {
+    return 'Bangumi 在看同步完成：共 $count 部在看動畫';
+  }
+
+  @override
+  String get scrobblerBangumiWatchingEmpty => 'Bangumi 已連通，目前尚無在看動畫';
+
+  @override
+  String get scrobblerSimklSyncHistoryBtn => '同步觀看紀錄';
+
+  @override
+  String scrobblerSimklSyncSummary(int pulled, int matched, int updated) {
+    return 'Simkl 同步完成：擷取 $pulled 筆，比對 $matched 筆，更新 $updated 筆';
+  }
+
+  @override
+  String get scrobblerSimklSyncOk => 'Simkl 憑證驗證通過，觀看紀錄已同步';
+
+  @override
+  String get crashBlackboxPerfTelemetryTitle => '效能遙測（P95 延遲）';
+
+  @override
+  String get crashBlackboxPerfTelemetryEmpty => '本次工作階段尚未採集到延遲樣本。';
 }

@@ -127,7 +127,7 @@ class PinyinSuggestionBar extends StatelessWidget {
   final List<PinyinSuggestionItem> suggestions;
   final ValueChanged<PinyinSuggestionItem> onSelectSuggestion;
 
-  /// Optional accessible header/prefix label (falls back to localized TODO copy).
+  /// Optional accessible header/prefix label (defaults to localized `searchPinyinSuggestionsLabel`).
   final String? label;
   final EdgeInsetsGeometry padding;
 

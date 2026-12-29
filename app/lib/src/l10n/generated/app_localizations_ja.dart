@@ -5040,4 +5040,134 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get homeRemovedFromContinueWatching => '視聴中から削除しました';
+
+  @override
+  String get downloadsAutoDownloadOff => 'オフ';
+
+  @override
+  String get downloadsReservedLabel => '予約済み';
+
+  @override
+  String get downloadsSourceChangedNotice =>
+      'ダウンロード開始後にソースファイルが変更されました。再ダウンロードしてください。';
+
+  @override
+  String get downloadsRedownloadBtn => '再ダウンロード';
+
+  @override
+  String get downloadsPauseAllBtn => 'すべて一時停止';
+
+  @override
+  String get downloadsResumeAllBtn => 'すべて再開';
+
+  @override
+  String get downloadsRetryFailedBtn => '失敗を再試行';
+
+  @override
+  String get downloadsClearCompletedBtn => '完了済みを削除';
+
+  @override
+  String downloadsBulkPausedCount(int count) {
+    return '$count 件のダウンロードを一時停止しました';
+  }
+
+  @override
+  String downloadsBulkResumedCount(int count) {
+    return '$count 件のダウンロードを再開しました';
+  }
+
+  @override
+  String downloadsBulkRetriedCount(int count) {
+    return '$count 件の失敗したダウンロードを再試行しています';
+  }
+
+  @override
+  String downloadsBulkClearedCount(int count) {
+    return '$count 件の完了済みダウンロードを削除しました';
+  }
+
+  @override
+  String get downloadsBulkNoneAffected => '対象となるダウンロードはありません';
+
+  @override
+  String get sourcesCancelScanBtn => 'スキャンを中止';
+
+  @override
+  String get sourcesScanCancelledSnack => 'スキャンを中止しました';
+
+  @override
+  String get sourcesDiagnoseBtn => '接続診断';
+
+  @override
+  String get sourcesDiagnoseTitle => '接続診断レポート';
+
+  @override
+  String sourcesDiagnoseLatency(int ms) {
+    return '$ms ms';
+  }
+
+  @override
+  String sourcesDiagnoseStage(String stage) {
+    return 'ステージ：$stage';
+  }
+
+  @override
+  String sourcesDiagnoseEntryCount(int count) {
+    return '$count 件の項目';
+  }
+
+  @override
+  String get sourcesDiagnoseWritable => '書き込み可';
+
+  @override
+  String get sourcesDiagnoseReadOnly => '読み取り専用';
+
+  @override
+  String get taskBannerRetryBtn => '再試行';
+
+  @override
+  String get taskBannerViewErrorBtn => 'エラー詳細';
+
+  @override
+  String get taskBannerErrorDialogTitle => 'バックグラウンドタスクのエラー詳細';
+
+  @override
+  String get editMetaWriteNfoTitle => '保存時に .nfo ファイルを書き出す';
+
+  @override
+  String get editMetaWriteNfoSubtitle =>
+      '更新したタイトル・あらすじ・評価・外部 ID をローカルまたは書き込み可能な NAS の .nfo に保存します。';
+
+  @override
+  String editMetaNfoWriteFailed(String error) {
+    return 'メタデータは保存されましたが、.nfo の書き出しに失敗しました：$error';
+  }
+
+  @override
+  String get scrobblerBangumiSyncWatchingBtn => '視聴中を同期';
+
+  @override
+  String scrobblerBangumiWatchingSummary(int count) {
+    return 'Bangumi 視聴中を同期しました：$count 件の視聴中アニメ';
+  }
+
+  @override
+  String get scrobblerBangumiWatchingEmpty => 'Bangumi に接続しました（視聴中のアニメはありません）';
+
+  @override
+  String get scrobblerSimklSyncHistoryBtn => '履歴を同期';
+
+  @override
+  String scrobblerSimklSyncSummary(int pulled, int matched, int updated) {
+    return 'Simkl 同期完了：取得 $pulled 件、一致 $matched 件、更新 $updated 件';
+  }
+
+  @override
+  String get scrobblerSimklSyncOk => 'Simkl の認証を確認し、視聴履歴を同期しました';
+
+  @override
+  String get crashBlackboxPerfTelemetryTitle => 'パフォーマンス計測（P95）';
+
+  @override
+  String get crashBlackboxPerfTelemetryEmpty => 'このセッションではまだ遅延サンプルが記録されていません。';
 }

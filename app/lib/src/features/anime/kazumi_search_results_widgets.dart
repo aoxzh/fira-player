@@ -11,6 +11,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../l10n/generated/app_localizations.dart';
+import '../../shared/locale_text.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
 import 'bangumi_anime_enricher.dart';
@@ -154,8 +155,14 @@ class KazumiCollapsedUnavailableSourcesBar extends StatelessWidget {
       ),
       subtitle: Text(
         diag != null
-            ? diag.compactRowLabel(isZh: zh)
-            : (zh ? '无匹配结果' : 'No results'),
+            ? diag.compactRowLabel(locale: Localizations.localeOf(context))
+            : FiraLocaleText.of(
+                context,
+                en: 'No results',
+                zhHans: '无匹配结果',
+                zhHant: '無符合結果',
+                ja: '一致する結果なし',
+              ),
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
         style: textTheme.labelSmall?.copyWith(

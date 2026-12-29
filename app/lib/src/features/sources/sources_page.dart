@@ -31,6 +31,7 @@ import 'network_source_dialog.dart';
 import 'open_url_dialog.dart';
 import 'remote_folder_picker.dart';
 import 'server_source_dialog.dart';
+import 'source_diagnostics_panel.dart';
 import 'source_item_card.dart';
 import 'source_speed_test_dialog.dart';
 
@@ -48,11 +49,32 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
   bool _discovering = false;
   bool _autoEnriching = false;
   bool _scanningAll = false;
+  bool _scanAllCancelled = false;
   List<FiraDiscoveredService> _discovered = const [];
   final Set<int> _scanningIds = {};
+  final Set<int> _cancelledScanIds = {};
   final Set<int> _deletingIds = {};
   final Set<int> _deletedIds = {};
   final Map<int, bool> _nsfwSourceFlags = {};
+
+  static bool _isCancelledError(Object error) {
+    final lower = error.toString().toLowerCase();
+    return lower.contains('cancel');
+  }
+
+  Future<void> _cancelScan({int? sourceId}) async {
+    final l10n = AppLocalizations.of(context);
+    if (sourceId == null || _scanningAll) {
+      _scanAllCancelled = true;
+    }
+    if (sourceId != null) {
+      _cancelledScanIds.add(sourceId);
+    }
+    await ref
+        .read(firaTaskProgressProvider.notifier)
+        .cancelScan(sourceId: sourceId);
+    _snack(l10n.sourcesScanCancelledSnack);
+  }
 
   void _snack(String msg) {
     if (mounted) {
@@ -93,11 +115,17 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
 
   Future<void> _scanSource(int sourceId, {String? sourceName, bool force = false}) async {
     if (_deletingIds.contains(sourceId) || _deletedIds.contains(sourceId)) return;
+    _cancelledScanIds.remove(sourceId);
     final l10n = AppLocalizations.of(context);
     final resolvedName = sourceName ??
         ref.read(sourcesProvider).asData?.value.where((s) => s.id == sourceId).map((s) => s.name).firstOrNull ?? '';
     final progress = ref.read(firaTaskProgressProvider.notifier);
-    progress.startScan(sourceId: sourceId, sourceName: resolvedName);
+    progress.startScan(
+      sourceId: sourceId,
+      sourceName: resolvedName,
+      onCancel: () => _cancelledScanIds.add(sourceId),
+      onRetry: () => unawaited(_scanSource(sourceId, sourceName: resolvedName, force: force)),
+    );
     setState(() => _scanningIds.add(sourceId));
     try {
       final core = ref.read(firaCoreProvider);
@@ -105,6 +133,17 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
           ? await core.rescanSource(sourceId, force: true)
           : await core.scanSource(sourceId);
       if (_deletedIds.contains(sourceId)) { progress.clearScan(); return; }
+      if (_cancelledScanIds.remove(sourceId)) {
+        progress.finishScan(
+          sourceId: sourceId,
+          sourceName: resolvedName,
+          added: added,
+          updated: updated,
+          cancelled: true,
+        );
+        ref.read(libraryRefreshTickProvider.notifier).bump();
+        return;
+      }
       progress.finishScan(sourceId: sourceId, sourceName: resolvedName, added: added, updated: updated);
       unawaited(AppDiagnosticLog.instance.info('Sources', '${force ? 'Force-rescanned' : 'Scanned'} source #$sourceId (+$added / ~$updated)'));
       if (force && mounted) {
@@ -118,6 +157,11 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
       }
     } catch (e) {
       if (_deletedIds.contains(sourceId)) { progress.clearScan(); return; }
+      if (_cancelledScanIds.remove(sourceId) || _isCancelledError(e)) {
+        progress.finishScan(sourceId: sourceId, sourceName: resolvedName, cancelled: true);
+        ref.read(libraryRefreshTickProvider.notifier).bump();
+        return;
+      }
       progress.finishScan(sourceId: sourceId, sourceName: resolvedName, error: '$e');
       unawaited(AppDiagnosticLog.instance.error('Sources', 'Scan #$sourceId failed', e));
       ref.read(libraryRefreshTickProvider.notifier).bump();
@@ -131,7 +175,7 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     if (_autoEnriching) return;
     final l10n = AppLocalizations.of(context);
     final progress = ref.read(firaTaskProgressProvider.notifier);
-    progress.startEnrich();
+    progress.startEnrich(onRetry: () => unawaited(_runAutoEnrich()));
     setState(() => _autoEnriching = true);
     try {
       final stats = await ref.read(firaCoreProvider).enrichLibrary();
@@ -143,7 +187,11 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
         progress.clearEnrich();
       }
     } catch (e) {
-      progress.finishEnrich(error: '$e');
+      if (_isCancelledError(e)) {
+        progress.finishEnrich(cancelled: true);
+      } else {
+        progress.finishEnrich(error: '$e');
+      }
     } finally {
       if (mounted) setState(() => _autoEnriching = false);
     }
@@ -165,14 +213,24 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
     final eligible = sources.where((s) => s.enabled && s.scanMode != 'direct').toList();
     if (eligible.isEmpty) return;
     final progress = ref.read(firaTaskProgressProvider.notifier);
+    _scanAllCancelled = false;
     setState(() => _scanningAll = true);
-    var totalAdded = 0, totalUpdated = 0, failed = 0;
+    var totalAdded = 0, totalUpdated = 0, failed = 0, completed = 0;
     try {
       final core = ref.read(firaCoreProvider);
       for (var i = 0; i < eligible.length; i++) {
+        if (_scanAllCancelled || !mounted) break;
         final src = eligible[i];
-        if (!mounted || _deletingIds.contains(src.id) || _deletedIds.contains(src.id)) continue;
-        progress.startScan(sourceId: src.id, sourceName: src.name, sourceIndex: i + 1, sourceTotal: eligible.length);
+        if (_deletingIds.contains(src.id) || _deletedIds.contains(src.id)) continue;
+        _cancelledScanIds.remove(src.id);
+        progress.startScan(
+          sourceId: src.id,
+          sourceName: src.name,
+          sourceIndex: i + 1,
+          sourceTotal: eligible.length,
+          onCancel: () => _scanAllCancelled = true,
+          onRetry: () => unawaited(_scanAllSources(sources, force: force)),
+        );
         setState(() => _scanningIds.add(src.id));
         try {
           final (added, updated) = force
@@ -181,13 +239,33 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
           if (_deletedIds.contains(src.id)) continue;
           totalAdded += added;
           totalUpdated += updated;
+          completed++;
+          if (_scanAllCancelled || _cancelledScanIds.remove(src.id)) {
+            _scanAllCancelled = true;
+            break;
+          }
         } catch (e) {
           if (_deletedIds.contains(src.id)) continue;
+          if (_scanAllCancelled || _cancelledScanIds.remove(src.id) || _isCancelledError(e)) {
+            _scanAllCancelled = true;
+            break;
+          }
           failed++;
           unawaited(AppDiagnosticLog.instance.error('Sources', 'Batch scan #${src.id} failed', e));
         } finally {
           if (mounted) setState(() => _scanningIds.remove(src.id));
         }
+      }
+      if (_scanAllCancelled) {
+        progress.finishScan(
+          done: completed,
+          total: eligible.length,
+          added: totalAdded,
+          updated: totalUpdated,
+          cancelled: true,
+        );
+        ref.read(libraryRefreshTickProvider.notifier).bump();
+        return;
       }
       progress.finishScan(
         done: eligible.length, total: eligible.length, added: totalAdded, updated: totalUpdated,
@@ -599,6 +677,10 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
       onAddSiblingFolder: (src.kind != 'local' && !isMediaServerKind(src.kind)) ? () => _openNetworkDialog(template: src) : null,
       onScan: () => _scanSource(src.id, sourceName: src.name),
       onForceScan: () => _scanSource(src.id, sourceName: src.name, force: true),
+      onCancelScan: () => unawaited(_cancelScan(sourceId: src.id)),
+      onDiagnose: src.kind != 'local'
+          ? () => unawaited(showSavedSourceDiagnosticsModal(context, source: src))
+          : null,
       onDelete: () => _confirmAndDeleteSource(src),
     );
   }

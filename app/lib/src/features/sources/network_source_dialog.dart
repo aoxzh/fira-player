@@ -7,8 +7,10 @@ import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import 'network_source_form_parts.dart';
 import 'remote_folder_picker.dart';
 import 'saved_nas_preset_helper.dart';
+import 'source_diagnostics_panel.dart';
 import 'tls_certificate_guard.dart';
 
 export 'saved_nas_preset_helper.dart'
@@ -87,6 +89,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
   List<FiraDiscoveredService> _discovered = const [];
   String? _statusMessage;
   bool _statusOk = false;
+  FiraSourceDiagnoseResult? _diagnoseResult;
 
   bool get _isEdit => widget.existing != null;
   bool get _hasSavedCred =>
@@ -124,6 +127,7 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
       _guest = guest;
       _shares = const [];
       _statusMessage = null;
+      _diagnoseResult = null;
       _hostCtrl.text = parsed.$1;
       _shareCtrl.text = parsed.$2;
       _userCtrl.text = tpl.username ?? '';
@@ -371,17 +375,20 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
       setState(() {
         _statusOk = false;
         _statusMessage = l10n.networkAddressRequired;
+        _diagnoseResult = null;
       });
       return;
     }
     setState(() {
       _testing = true;
       _statusMessage = null;
+      _diagnoseResult = null;
     });
     try {
-      await ref
+      final result = await ref
           .read(firaCoreProvider)
-          .testSource(
+          .diagnoseSource(
+            sourceId: widget.existing?.id,
             kind: _kind,
             address: addr,
             rootPath: _effectiveRootPath,
@@ -393,15 +400,35 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
       if (!mounted) return;
       setState(() {
         _testing = false;
-        _statusOk = true;
-        _statusMessage = l10n.networkTestSuccess;
+        _statusOk = result.ok;
+        _diagnoseResult = result;
+        _statusMessage = null;
       });
+      if (!result.ok &&
+          !_allowInsecureTls &&
+          (result.isTlsFailure ||
+              isTlsCertificateError(result.errorDetail ?? ''))) {
+        final confirmed = await showInsecureTlsConfirmDialog(
+          context,
+          endpointLabel: addr,
+          errorDetail: result.errorDetail ?? result.errorCode ?? 'TLS error',
+        );
+        if (confirmed && mounted) {
+          setState(() => _allowInsecureTls = true);
+          await _testConnection();
+        }
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _testing = false;
         _statusOk = false;
         _statusMessage = '$e';
+        _diagnoseResult = FiraSourceDiagnoseResult(
+          ok: false,
+          stage: isTlsCertificateError(e) ? 'tls' : 'connect',
+          errorDetail: '$e',
+        );
       });
       if (!_allowInsecureTls && isTlsCertificateError(e)) {
         final confirmed = await showInsecureTlsConfirmDialog(
@@ -529,87 +556,57 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                   selectedSourceId: _reusedTemplateId,
                   onSelectTemplate: _applySavedTemplate,
                 ),
-                Row(
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: busy
-                          ? null
-                          : () async {
-                              setState(() {
-                                _discoveringLan = true;
-                                _statusMessage = null;
-                              });
-                              try {
-                                final found = await ref
-                                    .read(firaCoreProvider)
-                                    .discoverLan();
-                                if (!mounted) return;
-                                setState(() {
-                                  _discovered = found;
-                                  _discoveringLan = false;
-                                  if (found.isEmpty) {
-                                    _statusOk = false;
-                                    _statusMessage = l10n.networkScanNone;
-                                  }
-                                });
-                              } catch (e) {
-                                if (!mounted) return;
-                                setState(() {
-                                  _discoveringLan = false;
-                                  _statusOk = false;
-                                  _statusMessage = '$e';
-                                });
-                              }
-                            },
-                      icon: _discoveringLan
-                          ? const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.radar_rounded, size: 18),
-                      label: Text(l10n.networkScanLan),
-                    ),
-                  ],
+                NetworkLanDiscoveryBar(
+                  busy: busy,
+                  discovering: _discoveringLan,
+                  discovered: _discovered,
+                  onDiscover: () async {
+                    setState(() {
+                      _discoveringLan = true;
+                      _statusMessage = null;
+                    });
+                    try {
+                      final found = await ref
+                          .read(firaCoreProvider)
+                          .discoverLan();
+                      if (!mounted) return;
+                      setState(() {
+                        _discovered = found;
+                        _discoveringLan = false;
+                        if (found.isEmpty) {
+                          _statusOk = false;
+                          _statusMessage = l10n.networkScanNone;
+                        }
+                      });
+                    } catch (e) {
+                      if (!mounted) return;
+                      setState(() {
+                        _discoveringLan = false;
+                        _statusOk = false;
+                        _statusMessage = '$e';
+                      });
+                    }
+                  },
+                  onSelectService: (svc) {
+                    final nextKind =
+                        svc.kind == 'webdav' || svc.kind == 'webdavs'
+                        ? 'webdav'
+                        : 'smb';
+                    setState(() {
+                      _clearReusedTemplate();
+                      _kind = nextKind;
+                      _nameCtrl.text = svc.name;
+                      if (nextKind == 'webdav') {
+                        final scheme = svc.kind == 'webdavs' ? 'https' : 'http';
+                        _hostCtrl.text =
+                            '$scheme://${svc.host}:${svc.port}${svc.path ?? "/"}';
+                      } else {
+                        _hostCtrl.text = svc.host;
+                      }
+                      _shares = const [];
+                    });
+                  },
                 ),
-                if (_discovered.isNotEmpty) ...[
-                  const SizedBox(height: FiraSpacing.xs),
-                  Wrap(
-                    spacing: FiraSpacing.xs,
-                    runSpacing: FiraSpacing.xs,
-                    children: [
-                      for (final svc in _discovered)
-                        ActionChip(
-                          avatar: const Icon(Icons.storage_rounded, size: 16),
-                          label: Text('${svc.name} (${svc.host})'),
-                          onPressed: busy
-                              ? null
-                              : () {
-                                  final nextKind =
-                                      svc.kind == 'webdav' ||
-                                          svc.kind == 'webdavs'
-                                      ? 'webdav'
-                                      : 'smb';
-                                  setState(() {
-                                    _clearReusedTemplate();
-                                    _kind = nextKind;
-                                    _nameCtrl.text = svc.name;
-                                    if (nextKind == 'webdav') {
-                                      final scheme = svc.kind == 'webdavs'
-                                          ? 'https'
-                                          : 'http';
-                                      _hostCtrl.text =
-                                          '$scheme://${svc.host}:${svc.port}${svc.path ?? "/"}';
-                                    } else {
-                                      _hostCtrl.text = svc.host;
-                                    }
-                                    _shares = const [];
-                                  });
-                                },
-                        ),
-                    ],
-                  ),
-                ],
                 const SizedBox(height: FiraSpacing.sm),
                 DropdownButtonFormField<String>(
                   initialValue: _kind,
@@ -739,66 +736,21 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
               ],
 
               // SMB 共享名 / NFS 导出点选
-              if (_kind == 'smb' || _kind == 'nfs') ...[
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        key: const Key('network_source_share_field'),
-                        controller: _shareCtrl,
-                        enabled: !busy,
-                        decoration: InputDecoration(
-                          labelText: _kind == 'smb'
-                              ? l10n.networkSmbShareLabel
-                              : l10n.networkNfsExportLabel,
-                          hintText: _kind == 'smb' ? 'media / video' : '/volume1/video',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: FiraSpacing.sm),
-                    FilledButton.tonalIcon(
-                      onPressed: busy ? null : _fetchShares,
-                      icon: _listingShares
-                          ? const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.manage_search_rounded, size: 18),
-                      label: Text(
-                        _kind == 'smb'
-                            ? l10n.networkFetchSharesBtn
-                            : l10n.networkFetchExportsBtn,
-                      ),
-                    ),
-                  ],
+              if (_kind == 'smb' || _kind == 'nfs')
+                NetworkSharePickerSection(
+                  kind: _kind,
+                  controller: _shareCtrl,
+                  busy: busy,
+                  listingShares: _listingShares,
+                  shares: _shares,
+                  onFetchShares: _fetchShares,
+                  onSelectShare: (share) => setState(() {
+                    _shareCtrl.text = share.name;
+                    if (_nameCtrl.text.trim().isEmpty) {
+                      _nameCtrl.text = share.name;
+                    }
+                  }),
                 ),
-                if (_shares.isNotEmpty) ...[
-                  const SizedBox(height: FiraSpacing.sm),
-                  Wrap(
-                    spacing: FiraSpacing.xs,
-                    runSpacing: FiraSpacing.xs,
-                    children: [
-                      for (final share in _shares)
-                        ActionChip(
-                          avatar: const Icon(Icons.folder_shared_rounded, size: 16),
-                          label: Text(
-                            share.comment.isEmpty
-                                ? share.name
-                                : '${share.name} (${share.comment})',
-                          ),
-                          onPressed: () => setState(() {
-                            _shareCtrl.text = share.name;
-                            if (_nameCtrl.text.trim().isEmpty) {
-                              _nameCtrl.text = share.name;
-                            }
-                          }),
-                        ),
-                    ],
-                  ),
-                ],
-                const SizedBox(height: FiraSpacing.md),
-              ],
 
               // 远端目录逐级浏览（SMB / WebDAV / NFS / SFTP 全支持！）
               if (_kind != 'local') ...[
@@ -914,7 +866,10 @@ class _NetworkSourceDialogState extends ConsumerState<_NetworkSourceDialog> {
                 ],
               ),
 
-              if (_statusMessage != null) ...[
+              if (_diagnoseResult != null) ...[
+                const SizedBox(height: FiraSpacing.sm),
+                SourceDiagnosticsResultCard(result: _diagnoseResult!),
+              ] else if (_statusMessage != null) ...[
                 const SizedBox(height: FiraSpacing.sm),
                 Text(
                   _statusMessage!,

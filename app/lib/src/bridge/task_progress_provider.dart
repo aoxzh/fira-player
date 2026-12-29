@@ -2,8 +2,8 @@
 //
 // Subscribes automatically to [FiraCoreService.taskEvents], polls Rust's
 // read-only SQLite progress snapshots while tasks are active (zero polling when
-// idle, zero crashes in headless tests), and exposes explicit controller hooks
-// so Dart-driven multi-source scans & unit tests drive smooth live progress.
+// idle, zero crashes in headless tests), supports cooperative cancellation &
+// retry hooks, and exposes explicit controller methods for multi-source scans.
 
 import 'dart:async';
 
@@ -11,348 +11,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'fira_core_service.dart';
+import 'task_progress_models.dart';
 
-/// Live state for an active or recently completed source import/scan job.
-@immutable
-class FiraScanTaskProgress {
-  const FiraScanTaskProgress({
-    this.active = false,
-    this.sourceId,
-    this.sourceName = '',
-    this.phase = 'idle',
-    this.done = 0,
-    this.total,
-    this.currentLabel = '',
-    this.added = 0,
-    this.updated = 0,
-    this.removed = 0,
-    this.sourceIndex,
-    this.sourceTotal,
-    this.error,
-    this.completedSummary,
-    this.hasCompletionResult = false,
-  });
-
-  final bool active;
-  final int? sourceId;
-  final String sourceName;
-
-  /// `'idle'` | `'walking'` | `'probing'` | `'artwork'` | `'finished'` | `'failed'`
-  final String phase;
-  final int done;
-  final int? total;
-  final String currentLabel;
-  final int added;
-  final int updated;
-  final int removed;
-  final int? sourceIndex;
-  final int? sourceTotal;
-  final String? error;
-  final String? completedSummary;
-  final bool hasCompletionResult;
-
-  /// True while discovering files before the total item count is known.
-  bool get isIndeterminate => active && (total == null || total! <= 0);
-
-  /// Normalized completion fraction `[0.0, 1.0]`, or `null` when indeterminate.
-  double? get fraction {
-    if (!active && hasCompletionResult && error == null) return 1.0;
-    final t = total;
-    if (t == null || t <= 0) return null;
-    return (done / t).clamp(0.0, 1.0);
-  }
-
-  /// Rounded percentage `0..100`, or `null` when indeterminate.
-  int? get percent {
-    final f = fraction;
-    if (f == null) return null;
-    return (f * 100).round().clamp(0, 100);
-  }
-
-  bool get isCompleted =>
-      !active &&
-      error == null &&
-      (hasCompletionResult ||
-          (completedSummary != null && completedSummary!.isNotEmpty));
-
-  bool get isError => !active && error != null && error!.isNotEmpty;
-
-  bool get isVisible => active || isCompleted || isError;
-
-  FiraScanTaskProgress copyWith({
-    bool? active,
-    int? sourceId,
-    bool clearSourceId = false,
-    String? sourceName,
-    String? phase,
-    int? done,
-    int? total,
-    bool clearTotal = false,
-    String? currentLabel,
-    int? added,
-    int? updated,
-    int? removed,
-    int? sourceIndex,
-    bool clearSourceIndex = false,
-    int? sourceTotal,
-    bool clearSourceTotal = false,
-    String? error,
-    bool clearError = false,
-    String? completedSummary,
-    bool clearCompletedSummary = false,
-    bool? hasCompletionResult,
-  }) => FiraScanTaskProgress(
-    active: active ?? this.active,
-    sourceId: clearSourceId ? null : (sourceId ?? this.sourceId),
-    sourceName: sourceName ?? this.sourceName,
-    phase: phase ?? this.phase,
-    done: done ?? this.done,
-    total: clearTotal ? null : (total ?? this.total),
-    currentLabel: currentLabel ?? this.currentLabel,
-    added: added ?? this.added,
-    updated: updated ?? this.updated,
-    removed: removed ?? this.removed,
-    sourceIndex: clearSourceIndex ? null : (sourceIndex ?? this.sourceIndex),
-    sourceTotal: clearSourceTotal ? null : (sourceTotal ?? this.sourceTotal),
-    error: clearError ? null : (error ?? this.error),
-    completedSummary: clearCompletedSummary
-        ? null
-        : (completedSummary ?? this.completedSummary),
-    hasCompletionResult: hasCompletionResult ?? this.hasCompletionResult,
-  );
-}
-
-/// Live state for an active or recently completed metadata scraping job.
-@immutable
-class FiraEnrichTaskProgress {
-  const FiraEnrichTaskProgress({
-    this.active = false,
-    this.done = 0,
-    this.total,
-    this.currentTitle = '',
-    this.matched = 0,
-    this.pendingReview = 0,
-    this.failed = 0,
-    this.error,
-    this.completedSummary,
-    this.hasCompletionResult = false,
-  });
-
-  final bool active;
-  final int done;
-  final int? total;
-  final String currentTitle;
-  final int matched;
-  final int pendingReview;
-  final int failed;
-  final String? error;
-  final String? completedSummary;
-  final bool hasCompletionResult;
-
-  bool get isIndeterminate => active && (total == null || total! <= 0);
-
-  double? get fraction {
-    if (!active && hasCompletionResult && error == null) return 1.0;
-    final t = total;
-    if (t == null || t <= 0) return null;
-    return (done / t).clamp(0.0, 1.0);
-  }
-
-  int? get percent {
-    final f = fraction;
-    if (f == null) return null;
-    return (f * 100).round().clamp(0, 100);
-  }
-
-  bool get isCompleted =>
-      !active &&
-      error == null &&
-      (hasCompletionResult ||
-          (completedSummary != null && completedSummary!.isNotEmpty));
-
-  bool get isError => !active && error != null && error!.isNotEmpty;
-
-  bool get isVisible => active || isCompleted || isError;
-
-  FiraEnrichTaskProgress copyWith({
-    bool? active,
-    int? done,
-    int? total,
-    bool clearTotal = false,
-    String? currentTitle,
-    int? matched,
-    int? pendingReview,
-    int? failed,
-    String? error,
-    bool clearError = false,
-    String? completedSummary,
-    bool clearCompletedSummary = false,
-    bool? hasCompletionResult,
-  }) => FiraEnrichTaskProgress(
-    active: active ?? this.active,
-    done: done ?? this.done,
-    total: clearTotal ? null : (total ?? this.total),
-    currentTitle: currentTitle ?? this.currentTitle,
-    matched: matched ?? this.matched,
-    pendingReview: pendingReview ?? this.pendingReview,
-    failed: failed ?? this.failed,
-    error: clearError ? null : (error ?? this.error),
-    completedSummary: clearCompletedSummary
-        ? null
-        : (completedSummary ?? this.completedSummary),
-    hasCompletionResult: hasCompletionResult ?? this.hasCompletionResult,
-  );
-}
-
-/// Live state for an active or recently completed batch season subtitle download job.
-@immutable
-class FiraSubtitleBatchTaskProgress {
-  const FiraSubtitleBatchTaskProgress({
-    this.active = false,
-    this.seriesId,
-    this.seriesTitle = '',
-    this.seasonNo,
-    this.done = 0,
-    this.total = 0,
-    this.matched = 0,
-    this.skipped = 0,
-    this.failed = 0,
-    this.cancelled = false,
-    this.currentEpisodeLabel = '',
-    this.error,
-    this.completedSummary,
-    this.hasCompletionResult = false,
-  });
-
-  final bool active;
-  final int? seriesId;
-  final String seriesTitle;
-  final int? seasonNo;
-  final int done;
-  final int total;
-  final int matched;
-  final int skipped;
-  final int failed;
-  final bool cancelled;
-  final String currentEpisodeLabel;
-  final String? error;
-  final String? completedSummary;
-  final bool hasCompletionResult;
-
-  bool get isIndeterminate => active && total <= 0;
-
-  double? get fraction {
-    if (!active && hasCompletionResult && error == null && !cancelled) {
-      return 1.0;
-    }
-    if (total <= 0) return null;
-    return (done / total).clamp(0.0, 1.0);
-  }
-
-  int? get percent {
-    final f = fraction;
-    if (f == null) return null;
-    return (f * 100).round().clamp(0, 100);
-  }
-
-  bool get isCompleted =>
-      !active &&
-      error == null &&
-      !cancelled &&
-      (hasCompletionResult ||
-          (completedSummary != null && completedSummary!.isNotEmpty));
-
-  bool get isError => !active && error != null && error!.isNotEmpty;
-
-  bool get isVisible => active || isCompleted || isError || cancelled;
-
-  bool matchesSeason(int? targetSeriesId, int? targetSeasonNo) =>
-      targetSeriesId != null &&
-      targetSeasonNo != null &&
-      seriesId == targetSeriesId &&
-      seasonNo == targetSeasonNo;
-
-  FiraSubtitleBatchTaskProgress copyWith({
-    bool? active,
-    int? seriesId,
-    bool clearSeriesId = false,
-    String? seriesTitle,
-    int? seasonNo,
-    bool clearSeasonNo = false,
-    int? done,
-    int? total,
-    int? matched,
-    int? skipped,
-    int? failed,
-    bool? cancelled,
-    String? currentEpisodeLabel,
-    String? error,
-    bool clearError = false,
-    String? completedSummary,
-    bool clearCompletedSummary = false,
-    bool? hasCompletionResult,
-  }) => FiraSubtitleBatchTaskProgress(
-    active: active ?? this.active,
-    seriesId: clearSeriesId ? null : (seriesId ?? this.seriesId),
-    seriesTitle: seriesTitle ?? this.seriesTitle,
-    seasonNo: clearSeasonNo ? null : (seasonNo ?? this.seasonNo),
-    done: done ?? this.done,
-    total: total ?? this.total,
-    matched: matched ?? this.matched,
-    skipped: skipped ?? this.skipped,
-    failed: failed ?? this.failed,
-    cancelled: cancelled ?? this.cancelled,
-    currentEpisodeLabel: currentEpisodeLabel ?? this.currentEpisodeLabel,
-    error: clearError ? null : (error ?? this.error),
-    completedSummary: clearCompletedSummary
-        ? null
-        : (completedSummary ?? this.completedSummary),
-    hasCompletionResult: hasCompletionResult ?? this.hasCompletionResult,
-  );
-}
-
-/// Combined real-time progress state for concurrent scan, metadata & subtitle batch jobs.
-@immutable
-class FiraTaskProgressState {
-  const FiraTaskProgressState({
-    this.scan = const FiraScanTaskProgress(),
-    this.enrich = const FiraEnrichTaskProgress(),
-    this.subtitleBatch = const FiraSubtitleBatchTaskProgress(),
-    this.collapsed = false,
-    this.dismissed = false,
-  });
-
-  final FiraScanTaskProgress scan;
-  final FiraEnrichTaskProgress enrich;
-  final FiraSubtitleBatchTaskProgress subtitleBatch;
-  final bool collapsed;
-  final bool dismissed;
-
-  bool get hasActiveTask => scan.active || enrich.active;
-  bool get hasAnyActiveTask => hasActiveTask || subtitleBatch.active;
-  bool get hasVisibleTask => !dismissed && (scan.isVisible || enrich.isVisible);
-  bool get hasVisibleSubtitleBatch => !dismissed && subtitleBatch.isVisible;
-
-  bool isSourceScanning(int sourceId) =>
-      scan.active && scan.sourceId == sourceId;
-
-  FiraScanTaskProgress? activeScanForSource(int sourceId) =>
-      isSourceScanning(sourceId) ? scan : null;
-
-  FiraTaskProgressState copyWith({
-    FiraScanTaskProgress? scan,
-    FiraEnrichTaskProgress? enrich,
-    FiraSubtitleBatchTaskProgress? subtitleBatch,
-    bool? collapsed,
-    bool? dismissed,
-  }) => FiraTaskProgressState(
-    scan: scan ?? this.scan,
-    enrich: enrich ?? this.enrich,
-    subtitleBatch: subtitleBatch ?? this.subtitleBatch,
-    collapsed: collapsed ?? this.collapsed,
-    dismissed: dismissed ?? this.dismissed,
-  );
-}
+export 'task_progress_models.dart';
 
 /// Riverpod provider tracking live source import/scan & metadata scraping progress.
 final firaTaskProgressProvider =
@@ -369,6 +30,10 @@ class FiraTaskProgressNotifier extends Notifier<FiraTaskProgressState> {
   Timer? _scanHideTimer;
   Timer? _enrichHideTimer;
   Timer? _subtitleBatchHideTimer;
+  VoidCallback? _scanCancelCallback;
+  VoidCallback? _scanRetryCallback;
+  VoidCallback? _enrichCancelCallback;
+  VoidCallback? _enrichRetryCallback;
   VoidCallback? _subtitleBatchCancelCallback;
   bool _pollInFlight = false;
   int _scanStartedAtMs = 0;
@@ -394,6 +59,10 @@ class FiraTaskProgressNotifier extends Notifier<FiraTaskProgressState> {
     _enrichHideTimer = null;
     _subtitleBatchHideTimer?.cancel();
     _subtitleBatchHideTimer = null;
+    _scanCancelCallback = null;
+    _scanRetryCallback = null;
+    _enrichCancelCallback = null;
+    _enrichRetryCallback = null;
     _subtitleBatchCancelCallback = null;
   }
 
@@ -500,6 +169,7 @@ class FiraTaskProgressNotifier extends Notifier<FiraTaskProgressState> {
     }
     final snapActive = json['active'] == true;
     final snapFinished = json['finished'] == true;
+    final snapCancelled = json['cancelled'] == true;
     final snapSourceId = (json['source_id'] as num?)?.toInt();
     final snapSourceName = (json['source_name'] as String?)?.trim() ?? '';
     final snapPhase = (json['phase'] as String?)?.trim() ?? 'walking';
@@ -541,7 +211,10 @@ class FiraTaskProgressNotifier extends Notifier<FiraTaskProgressState> {
         added: snapAdded,
         updated: snapUpdated,
         removed: snapRemoved,
-        error: (snapError != null && snapError.isNotEmpty) ? snapError : null,
+        cancelled: snapCancelled || state.scan.cancelling,
+        error: (!snapCancelled && snapError != null && snapError.isNotEmpty)
+            ? snapError
+            : null,
       );
     }
   }
@@ -556,6 +229,7 @@ class FiraTaskProgressNotifier extends Notifier<FiraTaskProgressState> {
     }
     final snapActive = json['active'] == true;
     final snapFinished = json['finished'] == true;
+    final snapCancelled = json['cancelled'] == true;
     final snapDone = (json['done'] as num?)?.toInt() ?? 0;
     final snapTotal = (json['total'] as num?)?.toInt() ?? 0;
     final snapTitle = (json['current_title'] as String?)?.trim() ?? '';
@@ -574,7 +248,8 @@ class FiraTaskProgressNotifier extends Notifier<FiraTaskProgressState> {
         failed: snapFailed,
       );
     } else if (snapFinished && state.enrich.active) {
-      if (snapTotal == 0 &&
+      if (!snapCancelled &&
+          snapTotal == 0 &&
           snapMatched == 0 &&
           snapPending == 0 &&
           snapFailed == 0 &&
@@ -587,7 +262,10 @@ class FiraTaskProgressNotifier extends Notifier<FiraTaskProgressState> {
           matched: snapMatched,
           pendingReview: snapPending,
           failed: snapFailed,
-          error: (snapError != null && snapError.isNotEmpty) ? snapError : null,
+          cancelled: snapCancelled || state.enrich.cancelling,
+          error: (!snapCancelled && snapError != null && snapError.isNotEmpty)
+              ? snapError
+              : null,
         );
       }
     }
@@ -602,9 +280,13 @@ class FiraTaskProgressNotifier extends Notifier<FiraTaskProgressState> {
     int? sourceIndex,
     int? sourceTotal,
     bool preserveExistingMetadata = false,
+    VoidCallback? onCancel,
+    VoidCallback? onRetry,
   }) {
     _scanHideTimer?.cancel();
     _scanHideTimer = null;
+    if (onCancel != null) _scanCancelCallback = onCancel;
+    if (onRetry != null) _scanRetryCallback = onRetry;
     if (!preserveExistingMetadata || !state.scan.active) {
       _scanStartedAtMs = DateTime.now().millisecondsSinceEpoch;
     }
@@ -675,12 +357,13 @@ class FiraTaskProgressNotifier extends Notifier<FiraTaskProgressState> {
         clearError: true,
         clearCompletedSummary: true,
         hasCompletionResult: false,
+        cancelled: false,
       ),
     );
     _ensurePolling();
   }
 
-  /// Marks the active scan finished (with optional brief summary before auto-hiding).
+  /// Marks the active scan finished, failed, or cancelled.
   void finishScan({
     int? sourceId,
     String? sourceName,
@@ -691,40 +374,94 @@ class FiraTaskProgressNotifier extends Notifier<FiraTaskProgressState> {
     int removed = 0,
     String? summary,
     String? error,
+    bool cancelled = false,
     Duration? autoHideAfter = defaultAutoHideDuration,
   }) {
     _scanHideTimer?.cancel();
     _scanHideTimer = null;
+    _scanCancelCallback = null;
     final resolvedTotal = total ?? done ?? state.scan.total ?? state.scan.done;
     final resolvedDone = done ?? resolvedTotal;
-    final effectiveSummary = (error == null) ? summary : null;
+    final effectiveError = cancelled ? null : error;
+    final effectiveSummary = (effectiveError == null && !cancelled)
+        ? summary
+        : null;
     state = state.copyWith(
       dismissed: false,
       scan: state.scan.copyWith(
         active: false,
         sourceId: sourceId,
         sourceName: sourceName,
-        phase: error != null ? 'failed' : 'finished',
+        phase: cancelled
+            ? 'cancelled'
+            : (effectiveError != null ? 'failed' : 'finished'),
         done: resolvedDone,
         total: resolvedTotal > 0 ? resolvedTotal : null,
         currentLabel: '',
         added: added,
         updated: updated,
         removed: removed,
-        error: error,
-        clearError: error == null,
+        error: effectiveError,
+        clearError: effectiveError == null,
         completedSummary: effectiveSummary,
         clearCompletedSummary: effectiveSummary == null,
-        hasCompletionResult: error == null,
+        hasCompletionResult: effectiveError == null && !cancelled,
+        cancelling: false,
+        cancelled: cancelled,
       ),
     );
     _ensurePolling();
-    if (autoHideAfter != null && autoHideAfter > Duration.zero) {
+    // Keep failed states visible so users can tap Retry or View Error; auto-hide completed/cancelled.
+    if (effectiveError == null &&
+        autoHideAfter != null &&
+        autoHideAfter > Duration.zero) {
       _scanHideTimer = Timer(autoHideAfter, () {
+        if (!ref.mounted) return;
         if (!state.scan.active) {
           clearScan();
         }
       });
+    }
+  }
+
+  /// Cooperatively requests cancellation of the active scan via Rust RPC + Dart hook.
+  Future<void> cancelScan({int? sourceId}) async {
+    final targetSourceId = sourceId ?? state.scan.sourceId;
+    if (state.scan.active) {
+      state = state.copyWith(
+        scan: state.scan.copyWith(cancelling: true),
+      );
+    }
+    _scanCancelCallback?.call();
+    await ref.read(firaCoreProvider).cancelScan(sourceId: targetSourceId);
+  }
+
+  /// Retries the most recently failed scan job.
+  void retryScan() {
+    final retryCb = _scanRetryCallback;
+    if (retryCb != null) {
+      retryCb();
+      return;
+    }
+    final failedSourceId = state.scan.sourceId;
+    if (failedSourceId != null) {
+      final sourceName = state.scan.sourceName;
+      startScan(sourceId: failedSourceId, sourceName: sourceName);
+      unawaited(
+        ref.read(firaCoreProvider).scanSource(failedSourceId).then(
+          (res) => finishScan(
+            sourceId: failedSourceId,
+            sourceName: sourceName,
+            added: res.$1,
+            updated: res.$2,
+          ),
+          onError: (Object e) => finishScan(
+            sourceId: failedSourceId,
+            sourceName: sourceName,
+            error: '$e',
+          ),
+        ),
+      );
     }
   }
 
@@ -733,9 +470,13 @@ class FiraTaskProgressNotifier extends Notifier<FiraTaskProgressState> {
     int? total,
     String currentTitle = '',
     bool preserveExistingMetadata = false,
+    VoidCallback? onCancel,
+    VoidCallback? onRetry,
   }) {
     _enrichHideTimer?.cancel();
     _enrichHideTimer = null;
+    if (onCancel != null) _enrichCancelCallback = onCancel;
+    if (onRetry != null) _enrichRetryCallback = onRetry;
     if (!preserveExistingMetadata || !state.enrich.active) {
       _enrichStartedAtMs = DateTime.now().millisecondsSinceEpoch;
     }
@@ -781,12 +522,13 @@ class FiraTaskProgressNotifier extends Notifier<FiraTaskProgressState> {
         clearError: true,
         clearCompletedSummary: true,
         hasCompletionResult: false,
+        cancelled: false,
       ),
     );
     _ensurePolling();
   }
 
-  /// Marks metadata scraping finished (with brief confirmation before auto-hiding).
+  /// Marks metadata scraping finished, failed, or cancelled.
   void finishEnrich({
     int? done,
     int? total,
@@ -795,14 +537,19 @@ class FiraTaskProgressNotifier extends Notifier<FiraTaskProgressState> {
     int failed = 0,
     String? summary,
     String? error,
+    bool cancelled = false,
     Duration? autoHideAfter = defaultAutoHideDuration,
   }) {
     _enrichHideTimer?.cancel();
     _enrichHideTimer = null;
+    _enrichCancelCallback = null;
     final resolvedTotal =
         total ?? done ?? state.enrich.total ?? state.enrich.done;
     final resolvedDone = done ?? resolvedTotal;
-    final effectiveSummary = (error == null) ? summary : null;
+    final effectiveError = cancelled ? null : error;
+    final effectiveSummary = (effectiveError == null && !cancelled)
+        ? summary
+        : null;
     state = state.copyWith(
       dismissed: false,
       enrich: state.enrich.copyWith(
@@ -813,21 +560,59 @@ class FiraTaskProgressNotifier extends Notifier<FiraTaskProgressState> {
         matched: matched,
         pendingReview: pendingReview,
         failed: failed,
-        error: error,
-        clearError: error == null,
+        error: effectiveError,
+        clearError: effectiveError == null,
         completedSummary: effectiveSummary,
         clearCompletedSummary: effectiveSummary == null,
-        hasCompletionResult: error == null,
+        hasCompletionResult: effectiveError == null && !cancelled,
+        cancelling: false,
+        cancelled: cancelled,
       ),
     );
     _ensurePolling();
-    if (autoHideAfter != null && autoHideAfter > Duration.zero) {
+    if (effectiveError == null &&
+        autoHideAfter != null &&
+        autoHideAfter > Duration.zero) {
       _enrichHideTimer = Timer(autoHideAfter, () {
+        if (!ref.mounted) return;
         if (!state.enrich.active) {
           clearEnrich();
         }
       });
     }
+  }
+
+  /// Cooperatively requests cancellation of active metadata enrichment via Rust RPC + Dart hook.
+  Future<void> cancelEnrich() async {
+    if (state.enrich.active) {
+      state = state.copyWith(
+        enrich: state.enrich.copyWith(cancelling: true),
+      );
+    }
+    _enrichCancelCallback?.call();
+    await ref.read(firaCoreProvider).cancelEnrich();
+  }
+
+  /// Retries the most recently failed metadata enrichment job.
+  void retryEnrich() {
+    final retryCb = _enrichRetryCallback;
+    if (retryCb != null) {
+      retryCb();
+      return;
+    }
+    startEnrich();
+    unawaited(
+      ref.read(firaCoreProvider).enrichLibrary().then(
+        (stats) => finishEnrich(
+          done: stats.processed,
+          total: stats.processed,
+          matched: stats.autoApplied,
+          pendingReview: stats.pendingReview,
+          failed: stats.noMatch,
+        ),
+        onError: (Object e) => finishEnrich(error: '$e'),
+      ),
+    );
   }
 
   /// Activates live batch season subtitle download progress tracking.
@@ -952,6 +737,7 @@ class FiraTaskProgressNotifier extends Notifier<FiraTaskProgressState> {
   void clearScan() {
     _scanHideTimer?.cancel();
     _scanHideTimer = null;
+    _scanCancelCallback = null;
     state = state.copyWith(scan: const FiraScanTaskProgress());
     _ensurePolling();
   }
@@ -959,6 +745,7 @@ class FiraTaskProgressNotifier extends Notifier<FiraTaskProgressState> {
   void clearEnrich() {
     _enrichHideTimer?.cancel();
     _enrichHideTimer = null;
+    _enrichCancelCallback = null;
     state = state.copyWith(enrich: const FiraEnrichTaskProgress());
     _ensurePolling();
   }
@@ -987,6 +774,10 @@ class FiraTaskProgressNotifier extends Notifier<FiraTaskProgressState> {
     _scanHideTimer?.cancel();
     _enrichHideTimer?.cancel();
     _subtitleBatchHideTimer?.cancel();
+    _scanCancelCallback = null;
+    _scanRetryCallback = null;
+    _enrichCancelCallback = null;
+    _enrichRetryCallback = null;
     _subtitleBatchCancelCallback = null;
     state = const FiraTaskProgressState();
     _ensurePolling();

@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
+import '../../shared/perf_telemetry.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 import '../../widgets/tech_badge.dart';
@@ -32,6 +33,7 @@ Future<void> showCrashDiagnosticsSheet(
   required int? proxyPort,
   FiraCoreService? core,
   CrashBlackbox? blackbox,
+  FiraPerfTelemetry? telemetry,
 }) async {
   final box = blackbox ?? CrashBlackbox.instance;
   final report = await box.collectReport(maxLogChars: 16000);
@@ -43,6 +45,7 @@ Future<void> showCrashDiagnosticsSheet(
       initialReport: report,
       blackbox: box,
       core: core,
+      telemetry: telemetry,
     ),
   );
 }
@@ -55,12 +58,14 @@ class CrashDiagnosticsSheet extends StatefulWidget {
     required this.initialReport,
     this.blackbox,
     this.core,
+    this.telemetry,
   });
 
   final int? proxyPort;
   final CrashBlackboxReportData initialReport;
   final CrashBlackbox? blackbox;
   final FiraCoreService? core;
+  final FiraPerfTelemetry? telemetry;
 
   @override
   State<CrashDiagnosticsSheet> createState() => _CrashDiagnosticsSheetState();
@@ -72,16 +77,25 @@ class _CrashDiagnosticsSheetState extends State<CrashDiagnosticsSheet> {
   bool _clearing = false;
 
   CrashBlackbox get _blackbox => widget.blackbox ?? CrashBlackbox.instance;
+  FiraPerfTelemetry get _telemetry =>
+      widget.telemetry ?? FiraPerfTelemetry.instance;
+
+  String _composeMarkdown(CrashBlackboxReportData report) {
+    final base = _blackbox.buildMarkdownReport(
+      report,
+      appVersion: kFiraAppVersion,
+      proxyPort: widget.proxyPort,
+    );
+    final snaps = _telemetry.allSnapshots();
+    if (snaps.every((s) => s.isEmpty)) return base;
+    return '$base\n\n## Performance Telemetry (P95)\n${_telemetry.formatDiagnosticSummary()}';
+  }
 
   @override
   void initState() {
     super.initState();
     _report = widget.initialReport;
-    _markdown = _blackbox.buildMarkdownReport(
-      _report,
-      appVersion: kFiraAppVersion,
-      proxyPort: widget.proxyPort,
-    );
+    _markdown = _composeMarkdown(_report);
   }
 
   FiraCoreService? _resolveCore(BuildContext context) {
@@ -135,11 +149,7 @@ class _CrashDiagnosticsSheetState extends State<CrashDiagnosticsSheet> {
     if (!mounted) return;
     setState(() {
       _report = fresh;
-      _markdown = _blackbox.buildMarkdownReport(
-        fresh,
-        appVersion: kFiraAppVersion,
-        proxyPort: widget.proxyPort,
-      );
+      _markdown = _composeMarkdown(fresh);
       _clearing = false;
     });
     final clearedText =
@@ -256,6 +266,10 @@ class _CrashDiagnosticsSheetState extends State<CrashDiagnosticsSheet> {
                       ),
                       const SizedBox(height: FiraSpacing.sm),
                     ],
+                    _PerfTelemetrySection(
+                      snapshots: _telemetry.allSnapshots(),
+                    ),
+                    const SizedBox(height: FiraSpacing.sm),
                     Container(
                       width: double.infinity,
                       padding: const EdgeInsets.all(FiraSpacing.md),
@@ -494,6 +508,66 @@ class _RenderSnapshotSection extends StatelessWidget {
               fontFamily: 'monospace',
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PerfTelemetrySection extends StatelessWidget {
+  const _PerfTelemetrySection({required this.snapshots});
+
+  final List<P95MetricSnapshot> snapshots;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    final textTheme = Theme.of(context).textTheme;
+    final l10n = Localizations.of<AppLocalizations>(context, AppLocalizations);
+    final hasAnySample = snapshots.any((s) => !s.isEmpty);
+
+    return Container(
+      key: const Key('crash_perf_telemetry_section'),
+      padding: const EdgeInsets.all(FiraSpacing.sm),
+      decoration: BoxDecoration(
+        color: colors.surfaceVariant,
+        borderRadius: BorderRadius.circular(FiraRadius.sm),
+        border: Border.all(color: colors.hairlineBorder, width: 0.75),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            l10n?.crashBlackboxPerfTelemetryTitle ?? 'Performance Telemetry (P95)',
+            style: textTheme.labelMedium?.copyWith(
+              color: colors.onSurface,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: FiraSpacing.xs),
+          if (!hasAnySample)
+            Text(
+              l10n?.crashBlackboxPerfTelemetryEmpty ??
+                  'No latency samples recorded in this session yet.',
+              style: textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            )
+          else
+            for (final snap in snapshots)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 1.5),
+                child: Text(
+                  snap.formatCompact(),
+                  style: textTheme.bodySmall?.copyWith(
+                    color: snap.isEmpty
+                        ? colors.onSurfaceVariant
+                        : colors.onSurface,
+                    fontFamily: 'monospace',
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
         ],
       ),
     );

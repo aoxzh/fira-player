@@ -12,7 +12,7 @@ import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../layout/tv_focus.dart';
-import '../../shared/widgets/shimmer_skeleton.dart';
+import '../../shared/perf_telemetry.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/fira_motion.dart';
@@ -24,18 +24,14 @@ import 'backdrop_wall_card.dart';
 import 'bookmarks_hub_page.dart';
 import 'collections_page.dart';
 import 'custom_library_editor_sheet.dart';
-import 'custom_library_switcher_bar.dart';
 import 'downloads_page.dart';
 import 'enrich_review_sheet.dart';
 import 'library_batch_bar.dart';
 import 'library_batch_controller.dart';
 import 'library_facets.dart';
-import 'library_facets_sheet.dart';
-import 'library_filter_bar.dart';
-import 'library_folder_view.dart';
 import 'library_health_page.dart';
-import 'library_list_and_scrubber.dart';
 import 'library_media_content.dart';
+import 'library_page_header_slivers.dart';
 import 'library_state.dart';
 import 'match_workbench_page.dart';
 import 'media_context_menu.dart';
@@ -101,10 +97,25 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   double _lastGutter = FiraSpacing.pageGutter;
   double _lastHeaderExtent = 0;
 
+  // First-screen load latency stopwatch recorded into [FiraPerfTelemetry].
+  final Stopwatch _firstScreenStopwatch = Stopwatch();
+  bool _firstScreenRecorded = false;
+
   @override
   void initState() {
     super.initState();
+    _firstScreenStopwatch.start();
     _scrollController.addListener(_onScroll);
+  }
+
+  void _recordFirstScreenLoadedIfNeeded() {
+    if (_firstScreenRecorded) return;
+    _firstScreenRecorded = true;
+    _firstScreenStopwatch.stop();
+    FiraPerfTelemetry.instance.record(
+      PerfMetricKind.libraryFirstScreen,
+      _firstScreenStopwatch.elapsed,
+    );
   }
 
   @override
@@ -640,152 +651,95 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     _latestVisibleItems = orderedForHeader;
     final hasTvSpotlight = isTv && orderedForHeader.isNotEmpty;
 
-    SliverToBoxAdapter sliverPad(Widget child, {double top = 0, double bottom = FiraSpacing.xs + 2}) =>
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(gutter, top, gutter, bottom),
-            child: child,
-          ),
-        );
-
-    final headerSlivers = <Widget>[
-      sliverPad(
-        LibraryTopHeader(
-          title: activeCustomLibrary?.name ?? l10n.navLibrary,
-          l10n: l10n,
-          selectedKind: prefs.kind,
-          pendingCount: pendingCount,
-          onSelectKind: (k) => unawaited(prefsNotifier.setKind(k)),
-          onOpenPending: () => _handleToolAction('pending', activeCustomLibrary),
-          overflowMenu: LibraryToolsOverflowMenu(
-            l10n: l10n,
-            pendingCount: pendingCount,
-            showNsfwVault: nsfwEnabled,
-            canShuffle: orderedForHeader.any((m) => m.id > 0),
-            canBatchSelect: orderedForHeader.any((m) => m.id > 0),
-            selectionMode: batchState.active,
-            busy: _enriching || _rescanningAll || _rescanningCustom || _shuffling,
-            shuffling: _shuffling,
-            rescanningAll: _rescanningAll,
-            enriching: _enriching,
-            activeCustomLibrary: activeCustomLibrary,
-            rescanningCustom: _rescanningCustom,
-            onSelected: (v) => _handleToolAction(v, activeCustomLibrary),
-          ),
-        ),
-        top: hasTvSpotlight ? FiraSpacing.sm : FiraSpacing.xl,
-        bottom: FiraSpacing.md,
+    final headerSlivers = buildLibraryHeaderSlivers(
+      l10n: l10n,
+      gutter: gutter,
+      hasTvSpotlight: hasTvSpotlight,
+      prefs: prefs,
+      genres: genres,
+      selectedGenre: _selectedGenre,
+      yearRange: _yearRange,
+      density: density,
+      hasFilters: hasFilters,
+      facets: _facets,
+      smartCollections: smartCollections,
+      activeSmartCollectionId: _activeSmartCollectionId,
+      customLibraries: customLibraries,
+      activeCustomLibrary: activeCustomLibrary,
+      pendingCount: pendingCount,
+      showNsfwVault: nsfwEnabled,
+      canShuffle: orderedForHeader.any((m) => m.id > 0),
+      canBatchSelect: orderedForHeader.any((m) => m.id > 0),
+      selectionMode: batchState.active,
+      busy: _enriching || _rescanningAll || _rescanningCustom || _shuffling,
+      shuffling: _shuffling,
+      rescanningAll: _rescanningAll,
+      enriching: _enriching,
+      rescanningCustom: _rescanningCustom,
+      onSelectKind: (k) => unawaited(prefsNotifier.setKind(k)),
+      onOpenPending: () => _handleToolAction('pending', activeCustomLibrary),
+      onToolAction: (v) => _handleToolAction(v, activeCustomLibrary),
+      onSelectCustomLibrary: (id) =>
+          ref.read(activeCustomLibraryIdProvider.notifier).setActive(id),
+      onCreateCustomLibrary: () => unawaited(_openCreateCustomLibrary()),
+      onRescanCustomLibrary: (lib) => unawaited(_rescanCustomLibrary(lib)),
+      onEditCustomLibrary: (lib) => unawaited(_openEditCustomLibrary(lib)),
+      onDeleteCustomLibrary: (lib) => unawaited(_deleteCustomLibrary(lib)),
+      onToggleUhd: (v) {
+        setState(() => _activeSmartCollectionId = null);
+        unawaited(prefsNotifier.setQuickFilters(uhdOnly: v));
+      },
+      onToggleHdr: (v) {
+        setState(() => _activeSmartCollectionId = null);
+        unawaited(prefsNotifier.setQuickFilters(hdrOnly: v));
+      },
+      onToggleHideWatched: (v) {
+        setState(() => _activeSmartCollectionId = null);
+        unawaited(prefsNotifier.setQuickFilters(hideWatched: v));
+      },
+      onToggleFavorites: (v) {
+        setState(() => _activeSmartCollectionId = null);
+        unawaited(prefsNotifier.setQuickFilters(favoritesOnly: v));
+      },
+      onSelectGenre: (g) => setState(() {
+        _selectedGenre = g;
+        _activeSmartCollectionId = null;
+      }),
+      onSelectYearRange: (y) => setState(() {
+        _yearRange = y;
+        _activeSmartCollectionId = null;
+      }),
+      onUpdateFacets: (next) => setState(() {
+        _facets = next;
+        _activeSmartCollectionId = null;
+      }),
+      onSaveAsSmartCollection: () => unawaited(
+        _openSmartCollectionBuilder(genres: genres, seedFromCurrent: true),
       ),
-      if (customLibraries.isNotEmpty || activeCustomLibrary != null)
-        sliverPad(
-          CustomLibrarySwitcherBar(
-            libraries: customLibraries,
-            activeLibrary: activeCustomLibrary,
-            allLabel: l10n.libraryAll,
-            rescanning: _rescanningCustom,
-            onSelectLibrary: (id) => ref.read(activeCustomLibraryIdProvider.notifier).setActive(id),
-            onCreateLibrary: () => unawaited(_openCreateCustomLibrary()),
-            onRescanLibrary: (lib) => unawaited(_rescanCustomLibrary(lib)),
-            onEditLibrary: (lib) => unawaited(_openEditCustomLibrary(lib)),
-            onDeleteLibrary: (lib) => unawaited(_deleteCustomLibrary(lib)),
-          ),
-        ),
-      sliverPad(
-        LibraryFilterBar(
-          prefs: prefs,
-          genres: genres,
-          selectedGenre: _selectedGenre,
-          yearRange: _yearRange,
-          density: density,
-          hasFilters: hasFilters,
-          facets: _facets,
-          onToggleUhd: (v) {
-            setState(() => _activeSmartCollectionId = null);
-            unawaited(prefsNotifier.setQuickFilters(uhdOnly: v));
-          },
-          onToggleHdr: (v) {
-            setState(() => _activeSmartCollectionId = null);
-            unawaited(prefsNotifier.setQuickFilters(hdrOnly: v));
-          },
-          onToggleHideWatched: (v) {
-            setState(() => _activeSmartCollectionId = null);
-            unawaited(prefsNotifier.setQuickFilters(hideWatched: v));
-          },
-          onToggleFavorites: (v) {
-            setState(() => _activeSmartCollectionId = null);
-            unawaited(prefsNotifier.setQuickFilters(favoritesOnly: v));
-          },
-          onSelectGenre: (g) => setState(() {
-            _selectedGenre = g;
-            _activeSmartCollectionId = null;
-          }),
-          onSelectYearRange: (y) => setState(() {
-            _yearRange = y;
-            _activeSmartCollectionId = null;
-          }),
-          onUpdateFacets: (next) => setState(() {
-            _facets = next;
-            _activeSmartCollectionId = null;
-          }),
-          onSaveAsSmartCollection: () => unawaited(
-            _openSmartCollectionBuilder(genres: genres, seedFromCurrent: true),
-          ),
-          onClearFilters: _clearFilters,
-          onSelectSortField: (s) => unawaited(prefsNotifier.setSortField(s)),
-          onToggleSortDirection: () => unawaited(prefsNotifier.toggleSortDirection()),
-          onSelectViewMode: (mode) {
-            if (activeCustomLibrary != null) {
-              setState(() => _customLibraryViewModeOverride = mode);
-            } else {
-              unawaited(prefsNotifier.setViewMode(mode));
-            }
-          },
-          onSelectDensity: (next) => ref.read(libraryGridDensityProvider.notifier).set(next),
-        ),
+      onClearFilters: _clearFilters,
+      onSelectSortField: (s) => unawaited(prefsNotifier.setSortField(s)),
+      onToggleSortDirection: () => unawaited(prefsNotifier.toggleSortDirection()),
+      onSelectViewMode: (mode) {
+        if (activeCustomLibrary != null) {
+          setState(() => _customLibraryViewModeOverride = mode);
+        } else {
+          unawaited(prefsNotifier.setViewMode(mode));
+        }
+      },
+      onSelectDensity: (next) =>
+          ref.read(libraryGridDensityProvider.notifier).set(next),
+      onApplySmartCollection: _applySmartCollection,
+      onCreateSmartCollection: () => unawaited(
+        _openSmartCollectionBuilder(genres: genres, seedFromCurrent: hasFilters),
       ),
-      sliverPad(
-        LibrarySmartCollectionsStrip(
-          rules: smartCollections,
-          activeRuleId: _activeSmartCollectionId,
-          onApplyRule: _applySmartCollection,
-          onCreateRule: () => unawaited(
-            _openSmartCollectionBuilder(genres: genres, seedFromCurrent: hasFilters),
-          ),
-          onEditRule: (rule) => unawaited(
-            _openSmartCollectionBuilder(genres: genres, existing: rule),
-          ),
-        ),
+      onEditSmartCollection: (rule) => unawaited(
+        _openSmartCollectionBuilder(genres: genres, existing: rule),
       ),
-      if (!_facets.isEmpty ||
-          _selectedGenre != null ||
-          _yearRange != LibraryYearRange.all ||
-          prefs.hdrOnly)
-        sliverPad(
-          LibraryActiveFacetChipsStrip(
-            facets: _facets,
-            selectedGenre: _selectedGenre,
-            yearRange: _yearRange,
-            hdrOnly: prefs.hdrOnly,
-            onUpdateFacets: (next) => setState(() {
-              _facets = next;
-              _activeSmartCollectionId = null;
-            }),
-            onClearGenre: () => setState(() {
-              _selectedGenre = null;
-              _activeSmartCollectionId = null;
-            }),
-            onClearYear: () => setState(() {
-              _yearRange = LibraryYearRange.all;
-              _activeSmartCollectionId = null;
-            }),
-            onClearHdrOnly: () {
-              setState(() => _activeSmartCollectionId = null);
-              unawaited(prefsNotifier.setQuickFilters(hdrOnly: false));
-            },
-            onResetAll: _clearFilters,
-          ),
-        ),
-    ];
+      onClearHdrOnly: () {
+        setState(() => _activeSmartCollectionId = null);
+        unawaited(prefsNotifier.setQuickFilters(hdrOnly: false));
+      },
+    );
 
     Widget wrapWithHeaderSlivers(Widget child, {required Key key, bool hasScrollBody = false}) =>
         CustomScrollView(
@@ -811,26 +765,14 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           ),
         Expanded(
           child: itemsAsync.when(
-            loading: () => wrapWithHeaderSlivers(
-              LibraryLoadingSkeleton(
-                layout: switch (prefs.viewMode) {
-                  LibraryViewMode.backdrop => LibrarySkeletonLayout.backdropWall,
-                  LibraryViewMode.list => LibrarySkeletonLayout.list,
-                  LibraryViewMode.grid ||
-                  LibraryViewMode.folder => LibrarySkeletonLayout.posterGrid,
-                },
-                gutter: gutter,
-                bottomClearance: bottomClearance,
-                maxCrossAxisExtent: prefs.viewMode == LibraryViewMode.backdrop
-                    ? backdropMaxExtent
-                    : adaptiveMaxExtent,
-                childAspectRatio: density.childAspectRatio,
-                mainAxisSpacing: density.mainAxisSpacing,
-                crossAxisSpacing: density.crossAxisSpacing,
-                listItemExtent: kLibraryListTileExtent,
-              ),
-              key: const Key('library_loading_scroll_view'),
-              hasScrollBody: true,
+            loading: () => buildLibraryLoadingView(
+              headerSlivers: headerSlivers,
+              prefs: prefs,
+              density: density,
+              gutter: gutter,
+              bottomClearance: bottomClearance,
+              adaptiveMaxExtent: adaptiveMaxExtent,
+              backdropMaxExtent: backdropMaxExtent,
             ),
             error: (err, _) => wrapWithHeaderSlivers(
               FiraEmptyState(
@@ -847,6 +789,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               key: const Key('library_error_scroll_view'),
             ),
             data: (page0) {
+              _recordFirstScreenLoadedIfNeeded();
               _scheduleAudioSpecProbing(combinedForHeader);
               final items = orderedForHeader;
               final canLoadMore =
@@ -870,103 +813,68 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 });
               }
 
-              Widget content;
-              if (prefs.viewMode == LibraryViewMode.folder) {
-                content = NestedScrollView(
-                  key: ValueKey('lib_folder_$filterTransitionKey'),
-                  headerSliverBuilder: (_, _) => headerSlivers,
-                  body: LibraryFolderView(
-                    items: items,
-                    gutter: gutter,
-                    bottomClearance: bottomClearance,
-                    density: density,
-                    adaptiveMaxExtent: adaptiveMaxExtent,
-                    onOpenItem: _openDetail,
-                    onSecondaryTapItem: (item, pos) =>
-                        handleMediaCardSecondaryTap(
-                          context: context,
-                          ref: ref,
-                          item: item,
-                          globalPosition: pos,
-                        ),
-                    onLongPressItem: (item) => handleMediaCardLongPress(
-                      context: context,
-                      ref: ref,
-                      item: item,
+              final content = buildLibraryLoadedContentView(
+                l10n: l10n,
+                scrollController: _scrollController,
+                headerSlivers: headerSlivers,
+                filterTransitionKey: filterTransitionKey,
+                items: items,
+                prefs: prefs,
+                density: density,
+                gutter: gutter,
+                bottomClearance: bottomClearance,
+                adaptiveMaxExtent: adaptiveMaxExtent,
+                backdropMaxExtent: backdropMaxExtent,
+                canLoadMore: canLoadMore,
+                loadingMore: _loadingMore,
+                loadMoreFailed: _loadMoreFailed,
+                showLoadingMoreOnEmpty:
+                    shouldAutoFetchNextPage || _loadingMore || waitingForAudioProbes,
+                hasFilters: hasFilters,
+                activeCustomLibrary: activeCustomLibrary,
+                rescanningCustom: _rescanningCustom,
+                selectionMode: batchState.active,
+                selectedIds: batchState.selectedIds,
+                onToggleSelectItem: (item, {required shiftRange}) => ref
+                    .read(libraryBatchControllerProvider.notifier)
+                    .toggleItem(
+                      item.id,
+                      visibleItems: items,
+                      shiftRange: shiftRange,
                     ),
-                  ),
-                );
-              } else if (items.isEmpty) {
-                content = buildLibraryEmptyContentView(
-                  l10n: l10n,
-                  headerSlivers: headerSlivers,
-                  filterTransitionKey: filterTransitionKey,
-                  bottomClearance: bottomClearance,
-                  showLoadingMore:
-                      shouldAutoFetchNextPage || _loadingMore || waitingForAudioProbes,
-                  hasFilters: hasFilters,
-                  activeCustomLibrary: activeCustomLibrary,
-                  rescanningCustom: _rescanningCustom,
-                  onClearFilters: _clearFilters,
-                  onOpenSources: widget.onOpenSources,
-                  onRescanCustom: (lib) => unawaited(_rescanCustomLibrary(lib)),
-                  onEditCustom: (lib) => unawaited(_openEditCustomLibrary(lib)),
-                );
-              } else {
-                content = LibraryMediaScrollView(
-                  key: const ValueKey('lib_content'),
-                  scrollController: _scrollController,
-                  headerSlivers: headerSlivers,
-                  items: items,
-                  prefs: prefs,
-                  density: density,
-                  gutter: gutter,
-                  bottomClearance: bottomClearance,
-                  adaptiveMaxExtent: adaptiveMaxExtent,
-                  backdropMaxExtent: backdropMaxExtent,
-                  canLoadMore: canLoadMore,
-                  loadingMore: _loadingMore,
-                  loadMoreFailed: _loadMoreFailed,
-                  selectionMode: batchState.active,
-                  selectedIds: batchState.selectedIds,
-                  onToggleSelectItem: (item, {required shiftRange}) => ref
-                      .read(libraryBatchControllerProvider.notifier)
-                      .toggleItem(
-                        item.id,
-                        visibleItems: items,
-                        shiftRange: shiftRange,
-                      ),
-                  onViewportMeasured: (w, g) {
-                    _lastViewportWidth = w;
-                    _lastGutter = g;
-                  },
-                  onHeaderExtentMeasured: (e) => _lastHeaderExtent = e,
-                  onOpenItem: _openDetail,
-                  onFocusedTvItem: _setTvFocusedItem,
-                  onSecondaryTapItem: (item, pos) =>
-                      handleMediaCardSecondaryTap(
-                        context: context,
-                        ref: ref,
-                        item: item,
-                        globalPosition: pos,
-                      ),
-                  onLongPressItem: (item) => handleMediaCardLongPress(
-                    context: context,
-                    ref: ref,
-                    item: item,
-                  ),
-                  onLoadMore: () => unawaited(_loadNextPage()),
-                  onSelectLetter: (letter) => _jumpToLetter(
-                    letter,
-                    items,
-                    prefs,
-                    density,
-                    prefs.viewMode == LibraryViewMode.backdrop
-                        ? backdropMaxExtent
-                        : adaptiveMaxExtent,
-                  ),
-                );
-              }
+                onViewportMeasured: (w, g) {
+                  _lastViewportWidth = w;
+                  _lastGutter = g;
+                },
+                onHeaderExtentMeasured: (e) => _lastHeaderExtent = e,
+                onOpenItem: _openDetail,
+                onFocusedTvItem: _setTvFocusedItem,
+                onSecondaryTapItem: (item, pos) => handleMediaCardSecondaryTap(
+                  context: context,
+                  ref: ref,
+                  item: item,
+                  globalPosition: pos,
+                ),
+                onLongPressItem: (item) => handleMediaCardLongPress(
+                  context: context,
+                  ref: ref,
+                  item: item,
+                ),
+                onClearFilters: _clearFilters,
+                onOpenSources: widget.onOpenSources,
+                onRescanCustom: (lib) => unawaited(_rescanCustomLibrary(lib)),
+                onEditCustom: (lib) => unawaited(_openEditCustomLibrary(lib)),
+                onLoadMore: () => unawaited(_loadNextPage()),
+                onSelectLetter: (letter) => _jumpToLetter(
+                  letter,
+                  items,
+                  prefs,
+                  density,
+                  prefs.viewMode == LibraryViewMode.backdrop
+                      ? backdropMaxExtent
+                      : adaptiveMaxExtent,
+                ),
+              );
               return AnimatedSwitcher(
                 duration: disableAnimations
                     ? Duration.zero

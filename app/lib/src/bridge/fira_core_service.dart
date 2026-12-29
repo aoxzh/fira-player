@@ -15,6 +15,10 @@ import 'package:path_provider/path_provider.dart';
 import '../rust/api.dart' as rust_api;
 import '../rust/frb_generated.dart';
 import 'fira_library_bridge_ext.dart';
+import 'fira_media_extra_metadata.dart' show kFiraQueryMediaOverlayPrefix;
+import 'fira_rpc_v056_models.dart';
+
+export 'fira_rpc_v056_models.dart';
 
 /// 单影片可选多版本文件条目（如 4K Remux 与 1080p，来自 `listItemVersions`）。
 class FiraMediaVersion {
@@ -2102,6 +2106,198 @@ class FiraCoreService {
     );
   }
 
+  /// Cooperatively requests cancellation of an active scan (`sourceId == null` cancels all).
+  /// Safe in mock/stub tests when the native bridge is unavailable.
+  Future<void> cancelScan({int? sourceId}) async {
+    try {
+      final payload = jsonEncode(<String, Object?>{'source_id': sourceId});
+      await setSetting(kFiraCmdScanCancel, payload);
+    } catch (_) {}
+  }
+
+  /// Cooperatively requests cancellation of active library/batch metadata enrichment.
+  /// Safe in mock/stub tests when the native bridge is unavailable.
+  Future<void> cancelEnrich() async {
+    try {
+      await setSetting(kFiraCmdEnrichCancel, '{}');
+    } catch (_) {}
+  }
+
+  /// Runs rich source connection diagnostics via `__fira_query__:source:diagnose:<json>`.
+  /// Falls back gracefully to [testSource] in mocks/stubs that don't implement the query.
+  Future<FiraSourceDiagnoseResult> diagnoseSource({
+    int? sourceId,
+    Map<String, Object?>? config,
+    String? kind,
+    String? address,
+    String rootPath = '',
+    String? username,
+    String? password,
+    String? credentialRef,
+    bool allowInsecureTls = false,
+  }) async {
+    final Map<String, Object?> payload;
+    if (sourceId != null &&
+        config == null &&
+        (address == null || address.trim().isEmpty)) {
+      payload = <String, Object?>{'source_id': sourceId};
+    } else {
+      final resolvedConfig =
+          config ??
+          <String, Object?>{
+            'id': sourceId,
+            'kind': kind ?? 'smb',
+            'name': address ?? kind ?? 'source',
+            'addresses': <String>[
+              if (address != null && address.trim().isNotEmpty) address.trim(),
+            ],
+            'root_path': rootPath,
+            'credential_ref': credentialRef,
+            'options': <String, String>{
+              if (username != null && username.trim().isNotEmpty)
+                'username': username.trim(),
+            },
+            'enabled': true,
+            'allow_insecure_tls': allowInsecureTls,
+          };
+      payload = <String, Object?>{
+        'config': resolvedConfig,
+        if (password != null && password.isNotEmpty) 'password': password,
+      };
+    }
+
+    try {
+      final raw = await getSetting(
+        '$kFiraQuerySourceDiagnosePrefix${jsonEncode(payload)}',
+      );
+      if (raw != null && raw.trim().isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          return FiraSourceDiagnoseResult.fromJson(
+            Map<String, dynamic>.from(decoded),
+          );
+        }
+      }
+    } catch (_) {
+      // Fall through to legacy testSource fallback when query isn't supported.
+    }
+
+    if (kind != null && address != null && address.trim().isNotEmpty) {
+      final sw = Stopwatch()..start();
+      try {
+        await testSource(
+          kind: kind,
+          address: address.trim(),
+          rootPath: rootPath,
+          username: username,
+          password: password,
+          credentialRef: credentialRef,
+          allowInsecureTls: allowInsecureTls,
+        );
+        sw.stop();
+        return FiraSourceDiagnoseResult(
+          ok: true,
+          latencyMs: sw.elapsedMilliseconds,
+          stage: 'done',
+        );
+      } catch (e) {
+        sw.stop();
+        final detail = '$e';
+        final lower = detail.toLowerCase();
+        final stage =
+            (lower.contains('tls') ||
+                lower.contains('ssl') ||
+                lower.contains('certificate') ||
+                lower.contains('x509') ||
+                lower.contains('handshake') ||
+                lower.contains('self-signed') ||
+                lower.contains('unknown issuer'))
+            ? 'tls'
+            : (lower.contains('401') ||
+                  lower.contains('403') ||
+                  lower.contains('unauthorized') ||
+                  lower.contains('auth') ||
+                  lower.contains('password') ||
+                  lower.contains('credential') ||
+                  lower.contains('permission'))
+            ? 'auth'
+            : 'connect';
+        return FiraSourceDiagnoseResult(
+          ok: false,
+          latencyMs: sw.elapsedMilliseconds,
+          stage: stage,
+          errorDetail: detail,
+        );
+      }
+    }
+
+    return const FiraSourceDiagnoseResult(ok: true, latencyMs: 0, stage: 'done');
+  }
+
+  /// Queries persisted external metadata provider IDs (`tmdb_id`, `imdb_id`, `bangumi_id`, `tvdb_id`)
+  /// via `__fira_query__:media:external_ids:<itemId>` with overlay & `uid` fallbacks.
+  Future<FiraItemExternalIds> getItemExternalIds(
+    int itemId, {
+    String? fallbackUid,
+  }) async {
+    var result = FiraItemExternalIds.empty;
+    if (itemId > 0) {
+      try {
+        final raw = await getSetting('$kFiraQueryMediaExternalIdsPrefix$itemId');
+        if (raw != null && raw.trim().isNotEmpty) {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map) {
+            result = FiraItemExternalIds.fromJson(
+              Map<String, dynamic>.from(decoded),
+            );
+          }
+        }
+      } catch (_) {}
+
+      if (result.isEmpty) {
+        try {
+          final overlayRaw = await getSetting(
+            '$kFiraQueryMediaOverlayPrefix$itemId',
+          );
+          if (overlayRaw != null && overlayRaw.trim().isNotEmpty) {
+            final decoded = jsonDecode(overlayRaw);
+            if (decoded is Map) {
+              result = FiraItemExternalIds.fromJson(
+                Map<String, dynamic>.from(decoded),
+              );
+            }
+          }
+        } catch (_) {}
+      }
+    }
+    return result.mergeFallback(FiraItemExternalIds.fromUid(fallbackUid));
+  }
+
+  /// Fetches the configured Bangumi user's currently watching anime list via
+  /// `__fira_query__:scrobbler:bangumi_watching`.
+  Future<List<FiraBangumiWatchingItem>> fetchBangumiWatching() async {
+    final raw = await getSetting(kFiraQueryScrobblerBangumiWatching);
+    return FiraBangumiWatchingItem.decodeList(raw);
+  }
+
+  /// Triggers Simkl credential verification / watched history sync via
+  /// `__fira_cmd__:scrobbler:simkl_sync` and reads `__fira_cmd_result__:scrobbler:simkl_sync`.
+  Future<FiraSimklSyncResult> syncSimklHistory() async {
+    await setSetting(kFiraCmdScrobblerSimklSync, '{}');
+    final raw = await getSetting(kFiraCmdResultScrobblerSimklSync);
+    if (raw != null && raw.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          return FiraSimklSyncResult.fromJson(
+            Map<String, dynamic>.from(decoded),
+          );
+        }
+      } catch (_) {}
+    }
+    return const FiraSimklSyncResult(ok: true);
+  }
+
   Future<List<FiraSourceShare>> listShares({
     required String kind,
     required String address,
@@ -2293,7 +2489,6 @@ class FiraCoreService {
       return override();
     }
     await ensureInitialized();
-    if (!_nativeAvailable) return 0;
     await setSetting(kFiraCmdPurgeOrphans, '1');
     final raw = await getSetting(kFiraCmdResultPurgeOrphans);
     return int.tryParse(raw?.trim() ?? '') ?? 0;
@@ -2357,7 +2552,6 @@ class FiraCoreService {
       return override();
     }
     await ensureInitialized();
-    if (!_nativeAvailable) return;
     await setSetting(kFiraCmdResetAllData, '1');
   }
 

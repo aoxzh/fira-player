@@ -13,6 +13,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../shared/locale_text.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
 import 'kazumi_stream_extractor.dart';
@@ -317,62 +318,175 @@ class AnimeSourceDiagnostic {
     );
   }
 
-  /// Short human-readable title for dialogs and error cards.
-  String title({required bool isZh}) => switch (category) {
-    AnimeSourceErrorCategory.cloudflareChallenge =>
-      isZh ? '当前源站需要人机验证' : 'Human Verification Required',
-    AnimeSourceErrorCategory.upstreamSiteFault =>
-      isZh ? '对方动漫源站或线路故障' : 'Upstream Anime Source Unavailable',
-    AnimeSourceErrorCategory.streamUnavailable =>
-      isZh ? '当前线路片源失效或无视频流' : 'Source Stream Unavailable',
-  };
+  static Locale _resolveLocale(Locale? locale, bool? isZh) {
+    if (locale != null) return locale;
+    if (isZh == true) return const Locale('zh');
+    return const Locale('en');
+  }
 
-  /// Detailed, honest explanation with explicit upstream attribution.
-  String message({required bool isZh}) => switch (category) {
-    AnimeSourceErrorCategory.cloudflareChallenge => isZh
-        ? '当前动漫源站触发了 Cloudflare / 反爬人机验证，请打开内置浏览器手动完成验证，完成后点击「已完成验证，继续重试」即可继续加载。'
-        : 'This upstream anime site triggered a Cloudflare / anti-bot check. Open the built-in browser to complete verification manually, then tap "Verified, Retry".',
-    AnimeSourceErrorCategory.upstreamSiteFault => isZh
-        ? '当前动漫源站或线路本身故障/无法访问（非 Fira Player 问题），请切换其他源或线路重试。'
-        : 'This upstream anime site or route is down or unreachable (not a Fira Player issue). Please switch to another source or route and retry.',
-    AnimeSourceErrorCategory.streamUnavailable => isZh
-        ? '当前动漫源站或线路本身故障/无法访问（非 Fira Player 问题），该线路未返回有效视频地址或片源已过期，请切换其他源或线路重试。'
-        : 'This upstream anime site or route returned an empty or expired video stream (not a Fira Player issue). Please switch to another source or route and retry.',
-  };
-
-  /// Concise technical reason tag shown as a pill (e.g. "HTTP 522 · 源站超时").
-  String detailTag({required bool isZh}) {
-    if (isCloudflare) {
-      final code = httpStatus ?? 403;
-      return isZh ? 'Cloudflare 人机验证 ($code)' : 'Cloudflare Check ($code)';
-    }
-    return switch (technicalCode) {
-      'TIMEOUT' => isZh ? '源站响应超时' : 'Source Timeout',
-      'DNS_FAILED' => isZh ? '源站域名无法解析 (DNS)' : 'DNS Lookup Failed',
-      'TLS_FAILED' => isZh ? '源站证书/TLS 握手失败' : 'TLS / SSL Error',
-      'SOCKET_FAILED' => isZh ? '源站连接被拒绝/中断' : 'Connection Failed',
-      'EMPTY_STREAM' => isZh ? '片源地址为空或已过期' : 'Empty / Expired Stream',
-      _ when httpStatus != null && httpStatus! >= 520 && httpStatus! <= 529 =>
-        isZh ? 'HTTP $httpStatus · 对方源站宕机/超时' : 'HTTP $httpStatus · Origin Down',
-      _ when httpStatus != null && httpStatus! >= 500 =>
-        isZh ? 'HTTP $httpStatus · 对方服务器故障' : 'HTTP $httpStatus · Server Error',
-      _ when httpStatus == 404 || httpStatus == 410 =>
-        isZh ? 'HTTP $httpStatus · 页面或片源已失效' : 'HTTP $httpStatus · Not Found',
-      _ when httpStatus != null => 'HTTP $httpStatus',
-      _ => isZh ? '源站异常（非本软件问题）' : 'Upstream Site Error',
+  /// Short human-readable title for dialogs and error cards across 4 locales.
+  String title({Locale? locale, bool? isZh}) {
+    final loc = _resolveLocale(locale, isZh);
+    return switch (category) {
+      AnimeSourceErrorCategory.cloudflareChallenge => FiraLocaleText.resolve(
+        loc,
+        en: 'Human Verification Required',
+        zhHans: '当前源站需要人机验证',
+        zhHant: '目前來源站需要人機驗證',
+        ja: '人間による認証が必要です',
+      ),
+      AnimeSourceErrorCategory.upstreamSiteFault => FiraLocaleText.resolve(
+        loc,
+        en: 'Upstream Anime Source Unavailable',
+        zhHans: '对方动漫源站或线路故障',
+        zhHant: '對方動漫來源站或線路故障',
+        ja: '外部アニメソースに接続できません',
+      ),
+      AnimeSourceErrorCategory.streamUnavailable => FiraLocaleText.resolve(
+        loc,
+        en: 'Source Stream Unavailable',
+        zhHans: '当前线路片源失效或无视频流',
+        zhHant: '目前線路片源失效或無影片串流',
+        ja: '現在の回線の動画ストリームを利用できません',
+      ),
     };
   }
 
-  /// Compact 1-line label for collapsed source rows.
-  String compactRowLabel({required bool isZh}) {
+  /// Detailed, honest explanation with explicit upstream attribution across 4 locales.
+  String message({Locale? locale, bool? isZh}) {
+    final loc = _resolveLocale(locale, isZh);
+    return switch (category) {
+      AnimeSourceErrorCategory.cloudflareChallenge => FiraLocaleText.resolve(
+        loc,
+        en: 'This upstream anime site triggered a Cloudflare / anti-bot check. Open the built-in browser to complete verification manually, then tap "Verified, Retry".',
+        zhHans:
+            '当前动漫源站触发了 Cloudflare / 反爬人机验证，请打开内置浏览器手动完成验证，完成后点击「已完成验证，继续重试」即可继续加载。',
+        zhHant:
+            '目前動漫來源站觸發了 Cloudflare / 反爬蟲人機驗證，請開啟內建瀏覽器手動完成驗證，完成後點擊「已完成驗證，繼續重試」即可繼續載入。',
+        ja: 'この外部アニメサイトで Cloudflare / ボット対策認証が発生しました。内蔵ブラウザで手動認証を完了してから「認証済み・再試行」を押してください。',
+      ),
+      AnimeSourceErrorCategory.upstreamSiteFault => FiraLocaleText.resolve(
+        loc,
+        en: 'This upstream anime site or route is down or unreachable (not a Fira Player issue). Please switch to another source or route and retry.',
+        zhHans: '当前动漫源站或线路本身故障/无法访问（非 Fira Player 问题），请切换其他源或线路重试。',
+        zhHant: '目前動漫來源站或線路本身故障／無法存取（非 Fira Player 問題），請切換其他來源或線路重試。',
+        ja: 'この外部アニメサイトまたは回線自体に障害が発生しているか到達できません（Fira Player の不具合ではありません）。別のソースまたは回線に切り替えて再試行してください。',
+      ),
+      AnimeSourceErrorCategory.streamUnavailable => FiraLocaleText.resolve(
+        loc,
+        en: 'This upstream anime site or route returned an empty or expired video stream (not a Fira Player issue). Please switch to another source or route and retry.',
+        zhHans:
+            '当前动漫源站或线路本身故障/无法访问（非 Fira Player 问题），该线路未返回有效视频地址或片源已过期，请切换其他源或线路重试。',
+        zhHant:
+            '目前動漫來源站或線路本身故障／無法存取（非 Fira Player 問題），該線路未回傳有效影片位址或片源已過期，請切換其他來源或線路重試。',
+        ja: 'この外部アニメサイトまたは回線から有効な動画URLが返されないか期限切れです（Fira Player の不具合ではありません）。別のソースまたは回線に切り替えて再試行してください。',
+      ),
+    };
+  }
+
+  /// Concise technical reason tag shown as a pill (e.g. "HTTP 522 · 源站超时").
+  String detailTag({Locale? locale, bool? isZh}) {
+    final loc = _resolveLocale(locale, isZh);
     if (isCloudflare) {
-      return isZh
-          ? '需人机验证 (HTTP ${httpStatus ?? 403}) · 点击打开内置浏览器'
-          : 'Human verification needed (${httpStatus ?? 403})';
+      final code = httpStatus ?? 403;
+      return FiraLocaleText.resolve(
+        loc,
+        en: 'Cloudflare Check ($code)',
+        zhHans: 'Cloudflare 人机验证 ($code)',
+        zhHant: 'Cloudflare 人機驗證 ($code)',
+        ja: 'Cloudflare 認証 ($code)',
+      );
     }
-    return isZh
-        ? '${detailTag(isZh: true)} · 对方源站问题（非 Fira Player 问题）'
-        : '${detailTag(isZh: false)} · Upstream source issue';
+    return switch (technicalCode) {
+      'TIMEOUT' => FiraLocaleText.resolve(
+        loc,
+        en: 'Source Timeout',
+        zhHans: '源站响应超时',
+        zhHant: '來源站回應逾時',
+        ja: 'ソース応答タイムアウト',
+      ),
+      'DNS_FAILED' => FiraLocaleText.resolve(
+        loc,
+        en: 'DNS Lookup Failed',
+        zhHans: '源站域名无法解析 (DNS)',
+        zhHant: '來源站網域無法解析 (DNS)',
+        ja: 'DNS 名前解決に失敗',
+      ),
+      'TLS_FAILED' => FiraLocaleText.resolve(
+        loc,
+        en: 'TLS / SSL Error',
+        zhHans: '源站证书/TLS 握手失败',
+        zhHant: '來源站憑證／TLS 交握失敗',
+        ja: 'TLS / SSL 証明書エラー',
+      ),
+      'SOCKET_FAILED' => FiraLocaleText.resolve(
+        loc,
+        en: 'Connection Failed',
+        zhHans: '源站连接被拒绝/中断',
+        zhHant: '來源站連線遭拒／中斷',
+        ja: 'ソースへの接続に失敗',
+      ),
+      'EMPTY_STREAM' => FiraLocaleText.resolve(
+        loc,
+        en: 'Empty / Expired Stream',
+        zhHans: '片源地址为空或已过期',
+        zhHant: '片源位址為空或已過期',
+        ja: '動画URLが空または期限切れ',
+      ),
+      _ when httpStatus != null && httpStatus! >= 520 && httpStatus! <= 529 =>
+        FiraLocaleText.resolve(
+          loc,
+          en: 'HTTP $httpStatus · Origin Down',
+          zhHans: 'HTTP $httpStatus · 对方源站宕机/超时',
+          zhHant: 'HTTP $httpStatus · 對方來源站異常／逾時',
+          ja: 'HTTP $httpStatus · オリジン障害',
+        ),
+      _ when httpStatus != null && httpStatus! >= 500 => FiraLocaleText.resolve(
+        loc,
+        en: 'HTTP $httpStatus · Server Error',
+        zhHans: 'HTTP $httpStatus · 对方服务器故障',
+        zhHant: 'HTTP $httpStatus · 對方伺服器故障',
+        ja: 'HTTP $httpStatus · サーバーエラー',
+      ),
+      _ when httpStatus == 404 || httpStatus == 410 => FiraLocaleText.resolve(
+        loc,
+        en: 'HTTP $httpStatus · Not Found',
+        zhHans: 'HTTP $httpStatus · 页面或片源已失效',
+        zhHant: 'HTTP $httpStatus · 頁面或片源已失效',
+        ja: 'HTTP $httpStatus · ページが見つかりません',
+      ),
+      _ when httpStatus != null => 'HTTP $httpStatus',
+      _ => FiraLocaleText.resolve(
+        loc,
+        en: 'Upstream Site Error',
+        zhHans: '源站异常（非本软件问题）',
+        zhHant: '來源站異常（非本軟體問題）',
+        ja: '外部サイトエラー',
+      ),
+    };
+  }
+
+  /// Compact 1-line label for collapsed source rows across 4 locales.
+  String compactRowLabel({Locale? locale, bool? isZh}) {
+    final loc = _resolveLocale(locale, isZh);
+    if (isCloudflare) {
+      final code = httpStatus ?? 403;
+      return FiraLocaleText.resolve(
+        loc,
+        en: 'Human verification needed ($code)',
+        zhHans: '需人机验证 (HTTP $code) · 点击打开内置浏览器',
+        zhHant: '需人機驗證 (HTTP $code) · 點擊開啟內建瀏覽器',
+        ja: '人間認証が必要 (HTTP $code) · 内蔵ブラウザで確認',
+      );
+    }
+    final tag = detailTag(locale: loc);
+    return FiraLocaleText.resolve(
+      loc,
+      en: '$tag · Upstream source issue',
+      zhHans: '$tag · 对方源站问题（非 Fira Player 问题）',
+      zhHant: '$tag · 對方來源站問題（非 Fira Player 問題）',
+      ja: '$tag · 外部ソース側の問題',
+    );
   }
 }
 
@@ -402,7 +516,7 @@ class AnimeSourceErrorCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final locale = Localizations.localeOf(context);
     final colors = context.firaColors;
     final textTheme = Theme.of(context).textTheme;
     final isCf = diagnostic.isCloudflare;
@@ -454,13 +568,13 @@ class AnimeSourceErrorCard extends StatelessWidget {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(
-                          diagnostic.title(isZh: zh),
+                          diagnostic.title(locale: locale),
                           style: textTheme.titleSmall?.copyWith(
                             fontWeight: FontWeight.w800,
                           ),
                         ),
                         TechBadge(
-                          label: diagnostic.detailTag(isZh: zh),
+                          label: diagnostic.detailTag(locale: locale),
                           tone: isCf ? TechBadgeTone.gold : TechBadgeTone.flame,
                         ),
                         if (diagnostic.sourceName != null &&
@@ -473,7 +587,7 @@ class AnimeSourceErrorCard extends StatelessWidget {
                     ),
                     const SizedBox(height: FiraSpacing.xs),
                     Text(
-                      diagnostic.message(isZh: zh),
+                      diagnostic.message(locale: locale),
                       style: textTheme.bodySmall?.copyWith(
                         color: colors.onSurfaceVariant,
                         height: 1.45,
@@ -511,9 +625,13 @@ class AnimeSourceErrorCard extends StatelessWidget {
                     const SizedBox(width: FiraSpacing.xs),
                     Flexible(
                       child: Text(
-                        zh
-                            ? '遇到人机验证时自动弹出内置浏览器'
-                            : 'Auto-open built-in browser on Cloudflare check',
+                        FiraLocaleText.resolve(
+                          locale,
+                          en: 'Auto-open built-in browser on Cloudflare check',
+                          zhHans: '遇到人机验证时自动弹出内置浏览器',
+                          zhHant: '遇到人機驗證時自動彈出內建瀏覽器',
+                          ja: 'Cloudflare 認証時に内蔵ブラウザを自動で開く',
+                        ),
                         style: textTheme.labelSmall?.copyWith(
                           color: colors.onSurfaceVariant,
                         ),
@@ -535,9 +653,13 @@ class AnimeSourceErrorCard extends StatelessWidget {
                   onPressed: onVerifyInBuiltInBrowser,
                   icon: const Icon(Icons.verified_user_rounded, size: 17),
                   label: Text(
-                    zh
-                        ? '打开内置浏览器完成验证'
-                        : 'Open Built-in Browser to Verify',
+                    FiraLocaleText.resolve(
+                      locale,
+                      en: 'Open Built-in Browser to Verify',
+                      zhHans: '打开内置浏览器完成验证',
+                      zhHant: '開啟內建瀏覽器完成驗證',
+                      ja: '内蔵ブラウザを開いて認証',
+                    ),
                   ),
                 ),
               if (!isCf && onSwitchSource != null)
@@ -545,14 +667,30 @@ class AnimeSourceErrorCard extends StatelessWidget {
                   key: const Key('anime_error_switch_source_btn'),
                   onPressed: onSwitchSource,
                   icon: const Icon(Icons.swap_horiz_rounded, size: 17),
-                  label: Text(zh ? '切换其他源' : 'Switch Source'),
+                  label: Text(
+                    FiraLocaleText.resolve(
+                      locale,
+                      en: 'Switch Source',
+                      zhHans: '切换其他源',
+                      zhHant: '切換其他來源',
+                      ja: '別のソースに切替',
+                    ),
+                  ),
                 )
               else if (isCf && onSwitchSource != null)
                 OutlinedButton.icon(
                   key: const Key('anime_error_switch_source_btn'),
                   onPressed: onSwitchSource,
                   icon: const Icon(Icons.swap_horiz_rounded, size: 17),
-                  label: Text(zh ? '切换其他源' : 'Switch Source'),
+                  label: Text(
+                    FiraLocaleText.resolve(
+                      locale,
+                      en: 'Switch Source',
+                      zhHans: '切换其他源',
+                      zhHant: '切換其他來源',
+                      ja: '別のソースに切替',
+                    ),
+                  ),
                 ),
               if (!isCf && onCheckInBuiltInBrowser != null)
                 OutlinedButton.icon(
@@ -560,7 +698,13 @@ class AnimeSourceErrorCard extends StatelessWidget {
                   onPressed: onCheckInBuiltInBrowser,
                   icon: const Icon(Icons.public_rounded, size: 17),
                   label: Text(
-                    zh ? '在内置浏览器打开检查' : 'Check in Built-in Browser',
+                    FiraLocaleText.resolve(
+                      locale,
+                      en: 'Check in Built-in Browser',
+                      zhHans: '在内置浏览器打开检查',
+                      zhHant: '在內建瀏覽器開啟檢查',
+                      ja: '内蔵ブラウザで確認',
+                    ),
                   ),
                 ),
               if (onRetry != null)
@@ -568,7 +712,15 @@ class AnimeSourceErrorCard extends StatelessWidget {
                   key: const Key('anime_error_retry_btn'),
                   onPressed: onRetry,
                   icon: const Icon(Icons.refresh_rounded, size: 17),
-                  label: Text(zh ? '重试' : 'Retry'),
+                  label: Text(
+                    FiraLocaleText.resolve(
+                      locale,
+                      en: 'Retry',
+                      zhHans: '重试',
+                      zhHant: '重試',
+                      ja: '再試行',
+                    ),
+                  ),
                 ),
             ],
           ),

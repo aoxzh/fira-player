@@ -9291,6 +9291,222 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Removed from Continue Watching'**
   String get homeRemovedFromContinueWatching;
+
+  /// No description provided for @downloadsAutoDownloadOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Off'**
+  String get downloadsAutoDownloadOff;
+
+  /// No description provided for @downloadsReservedLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Reserved'**
+  String get downloadsReservedLabel;
+
+  /// No description provided for @downloadsSourceChangedNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Source file changed since download started. Please re-download.'**
+  String get downloadsSourceChangedNotice;
+
+  /// No description provided for @downloadsRedownloadBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Re-download'**
+  String get downloadsRedownloadBtn;
+
+  /// No description provided for @downloadsPauseAllBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause All'**
+  String get downloadsPauseAllBtn;
+
+  /// No description provided for @downloadsResumeAllBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Resume All'**
+  String get downloadsResumeAllBtn;
+
+  /// No description provided for @downloadsRetryFailedBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry Failed'**
+  String get downloadsRetryFailedBtn;
+
+  /// No description provided for @downloadsClearCompletedBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear Completed'**
+  String get downloadsClearCompletedBtn;
+
+  /// No description provided for @downloadsBulkPausedCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Paused {count} download(s)'**
+  String downloadsBulkPausedCount(int count);
+
+  /// No description provided for @downloadsBulkResumedCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Resumed {count} download(s)'**
+  String downloadsBulkResumedCount(int count);
+
+  /// No description provided for @downloadsBulkRetriedCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Retrying {count} failed download(s)'**
+  String downloadsBulkRetriedCount(int count);
+
+  /// No description provided for @downloadsBulkClearedCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Cleared {count} completed download(s)'**
+  String downloadsBulkClearedCount(int count);
+
+  /// No description provided for @downloadsBulkNoneAffected.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching downloads in queue'**
+  String get downloadsBulkNoneAffected;
+
+  /// No description provided for @sourcesCancelScanBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel Scan'**
+  String get sourcesCancelScanBtn;
+
+  /// No description provided for @sourcesScanCancelledSnack.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan cancelled'**
+  String get sourcesScanCancelledSnack;
+
+  /// No description provided for @sourcesDiagnoseBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Diagnose'**
+  String get sourcesDiagnoseBtn;
+
+  /// No description provided for @sourcesDiagnoseTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection Diagnostics'**
+  String get sourcesDiagnoseTitle;
+
+  /// No description provided for @sourcesDiagnoseLatency.
+  ///
+  /// In en, this message translates to:
+  /// **'{ms} ms'**
+  String sourcesDiagnoseLatency(int ms);
+
+  /// No description provided for @sourcesDiagnoseStage.
+  ///
+  /// In en, this message translates to:
+  /// **'Stage: {stage}'**
+  String sourcesDiagnoseStage(String stage);
+
+  /// No description provided for @sourcesDiagnoseEntryCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} entries'**
+  String sourcesDiagnoseEntryCount(int count);
+
+  /// No description provided for @sourcesDiagnoseWritable.
+  ///
+  /// In en, this message translates to:
+  /// **'Writable'**
+  String get sourcesDiagnoseWritable;
+
+  /// No description provided for @sourcesDiagnoseReadOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Read-only'**
+  String get sourcesDiagnoseReadOnly;
+
+  /// No description provided for @taskBannerRetryBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry'**
+  String get taskBannerRetryBtn;
+
+  /// No description provided for @taskBannerViewErrorBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'View Error'**
+  String get taskBannerViewErrorBtn;
+
+  /// No description provided for @taskBannerErrorDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Background Task Error'**
+  String get taskBannerErrorDialogTitle;
+
+  /// No description provided for @editMetaWriteNfoTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Write .nfo file on save'**
+  String get editMetaWriteNfoTitle;
+
+  /// No description provided for @editMetaWriteNfoSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Export updated title, overview, rating, and external IDs to local or writable NAS .nfo sidecar.'**
+  String get editMetaWriteNfoSubtitle;
+
+  /// No description provided for @editMetaNfoWriteFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Metadata saved, but writing .nfo failed: {error}'**
+  String editMetaNfoWriteFailed(String error);
+
+  /// No description provided for @scrobblerBangumiSyncWatchingBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync Watching'**
+  String get scrobblerBangumiSyncWatchingBtn;
+
+  /// No description provided for @scrobblerBangumiWatchingSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Bangumi watching synced: {count} anime in progress'**
+  String scrobblerBangumiWatchingSummary(int count);
+
+  /// No description provided for @scrobblerBangumiWatchingEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Bangumi connected — no watching anime found'**
+  String get scrobblerBangumiWatchingEmpty;
+
+  /// No description provided for @scrobblerSimklSyncHistoryBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync History'**
+  String get scrobblerSimklSyncHistoryBtn;
+
+  /// No description provided for @scrobblerSimklSyncSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Simkl sync complete: {pulled} pulled, {matched} matched, {updated} updated'**
+  String scrobblerSimklSyncSummary(int pulled, int matched, int updated);
+
+  /// No description provided for @scrobblerSimklSyncOk.
+  ///
+  /// In en, this message translates to:
+  /// **'Simkl credentials verified and history synced'**
+  String get scrobblerSimklSyncOk;
+
+  /// No description provided for @crashBlackboxPerfTelemetryTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Performance Telemetry (P95)'**
+  String get crashBlackboxPerfTelemetryTitle;
+
+  /// No description provided for @crashBlackboxPerfTelemetryEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No latency samples recorded in this session yet.'**
+  String get crashBlackboxPerfTelemetryEmpty;
 }
 
 class _AppLocalizationsDelegate

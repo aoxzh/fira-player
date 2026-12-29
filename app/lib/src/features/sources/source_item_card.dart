@@ -165,6 +165,8 @@ class SourceItemCard extends StatelessWidget {
     this.onAddSiblingFolder,
     required this.onScan,
     this.onForceScan,
+    this.onCancelScan,
+    this.onDiagnose,
     required this.onDelete,
   });
 
@@ -172,7 +174,11 @@ class SourceItemCard extends StatelessWidget {
   final AppLocalizations l10n;
   final bool scanning, deleting, showNsfwToggle, isNsfwMarked;
   final FiraScanTaskProgress? scanProgress;
-  final VoidCallback? onBrowseDirect, onAddSiblingFolder, onForceScan;
+  final VoidCallback? onBrowseDirect,
+      onAddSiblingFolder,
+      onForceScan,
+      onCancelScan,
+      onDiagnose;
   final VoidCallback onBrowse, onSpeedTest, onPickScanMode, onToggleNsfw, onEdit, onScan;
   final Future<void> Function() onDelete;
 
@@ -421,6 +427,23 @@ class SourceItemCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: FiraSpacing.xs),
+              if (scanning && onCancelScan != null)
+                IconButton(
+                  key: Key('source_cancel_scan_${src.id}'),
+                  tooltip: l10n.sourcesCancelScanBtn,
+                  padding: const EdgeInsets.all(6),
+                  constraints: hitConstraints,
+                  onPressed: (scanProgress?.cancelling ?? false)
+                      ? null
+                      : onCancelScan,
+                  icon: Icon(
+                    Icons.stop_circle_outlined,
+                    size: 19,
+                    color: (scanProgress?.cancelling ?? false)
+                        ? colors.onSurfaceVariant
+                        : colors.danger,
+                  ),
+                ),
               IconButton(
                 key: Key('source_scan_${src.id}'),
                 tooltip: l10n.actionScan,
@@ -465,6 +488,8 @@ class SourceItemCard extends StatelessWidget {
                         onForceScan?.call();
                       case 'scan_mode':
                         onPickScanMode();
+                      case 'diagnose':
+                        onDiagnose?.call();
                       case 'speed_test':
                         onSpeedTest();
                       case 'add_folder':
@@ -505,6 +530,13 @@ class SourceItemCard extends StatelessWidget {
                       '${l10n.sourcesChangeScanModeTooltip} (${sourceScanModeLabel(src.scanMode, l10n)})',
                       key: Key('source_scan_mode_${src.id}'),
                     ),
+                    if (onDiagnose != null && src.kind != 'local')
+                      buildSourceMenuItem(
+                        'diagnose',
+                        Icons.wifi_tethering_rounded,
+                        l10n.sourcesDiagnoseBtn,
+                        key: Key('source_diagnose_${src.id}'),
+                      ),
                     if (supportsSourceSpeedTest(src.kind))
                       buildSourceMenuItem(
                         'speed_test',

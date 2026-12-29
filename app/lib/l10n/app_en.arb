@@ -2612,5 +2612,117 @@
   "sourcesErrorCopied": "Error details copied to clipboard",
   "mediaDetailMetadataLocked": "Metadata Locked",
   "mediaDetailMetadataLockedHint": "Protected by local NFO lockdata — automatic scraping will not overwrite it.",
-  "homeRemovedFromContinueWatching": "Removed from Continue Watching"
+  "homeRemovedFromContinueWatching": "Removed from Continue Watching",
+  "downloadsAutoDownloadOff": "Off",
+  "downloadsReservedLabel": "Reserved",
+  "downloadsSourceChangedNotice": "Source file changed since download started. Please re-download.",
+  "downloadsRedownloadBtn": "Re-download",
+  "downloadsPauseAllBtn": "Pause All",
+  "downloadsResumeAllBtn": "Resume All",
+  "downloadsRetryFailedBtn": "Retry Failed",
+  "downloadsClearCompletedBtn": "Clear Completed",
+  "downloadsBulkPausedCount": "Paused {count} download(s)",
+  "@downloadsBulkPausedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "downloadsBulkResumedCount": "Resumed {count} download(s)",
+  "@downloadsBulkResumedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "downloadsBulkRetriedCount": "Retrying {count} failed download(s)",
+  "@downloadsBulkRetriedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "downloadsBulkClearedCount": "Cleared {count} completed download(s)",
+  "@downloadsBulkClearedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "downloadsBulkNoneAffected": "No matching downloads in queue",
+  "sourcesCancelScanBtn": "Cancel Scan",
+  "sourcesScanCancelledSnack": "Scan cancelled",
+  "sourcesDiagnoseBtn": "Diagnose",
+  "sourcesDiagnoseTitle": "Connection Diagnostics",
+  "sourcesDiagnoseLatency": "{ms} ms",
+  "@sourcesDiagnoseLatency": {
+    "placeholders": {
+      "ms": {
+        "type": "int"
+      }
+    }
+  },
+  "sourcesDiagnoseStage": "Stage: {stage}",
+  "@sourcesDiagnoseStage": {
+    "placeholders": {
+      "stage": {
+        "type": "String"
+      }
+    }
+  },
+  "sourcesDiagnoseEntryCount": "{count} entries",
+  "@sourcesDiagnoseEntryCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "sourcesDiagnoseWritable": "Writable",
+  "sourcesDiagnoseReadOnly": "Read-only",
+  "taskBannerRetryBtn": "Retry",
+  "taskBannerViewErrorBtn": "View Error",
+  "taskBannerErrorDialogTitle": "Background Task Error",
+  "editMetaWriteNfoTitle": "Write .nfo file on save",
+  "editMetaWriteNfoSubtitle": "Export updated title, overview, rating, and external IDs to local or writable NAS .nfo sidecar.",
+  "editMetaNfoWriteFailed": "Metadata saved, but writing .nfo failed: {error}",
+  "@editMetaNfoWriteFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "scrobblerBangumiSyncWatchingBtn": "Sync Watching",
+  "scrobblerBangumiWatchingSummary": "Bangumi watching synced: {count} anime in progress",
+  "@scrobblerBangumiWatchingSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "scrobblerBangumiWatchingEmpty": "Bangumi connected — no watching anime found",
+  "scrobblerSimklSyncHistoryBtn": "Sync History",
+  "scrobblerSimklSyncSummary": "Simkl sync complete: {pulled} pulled, {matched} matched, {updated} updated",
+  "@scrobblerSimklSyncSummary": {
+    "placeholders": {
+      "pulled": {
+        "type": "int"
+      },
+      "matched": {
+        "type": "int"
+      },
+      "updated": {
+        "type": "int"
+      }
+    }
+  },
+  "scrobblerSimklSyncOk": "Simkl credentials verified and history synced",
+  "crashBlackboxPerfTelemetryTitle": "Performance Telemetry (P95)",
+  "crashBlackboxPerfTelemetryEmpty": "No latency samples recorded in this session yet."
 }

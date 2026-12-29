@@ -1,324 +1,25 @@
 // GAP-06: Storage & Data Management settings card (FNTV / Plezy parity + #60).
 //
-// Provides:
-// 1. Estimated artwork/image/trickplay cache footprint & playback cache quota.
-// 2. Three clean maintenance rows:
-//    (a) Clear Image & Preview Cache (with confirmation dialog & SnackBar)
-//    (b) Clean Orphaned Library Items (removes stale entries from deleted sources)
-//    (c) Clear All App Data (Reset) with 2-step danger confirmation dialog.
-// Strictly uses design tokens and 4-locale switch helpers.
+// Delegates orphan purge & 2-step app data reset to [app_data_maintenance_actions.dart]
+// and cache stats/config utilities to [storage_cache_helpers.dart].
 
 import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path_provider/path_provider.dart';
 
 import '../../bridge/fira_core_service.dart';
-import '../../bridge/fira_official_plugins_provider.dart';
+import '../../shared/locale_text.dart';
 import '../../theme/theme.dart';
-import '../../theme/theme_settings.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
-import '../library/library_state.dart';
+import 'app_data_maintenance_actions.dart';
 import 'settings_card_primitives.dart';
+import 'storage_cache_helpers.dart';
 
-/// Persisted setting keys for playback cache quota (GAP-06).
-const String kPlaybackCacheEnabledKey = 'playback.cache_enabled';
-const String kPlaybackCacheMaxGbKey = 'playback.cache_max_gb';
-
-/// Reserved maintenance command keys aligned with `core-orphan-reset` (#59).
-const String kPurgeOrphansCmdKey = '__fira_cmd__:purge_orphans';
-const String kPurgeOrphansResultKey = '__fira_cmd_result__:purge_orphans';
-const String kResetAllDataCmdKey = '__fira_cmd__:reset_all_data';
-
-/// Supported playback cache size limits in GB.
-const List<int> kPlaybackCacheQuotaOptionsGb = <int>[1, 2, 5, 10];
-
-/// Default playback disk cache settings when unconfigured.
-const bool kDefaultPlaybackCacheEnabled = true;
-const int kDefaultPlaybackCacheMaxGb = 2;
-
-/// Resolved local playback disk cache configuration persisted under
-/// [kPlaybackCacheEnabledKey] and [kPlaybackCacheMaxGbKey].
-@immutable
-class PlaybackCacheConfig {
-  const PlaybackCacheConfig({
-    this.enabled = kDefaultPlaybackCacheEnabled,
-    this.maxGb = kDefaultPlaybackCacheMaxGb,
-  });
-
-  final bool enabled;
-  final int maxGb;
-
-  /// Effective disk cache quota in bytes (`0` when [enabled] is `false`).
-  int get maxBytes => enabled ? maxGb * (1 << 30) : 0;
-
-  /// Effective disk cache quota in MiB (`0` when [enabled] is `false`).
-  int get maxMiB => enabled ? maxGb * 1024 : 0;
-
-  factory PlaybackCacheConfig.fromRaw({String? enabledRaw, String? maxGbRaw}) {
-    var enabled = kDefaultPlaybackCacheEnabled;
-    if (enabledRaw != null && enabledRaw.trim().isNotEmpty) {
-      final norm = enabledRaw.trim().toLowerCase();
-      enabled = norm != 'false' && norm != '0' && norm != 'no' && norm != 'off';
-    }
-    final parsedGb = int.tryParse(maxGbRaw?.trim() ?? '');
-    final maxGb = (parsedGb != null && kPlaybackCacheQuotaOptionsGb.contains(parsedGb))
-        ? parsedGb
-        : kDefaultPlaybackCacheMaxGb;
-    return PlaybackCacheConfig(enabled: enabled, maxGb: maxGb);
-  }
-
-  static Future<PlaybackCacheConfig> load(FiraCoreService core) async {
-    try {
-      final values = await Future.wait<String?>([
-        core.getSetting(kPlaybackCacheEnabledKey),
-        core.getSetting(kPlaybackCacheMaxGbKey),
-      ]);
-      return PlaybackCacheConfig.fromRaw(enabledRaw: values[0], maxGbRaw: values[1]);
-    } catch (_) {
-      return const PlaybackCacheConfig();
-    }
-  }
-
-  Future<void> save(FiraCoreService core) async {
-    await core.setSetting(kPlaybackCacheEnabledKey, enabled ? 'true' : 'false');
-    await core.setSetting(kPlaybackCacheMaxGbKey, '$maxGb');
-  }
-
-  PlaybackCacheConfig copyWith({bool? enabled, int? maxGb}) =>
-      PlaybackCacheConfig(enabled: enabled ?? this.enabled, maxGb: maxGb ?? this.maxGb);
-
-  @override
-  bool operator ==(Object other) =>
-      other is PlaybackCacheConfig && other.enabled == enabled && other.maxGb == maxGb;
-
-  @override
-  int get hashCode => Object.hash(enabled, maxGb);
-
-  @override
-  String toString() => 'PlaybackCacheConfig(enabled: $enabled, maxGb: $maxGb)';
-}
-
-/// Shared Riverpod provider exposing the current [PlaybackCacheConfig].
-final playbackCacheConfigProvider = FutureProvider<PlaybackCacheConfig>(
-  (ref) => PlaybackCacheConfig.load(ref.read(firaCoreProvider)),
-);
-
-/// Disk cache subdirectories scanned and purged by [defaultLoadFiraCacheStats]
-/// and [defaultClearFiraCache] across temporary and application cache roots.
-const List<String> kFiraDiskCacheDirNames = <String>[
-  'fira_cache', 'trickplay', 'artwork',
-  'fira_mpv_cache', 'fira_mpv_shaders', 'fira_media3_cache',
-];
-
-String _normalizeDirKey(String path) {
-  final slash = path.replaceAll('\\', '/').replaceFirst(RegExp(r'/+$'), '');
-  return Platform.isWindows ? slash.toLowerCase() : slash;
-}
-
-Future<List<Directory>> _resolveFiraCacheBaseDirs({
-  Directory? tempDirOverride,
-  Directory? appCacheDirOverride,
-}) async {
-  final candidates = <Directory>[];
-  if (tempDirOverride != null || appCacheDirOverride != null) {
-    if (tempDirOverride != null) candidates.add(tempDirOverride);
-    if (appCacheDirOverride != null) candidates.add(appCacheDirOverride);
-  } else {
-    try { candidates.add(await getTemporaryDirectory()); } catch (_) {}
-    try { candidates.add(await getApplicationCacheDirectory()); } catch (_) {}
-  }
-  final seen = <String>{};
-  return [for (final d in candidates) if (seen.add(_normalizeDirKey(d.path))) d];
-}
-
-Future<(int bytes, int files)> _measureCacheDirs(
-  List<Directory> bases,
-  List<String> names,
-) async {
-  var totalBytes = 0;
-  var totalFiles = 0;
-  for (final base in bases) {
-    for (final name in names) {
-      final dir = Directory('${base.path}${Platform.pathSeparator}$name');
-      if (!dir.existsSync()) continue;
-      await for (final entity in dir.list(recursive: true, followLinks: false)) {
-        if (entity is File) {
-          try {
-            totalBytes += await entity.length();
-            totalFiles++;
-          } catch (_) {}
-        }
-      }
-    }
-  }
-  return (totalBytes, totalFiles);
-}
-
-Future<void> _deleteCacheDirs(List<Directory> bases, List<String> names) async {
-  for (final base in bases) {
-    for (final name in names) {
-      final dir = Directory('${base.path}${Platform.pathSeparator}$name');
-      if (dir.existsSync()) {
-        try { await dir.delete(recursive: true); } catch (_) {}
-      }
-    }
-  }
-}
-
-/// Snapshot of local artwork, image, trickplay, and playback disk cache usage.
-@immutable
-class FiraCacheStats {
-  const FiraCacheStats({
-    this.imageMemoryBytes = 0,
-    this.diskCacheBytes = 0,
-    this.diskFileCount = 0,
-  });
-
-  final int imageMemoryBytes;
-  final int diskCacheBytes;
-  final int diskFileCount;
-
-  int get totalBytes => imageMemoryBytes + diskCacheBytes;
-}
-
-/// Formats [bytes] into a concise human-readable storage size string.
-String formatCacheSize(int bytes) {
-  if (bytes <= 0) return '0 B';
-  if (bytes >= 1 << 30) return '${(bytes / (1 << 30)).toStringAsFixed(2)} GB';
-  if (bytes >= 1 << 20) return '${(bytes / (1 << 20)).toStringAsFixed(1)} MB';
-  if (bytes >= 1 << 10) return '${(bytes / (1 << 10)).toStringAsFixed(0)} KB';
-  return '$bytes B';
-}
-
-/// Estimates cache bytes inside temp and app-cache directories
-/// (artwork, trickplay, previews, libmpv disk/shader caches, Media3 disk cache).
-Future<FiraCacheStats> defaultLoadFiraCacheStats({
-  Directory? tempDirOverride,
-  Directory? appCacheDirOverride,
-}) async {
-  var memBytes = 0;
-  try { memBytes = PaintingBinding.instance.imageCache.currentSizeBytes; } catch (_) {}
-  var diskBytes = 0;
-  var fileCount = 0;
-  try {
-    final bases = await _resolveFiraCacheBaseDirs(
-      tempDirOverride: tempDirOverride,
-      appCacheDirOverride: appCacheDirOverride,
-    );
-    (diskBytes, fileCount) = await _measureCacheDirs(bases, kFiraDiskCacheDirNames);
-  } catch (_) {}
-  return FiraCacheStats(
-    imageMemoryBytes: memBytes,
-    diskCacheBytes: diskBytes,
-    diskFileCount: fileCount,
-  );
-}
-
-/// Clears Flutter in-memory image cache and Fira preview/artwork/playback cache folders.
-Future<int> defaultClearFiraCache({
-  Directory? tempDirOverride,
-  Directory? appCacheDirOverride,
-}) async {
-  final before = await defaultLoadFiraCacheStats(
-    tempDirOverride: tempDirOverride,
-    appCacheDirOverride: appCacheDirOverride,
-  );
-  try {
-    PaintingBinding.instance.imageCache
-      ..clear()
-      ..clearLiveImages();
-  } catch (_) {}
-  try {
-    final bases = await _resolveFiraCacheBaseDirs(
-      tempDirOverride: tempDirOverride,
-      appCacheDirOverride: appCacheDirOverride,
-    );
-    await _deleteCacheDirs(bases, kFiraDiskCacheDirNames);
-  } catch (_) {}
-  return before.totalBytes;
-}
-
-/// Local Dart-side plugin/source data entries wiped during Clear All App Data.
-const List<String> kLocalAppDataEntries = <String>[
-  'fira_kazumi',
-  'fira_nsfw_online',
-  'fira_iptv',
-  'iptv',
-  'fira_community_sources.json',
-];
-
-/// Deletes isolated Dart-side local data directories/files inside [supportDir]
-/// (defaults to `getApplicationSupportDirectory()`).
-Future<void> clearLocalDartAppData({Directory? supportDir}) async {
-  try {
-    final base = supportDir ?? await getApplicationSupportDirectory();
-    if (!base.existsSync()) return;
-    for (final name in kLocalAppDataEntries) {
-      final path = '${base.path}${Platform.pathSeparator}$name';
-      final dir = Directory(path);
-      if (dir.existsSync()) {
-        try {
-          dir.deleteSync(recursive: true);
-        } catch (_) {}
-        continue;
-      }
-      final file = File(path);
-      if (file.existsSync()) {
-        try {
-          file.deleteSync();
-        } catch (_) {}
-      }
-    }
-  } catch (_) {}
-}
-
-/// Snapshot of local GPU Shader / Anime4K GLSL cache usage (Kazumi 2.5.1 parity).
-@immutable
-class FiraShaderCacheStats {
-  const FiraShaderCacheStats({
-    this.bytes = 0,
-    this.fileCount = 0,
-  });
-
-  final int bytes;
-  final int fileCount;
-}
-
-/// Temp / cache directory names storing materialized Anime4K / libplacebo GPU shaders.
-const List<String> kGpuShaderCacheDirNames = <String>[
-  'fira_shaders_v2', 'fira_shaders', 'fira_mpv_shaders',
-  'gpu_shader_cache', 'shader_cache',
-];
-
-/// Inspects GPU Shader / Anime4K cache folders inside [baseDirOverride].
-Future<FiraShaderCacheStats> defaultLoadGpuShaderCacheStats({
-  Directory? baseDirOverride,
-}) async {
-  try {
-    final bases = baseDirOverride != null
-        ? <Directory>[baseDirOverride]
-        : await _resolveFiraCacheBaseDirs();
-    final (bytes, files) = await _measureCacheDirs(bases, kGpuShaderCacheDirNames);
-    return FiraShaderCacheStats(bytes: bytes, fileCount: files);
-  } catch (_) {
-    return const FiraShaderCacheStats();
-  }
-}
-
-/// Clears materialized GPU Shader / Anime4K cache folders and returns bytes freed.
-Future<int> defaultClearGpuShaderCache({Directory? baseDirOverride}) async {
-  final before = await defaultLoadGpuShaderCacheStats(baseDirOverride: baseDirOverride);
-  try {
-    final bases = baseDirOverride != null
-        ? <Directory>[baseDirOverride]
-        : await _resolveFiraCacheBaseDirs();
-    await _deleteCacheDirs(bases, kGpuShaderCacheDirNames);
-  } catch (_) {}
-  return before.bytes;
-}
+export 'app_data_maintenance_actions.dart'
+    show clearLocalDartAppData, kLocalAppDataEntries;
+export 'storage_cache_helpers.dart';
 
 /// Settings card for Storage, Cache & App Data Management (`GAP-06` + #60).
 class StorageCacheSettingsCard extends ConsumerStatefulWidget {
@@ -333,25 +34,12 @@ class StorageCacheSettingsCard extends ConsumerStatefulWidget {
     this.appSupportDirOverride,
   });
 
-  /// Optional test hook for deterministic cache size inspection.
   final Future<FiraCacheStats> Function()? loadCacheStats;
-
-  /// Optional test hook for deterministic cache clearing (returns bytes freed).
   final Future<int> Function()? clearCache;
-
-  /// Optional test hook for deterministic GPU shader / Anime4K cache inspection.
   final Future<FiraShaderCacheStats> Function()? loadShaderCacheStats;
-
-  /// Optional test hook for deterministic GPU shader cache clearing (returns bytes freed).
   final Future<int> Function()? clearShaderCache;
-
-  /// Optional callback for purging orphaned library entries (returns count purged).
   final Future<int> Function()? onPurgeOrphans;
-
-  /// Optional callback for wiping all app data & resetting library/settings.
   final Future<void> Function()? onResetAllAppData;
-
-  /// Optional override for `getApplicationSupportDirectory()` in tests.
   final Directory? appSupportDirOverride;
 
   @override
@@ -467,13 +155,23 @@ class _StorageCacheSettingsCardState
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text(_t(locale, en: 'Cancel', zhHans: '取消', zhHant: '取消', ja: 'キャンセル')),
+            child: Text(
+              _t(locale, en: 'Cancel', zhHans: '取消', zhHant: '取消', ja: 'キャンセル'),
+            ),
           ),
           FilledButton(
             key: const Key('settings_clear_cache_confirm_btn'),
             style: FilledButton.styleFrom(backgroundColor: colors.danger),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(_t(locale, en: 'Clear Cache', zhHans: '清空缓存', zhHant: '清除快取', ja: 'キャッシュを削除')),
+            child: Text(
+              _t(
+                locale,
+                en: 'Clear Cache',
+                zhHans: '清空缓存',
+                zhHant: '清除快取',
+                ja: 'キャッシュを削除',
+              ),
+            ),
           ),
         ],
       ),
@@ -508,8 +206,8 @@ class _StorageCacheSettingsCardState
     final locale = Localizations.localeOf(context);
     setState(() => _clearingShaders = true);
     try {
-      final freed = await (widget.clearShaderCache ??
-          defaultClearGpuShaderCache)();
+      final freed =
+          await (widget.clearShaderCache ?? defaultClearGpuShaderCache)();
       final nextStats = widget.loadShaderCacheStats != null
           ? const FiraShaderCacheStats()
           : await defaultLoadGpuShaderCacheStats();
@@ -534,39 +232,13 @@ class _StorageCacheSettingsCardState
 
   Future<void> _purgeOrphanedItems() async {
     if (_purgingOrphans) return;
-    final locale = Localizations.localeOf(context);
     setState(() => _purgingOrphans = true);
     try {
-      int purged = 0;
-      if (widget.onPurgeOrphans != null) {
-        purged = await widget.onPurgeOrphans!();
-      } else {
-        final core = ref.read(firaCoreProvider);
-        await core.setSetting(kPurgeOrphansCmdKey, '1');
-        final rawCount = await core.getSetting(kPurgeOrphansResultKey);
-        purged = int.tryParse(rawCount?.trim() ?? '') ?? 0;
-      }
-      if (!mounted) return;
-      invalidateAllLibraryProviders(ref);
-      _snack(
-        purged > 0
-            ? _t(
-                locale,
-                en: 'Cleaned $purged orphaned library items',
-                zhHans: '已清理 $purged 条失效/孤立片库记录',
-                zhHant: '已清理 $purged 筆失效/孤立片庫記錄',
-                ja: '孤立したライブラリ項目を $purged 件削除しました',
-              )
-            : _t(
-                locale,
-                en: 'Library is clean — no orphaned items found',
-                zhHans: '片库状态良好，未发现孤立残留条目',
-                zhHant: '片庫狀態良好，未發現孤立殘留項目',
-                ja: 'ライブラリは正常です（孤立項目はありません）',
-              ),
+      await runPurgeOrphanMediaWithFeedback(
+        context,
+        ref,
+        overridePurge: widget.onPurgeOrphans,
       );
-    } catch (e) {
-      _snack('$e');
     } finally {
       if (mounted) setState(() => _purgingOrphans = false);
     }
@@ -574,156 +246,26 @@ class _StorageCacheSettingsCardState
 
   Future<void> _confirmAndResetAllData() async {
     if (_resettingData) return;
-    final locale = Localizations.localeOf(context);
-    final colors = context.firaColors;
-
-    // Step 1: Warning dialog explaining scope of reset
-    final step1 = await showFiraAdaptiveDialog<bool>(
-      context: context,
-      builder: (ctx) => FiraAdaptiveDialog(
-        key: const Key('settings_reset_data_step1_dialog'),
-        title: Text(
-          _t(
-            locale,
-            en: 'Clear All App Data?',
-            zhHans: '清除所有应用数据？',
-            zhHant: '清除所有應用程式資料？',
-            ja: 'すべてのアプリデータを消去しますか？',
-          ),
-        ),
-        content: Text(
-          _t(
-            locale,
-            en: 'This will permanently erase all media sources, indexed library entries, watch history, collections, and app preferences. Your original video files on disk or NAS are never deleted.',
-            zhHans: '此操作将永久清除全部媒体源、片库索引、观看记录、合集与应用设置。磁盘或 NAS 上的原始视频文件绝不会被删除。',
-            zhHant: '此操作將永久清除全部媒體來源、片庫索引、觀看記錄、合集與應用程式設定。磁碟或 NAS 上的原始影片檔案絕不會被刪除。',
-            ja: 'すべてのメディアソース、ライブラリ索引、視聴履歴、コレクション、アプリ設定が完全に消去されます。ディスクや NAS 上の元の動画ファイルは削除されません。',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text(_t(locale, en: 'Cancel', zhHans: '取消', zhHant: '取消', ja: 'キャンセル')),
-          ),
-          FilledButton(
-            key: const Key('settings_reset_data_step1_continue_btn'),
-            style: FilledButton.styleFrom(backgroundColor: colors.danger),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(_t(locale, en: 'Continue', zhHans: '继续', zhHant: '繼續', ja: '続行')),
-          ),
-        ],
-      ),
-    );
-    if (step1 != true || !mounted) return;
-
-    // Step 2: Explicit checkbox confirmation before destructive wipe
-    var acknowledged = false;
-    final step2 = await showFiraAdaptiveDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlgState) => FiraAdaptiveDialog(
-          key: const Key('settings_reset_data_step2_dialog'),
-          title: Text(
-            _t(
-              locale,
-              en: 'Final Confirmation',
-              zhHans: '最终确认',
-              zhHant: '最終確認',
-              ja: '最終確認',
-            ),
-          ),
-          content: Material(
-            type: MaterialType.transparency,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _t(
-                    locale,
-                    en: 'Are you sure you want to reset Fira Player to a clean slate?',
-                    zhHans: '确定要将焰狮影院重置为初始空状态吗？',
-                    zhHant: '確定要將焰獅影院重設為初始空狀態嗎？',
-                    ja: 'Fira Player を初期状態にリセットしてもよろしいですか？',
-                  ),
-                ),
-                const SizedBox(height: FiraSpacing.sm),
-                CheckboxListTile(
-                  key: const Key('settings_reset_data_confirm_checkbox'),
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  value: acknowledged,
-                  onChanged: (v) => setDlgState(() => acknowledged = v ?? false),
-                  title: Text(
-                    _t(
-                      locale,
-                      en: 'I understand this cannot be undone',
-                      zhHans: '我了解此操作不可撤销',
-                      zhHant: '我了解此操作無法復原',
-                      ja: 'この操作は元に戻せないことを理解しました',
-                    ),
-                    style: Theme.of(ctx).textTheme.bodySmall,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: Text(_t(locale, en: 'Cancel', zhHans: '取消', zhHant: '取消', ja: 'キャンセル')),
-            ),
-            FilledButton(
-              key: const Key('settings_reset_data_confirm_btn'),
-              style: FilledButton.styleFrom(backgroundColor: colors.danger),
-              onPressed: acknowledged ? () => Navigator.of(ctx).pop(true) : null,
-              child: Text(
-                _t(
-                  locale,
-                  en: 'Reset App Data',
-                  zhHans: '确认清除全部数据',
-                  zhHant: '確認清除全部資料',
-                  ja: 'アプリデータをリセット',
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (step2 != true || !mounted) return;
-
-    setState(() => _resettingData = true);
     try {
-      if (widget.onResetAllAppData != null) {
-        await widget.onResetAllAppData!();
-      } else {
-        await (widget.clearCache ?? defaultClearFiraCache)();
-        await ref.read(firaCoreProvider).setSetting(kResetAllDataCmdKey, '1');
-        await clearLocalDartAppData(supportDir: widget.appSupportDirOverride);
-      }
-      if (!mounted) return;
-      ref.read(nsfwVaultUnlockedProvider.notifier).lock();
-      ref.read(themeModeProvider.notifier).set(ThemeMode.dark);
-      ref.read(oledBlackProvider.notifier).set(false);
-      ref.invalidate(officialOnlineAnimePluginProvider);
-      ref.invalidate(officialIptvPluginProvider);
-      ref.invalidate(officialNsfwPluginConfigProvider);
-      setState(() => _stats = const FiraCacheStats());
-      invalidateAllLibraryProviders(ref);
-      _snack(
-        _t(
-          locale,
-          en: 'All app data cleared successfully',
-          zhHans: '已清除全部应用数据',
-          zhHant: '已清除全部應用程式資料',
-          ja: 'すべてのアプリデータを消去しました',
-        ),
+      final wiped = await confirmAndResetAllAppData(
+        context,
+        ref,
+        requireAckCheckbox: true,
+        clearNsfwDownloadQueue: false,
+        onWipeStarted: () {
+          if (mounted) setState(() => _resettingData = true);
+        },
+        overrideReset: widget.onResetAllAppData,
+        clearCache: widget.clearCache ?? defaultClearFiraCache,
+        supportDirProvider: widget.appSupportDirOverride != null
+            ? () async => widget.appSupportDirOverride!
+            : null,
       );
-    } catch (e) {
-      _snack('$e');
+      if (wiped && mounted) {
+        setState(() => _stats = const FiraCacheStats());
+      }
     } finally {
-      if (mounted) setState(() => _resettingData = false);
+      if (mounted && _resettingData) setState(() => _resettingData = false);
     }
   }
 
@@ -732,8 +274,9 @@ class _StorageCacheSettingsCardState
     final locale = Localizations.localeOf(context);
     final colors = context.firaColors;
     final sizeLabel = _loading ? '…' : formatCacheSize(_stats.totalBytes);
-    final shaderSizeLabel =
-        _loading ? '…' : formatCacheSize(_shaderStats.bytes);
+    final shaderSizeLabel = _loading
+        ? '…'
+        : formatCacheSize(_shaderStats.bytes);
     final anyBusy =
         _clearing || _clearingShaders || _purgingOrphans || _resettingData;
 
@@ -827,17 +370,28 @@ class _StorageCacheSettingsCardState
                   ja: '画像とプレビューのキャッシュを削除',
                 ),
                 subtitle: _loading
-                    ? _t(locale, en: 'Calculating cache size…', zhHans: '正在统计缓存占用…', zhHant: '正在計算快取佔用…', ja: 'キャッシュサイズを計算中…')
+                    ? _t(
+                        locale,
+                        en: 'Calculating cache size…',
+                        zhHans: '正在统计缓存占用…',
+                        zhHant: '正在計算快取佔用…',
+                        ja: 'キャッシュサイズを計算中…',
+                      )
                     : _t(
                         locale,
                         en: 'Estimated $sizeLabel · Memory ${formatCacheSize(_stats.imageMemoryBytes)} · Disk ${formatCacheSize(_stats.diskCacheBytes)}',
-                        zhHans: '预计占用 $sizeLabel · 内存 ${formatCacheSize(_stats.imageMemoryBytes)} · 磁盘 ${formatCacheSize(_stats.diskCacheBytes)}',
-                        zhHant: '預估佔用 $sizeLabel · 記憶體 ${formatCacheSize(_stats.imageMemoryBytes)} · 磁碟 ${formatCacheSize(_stats.diskCacheBytes)}',
+                        zhHans:
+                            '预计占用 $sizeLabel · 内存 ${formatCacheSize(_stats.imageMemoryBytes)} · 磁盘 ${formatCacheSize(_stats.diskCacheBytes)}',
+                        zhHant:
+                            '預估佔用 $sizeLabel · 記憶體 ${formatCacheSize(_stats.imageMemoryBytes)} · 磁碟 ${formatCacheSize(_stats.diskCacheBytes)}',
                         ja: '推定 $sizeLabel · メモリ ${formatCacheSize(_stats.imageMemoryBytes)} · ディスク ${formatCacheSize(_stats.diskCacheBytes)}',
                       ),
                 enabled: !anyBusy,
                 trailing: _clearing
-                    ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
                     : null,
                 onTap: _confirmAndClearCache,
               ),
@@ -862,8 +416,10 @@ class _StorageCacheSettingsCardState
                     : _t(
                         locale,
                         en: '$shaderSizeLabel (${_shaderStats.fileCount} files) · Auto-rebuilt on next playback',
-                        zhHans: '$shaderSizeLabel（${_shaderStats.fileCount} 个文件）· 下次播放按需自动重建',
-                        zhHant: '$shaderSizeLabel（${_shaderStats.fileCount} 個檔案）· 下次播放按需自動重建',
+                        zhHans:
+                            '$shaderSizeLabel（${_shaderStats.fileCount} 个文件）· 下次播放按需自动重建',
+                        zhHant:
+                            '$shaderSizeLabel（${_shaderStats.fileCount} 個檔案）· 下次播放按需自動重建',
                         ja: '$shaderSizeLabel（${_shaderStats.fileCount} ファイル）· 次回再生時に自動再生成',
                       ),
                 badge: FiraMetaTag(
@@ -873,7 +429,10 @@ class _StorageCacheSettingsCardState
                 ),
                 enabled: !anyBusy,
                 trailing: _clearingShaders
-                    ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
                     : null,
                 onTap: _clearShaderCache,
               ),
@@ -896,7 +455,10 @@ class _StorageCacheSettingsCardState
                 ),
                 enabled: !anyBusy,
                 trailing: _purgingOrphans
-                    ? const SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
                     : null,
                 onTap: _purgeOrphanedItems,
               ),
@@ -920,8 +482,18 @@ class _StorageCacheSettingsCardState
                 ),
                 enabled: !anyBusy,
                 trailing: _resettingData
-                    ? SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2, color: colors.danger))
-                    : Icon(Icons.chevron_right_rounded, size: 18, color: colors.danger),
+                    ? SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: colors.danger,
+                        ),
+                      )
+                    : Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                        color: colors.danger,
+                      ),
                 onTap: _confirmAndResetAllData,
               ),
             ],
@@ -937,14 +509,11 @@ class _StorageCacheSettingsCardState
     required String zhHans,
     required String zhHant,
     required String ja,
-  }) => switch (locale.languageCode.toLowerCase()) {
-    'ja' => ja,
-    'zh' =>
-      (locale.scriptCode == 'Hant' ||
-              locale.countryCode == 'TW' ||
-              locale.countryCode == 'HK')
-          ? zhHant
-          : zhHans,
-    _ => en,
-  };
+  }) => FiraLocaleText.resolve(
+    locale,
+    en: en,
+    zhHans: zhHans,
+    zhHant: zhHant,
+    ja: ja,
+  );
 }

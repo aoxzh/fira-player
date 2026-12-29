@@ -1,6 +1,9 @@
 // Flame Cinema inline "Edit Metadata / 编辑元数据" adaptive modal dialog.
 // Allows editing title, original title, year, rating (0.0-10.0), overview,
-// and external IDs (TMDB, IMDb, Bangumi) with explicit clear toggles.
+// prefilled external IDs (TMDB, IMDb, Bangumi) with clear toggles, and
+// optional `.nfo` sidecar write-back on save.
+
+import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,27 +20,31 @@ Future<bool?> showEditMetadataDialog(
   BuildContext context, {
   required FiraMediaItem item,
   bool isMetadataLocked = false,
+  bool initialWriteNfo = false,
 }) {
   return showFiraAdaptiveDialog<bool>(
     context: context,
     builder: (_) => EditMetadataDialog(
       item: item,
       isMetadataLocked: isMetadataLocked,
+      initialWriteNfo: initialWriteNfo,
     ),
   );
 }
 
-/// Clean Flame Cinema modal for manually overriding media item metadata
-/// and external IDs via `FiraCoreService.applyManualMetadataOverride`.
+/// Clean Flame Cinema modal for manually overriding media item metadata,
+/// external IDs, and optionally exporting `.nfo` via `writeNfoForItem`.
 class EditMetadataDialog extends ConsumerStatefulWidget {
   const EditMetadataDialog({
     super.key,
     required this.item,
     this.isMetadataLocked = false,
+    this.initialWriteNfo = false,
   });
 
   final FiraMediaItem item;
   final bool isMetadataLocked;
+  final bool initialWriteNfo;
 
   @override
   ConsumerState<EditMetadataDialog> createState() => _EditMetadataDialogState();
@@ -59,6 +66,10 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
   bool _tmdbHadText = false;
   bool _imdbHadText = false;
   bool _bangumiHadText = false;
+  bool _tmdbTouched = false;
+  bool _imdbTouched = false;
+  bool _bangumiTouched = false;
+  late bool _writeNfo;
 
   bool _saving = false;
   String? _errorMessage;
@@ -66,6 +77,7 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
   @override
   void initState() {
     super.initState();
+    _writeNfo = widget.initialWriteNfo;
     _titleCtrl = TextEditingController(text: widget.item.title);
     _originalTitleCtrl = TextEditingController(
       text: widget.item.originalTitle ?? '',
@@ -79,6 +91,41 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
           : '',
     );
     _overviewCtrl = TextEditingController(text: widget.item.overview ?? '');
+
+    // Synchronous best-effort prefill from item.uid before async DB lookup completes.
+    _applyExternalIds(FiraItemExternalIds.fromUid(widget.item.uid));
+    unawaited(_hydrateExternalIds());
+  }
+
+  void _applyExternalIds(FiraItemExternalIds ids) {
+    if (!_tmdbTouched && !_clearTmdb && ids.tmdbId != null && ids.tmdbId! > 0) {
+      _tmdbCtrl.text = '${ids.tmdbId}';
+      _tmdbHadText = true;
+    }
+    if (!_imdbTouched &&
+        !_clearImdb &&
+        ids.imdbId != null &&
+        ids.imdbId!.isNotEmpty) {
+      _imdbCtrl.text = ids.imdbId!;
+      _imdbHadText = true;
+    }
+    if (!_bangumiTouched &&
+        !_clearBangumi &&
+        ids.bangumiId != null &&
+        ids.bangumiId! > 0) {
+      _bangumiCtrl.text = '${ids.bangumiId}';
+      _bangumiHadText = true;
+    }
+  }
+
+  Future<void> _hydrateExternalIds() async {
+    try {
+      final ids = await ref
+          .read(firaCoreProvider)
+          .getItemExternalIds(widget.item.id, fallbackUid: widget.item.uid);
+      if (!mounted || ids.isEmpty) return;
+      setState(() => _applyExternalIds(ids));
+    } catch (_) {}
   }
 
   @override
@@ -181,9 +228,19 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
     });
 
     try {
-      await ref
-          .read(firaCoreProvider)
-          .applyManualMetadataOverride(widget.item.id, overrideData);
+      final core = ref.read(firaCoreProvider);
+      await core.applyManualMetadataOverride(widget.item.id, overrideData);
+      if (_writeNfo) {
+        try {
+          await core.writeNfoForItem(widget.item.id, overwrite: true);
+        } catch (nfoErr) {
+          if (mounted) {
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+              SnackBar(content: Text(l10n.editMetaNfoWriteFailed('$nfoErr'))),
+            );
+          }
+        }
+      }
       ref.read(libraryRefreshTickProvider.notifier).bump();
       ref.invalidate(mediaDetailProvider(widget.item.id));
       if (!mounted) return;
@@ -402,6 +459,7 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
               onChanged: (v) {
                 final trimmed = v.trim();
                 setState(() {
+                  _tmdbTouched = true;
                   if (trimmed.isNotEmpty) {
                     _tmdbHadText = true;
                     _clearTmdb = false;
@@ -411,6 +469,7 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
                 });
               },
               onClearToggled: (v) => setState(() {
+                _tmdbTouched = true;
                 _clearTmdb = v;
                 if (v) _tmdbCtrl.clear();
               }),
@@ -428,6 +487,7 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
               onChanged: (v) {
                 final trimmed = v.trim();
                 setState(() {
+                  _imdbTouched = true;
                   if (trimmed.isNotEmpty) {
                     _imdbHadText = true;
                     _clearImdb = false;
@@ -437,6 +497,7 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
                 });
               },
               onClearToggled: (v) => setState(() {
+                _imdbTouched = true;
                 _clearImdb = v;
                 if (v) _imdbCtrl.clear();
               }),
@@ -454,6 +515,7 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
               onChanged: (v) {
                 final trimmed = v.trim();
                 setState(() {
+                  _bangumiTouched = true;
                   if (trimmed.isNotEmpty) {
                     _bangumiHadText = true;
                     _clearBangumi = false;
@@ -463,9 +525,31 @@ class _EditMetadataDialogState extends ConsumerState<EditMetadataDialog> {
                 });
               },
               onClearToggled: (v) => setState(() {
+                _bangumiTouched = true;
                 _clearBangumi = v;
                 if (v) _bangumiCtrl.clear();
               }),
+            ),
+            const SizedBox(height: FiraSpacing.md),
+            Material(
+              type: MaterialType.transparency,
+              child: CheckboxListTile(
+                key: const Key('edit_meta_write_nfo_checkbox'),
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: _writeNfo,
+                onChanged: _saving
+                    ? null
+                    : (v) => setState(() => _writeNfo = v ?? false),
+                title: Text(l10n.editMetaWriteNfoTitle),
+                subtitle: Text(
+                  l10n.editMetaWriteNfoSubtitle,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
             ),
           ],
         ),
