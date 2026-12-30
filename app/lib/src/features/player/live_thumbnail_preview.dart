@@ -565,7 +565,12 @@ class LiveThumbnailPreviewController {
   void _scheduleIdleRelease() {
     _idleTimer?.cancel();
     _idleTimer = null;
-    if (_disposed || !_workerActive || idleReleaseTimeout.isNegative) return;
+    if (_disposed ||
+        !_workerActive ||
+        idleReleaseTimeout.isNegative ||
+        _extractor is! IdleReleasableThumbnailExtractor) {
+      return;
+    }
     _idleTimer = Timer(idleReleaseTimeout, () {
       _idleTimer = null;
       if (_disposed || _inFlight || _queuedPosition != null || !_workerActive) {
@@ -577,9 +582,16 @@ class LiveThumbnailPreviewController {
 
   /// Releases the background Isolate + `mpv_handle` while preserving [_lru] so
   /// already-extracted thumbnails stay instant and future uncached hovers reopen.
+  ///
+  /// No-op for extractors that do not implement [IdleReleasableThumbnailExtractor]
+  /// so permanent [LiveThumbnailFrameExtractor.dispose] is never called on idle.
   Future<void> releaseWorker() {
     _idleTimer?.cancel();
     _idleTimer = null;
+    final extractor = _extractor;
+    if (extractor is! IdleReleasableThumbnailExtractor) {
+      return Future<void>.value();
+    }
     final pending = _idleReleaseFuture;
     if (pending != null) return pending;
     if (!_workerActive) return Future<void>.value();
@@ -588,12 +600,7 @@ class LiveThumbnailPreviewController {
     _workerActive = false;
     final future = () async {
       try {
-        final extractor = _extractor;
-        if (extractor is IdleReleasableThumbnailExtractor) {
-          await extractor.releaseWorker();
-        } else {
-          await extractor.dispose();
-        }
+        await extractor.releaseWorker();
       } catch (_) {}
     }();
     _idleReleaseFuture = future;
@@ -644,22 +651,28 @@ class LiveThumbnailPreviewController {
 
         final epoch = _workerEpoch;
         _workerActive = true;
-        await _extractor.ensureOpened(uri, httpHeaders: httpHeaders);
-        if (_disposed) {
-          if (!completer.isCompleted) completer.complete(null);
-          break;
-        }
-        if (epoch != _workerEpoch) {
-          if (!completer.isCompleted) completer.complete(null);
-          continue;
-        }
-        if (gen != _generation && _queuedPosition != null) {
-          if (!completer.isCompleted) completer.complete(null);
-          continue;
-        }
+        Uint8List? bytes;
+        try {
+          await _extractor.ensureOpened(uri, httpHeaders: httpHeaders);
+          if (_disposed) {
+            if (!completer.isCompleted) completer.complete(null);
+            break;
+          }
+          if (epoch != _workerEpoch) {
+            if (!completer.isCompleted) completer.complete(null);
+            continue;
+          }
+          if (gen != _generation && _queuedPosition != null) {
+            if (!completer.isCompleted) completer.complete(null);
+            continue;
+          }
 
-        final targetPos = Duration(seconds: bucket * bucketSeconds);
-        final bytes = await _extractor.extractFrame(targetPos);
+          final targetPos = Duration(seconds: bucket * bucketSeconds);
+          bytes = await _extractor.extractFrame(targetPos);
+        } catch (_) {
+          if (!completer.isCompleted) completer.complete(null);
+          continue;
+        }
         if (_disposed) {
           if (!completer.isCompleted) completer.complete(null);
           break;

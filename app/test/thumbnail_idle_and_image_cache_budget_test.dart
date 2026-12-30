@@ -62,6 +62,64 @@ class _ControllableThumbExtractor implements IdleReleasableThumbnailExtractor {
   }
 }
 
+class _NonReleasableThumbExtractor implements LiveThumbnailFrameExtractor {
+  int openCount = 0;
+  int disposeCount = 0;
+  bool disposed = false;
+
+  @override
+  Future<void> ensureOpened(
+    String uri, {
+    Map<String, String>? httpHeaders,
+  }) async {
+    if (disposed) throw StateError('already disposed');
+    openCount++;
+  }
+
+  @override
+  Future<Uint8List?> extractFrame(Duration position) async {
+    if (disposed) throw StateError('already disposed');
+    return Uint8List.fromList([0x42, 0x4D, position.inSeconds & 0xFF, 0x02]);
+  }
+
+  @override
+  Future<void> dispose() async {
+    disposed = true;
+    disposeCount++;
+  }
+}
+
+class _ThrowingOnceThumbExtractor implements IdleReleasableThumbnailExtractor {
+  bool throwOnOpen = false;
+  bool throwOnExtract = false;
+
+  @override
+  Future<void> ensureOpened(
+    String uri, {
+    Map<String, String>? httpHeaders,
+  }) async {
+    if (throwOnOpen) {
+      throwOnOpen = false;
+      throw StateError('transient open failure');
+    }
+  }
+
+  @override
+  Future<Uint8List?> extractFrame(Duration position) async {
+    if (throwOnExtract) {
+      throwOnExtract = false;
+      throw StateError('transient extract failure');
+    }
+    return Uint8List.fromList([0x42, 0x4D, position.inSeconds & 0xFF, 0x03]);
+  }
+
+  @override
+  Future<void> releaseWorker() async {}
+
+  @override
+  Future<void> dispose() async {}
+}
+
 void main() {
   group('Desktop ImageCache budget & playback trim', () {
     test(
@@ -375,5 +433,66 @@ void main() {
       await extractor.dispose();
       expect(await extractor.extractFrame(const Duration(seconds: 5)), isNull);
     });
+
+    test(
+      'non-IdleReleasableThumbnailExtractor is never disposed on idle and disposes once on controller.dispose',
+      () async {
+        final extractor = _NonReleasableThumbExtractor();
+        final controller = LiveThumbnailPreviewController(
+          uri: 'file:///movie.mkv',
+          extractor: extractor,
+          debounceDuration: Duration.zero,
+          idleReleaseTimeout: const Duration(milliseconds: 25),
+        );
+
+        final f1 = await controller.requestFrame(const Duration(seconds: 10));
+        expect(f1?.imageBytes, isNotEmpty);
+
+        // Wait past idleReleaseTimeout and call releaseWorker() explicitly.
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        await controller.releaseWorker();
+        expect(extractor.disposeCount, 0);
+        expect(extractor.disposed, isFalse);
+
+        // Subsequent uncached request still succeeds without hitting disposed state.
+        final f2 = await controller.requestFrame(const Duration(seconds: 30));
+        expect(f2?.imageBytes, isNotEmpty);
+
+        await controller.dispose();
+        expect(extractor.disposeCount, 1);
+      },
+    );
+
+    test(
+      'extractor exceptions in ensureOpened or extractFrame complete with null without hanging queue',
+      () async {
+        final extractor = _ThrowingOnceThumbExtractor()..throwOnOpen = true;
+        final controller = LiveThumbnailPreviewController(
+          uri: 'file:///movie.mkv',
+          extractor: extractor,
+          debounceDuration: Duration.zero,
+          idleReleaseTimeout: const Duration(seconds: 20),
+        );
+
+        // 1. ensureOpened throws -> resolves cleanly to null (no hang / uncaught error).
+        final failedOpen = await controller.requestFrame(
+          const Duration(seconds: 10),
+        );
+        expect(failedOpen, isNull);
+
+        // 2. extractFrame throws -> resolves cleanly to null.
+        extractor.throwOnExtract = true;
+        final failedExtract = await controller.requestFrame(
+          const Duration(seconds: 20),
+        );
+        expect(failedExtract, isNull);
+
+        // 3. Subsequent request succeeds normally.
+        final ok = await controller.requestFrame(const Duration(seconds: 30));
+        expect(ok?.imageBytes, isNotEmpty);
+
+        await controller.dispose();
+      },
+    );
   });
 }
