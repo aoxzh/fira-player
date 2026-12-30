@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:fira_player/src/features/player/anime4k_shaders.dart';
 import 'package:fira_player/src/features/player/dovi_p5_fallback_shader.dart';
 import 'package:fira_player/src/features/player/dovi_p5_mpv_applier.dart';
+import 'package:fira_player/src/features/player/mpv_dovi_build_capability.dart';
 import 'package:fira_player/src/features/player/player_engine.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
@@ -23,6 +24,12 @@ void main() {
       expect(res.shouldApply, isTrue);
       expect(res.reason, DoviP5EligibilityReason.eligible);
       expect(res.isExperimentalFallback, isTrue);
+      expect(
+        res.mitigationTier,
+        DoviP5MitigationTier.experimentalStaticIptPqShader,
+      );
+      expect(res.hasDynamicRpuReshaping, isFalse);
+      expect(res.diagnosticDescription, contains('no dynamic RPU'));
       expect(res.assumedInputMatrix, DoviP5InputMatrix.bt2020);
 
       // The static shader is an opt-in experiment and cannot be selected from
@@ -155,24 +162,32 @@ void main() {
         DoviP5EligibilityReason.disabledBySetting,
       );
 
-      expect(
-        DoviP5FallbackShader.evaluateEligibility(
-          enabled: true,
-          dolbyVisionProfile: 5,
-          voCurrent: 'gpu-next',
-          pixelFormat: 'p010',
-        ).reason,
-        DoviP5EligibilityReason.nativeLibplaceboSupported,
+      final gpuNextElig = DoviP5FallbackShader.evaluateEligibility(
+        enabled: true,
+        dolbyVisionProfile: 5,
+        voCurrent: 'gpu-next',
+        pixelFormat: 'p010',
       );
-
+      expect(gpuNextElig.reason, DoviP5EligibilityReason.nativeLibplaceboSupported);
       expect(
-        DoviP5FallbackShader.evaluateEligibility(
-          enabled: true,
-          dolbyVisionProfile: 5,
-          voCurrent: 'mediacodec_embed',
-          pixelFormat: 'p010',
-        ).reason,
+        gpuNextElig.mitigationTier,
+        DoviP5MitigationTier.libplaceboLibdoviReshaping,
+      );
+      expect(gpuNextElig.hasDynamicRpuReshaping, isTrue);
+
+      final mediaCodecElig = DoviP5FallbackShader.evaluateEligibility(
+        enabled: true,
+        dolbyVisionProfile: 5,
+        voCurrent: 'mediacodec_embed',
+        pixelFormat: 'p010',
+      );
+      expect(
+        mediaCodecElig.reason,
         DoviP5EligibilityReason.nativeMediaCodecSurface,
+      );
+      expect(
+        mediaCodecElig.mitigationTier,
+        DoviP5MitigationTier.platformNativeDovi,
       );
 
       expect(
@@ -1125,6 +1140,182 @@ void main() {
         expect(editionProps['vo'], 'mediacodec_embed');
         expect(editionProps['gpu-api'], 'opengl');
         expect(editionProps['hwdec'], 'mediacodec');
+      } finally {
+        await tmp.delete(recursive: true);
+      }
+    });
+
+    test('DoviP5MpvApplier exposes explicit experimental static shader tier, verification level & structured diagnostic logs', () async {
+      final tmp = await Directory.systemTemp.createTemp('fira_dovi_tiers_');
+      try {
+        final logs = <String>[];
+        final attached = <String>[];
+
+        // 1. Non-Android P5 on vo=gpu -> explicitly marked experimentalStaticIptPqShader (no dynamic RPU)
+        final nonAndroidOutcome = await DoviP5MpvApplier.applyFixDetailed(
+          _DummyPlayer(),
+          settings: const PlayerEngineSettings(enableDoviP5ShaderFallback: true),
+          isAndroidOverride: false,
+          getPropertyOverride: (key) async => switch (key) {
+            'current-tracks/video/dolby-vision-profile' => '5',
+            'current-vo' => 'gpu',
+            'video-params/colormatrix' => 'dolbyvision',
+            'video-params/pixelformat' => 'yuv420p10le',
+            'glsl-shaders' => attached.join(';'),
+            _ => null,
+          },
+          setPropertyOverride: (_, _) async {},
+          commandOverride: (args) async {
+            if (args.length == 4 && args[2] == 'append') {
+              attached.add(args[3]);
+            }
+          },
+          shaderCacheDirOverride: tmp,
+          diagnosticLogOverride: logs.add,
+        );
+        expect(nonAndroidOutcome.result, DoviP5FixResult.portableGlslShader);
+        expect(
+          nonAndroidOutcome.mitigationTier,
+          DoviP5MitigationTier.experimentalStaticIptPqShader,
+        );
+        expect(nonAndroidOutcome.isExperimentalFallback, isTrue);
+        expect(nonAndroidOutcome.hasVerifiedDoviP5Output, isFalse);
+        expect(
+          nonAndroidOutcome.tierStatusLabel,
+          'Experimental static IPT-PQ-C2 shader (no dynamic RPU)',
+        );
+        expect(nonAndroidOutcome.voCurrent, 'gpu');
+        expect(nonAndroidOutcome.isAndroid, isFalse);
+        expect(
+          nonAndroidOutcome.toDiagnosticMap()['mitigationTier'],
+          'experimental_static_ipt_pq_shader',
+        );
+        expect(nonAndroidOutcome.toDiagnosticMap()['isExperimentalFallback'], isTrue);
+        expect(logs, hasLength(1));
+        expect(logs.single, contains('tier=experimental_static_ipt_pq_shader'));
+        expect(logs.single, contains('experimental=true'));
+        expect(logs.single, contains('no dynamic RPU'));
+
+        // 2. Android P5 on vo=gpu-next with build-time-only libdovi manifest -> NOT verified output
+        logs.clear();
+        const buildOnlyCap = MpvDoviBuildCapability(
+          schema: 'fira.dovi-capability.v2',
+          verificationScope: 'build_time_only',
+          manifestPresent: true,
+          libplaceboDoviEnabled: true,
+          libplaceboLibdoviEnabled: true,
+          libdoviVersion: '3.5.0',
+          buildSupportsDovi: true,
+          buildHasLibdoviSymbols: true,
+          rpuParserAvailable: true,
+        );
+        final androidBuildOnly = await DoviP5MpvApplier.applyFixDetailed(
+          _DummyPlayer(),
+          settings: const PlayerEngineSettings(
+            androidVideoRenderer: FiraAndroidVideoRenderer.auto,
+          ),
+          isAndroidOverride: true,
+          buildCapabilityOverride: buildOnlyCap,
+          getPropertyOverride: (key) async => switch (key) {
+            'current-tracks/video/dolby-vision-profile' => '5',
+            'current-vo' => 'gpu-next',
+            'hwdec-current' => 'no',
+            'glsl-shaders' => '',
+            _ => null,
+          },
+          setPropertyOverride: (_, _) async {},
+          commandOverride: (_) async {},
+          shaderCacheDirOverride: tmp,
+          diagnosticLogOverride: logs.add,
+        );
+        expect(androidBuildOnly.result, DoviP5FixResult.libplaceboGpuNext);
+        expect(
+          androidBuildOnly.mitigationTier,
+          DoviP5MitigationTier.libplaceboLibdoviReshaping,
+        );
+        expect(
+          androidBuildOnly.verificationLevel,
+          MpvDoviVerificationLevel.buildTimeLibdoviAvailable,
+        );
+        expect(androidBuildOnly.isExperimentalFallback, isFalse);
+        expect(androidBuildOnly.hasBuildTimeLibdoviPath, isTrue);
+        expect(androidBuildOnly.hasRuntimeVerifiedDoviRpu, isFalse);
+        expect(androidBuildOnly.hasVerifiedDoviP5Output, isFalse);
+        expect(
+          androidBuildOnly.tierStatusLabel,
+          'Build includes libdovi / gpu-next active (unverified output)',
+        );
+        expect(logs.single, contains('tier=libplacebo_libdovi_reshaping'));
+        expect(logs.single, contains('verification=buildTimeLibdoviAvailable'));
+
+        // 3. Android P5 on vo=gpu-next WITHOUT libdovi build capability -> marked experimental fallback
+        const missingLibdoviCap = MpvDoviBuildCapability(
+          schema: 'fira.dovi-capability.v2',
+          manifestPresent: true,
+          buildSupportsDovi: true,
+          buildHasLibdoviSymbols: false,
+          rpuParserAvailable: false,
+        );
+        final androidMissingLibdovi = await DoviP5MpvApplier.applyFixDetailed(
+          _DummyPlayer(),
+          settings: const PlayerEngineSettings(
+            androidVideoRenderer: FiraAndroidVideoRenderer.auto,
+          ),
+          isAndroidOverride: true,
+          buildCapabilityOverride: missingLibdoviCap,
+          getPropertyOverride: (key) async => switch (key) {
+            'current-tracks/video/dolby-vision-profile' => '5',
+            'current-vo' => 'gpu-next',
+            'hwdec-current' => 'no',
+            'glsl-shaders' => '',
+            _ => null,
+          },
+          setPropertyOverride: (_, _) async {},
+          commandOverride: (_) async {},
+          shaderCacheDirOverride: tmp,
+          diagnosticLogOverride: (_) {},
+        );
+        expect(androidMissingLibdovi.result, DoviP5FixResult.libplaceboGpuNext);
+        expect(
+          androidMissingLibdovi.mitigationTier,
+          DoviP5MitigationTier.unmitigatedFallback,
+        );
+        expect(androidMissingLibdovi.isExperimentalFallback, isTrue);
+        expect(androidMissingLibdovi.hasVerifiedDoviP5Output, isFalse);
+
+        // 4. Android P5 on vo=gpu-next with FULL runtime + pixel + HDR verification -> Verified DoVi P5 HDR output
+        final verifiedCap = buildOnlyCap.copyWith(
+          rpuRuntimeParsed: true,
+          rpuApplied: true,
+          reshapingVerified: true,
+          pixelOutputVerified: true,
+          hdrOutputVerified: true,
+        );
+        final androidVerified = await DoviP5MpvApplier.applyFixDetailed(
+          _DummyPlayer(),
+          settings: const PlayerEngineSettings(
+            androidVideoRenderer: FiraAndroidVideoRenderer.auto,
+          ),
+          isAndroidOverride: true,
+          buildCapabilityOverride: verifiedCap,
+          getPropertyOverride: (key) async => switch (key) {
+            'current-tracks/video/dolby-vision-profile' => '5',
+            'current-vo' => 'gpu-next',
+            'hwdec-current' => 'no',
+            'glsl-shaders' => '',
+            _ => null,
+          },
+          setPropertyOverride: (_, _) async {},
+          commandOverride: (_) async {},
+          shaderCacheDirOverride: tmp,
+          diagnosticLogOverride: (_) {},
+        );
+        expect(androidVerified.hasVerifiedDoviP5Output, isTrue);
+        expect(
+          androidVerified.verificationLevel,
+          MpvDoviVerificationLevel.verifiedDoviP5Output,
+        );
+        expect(androidVerified.tierStatusLabel, 'Verified DoVi P5 HDR output');
       } finally {
         await tmp.delete(recursive: true);
       }

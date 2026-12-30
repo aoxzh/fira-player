@@ -5,9 +5,12 @@
 // - Android `vo=gpu-next` (`libplacebo`) switch without synchronously stacking
 //   the portable GLSL shader before async VO reinitialization completes.
 // - Experimental static clean-room `//!HOOK MAIN` IPT-PQ-c2 GLSL fallback
-//   shader across Windows / macOS / Linux / iOS / Android `vo=gpu`.
+//   shader across Windows / macOS / Linux / iOS / Android `vo=gpu` — explicitly
+//   tagged as [DoviP5MitigationTier.experimentalStaticIptPqShader] (no dynamic RPU).
 // - Explicit stale `fira_dovi_p5_*` shader cleanup and `gpu-dumb-mode`
 //   restoration whenever disabled or playing SDR / HDR10 / HLG / P7 / P8.
+// - Structured capability & mitigation tier telemetry via [DoviP5FixOutcome]
+//   and [AppDiagnosticLog].
 
 import 'dart:async';
 import 'dart:io';
@@ -15,13 +18,158 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 
+import '../../bridge/app_diagnostic_log.dart';
 import 'dovi_p5_fallback_shader.dart';
-import 'dovi_p5_prop_rollback.dart';
+import 'dovi_p5_prop_rollback.dart' hide DoviP5FixOutcome;
 import 'mpv_dovi_build_capability.dart';
 import 'player_engine.dart';
 import 'player_video_dsp.dart';
 
-export 'dovi_p5_prop_rollback.dart' show DoviP5FixOutcome;
+export 'mpv_dovi_build_capability.dart' show MpvDoviVerificationLevel;
+export 'playback_backend_types.dart' show DoviP5MitigationTier, DoviP5MitigationTierX;
+
+/// Detailed result of Dolby Vision Profile 5 remediation including the active
+/// [DoviP5MitigationTier], granular [MpvDoviVerificationLevel], and structured
+/// diagnostic metadata so callers never confuse build-time `libdovi` linkage
+/// or the experimental static GLSL shader with verified DoVi P5 HDR output.
+@immutable
+class DoviP5FixOutcome {
+  const DoviP5FixOutcome({
+    required this.result,
+    this.buildCapability,
+    this.resolvedProfile,
+    this._mitigationTier,
+    this._verificationLevel,
+    this.voCurrent,
+    this.isAndroid,
+    this.diagnosticNote,
+  });
+
+  static const DoviP5FixOutcome none = DoviP5FixOutcome(
+    result: DoviP5FixResult.none,
+  );
+
+  final DoviP5FixResult result;
+  final MpvDoviBuildCapability? buildCapability;
+  final int? resolvedProfile;
+  final DoviP5MitigationTier? _mitigationTier;
+  final MpvDoviVerificationLevel? _verificationLevel;
+  final String? voCurrent;
+  final bool? isAndroid;
+  final String? diagnosticNote;
+
+  /// Active Dolby Vision Profile 5 mitigation tier produced by this run.
+  DoviP5MitigationTier get mitigationTier {
+    if (_mitigationTier != null) return _mitigationTier;
+    return switch (result) {
+      DoviP5FixResult.portableGlslShader =>
+        DoviP5MitigationTier.experimentalStaticIptPqShader,
+      DoviP5FixResult.libplaceboGpuNext =>
+        (buildCapability == null || buildCapability!.hasBuildTimeLibdoviPath)
+            ? DoviP5MitigationTier.libplaceboLibdoviReshaping
+            : DoviP5MitigationTier.unmitigatedFallback,
+      DoviP5FixResult.none || DoviP5FixResult.cleanedUp =>
+        DoviP5MitigationTier.unmitigatedFallback,
+    };
+  }
+
+  /// Granular verification level from the capability manifest.
+  MpvDoviVerificationLevel get verificationLevel =>
+      _verificationLevel ??
+      buildCapability?.verificationLevel ??
+      MpvDoviVerificationLevel.unverified;
+
+  /// True when the active mitigation is the experimental static IPT-PQ-C2
+  /// shader (no dynamic RPU) or an unverified `gpu-next` fallback without
+  /// build-time `libdovi` capability.
+  bool get isExperimentalFallback =>
+      mitigationTier == DoviP5MitigationTier.experimentalStaticIptPqShader ||
+      (result == DoviP5FixResult.libplaceboGpuNext &&
+          buildCapability != null &&
+          !buildCapability!.hasBuildTimeLibdoviPath);
+
+  /// True when build-time `libplacebo` + `libdovi` symbols and parser exist.
+  bool get hasBuildTimeLibdoviPath =>
+      buildCapability?.hasBuildTimeLibdoviPath ?? false;
+
+  /// True when runtime RPU parsing, application, and reshaping are verified.
+  bool get hasRuntimeVerifiedDoviRpu =>
+      buildCapability?.hasRuntimeVerifiedDoviRpu ?? false;
+
+  /// True ONLY when runtime RPU + pixel + HDR output verification are all true.
+  bool get hasVerifiedDoviP5Output =>
+      buildCapability?.hasVerifiedDoviP5Output ?? false;
+
+  /// Legacy alias narrowed to [hasRuntimeVerifiedDoviRpu].
+  bool get hasVerifiedLibdoviRpu =>
+      buildCapability?.hasVerifiedLibdoviRpu ?? false;
+
+  String get capabilitySummary =>
+      buildCapability?.statusSummary ??
+      'unverified build (no capability manifest)';
+
+  /// Honest human-readable tier + verification badge text for UI and logs.
+  String get tierStatusLabel {
+    switch (mitigationTier) {
+      case DoviP5MitigationTier.platformNativeDovi:
+        return 'Platform native Dolby Vision';
+      case DoviP5MitigationTier.experimentalStaticIptPqShader:
+        return 'Experimental static IPT-PQ-C2 shader (no dynamic RPU)';
+      case DoviP5MitigationTier.libplaceboLibdoviReshaping:
+        if (hasVerifiedDoviP5Output) {
+          return 'Verified DoVi P5 HDR output';
+        }
+        if (hasRuntimeVerifiedDoviRpu) {
+          return 'Runtime-verified libdovi RPU (HDR pixel output unverified)';
+        }
+        if (hasBuildTimeLibdoviPath) {
+          return 'Build includes libdovi / gpu-next active (unverified output)';
+        }
+        return 'gpu-next active (libdovi build/output unverified)';
+      case DoviP5MitigationTier.unmitigatedFallback:
+        if (result == DoviP5FixResult.libplaceboGpuNext) {
+          return 'gpu-next active without verified libdovi (experimental fallback)';
+        }
+        return 'Experimental compatibility attempt (unverified DoVi P5)';
+    }
+  }
+
+  /// Structured diagnostic map suitable for JSON reports or telemetry sinks.
+  Map<String, Object?> toDiagnosticMap() => <String, Object?>{
+    'result': result.name,
+    'mitigationTier': mitigationTier.diagnosticTag,
+    'verificationLevel': verificationLevel.name,
+    'isExperimentalFallback': isExperimentalFallback,
+    'resolvedProfile': resolvedProfile,
+    'voCurrent': voCurrent,
+    'isAndroid': isAndroid,
+    'hasBuildTimeLibdoviPath': hasBuildTimeLibdoviPath,
+    'hasRuntimeVerifiedDoviRpu': hasRuntimeVerifiedDoviRpu,
+    'hasVerifiedDoviP5Output': hasVerifiedDoviP5Output,
+    'tierStatusLabel': tierStatusLabel,
+    'capabilitySummary': capabilitySummary,
+    if (diagnosticNote != null) 'diagnosticNote': diagnosticNote,
+  };
+
+  /// Concise single-line structured log message for [AppDiagnosticLog].
+  String get diagnosticLogMessage {
+    final profileTag = resolvedProfile != null ? 'P$resolvedProfile' : 'unknown';
+    final platformTag = isAndroid == null
+        ? 'unknown'
+        : (isAndroid! ? 'android' : 'non-android');
+    final voTag = (voCurrent ?? '').trim().isEmpty ? 'unknown' : voCurrent!.trim();
+    final noteSuffix =
+        (diagnosticNote != null && diagnosticNote!.trim().isNotEmpty)
+        ? ' | note=${diagnosticNote!.trim()}'
+        : '';
+    return 'DoVi $profileTag [$platformTag vo=$voTag] '
+        'tier=${mitigationTier.diagnosticTag} '
+        'verification=${verificationLevel.name} '
+        'experimental=$isExperimentalFallback '
+        'result=${result.name} '
+        'status="$tierStatusLabel"$noteSuffix';
+  }
+}
 
 /// Internal cross-platform DoVi P5 applier backing [MpvEngineConfigurator].
 abstract final class DoviP5MpvApplier {
@@ -76,9 +224,7 @@ abstract final class DoviP5MpvApplier {
       try {
         await platform.setProperty(key, value);
         return true;
-      } catch (_) {
-        return false;
-      }
+      } catch (_) {}
     }
     return false;
   }
@@ -101,9 +247,7 @@ abstract final class DoviP5MpvApplier {
       try {
         await platform.command(args);
         return true;
-      } catch (_) {
-        return false;
-      }
+      } catch (_) {}
     }
     return false;
   }
@@ -131,8 +275,75 @@ abstract final class DoviP5MpvApplier {
     return null;
   }
 
-  /// Cross-platform post-open Dolby Vision Profile 5 remediation with build-level
-  /// `libdovi` capability telemetry.
+  static DoviP5MitigationTier _resolveOutcomeTier({
+    required DoviP5FixResult result,
+    required int? resolvedProfile,
+    required String? observedVo,
+    required bool isAndroid,
+    required MpvDoviBuildCapability? cap,
+  }) {
+    final voLower = (observedVo ?? '').trim().toLowerCase();
+    if (result == DoviP5FixResult.portableGlslShader) {
+      return DoviP5MitigationTier.experimentalStaticIptPqShader;
+    }
+    if (result == DoviP5FixResult.libplaceboGpuNext) {
+      if (cap != null && !cap.hasBuildTimeLibdoviPath) {
+        return DoviP5MitigationTier.unmitigatedFallback;
+      }
+      return DoviP5MitigationTier.libplaceboLibdoviReshaping;
+    }
+    if (resolvedProfile == 5) {
+      if (voLower == 'gpu-next') {
+        if (isAndroid && (cap == null || !cap.hasBuildTimeLibdoviPath)) {
+          return DoviP5MitigationTier.unmitigatedFallback;
+        }
+        if (cap != null && !cap.hasBuildTimeLibdoviPath) {
+          return DoviP5MitigationTier.unmitigatedFallback;
+        }
+        return DoviP5MitigationTier.libplaceboLibdoviReshaping;
+      }
+      if (voLower == 'mediacodec_embed') {
+        return DoviP5MitigationTier.platformNativeDovi;
+      }
+    }
+    return DoviP5MitigationTier.unmitigatedFallback;
+  }
+
+  static String? _buildDiagnosticNote({
+    required DoviP5FixResult result,
+    required DoviP5MitigationTier tier,
+    required bool isAndroid,
+    required MpvDoviBuildCapability? cap,
+  }) {
+    if (result == DoviP5FixResult.portableGlslShader) {
+      return isAndroid
+          ? 'Android legacy vo=gpu experimental static IPT-PQ-C2 GLSL transform (no dynamic RPU)'
+          : 'Non-Android experimental static IPT-PQ-C2 GLSL transform on vo=gpu (no per-frame RPU parsing or dynamic Dolby Vision reshaping)';
+    }
+    if (result == DoviP5FixResult.libplaceboGpuNext) {
+      if (cap == null) {
+        return 'vo=gpu-next active with no capability manifest (output unverified)';
+      }
+      if (!cap.hasBuildTimeLibdoviPath) {
+        return 'vo=gpu-next active without build-time libdovi capability (${cap.statusSummary})';
+      }
+      if (!cap.hasVerifiedDoviP5Output) {
+        return 'vo=gpu-next active (${cap.statusSummary})';
+      }
+      return 'vo=gpu-next active with verified DoVi P5 HDR output';
+    }
+    if (result == DoviP5FixResult.cleanedUp) {
+      return 'Cleaned up stale DoVi P5 experimental shader/property mutations';
+    }
+    if (tier == DoviP5MitigationTier.libplaceboLibdoviReshaping) {
+      return 'vo=gpu-next active; static IPT-PQ-C2 shader not needed (${cap?.statusSummary ?? 'runtime/pixel output unverified'})';
+    }
+    return null;
+  }
+
+  /// Cross-platform post-open Dolby Vision Profile 5 remediation with granular
+  /// `libdovi` capability telemetry, active [DoviP5MitigationTier], and
+  /// structured diagnostic logging.
   static Future<DoviP5FixOutcome> applyFixDetailed(
     Player player, {
     required PlayerEngineSettings settings,
@@ -145,12 +356,13 @@ abstract final class DoviP5MpvApplier {
     Future<void> Function(List<String> args)? commandOverride,
     Directory? shaderCacheDirOverride,
     bool Function()? isCancelled,
+    void Function(String message)? diagnosticLogOverride,
   }) async {
     final isAndroid = isAndroidOverride ?? _isAndroid;
     final cap =
         buildCapabilityOverride ??
         (isAndroid ? await MpvDoviCapabilityProbe.query() : null);
-    final (result, resolvedProfile) = await _applyFixWithProfile(
+    final (result, resolvedProfile, observedVo) = await _applyFixWithProfile(
       player,
       settings: settings,
       isAndroidOverride: isAndroidOverride,
@@ -162,11 +374,40 @@ abstract final class DoviP5MpvApplier {
       shaderCacheDirOverride: shaderCacheDirOverride,
       isCancelled: isCancelled,
     );
-    return DoviP5FixOutcome(
+    final effectiveProfile = resolvedProfile ?? preOpenDolbyVisionProfile;
+    final tier = _resolveOutcomeTier(
+      result: result,
+      resolvedProfile: effectiveProfile,
+      observedVo: observedVo,
+      isAndroid: isAndroid,
+      cap: cap,
+    );
+    final note = _buildDiagnosticNote(
+      result: result,
+      tier: tier,
+      isAndroid: isAndroid,
+      cap: cap,
+    );
+    final outcome = DoviP5FixOutcome(
       result: result,
       buildCapability: cap,
-      resolvedProfile: resolvedProfile ?? preOpenDolbyVisionProfile,
+      resolvedProfile: effectiveProfile,
+      mitigationTier: tier,
+      verificationLevel:
+          cap?.verificationLevel ?? MpvDoviVerificationLevel.unverified,
+      voCurrent: observedVo,
+      isAndroid: isAndroid,
+      diagnosticNote: note,
     );
+    if (result != DoviP5FixResult.none || effectiveProfile == 5) {
+      final logLine = outcome.diagnosticLogMessage;
+      if (diagnosticLogOverride != null) {
+        diagnosticLogOverride(logLine);
+      } else {
+        unawaited(AppDiagnosticLog.instance.info('DoViP5', logLine));
+      }
+    }
+    return outcome;
   }
 
   /// Cross-platform post-open Dolby Vision Profile 5 remediation.
@@ -182,7 +423,7 @@ abstract final class DoviP5MpvApplier {
     Directory? shaderCacheDirOverride,
     bool Function()? isCancelled,
   }) async {
-    final (result, _) = await _applyFixWithProfile(
+    final (result, _, _) = await _applyFixWithProfile(
       player,
       settings: settings,
       isAndroidOverride: isAndroidOverride,
@@ -197,7 +438,7 @@ abstract final class DoviP5MpvApplier {
     return result;
   }
 
-  static Future<(DoviP5FixResult, int?)> _applyFixWithProfile(
+  static Future<(DoviP5FixResult, int?, String?)> _applyFixWithProfile(
     Player player, {
     required PlayerEngineSettings settings,
     bool? isAndroidOverride,
@@ -215,7 +456,7 @@ abstract final class DoviP5MpvApplier {
         setPropertyOverride != null ||
         commandOverride != null;
     if (!hasOverrides && player.platform is! NativePlayer) {
-      return (DoviP5FixResult.none, preOpenDolbyVisionProfile);
+      return (DoviP5FixResult.none, preOpenDolbyVisionProfile, null);
     }
 
     final generation = (_applyGeneration[player] ?? 0) + 1;
@@ -233,7 +474,15 @@ abstract final class DoviP5MpvApplier {
             '',
       );
       if (cancelled()) {
-        return (DoviP5FixResult.none, preOpenDolbyVisionProfile);
+        return (DoviP5FixResult.none, preOpenDolbyVisionProfile, null);
+      }
+      final voCurrent = await _getProp(
+        player,
+        'current-vo',
+        getPropertyOverride: getPropertyOverride,
+      );
+      if (cancelled()) {
+        return (DoviP5FixResult.none, preOpenDolbyVisionProfile, voCurrent);
       }
       final effective = (liveProfile != null && liveProfile > 0)
           ? liveProfile
@@ -247,13 +496,14 @@ abstract final class DoviP5MpvApplier {
         isAndroidOverride: false,
         dolbyVisionProfileOverride: liveProfile,
         preOpenDolbyVisionProfile: preOpenDolbyVisionProfile,
+        voCurrentOverride: voCurrent,
         getPropertyOverride: getPropertyOverride,
         setPropertyOverride: setPropertyOverride,
         commandOverride: commandOverride,
         shaderCacheDirOverride: shaderCacheDirOverride,
         isCancelled: cancelled,
       );
-      return (res, effective);
+      return (res, effective, voCurrent);
     }
 
     Future<String?> prop(String name) => _getProp(
@@ -278,7 +528,7 @@ abstract final class DoviP5MpvApplier {
               : liveDvProfile);
     final hwCurrent = await prop('hwdec-current');
     final voCurrent = await prop('current-vo');
-    if (cancelled()) return (DoviP5FixResult.none, dvProfile);
+    if (cancelled()) return (DoviP5FixResult.none, dvProfile, voCurrent);
     final customProps = parseCustomMpvConf(settings.customMpvConf);
 
     Future<void> rollbackAllMutated() async {
@@ -309,6 +559,7 @@ abstract final class DoviP5MpvApplier {
       return (
         (cleaned || restored) ? DoviP5FixResult.cleanedUp : DoviP5FixResult.none,
         dvProfile,
+        voCurrent,
       );
     }
 
@@ -337,6 +588,7 @@ abstract final class DoviP5MpvApplier {
       return (
         cleaned ? DoviP5FixResult.cleanedUp : DoviP5FixResult.none,
         dvProfile,
+        voCurrent,
       );
     }
 
@@ -357,6 +609,7 @@ abstract final class DoviP5MpvApplier {
       return (
         cleaned ? DoviP5FixResult.cleanedUp : DoviP5FixResult.none,
         dvProfile,
+        voCurrent,
       );
     }
 
@@ -375,7 +628,7 @@ abstract final class DoviP5MpvApplier {
         setProp: writeProp,
       );
       mutatedPropsThisCall = true;
-      if (cancelled()) return (DoviP5FixResult.none, dvProfile);
+      if (cancelled()) return (DoviP5FixResult.none, dvProfile, voCurrent);
       portableShaderVoRequested = await DoviP5PropRollback.snapshotAndSet(
         player,
         'vo',
@@ -384,10 +637,10 @@ abstract final class DoviP5MpvApplier {
         getProp: prop,
         setProp: writeProp,
       );
-      if (cancelled()) return (DoviP5FixResult.none, dvProfile);
+      if (cancelled()) return (DoviP5FixResult.none, dvProfile, voCurrent);
       if (portableShaderVoRequested && voLower == 'mediacodec_embed') {
         await writeProp('vid', 'auto');
-        if (cancelled()) return (DoviP5FixResult.none, dvProfile);
+        if (cancelled()) return (DoviP5FixResult.none, dvProfile, voCurrent);
       }
       if (portableShaderVoRequested) {
         final activeGpu = await _waitForPropValue(
@@ -397,10 +650,10 @@ abstract final class DoviP5MpvApplier {
           getPropertyOverride: getPropertyOverride,
           isCancelled: cancelled,
         );
-        if (cancelled()) return (DoviP5FixResult.none, dvProfile);
+        if (cancelled()) return (DoviP5FixResult.none, dvProfile, voCurrent);
         if (activeGpu == null) {
           await rollbackAllMutated();
-          return (DoviP5FixResult.none, dvProfile);
+          return (DoviP5FixResult.none, dvProfile, voCurrent);
         }
       }
     }
@@ -423,7 +676,7 @@ abstract final class DoviP5MpvApplier {
           setProp: writeProp,
         );
         mutatedPropsThisCall = true;
-        if (cancelled()) return (DoviP5FixResult.none, dvProfile);
+        if (cancelled()) return (DoviP5FixResult.none, dvProfile, voCurrent);
         final voChanged = await DoviP5PropRollback.snapshotAndSet(
           player,
           'vo',
@@ -432,10 +685,10 @@ abstract final class DoviP5MpvApplier {
           getProp: prop,
           setProp: writeProp,
         );
-        if (cancelled()) return (DoviP5FixResult.none, dvProfile);
+        if (cancelled()) return (DoviP5FixResult.none, dvProfile, voCurrent);
         if (voChanged && voLower == 'mediacodec_embed') {
           await writeProp('vid', 'auto');
-          if (cancelled()) return (DoviP5FixResult.none, dvProfile);
+          if (cancelled()) return (DoviP5FixResult.none, dvProfile, voCurrent);
         }
         requestedGpuNextSwitch = voChanged;
       }
@@ -449,7 +702,7 @@ abstract final class DoviP5MpvApplier {
           setProp: writeProp,
         );
         mutatedPropsThisCall = true;
-        if (cancelled()) return (DoviP5FixResult.none, dvProfile);
+        if (cancelled()) return (DoviP5FixResult.none, dvProfile, voCurrent);
       } else if (settings.hdrToneMapping != FiraHdrToneMapping.passthrough &&
           !customProps.containsKey('target-colorspace-hint')) {
         await DoviP5PropRollback.snapshotAndSet(
@@ -460,7 +713,7 @@ abstract final class DoviP5MpvApplier {
           setProp: writeProp,
         );
         mutatedPropsThisCall = true;
-        if (cancelled()) return (DoviP5FixResult.none, dvProfile);
+        if (cancelled()) return (DoviP5FixResult.none, dvProfile, voCurrent);
       }
       if (!customProps.containsKey('hwdec')) {
         await DoviP5PropRollback.snapshotAndSet(
@@ -471,7 +724,7 @@ abstract final class DoviP5MpvApplier {
           setProp: writeProp,
         );
         mutatedPropsThisCall = true;
-        if (cancelled()) return (DoviP5FixResult.none, dvProfile);
+        if (cancelled()) return (DoviP5FixResult.none, dvProfile, voCurrent);
         await DoviP5PropRollback.snapshotAndSet(
           player,
           'hwdec',
@@ -480,7 +733,7 @@ abstract final class DoviP5MpvApplier {
           getProp: prop,
           setProp: writeProp,
         );
-        if (cancelled()) return (DoviP5FixResult.none, dvProfile);
+        if (cancelled()) return (DoviP5FixResult.none, dvProfile, voCurrent);
       }
     }
 
@@ -509,7 +762,7 @@ abstract final class DoviP5MpvApplier {
                 isCancelled: cancelled,
               ),
       ]);
-      if (cancelled()) return (DoviP5FixResult.none, dvProfile);
+      if (cancelled()) return (DoviP5FixResult.none, dvProfile, voCurrent);
       final activeVo = waitResults[0];
       final observedHw = waitResults[1];
       if (activeVo != null) {
@@ -526,16 +779,17 @@ abstract final class DoviP5MpvApplier {
         );
         if (hwPinnedByUser ||
             (observedHw != null && observedHw.trim().toLowerCase() == 'no')) {
-          return (DoviP5FixResult.libplaceboGpuNext, dvProfile);
+          return (DoviP5FixResult.libplaceboGpuNext, dvProfile, 'gpu-next');
         }
         return (
           cleaned ? DoviP5FixResult.cleanedUp : DoviP5FixResult.none,
           dvProfile,
+          'gpu-next',
         );
       }
       if (!settings.enableDoviP5ShaderFallback || customProps.containsKey('vo')) {
         if (mutatedPropsThisCall) await rollbackAllMutated();
-        return (DoviP5FixResult.none, dvProfile);
+        return (DoviP5FixResult.none, dvProfile, voCurrent);
       }
       // gpu-next failed to become active. Continue with the explicitly
       // opted-in legacy gpu shader path instead of claiming success.
@@ -547,10 +801,10 @@ abstract final class DoviP5MpvApplier {
         getProp: prop,
         setProp: writeProp,
       );
-      if (cancelled()) return (DoviP5FixResult.none, dvProfile);
+      if (cancelled()) return (DoviP5FixResult.none, dvProfile, voCurrent);
       if (!portableShaderVoRequested) {
         if (mutatedPropsThisCall) await rollbackAllMutated();
-        return (DoviP5FixResult.none, dvProfile);
+        return (DoviP5FixResult.none, dvProfile, voCurrent);
       }
       final activeGpu = await _waitForPropValue(
         player,
@@ -559,10 +813,10 @@ abstract final class DoviP5MpvApplier {
         getPropertyOverride: getPropertyOverride,
         isCancelled: cancelled,
       );
-      if (cancelled()) return (DoviP5FixResult.none, dvProfile);
+      if (cancelled()) return (DoviP5FixResult.none, dvProfile, voCurrent);
       if (activeGpu == null) {
         await rollbackAllMutated();
-        return (DoviP5FixResult.none, dvProfile);
+        return (DoviP5FixResult.none, dvProfile, voCurrent);
       }
     }
 
@@ -583,6 +837,7 @@ abstract final class DoviP5MpvApplier {
         return (
           cleaned ? DoviP5FixResult.cleanedUp : DoviP5FixResult.none,
           dvProfile,
+          'gpu',
         );
       }
       var mutatedHwForShader = false;
@@ -597,7 +852,7 @@ abstract final class DoviP5MpvApplier {
         );
         mutatedPropsThisCall = true;
         mutatedHwForShader = true;
-        if (cancelled()) return (DoviP5FixResult.none, dvProfile);
+        if (cancelled()) return (DoviP5FixResult.none, dvProfile, 'gpu');
         await DoviP5PropRollback.snapshotAndSet(
           player,
           'hwdec',
@@ -606,10 +861,10 @@ abstract final class DoviP5MpvApplier {
           getProp: prop,
           setProp: writeProp,
         );
-        if (cancelled()) return (DoviP5FixResult.none, dvProfile);
+        if (cancelled()) return (DoviP5FixResult.none, dvProfile, 'gpu');
       }
       final observedGpuHw = await prop('hwdec-current') ?? hwCurrent;
-      if (cancelled()) return (DoviP5FixResult.none, dvProfile);
+      if (cancelled()) return (DoviP5FixResult.none, dvProfile, 'gpu');
       final shaderRes = await _applyPortableShaderDetailedImpl(
         player,
         settings: settings,
@@ -627,10 +882,10 @@ abstract final class DoviP5MpvApplier {
           (mutatedPropsThisCall || mutatedHwForShader)) {
         await rollbackAllMutated();
       }
-      return (shaderRes, dvProfile);
+      return (shaderRes, dvProfile, 'gpu');
     }
 
-    return (DoviP5FixResult.none, dvProfile);
+    return (DoviP5FixResult.none, dvProfile, voCurrent);
   }
 
   /// Removes stale `fira_dovi_p5_*` shaders and restores `gpu-dumb-mode=yes`
