@@ -2177,6 +2177,8 @@ impl FiraCore {
                 requested_max_height: None,
                 play_session_id: play_session_id.clone(),
                 media_source_id: media_source_id.clone(),
+                is_legacy_uri_inferred: false,
+                delivery_context: None,
             },
             Some(crate::TranscodeOrigin {
                 source_id,
@@ -3749,6 +3751,8 @@ impl FiraCore {
                 requested_max_height: None,
                 play_session_id: None,
                 media_source_id: None,
+                is_legacy_uri_inferred: false,
+                delivery_context: None,
             },
             None,
         );

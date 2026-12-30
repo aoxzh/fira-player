@@ -33,6 +33,10 @@ pub use dlna::{
     parse_dlna_resolution, DlnaBrowseItem, DlnaBrowsePage, DlnaBrowserClient, DlnaMediaServer,
     CONTENT_DIRECTORY_BROWSE_ACTION, CONTENT_DIRECTORY_SERVICE_TYPE,
 };
+pub use failover::{
+    classify_failover_error, is_definite_answer, is_not_found_error, is_unreachable_error,
+    FailoverErrorClass, FailoverNotFoundPolicy, FailoverPolicy, FailoverVfs,
+};
 pub use iso::{IsoFilesystemKind, IsoVfs, ISO_SECTOR_SIZE};
 pub use local::{LocalFolderWatcher, LocalVfs};
 pub use openlist::{
@@ -132,6 +136,18 @@ pub trait Vfs: Send + Sync {
 /// （UI 推荐这样做：地址里不放任何凭据，密码按 `credential_ref` 存进钥匙串）。
 /// 地址里已经带用户名时以地址为准。
 pub fn open(config: &SourceConfig, password: Option<String>) -> Result<Arc<dyn Vfs>> {
+    open_with_policy(config, password, failover::FailoverPolicy::for_scan())
+}
+
+/// 根据音源配置与显式多地址故障转移策略创建文件系统实现。
+///
+/// 扫描场景建议使用 [`failover::FailoverPolicy::for_scan`]（已验证主源返回 `NotFound` 时快速失败），
+/// 播放与远端拉流场景建议使用 [`failover::FailoverPolicy::for_playback`]（主源缺失时继续尝试其余镜像地址）。
+pub fn open_with_policy(
+    config: &SourceConfig,
+    password: Option<String>,
+    policy: failover::FailoverPolicy,
+) -> Result<Arc<dyn Vfs>> {
     if config.addresses.is_empty() {
         return Err(FiraError::invalid("source has no address"));
     }
@@ -152,7 +168,9 @@ pub fn open(config: &SourceConfig, password: Option<String>) -> Result<Arc<dyn V
     if backends.len() == 1 {
         return Ok(backends.remove(0));
     }
-    Ok(Arc::new(failover::FailoverVfs::new(backends)?))
+    Ok(Arc::new(failover::FailoverVfs::with_policy(
+        backends, policy,
+    )?))
 }
 
 fn build_backend(

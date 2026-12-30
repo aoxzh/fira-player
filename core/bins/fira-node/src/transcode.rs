@@ -1813,9 +1813,12 @@ if not errorlevel 1 (\r\n\
   exit /b 1\r\n\
 )\r\n\
 for %%A in (%*) do set LAST=%%~A\r\n\
-echo #EXTM3U> \"%LAST%\"\r\n\
-echo #EXTINF:4.0,>> \"%LAST%\"\r\n\
-echo seg_00000.ts>> \"%LAST%\"\r\n\
+(\r\n\
+  echo #EXTM3U\r\n\
+  echo #EXTINF:4.0,\r\n\
+  echo seg_00000.ts\r\n\
+)> \"%LAST%.tmp\"\r\n\
+move /y \"%LAST%.tmp\" \"%LAST%\" >nul\r\n\
 exit /b 0\r\n";
             std::fs::write(&p, script).unwrap();
             p.to_string_lossy().to_string()
