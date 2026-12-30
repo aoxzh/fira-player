@@ -6,14 +6,19 @@
 // Intended strictly for `vo=gpu` / OpenGL ES / ANGLE renderers where
 // `vo=gpu-next` (`libplacebo`) is unavailable. Excludes HDR10, HLG, Profile 7,
 // Profile 8, and 8-bit sources so normal videos are never mis-converted.
-// This shader is a static color transform. It does not parse or apply the
-// frame-level Dolby Vision RPU and must never be presented as a full P5 fix.
+// This shader is a static IPT-PQ-C2 color transform. It does NOT parse or apply
+// per-frame Dolby Vision RPU metadata or dynamic reshaping and must always be
+// surfaced as [DoviP5MitigationTier.experimentalStaticIptPqShader].
 
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show immutable, kIsWeb;
 import 'package:path_provider/path_provider.dart';
+
+import 'playback_backend_types.dart' show DoviP5MitigationTier, DoviP5MitigationTierX;
+
+export 'playback_backend_types.dart' show DoviP5MitigationTier, DoviP5MitigationTierX;
 
 /// Outcome of cross-platform Dolby Vision Profile 5 remediation on `libmpv`.
 enum DoviP5FixResult {
@@ -54,6 +59,7 @@ class DoviP5ShaderEligibility {
     required this.reason,
     required this.assumedInputMatrix,
     this.isExperimentalFallback = false,
+    this._mitigationTier,
   });
 
   final bool shouldApply;
@@ -66,6 +72,50 @@ class DoviP5ShaderEligibility {
   /// `true` when the result refers to the static shader fallback. This path
   /// does not perform Dolby Vision RPU reshaping.
   final bool isExperimentalFallback;
+
+  final DoviP5MitigationTier? _mitigationTier;
+
+  /// Active DoVi P5 mitigation tier implied by this eligibility evaluation.
+  DoviP5MitigationTier get mitigationTier {
+    if (_mitigationTier != null) return _mitigationTier;
+    if (shouldApply) return DoviP5MitigationTier.experimentalStaticIptPqShader;
+    return switch (reason) {
+      DoviP5EligibilityReason.nativeLibplaceboSupported =>
+        DoviP5MitigationTier.libplaceboLibdoviReshaping,
+      DoviP5EligibilityReason.nativeMediaCodecSurface =>
+        DoviP5MitigationTier.platformNativeDovi,
+      _ => DoviP5MitigationTier.unmitigatedFallback,
+    };
+  }
+
+  /// Strictly `false` when the static GLSL shader is selected (no per-frame RPU).
+  bool get hasDynamicRpuReshaping =>
+      !shouldApply && mitigationTier.supportsDynamicRpu;
+
+  /// Human-readable explanation suitable for structured diagnostics.
+  String get diagnosticDescription => switch (reason) {
+    DoviP5EligibilityReason.eligible =>
+      'Experimental static IPT-PQ-C2 shader (no dynamic RPU) eligible on legacy vo=gpu',
+    DoviP5EligibilityReason.nativeLibplaceboSupported =>
+      'vo=gpu-next (libplacebo) active; static IPT-PQ-C2 shader skipped',
+    DoviP5EligibilityReason.nativeMediaCodecSurface =>
+      'Platform native MediaCodec surface active; static IPT-PQ-C2 shader skipped',
+    DoviP5EligibilityReason.disabledBySetting =>
+      'Experimental static IPT-PQ-C2 shader disabled by user setting',
+    DoviP5EligibilityReason.unknownRendererCapability =>
+      'Renderer capability unknown/unsupported; experimental static shader rejected',
+    DoviP5EligibilityReason.excludedProfile7 =>
+      'Excluded Dolby Vision Profile 7 (HDR10 base layer)',
+    DoviP5EligibilityReason.excludedProfile8 =>
+      'Excluded Dolby Vision Profile 8 (HDR10/HLG compatible base layer)',
+    DoviP5EligibilityReason.excludedNonProfile5 =>
+      'Excluded non-Profile-5 Dolby Vision stream',
+    DoviP5EligibilityReason.excludedHlg => 'Excluded HLG stream',
+    DoviP5EligibilityReason.excludedHdr10 => 'Excluded HDR10/PQ stream',
+    DoviP5EligibilityReason.excluded8BitSource => 'Excluded 8-bit video source',
+    DoviP5EligibilityReason.notDolbyVisionProfile5 =>
+      'Stream is not Dolby Vision Profile 5',
+  };
 }
 
 /// Assumed YCbCr->RGB matrix applied by `vo=gpu` before `//!HOOK MAIN`.
@@ -235,6 +285,7 @@ abstract final class DoviP5FallbackShader {
         shouldApply: false,
         reason: DoviP5EligibilityReason.disabledBySetting,
         assumedInputMatrix: assumedMatrix,
+        mitigationTier: DoviP5MitigationTier.unmitigatedFallback,
       );
     }
 
@@ -244,6 +295,7 @@ abstract final class DoviP5FallbackShader {
         shouldApply: false,
         reason: DoviP5EligibilityReason.nativeLibplaceboSupported,
         assumedInputMatrix: assumedMatrix,
+        mitigationTier: DoviP5MitigationTier.libplaceboLibdoviReshaping,
       );
     }
     if (vo == 'mediacodec_embed') {
@@ -251,6 +303,7 @@ abstract final class DoviP5FallbackShader {
         shouldApply: false,
         reason: DoviP5EligibilityReason.nativeMediaCodecSurface,
         assumedInputMatrix: assumedMatrix,
+        mitigationTier: DoviP5MitigationTier.platformNativeDovi,
       );
     }
 
@@ -262,6 +315,7 @@ abstract final class DoviP5FallbackShader {
         shouldApply: false,
         reason: DoviP5EligibilityReason.unknownRendererCapability,
         assumedInputMatrix: assumedMatrix,
+        mitigationTier: DoviP5MitigationTier.unmitigatedFallback,
       );
     }
 
@@ -271,6 +325,7 @@ abstract final class DoviP5FallbackShader {
         shouldApply: false,
         reason: DoviP5EligibilityReason.excludedProfile7,
         assumedInputMatrix: assumedMatrix,
+        mitigationTier: DoviP5MitigationTier.unmitigatedFallback,
       );
     }
     if (dolbyVisionProfile == 8) {
@@ -278,6 +333,7 @@ abstract final class DoviP5FallbackShader {
         shouldApply: false,
         reason: DoviP5EligibilityReason.excludedProfile8,
         assumedInputMatrix: assumedMatrix,
+        mitigationTier: DoviP5MitigationTier.unmitigatedFallback,
       );
     }
     if (dolbyVisionProfile != null && dolbyVisionProfile != 5) {
@@ -285,6 +341,7 @@ abstract final class DoviP5FallbackShader {
         shouldApply: false,
         reason: DoviP5EligibilityReason.excludedNonProfile5,
         assumedInputMatrix: assumedMatrix,
+        mitigationTier: DoviP5MitigationTier.unmitigatedFallback,
       );
     }
 
@@ -295,6 +352,7 @@ abstract final class DoviP5FallbackShader {
         shouldApply: false,
         reason: DoviP5EligibilityReason.excludedHlg,
         assumedInputMatrix: assumedMatrix,
+        mitigationTier: DoviP5MitigationTier.unmitigatedFallback,
       );
     }
 
@@ -306,6 +364,7 @@ abstract final class DoviP5FallbackShader {
         shouldApply: false,
         reason: DoviP5EligibilityReason.excluded8BitSource,
         assumedInputMatrix: assumedMatrix,
+        mitigationTier: DoviP5MitigationTier.unmitigatedFallback,
       );
     }
 
@@ -315,6 +374,7 @@ abstract final class DoviP5FallbackShader {
         shouldApply: false,
         reason: DoviP5EligibilityReason.excludedHdr10,
         assumedInputMatrix: assumedMatrix,
+        mitigationTier: DoviP5MitigationTier.unmitigatedFallback,
       );
     }
 
@@ -324,6 +384,7 @@ abstract final class DoviP5FallbackShader {
         reason: DoviP5EligibilityReason.eligible,
         assumedInputMatrix: assumedMatrix,
         isExperimentalFallback: true,
+        mitigationTier: DoviP5MitigationTier.experimentalStaticIptPqShader,
       );
     }
 
@@ -335,6 +396,7 @@ abstract final class DoviP5FallbackShader {
         shouldApply: false,
         reason: DoviP5EligibilityReason.excludedHdr10,
         assumedInputMatrix: assumedMatrix,
+        mitigationTier: DoviP5MitigationTier.unmitigatedFallback,
       );
     }
 
@@ -342,6 +404,7 @@ abstract final class DoviP5FallbackShader {
       shouldApply: false,
       reason: DoviP5EligibilityReason.notDolbyVisionProfile5,
       assumedInputMatrix: assumedMatrix,
+      mitigationTier: DoviP5MitigationTier.unmitigatedFallback,
     );
   }
 
@@ -419,9 +482,9 @@ vec3 fira_pq_oetf_vec3(vec3 v) {
     return '''
 // SPDX-License-Identifier: MPL-2.0
 // Fira Player Experimental Static Dolby Vision Profile 5 Fallback Shader
-// This shader does not parse or apply frame-level Dolby Vision RPU metadata.
+// Tier: experimental_static_ipt_pq_shader (static IPT-PQ-C2 color transform; no dynamic RPU parsing or reshaping)
 // Pipeline: MAIN RGB -> IPT-PQ-c2 -> LMS' -> ST.2084 PQ EOTF -> linear LMS -> BT.2020 -> BT.709 SDR
-//!DESC Fira Dolby Vision Profile 5 (IPT-PQ-c2 to BT.709 SDR)
+//!DESC Fira Dolby Vision Profile 5 Experimental Static Shader (IPT-PQ-c2 to BT.709 SDR, no dynamic RPU)
 //!HOOK MAIN
 //!BIND HOOKED
 

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
-// Playback kernel enums and Android display/decoder capability types extracted
-// from `playback_backend_resolver.dart` (re-exported there for 100% API parity).
+// Playback kernel enums, DoVi P5 mitigation/confidence tiers, routing decision
+// records, and Android display/decoder capability types extracted from
+// `playback_backend_resolver.dart` (re-exported there for 100% API parity).
 
 import 'package:flutter/foundation.dart' show immutable;
+
+import 'mpv_dovi_build_capability.dart';
 
 /// Concrete runtime video backend currently driving `VideoPlayerPage`.
 enum FiraActivePlaybackKernel {
@@ -39,6 +42,138 @@ extension FiraActivePlaybackKernelX on FiraActivePlaybackKernel {
     FiraActivePlaybackKernel.pcNativeHdrMpv => 'gpu-next HDR',
     FiraActivePlaybackKernel.libmpvTexture => 'libmpv',
   };
+}
+
+/// Active Dolby Vision Profile 5 color-pipeline mitigation tier.
+///
+/// Explicitly separates verified platform decoders and `libplacebo` + `libdovi`
+/// dynamic RPU reshaping from the experimental static IPT-PQ-C2 GLSL shader
+/// (which performs NO per-frame RPU parsing or dynamic reshaping) and
+/// unmitigated fallback paths.
+enum DoviP5MitigationTier {
+  /// Platform-native Dolby Vision hardware decoder + DV display output
+  /// (e.g. Android Media3 hardware `video/dolby-vision` SurfaceView).
+  platformNativeDovi,
+
+  /// `libmpv` `vo=gpu-next` (`libplacebo`) with `libdovi` dynamic RPU reshaping.
+  /// Verification status (build-time vs runtime vs verified HDR output) is
+  /// tracked separately via [MpvDoviBuildCapability.verificationLevel].
+  libplaceboLibdoviReshaping,
+
+  /// Experimental static IPT-PQ-C2 GLSL user shader on legacy `vo=gpu`.
+  /// Performs static color-space conversion ONLY — no per-frame RPU parsing
+  /// and no dynamic Dolby Vision reshaping.
+  experimentalStaticIptPqShader,
+
+  /// No verified Dolby Vision Profile 5 mitigation is active (unverified build,
+  /// capability-gated fallback, or unmitigated legacy renderer).
+  unmitigatedFallback,
+}
+
+extension DoviP5MitigationTierX on DoviP5MitigationTier {
+  /// True when the tier is an experimental approximation or unverified fallback.
+  bool get isExperimental =>
+      this == DoviP5MitigationTier.experimentalStaticIptPqShader ||
+      this == DoviP5MitigationTier.unmitigatedFallback;
+
+  /// True when the tier's pipeline architecture supports per-frame dynamic RPU
+  /// reshaping (actual device verification is tracked separately).
+  bool get supportsDynamicRpu =>
+      this == DoviP5MitigationTier.platformNativeDovi ||
+      this == DoviP5MitigationTier.libplaceboLibdoviReshaping;
+
+  /// True when the experimental static IPT-PQ-C2 GLSL shader is active.
+  bool get isStaticShaderFallback =>
+      this == DoviP5MitigationTier.experimentalStaticIptPqShader;
+
+  /// Machine-readable identifier for structured diagnostic logs and reports.
+  String get diagnosticTag => switch (this) {
+    DoviP5MitigationTier.platformNativeDovi => 'platform_native_dovi',
+    DoviP5MitigationTier.libplaceboLibdoviReshaping =>
+      'libplacebo_libdovi_reshaping',
+    DoviP5MitigationTier.experimentalStaticIptPqShader =>
+      'experimental_static_ipt_pq_shader',
+    DoviP5MitigationTier.unmitigatedFallback => 'unmitigated_fallback',
+  };
+
+  /// Honest human-readable description for diagnostics and UI badges.
+  String get shortLabel => switch (this) {
+    DoviP5MitigationTier.platformNativeDovi => 'Platform native Dolby Vision',
+    DoviP5MitigationTier.libplaceboLibdoviReshaping =>
+      'Build includes libdovi / gpu-next active (unverified output)',
+    DoviP5MitigationTier.experimentalStaticIptPqShader =>
+      'Experimental static IPT-PQ-C2 shader (no dynamic RPU)',
+    DoviP5MitigationTier.unmitigatedFallback =>
+      'Experimental compatibility attempt (unverified DoVi P5)',
+  };
+}
+
+/// Confidence / verification classification for a Dolby Vision Profile 5 route.
+enum DoviP5OutputConfidence {
+  /// Stream is not Dolby Vision Profile 5 (or P5 confidence does not apply).
+  notApplicable,
+
+  /// Platform-native Dolby Vision hardware decoder + DV-capable display.
+  platformNativeDovi,
+
+  /// End-to-end verified DoVi P5 HDR output (runtime RPU + pixel + HDR verified).
+  verifiedHdrOutput,
+
+  /// Runtime RPU parsing, application, and reshaping verified, while HDR pixel
+  /// output is not yet verified.
+  runtimeVerifiedRpu,
+
+  /// Bundled `libmpv` build includes `PL_HAVE_DOVI`, `PL_HAVE_LIBDOVI` +
+  /// required symbols, and RPU parser (`hasBuildTimeLibdoviPath`), while
+  /// runtime RPU/pixel output is unverified.
+  buildTimeLibdoviUnverified,
+
+  /// Bundled `libmpv` lacks build-time `libdovi` capability (or capability
+  /// manifest is missing/unverified): explicitly marked experimental
+  /// compatibility attempt rather than a supported DoVi P5 path.
+  experimentalCompatibilityAttempt,
+}
+
+/// Structured backend routing decision capturing the chosen playback kernel,
+/// Dolby Vision Profile 5 confidence/tier, experimental compatibility status,
+/// and a human-readable reason for UI and structured diagnostic logs.
+@immutable
+class FiraPlaybackRoutingDecision {
+  const FiraPlaybackRoutingDecision({
+    required this.kernel,
+    required this.reason,
+    this.doviP5Confidence = DoviP5OutputConfidence.notApplicable,
+    this.mitigationTier = DoviP5MitigationTier.unmitigatedFallback,
+    this.isExperimentalCompatibilityAttempt = false,
+    this.doviBuildCapability,
+    this.blockedByMissingLibdoviCapability = false,
+  });
+
+  final FiraActivePlaybackKernel kernel;
+  final String reason;
+  final DoviP5OutputConfidence doviP5Confidence;
+  final DoviP5MitigationTier mitigationTier;
+
+  /// True when DoVi P5 fell back to an unverified experimental compatibility
+  /// path (e.g. missing/unverified `MpvDoviBuildCapability` blocking
+  /// `androidMpvHdr10`).
+  final bool isExperimentalCompatibilityAttempt;
+
+  /// Capability manifest consulted during routing (if available).
+  final MpvDoviBuildCapability? doviBuildCapability;
+
+  /// True when Android DoVi P5 -> `androidMpvHdr10` was gated off because
+  /// `MpvDoviBuildCapability.hasBuildTimeLibdoviPath` was false/unavailable.
+  final bool blockedByMissingLibdoviCapability;
+
+  /// True when an escalation decision authorizes switching to `androidMpvHdr10`.
+  bool get shouldEscalateToMpvHdr10 =>
+      kernel == FiraActivePlaybackKernel.androidMpvHdr10;
+
+  /// True ONLY for platform-native DV or end-to-end verified HDR output.
+  bool get isVerifiedDoviP5Output =>
+      doviP5Confidence == DoviP5OutputConfidence.platformNativeDovi ||
+      doviP5Confidence == DoviP5OutputConfidence.verifiedHdrOutput;
 }
 
 /// Hardware display HDR/Dolby Vision, MediaCodec 10-bit decoder, and digital audio

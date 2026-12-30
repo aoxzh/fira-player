@@ -62,12 +62,117 @@ void main() {
   });
 
   group('MpvDoviBuildCapability & MpvDoviCapabilityProbe', () {
-    test('parses Manifest v2 JSON with full libdovi RPU symbols', () {
-      const json = '''
+    const buildTimeOnlyJson = '''
+      {
+        "schema": "fira.dovi-capability.v2",
+        "verification_scope": "build_time_only",
+        "libdovi_version": "3.5.0",
+        "libdovi_commit": "c0de503453dc05ad6de34052c227e9dd5d6391a0",
+        "build_supports_dovi": true,
+        "build_has_libdovi_symbols": true,
+        "rpu_parser_available": true,
+        "rpu_runtime_parsed": false,
+        "rpu_applied": false,
+        "reshaping_verified": false,
+        "pixel_output_verified": false,
+        "hdr_output_verified": false,
+        "libplacebo_dovi_enabled": true,
+        "libplacebo_libdovi_enabled": true,
+        "libdovi_archive_symbols": [
+          "dovi_parse_rpu",
+          "dovi_parse_unspec62_nalu"
+        ],
+        "libdovi_rpu_symbols": [
+          "dovi_parse_unspec62_nalu",
+          "dovi_rpu_get_header",
+          "dovi_rpu_get_vdr_dm_data",
+          "pl_hdr_metadata_from_dovi_rpu"
+        ],
+        "ffmpeg_config_dovi_rpudec": true,
+        "ffmpeg_dovi_rpu_object": true,
+        "binary_dovi_rpu_markers": true,
+        "binary_libplacebo_reshape_markers": true,
+        "rpu_runtime_verified": false
+      }
+      ''';
+
+    test('parses granular Manifest v2 JSON and separates build-time vs runtime/pixel verification', () {
+      final cap = MpvDoviBuildCapability.tryParse(buildTimeOnlyJson)!;
+      expect(cap.schema, 'fira.dovi-capability.v2');
+      expect(cap.verificationScope, 'build_time_only');
+      expect(cap.manifestPresent, isTrue);
+      expect(cap.buildSupportsDovi, isTrue);
+      expect(cap.buildHasLibdoviSymbols, isTrue);
+      expect(cap.rpuParserAvailable, isTrue);
+      expect(cap.hasLibplaceboDovi, isTrue);
+      expect(cap.hasAllRequiredRpuSymbols, isTrue);
+      expect(cap.hasAllRequiredArchiveSymbols, isTrue);
+      expect(cap.hasBuildTimeLibdoviPath, isTrue);
+
+      // Runtime/pixel/HDR flags are all false at build time -> NEVER claim verified!
+      expect(cap.rpuRuntimeParsed, isFalse);
+      expect(cap.rpuApplied, isFalse);
+      expect(cap.reshapingVerified, isFalse);
+      expect(cap.pixelOutputVerified, isFalse);
+      expect(cap.hdrOutputVerified, isFalse);
+      expect(cap.rpuRuntimeVerified, isFalse);
+      expect(cap.hasRuntimeVerifiedDoviRpu, isFalse);
+      expect(cap.hasVerifiedDoviP5Output, isFalse);
+      expect(cap.hasVerifiedLibdoviRpu, isFalse);
+      expect(cap.verificationLevel, MpvDoviVerificationLevel.buildTimeLibdoviAvailable);
+      expect(cap.libdoviVersion, '3.5.0');
+      expect(cap.statusSummary, contains('libdovi 3.5.0'));
+      expect(cap.statusSummary, contains('unverified'));
+
+      // Partial runtime verification (only parsed, not applied/reshaped) stays unverified
+      final partialRuntime = cap.copyWith(rpuRuntimeParsed: true);
+      expect(partialRuntime.hasRuntimeVerifiedDoviRpu, isFalse);
+      expect(partialRuntime.hasVerifiedDoviP5Output, isFalse);
+      expect(
+        partialRuntime.verificationLevel,
+        MpvDoviVerificationLevel.buildTimeLibdoviAvailable,
+      );
+
+      // Full runtime RPU verification without pixel/HDR verification
+      final runtimeVerified = cap.copyWith(
+        rpuRuntimeParsed: true,
+        rpuApplied: true,
+        reshapingVerified: true,
+      );
+      expect(runtimeVerified.hasRuntimeVerifiedDoviRpu, isTrue);
+      expect(runtimeVerified.hasVerifiedLibdoviRpu, isTrue);
+      expect(runtimeVerified.hasVerifiedDoviP5Output, isFalse);
+      expect(
+        runtimeVerified.verificationLevel,
+        MpvDoviVerificationLevel.runtimeRpuVerified,
+      );
+      expect(runtimeVerified.statusSummary, contains('HDR pixel output unverified'));
+
+      // Pixel verified without HDR output verified still does NOT claim verified P5 HDR output
+      final pixelOnly = runtimeVerified.copyWith(pixelOutputVerified: true);
+      expect(pixelOnly.hasVerifiedDoviP5Output, isFalse);
+
+      // End-to-end verified ONLY when runtime + pixel + HDR are ALL true
+      final fullVerified = pixelOnly.copyWith(hdrOutputVerified: true);
+      expect(fullVerified.hasVerifiedDoviP5Output, isTrue);
+      expect(
+        fullVerified.verificationLevel,
+        MpvDoviVerificationLevel.verifiedDoviP5Output,
+      );
+      expect(fullVerified.statusSummary, contains('verified DoVi P5 HDR output'));
+
+      // toJson -> fromJson round-trip preserves every granular tier flag
+      final roundTrip = MpvDoviBuildCapability.fromJson(fullVerified.toJson());
+      expect(roundTrip.hasBuildTimeLibdoviPath, isTrue);
+      expect(roundTrip.hasRuntimeVerifiedDoviRpu, isTrue);
+      expect(roundTrip.hasVerifiedDoviP5Output, isTrue);
+    });
+
+    test('parses legacy v2 JSON cleanly without new granular keys and enforces symbol checks', () {
+      const legacyJson = '''
       {
         "schema": "fira.dovi-capability.v2",
         "libdovi_version": "3.5.0",
-        "libdovi_commit": "c0de503453dc05ad6de34052c227e9dd5d6391a0",
         "libplacebo_dovi_enabled": true,
         "libplacebo_libdovi_enabled": true,
         "libdovi_rpu_symbols": [
@@ -84,21 +189,50 @@ void main() {
         "pixel_output_verified": false
       }
       ''';
-      final cap = MpvDoviBuildCapability.tryParse(json)!;
-      expect(cap.schema, 'fira.dovi-capability.v2');
-      expect(cap.manifestPresent, isTrue);
-      expect(cap.hasLibplaceboDovi, isTrue);
-      expect(cap.hasVerifiedLibdoviRpu, isTrue);
-      expect(cap.hasAllRequiredRpuSymbols, isTrue);
-      expect(cap.libdoviVersion, '3.5.0');
-      expect(cap.rpuRuntimeVerified, isFalse);
-      expect(cap.statusSummary, contains('libdovi 3.5.0'));
+      final cap = MpvDoviBuildCapability.tryParse(legacyJson)!;
+      expect(cap.buildSupportsDovi, isTrue);
+      expect(cap.buildHasLibdoviSymbols, isTrue);
+      expect(cap.rpuParserAvailable, isTrue);
+      expect(cap.hasBuildTimeLibdoviPath, isTrue);
+      expect(cap.hasRuntimeVerifiedDoviRpu, isFalse);
+      expect(cap.hasVerifiedDoviP5Output, isFalse);
+      expect(cap.hasVerifiedLibdoviRpu, isFalse);
+
+      // Missing required symbol table fails buildHasLibdoviSymbols even when legacy flag is true
+      const missingSymsJson = '''
+      {
+        "schema": "fira.dovi-capability.v2",
+        "libplacebo_dovi_enabled": true,
+        "libplacebo_libdovi_enabled": true
+      }
+      ''';
+      final missingSyms = MpvDoviBuildCapability.tryParse(missingSymsJson)!;
+      expect(missingSyms.buildSupportsDovi, isTrue);
+      expect(missingSyms.buildHasLibdoviSymbols, isFalse);
+      expect(missingSyms.hasBuildTimeLibdoviPath, isFalse);
+
+      // Contradictory build_has_libdovi_symbols=true with incomplete symbol list still fails
+      const contradictoryJson = '''
+      {
+        "schema": "fira.dovi-capability.v2",
+        "build_supports_dovi": true,
+        "build_has_libdovi_symbols": true,
+        "rpu_parser_available": true,
+        "libdovi_rpu_symbols": ["dovi_parse_unspec62_nalu"]
+      }
+      ''';
+      final contradictory = MpvDoviBuildCapability.tryParse(contradictoryJson)!;
+      expect(contradictory.buildHasLibdoviSymbols, isFalse);
+      expect(contradictory.hasBuildTimeLibdoviPath, isFalse);
     });
 
-    test('distinguishes PL_HAVE_DOVI-only build from verified libdovi RPU', () {
+    test('distinguishes PL_HAVE_DOVI-only build from build-time libdovi and verified RPU', () {
       const json = '''
       {
         "schema": "fira.dovi-capability.v2",
+        "build_supports_dovi": true,
+        "build_has_libdovi_symbols": false,
+        "rpu_parser_available": false,
         "libplacebo_dovi_enabled": true,
         "libplacebo_libdovi_enabled": false,
         "libdovi_rpu_symbols": {"dovi_parse_unspec62_nalu": false}
@@ -106,26 +240,55 @@ void main() {
       ''';
       final cap = MpvDoviBuildCapability.tryParse(json)!;
       expect(cap.hasLibplaceboDovi, isTrue);
+      expect(cap.buildSupportsDovi, isTrue);
+      expect(cap.buildHasLibdoviSymbols, isFalse);
+      expect(cap.rpuParserAvailable, isFalse);
+      expect(cap.hasBuildTimeLibdoviPath, isFalse);
+      expect(cap.hasRuntimeVerifiedDoviRpu, isFalse);
+      expect(cap.hasVerifiedDoviP5Output, isFalse);
       expect(cap.hasVerifiedLibdoviRpu, isFalse);
       expect(cap.hasAllRequiredRpuSymbols, isFalse);
+      expect(cap.verificationLevel, MpvDoviVerificationLevel.doviBuildOnly);
       expect(cap.statusSummary, contains('absent/unverified'));
     });
 
-    test('parses legacy v1 .txt manifest fallback', () {
-      const txt = '''
+    test('parses legacy v1 .txt manifest fallback (with and without granular keys)', () {
+      const txtWithGranular = '''
       # generated manifest
+      schema=fira.dovi-capability.v1
+      verification_scope=build_time_only
+      build_supports_dovi=true
+      build_has_libdovi_symbols=true
+      rpu_parser_available=true
+      rpu_runtime_parsed=false
+      rpu_applied=false
+      reshaping_verified=false
+      pixel_output_verified=false
+      hdr_output_verified=false
+      libplacebo_dovi_enabled=true
+      libplacebo_libdovi_enabled=true
+      libdovi_version=3.5.0
+      ''';
+      final capGranular = MpvDoviBuildCapability.tryParse(txtWithGranular)!;
+      expect(capGranular.schema, 'fira.dovi-capability.v1');
+      expect(capGranular.hasBuildTimeLibdoviPath, isTrue);
+      expect(capGranular.hasRuntimeVerifiedDoviRpu, isFalse);
+      expect(capGranular.hasVerifiedDoviP5Output, isFalse);
+      expect(capGranular.libdoviVersion, '3.5.0');
+
+      const txtPartial = '''
       schema=fira.dovi-capability.v1
       libplacebo_dovi_enabled=true
       libplacebo_libdovi_enabled=true
       libdovi_version=3.4.0
       libdovi_rpu_symbols=dovi_parse_unspec62_nalu:true,dovi_rpu_get_header:true
       ''';
-      final cap = MpvDoviBuildCapability.tryParse(txt)!;
-      expect(cap.schema, 'fira.dovi-capability.v1');
-      expect(cap.hasVerifiedLibdoviRpu, isTrue);
-      expect(cap.libdoviVersion, '3.4.0');
-      expect(cap.libdoviRpuSymbols['dovi_parse_unspec62_nalu'], isTrue);
-      expect(cap.hasAllRequiredRpuSymbols, isFalse);
+      final capPartial = MpvDoviBuildCapability.tryParse(txtPartial)!;
+      expect(capPartial.hasLibplaceboDovi, isTrue);
+      expect(capPartial.libdoviRpuSymbols['dovi_parse_unspec62_nalu'], isTrue);
+      expect(capPartial.hasAllRequiredRpuSymbols, isFalse);
+      expect(capPartial.hasBuildTimeLibdoviPath, isFalse);
+      expect(capPartial.hasVerifiedLibdoviRpu, isFalse);
     });
 
     test('queries getMpvDoviCapabilityManifest over MethodChannel and caches', () async {
@@ -135,7 +298,7 @@ void main() {
         (call) async {
           if (call.method == 'getMpvDoviCapabilityManifest') {
             calls++;
-            return '{"schema":"fira.dovi-capability.v2","libplacebo_dovi_enabled":true,"libplacebo_libdovi_enabled":true,"libdovi_version":"3.5.0"}';
+            return buildTimeOnlyJson;
           }
           return null;
         },
@@ -143,28 +306,30 @@ void main() {
       final first = await MpvDoviCapabilityProbe.query(isAndroidOverride: true);
       final second = await MpvDoviCapabilityProbe.query(isAndroidOverride: true);
       expect(calls, 1);
-      expect(first.hasVerifiedLibdoviRpu, isTrue);
+      expect(first.hasBuildTimeLibdoviPath, isTrue);
+      expect(first.hasRuntimeVerifiedDoviRpu, isFalse);
+      expect(first.hasVerifiedDoviP5Output, isFalse);
       expect(second.libdoviVersion, '3.5.0');
 
       final overrideCap = await MpvDoviCapabilityProbe.query(
         isAndroidOverride: true,
         manifestOverride: () async =>
-            '{"schema":"fira.dovi-capability.v2","libplacebo_dovi_enabled":true,"libplacebo_libdovi_enabled":false}',
+            '{"schema":"fira.dovi-capability.v2","build_supports_dovi":true,"build_has_libdovi_symbols":false,"rpu_parser_available":false}',
       );
-      expect(overrideCap.hasVerifiedLibdoviRpu, isFalse);
+      expect(overrideCap.hasBuildTimeLibdoviPath, isFalse);
       expect(calls, 1);
 
       // Transient MissingPluginException / custom channel must NOT pollute static cache
       MpvDoviCapabilityProbe.resetCacheForTest();
       const customChannel = MethodChannel('dev.fira.player/custom_dovi_test');
       messenger.setMockMethodCallHandler(customChannel, (_) async {
-        return '{"schema":"fira.dovi-capability.v2","libplacebo_dovi_enabled":true,"libplacebo_libdovi_enabled":true}';
+        return buildTimeOnlyJson;
       });
       final fromCustom = await MpvDoviCapabilityProbe.query(
         channel: customChannel,
         isAndroidOverride: true,
       );
-      expect(fromCustom.hasVerifiedLibdoviRpu, isTrue);
+      expect(fromCustom.hasBuildTimeLibdoviPath, isTrue);
       expect(MpvDoviCapabilityProbe.cached, isNull);
       messenger.setMockMethodCallHandler(customChannel, null);
 
@@ -174,15 +339,15 @@ void main() {
         (call) async {
           attempt++;
           if (attempt == 1) throw MissingPluginException('transient');
-          return '{"schema":"fira.dovi-capability.v2","libplacebo_dovi_enabled":true,"libplacebo_libdovi_enabled":true}';
+          return buildTimeOnlyJson;
         },
       );
       final firstErr = await MpvDoviCapabilityProbe.query(isAndroidOverride: true);
       expect(firstErr.manifestPresent, isFalse);
       expect(MpvDoviCapabilityProbe.cached, isNull);
       final retryOk = await MpvDoviCapabilityProbe.query(isAndroidOverride: true);
-      expect(retryOk.hasVerifiedLibdoviRpu, isTrue);
-      expect(MpvDoviCapabilityProbe.cached?.hasVerifiedLibdoviRpu, isTrue);
+      expect(retryOk.hasBuildTimeLibdoviPath, isTrue);
+      expect(MpvDoviCapabilityProbe.cached?.hasBuildTimeLibdoviPath, isTrue);
     });
   });
 
@@ -658,21 +823,60 @@ void main() {
       hasHevc10BitDecoder: true,
     );
     const sdrCaps = FiraAndroidDisplayCapabilities.sdrOnly();
+    const buildTimeLibdoviCap = MpvDoviBuildCapability(
+      schema: 'fira.dovi-capability.v2',
+      verificationScope: 'build_time_only',
+      manifestPresent: true,
+      libplaceboDoviEnabled: true,
+      libplaceboLibdoviEnabled: true,
+      libdoviVersion: '3.5.0',
+      buildSupportsDovi: true,
+      buildHasLibdoviSymbols: true,
+      rpuParserAvailable: true,
+    );
+    const doviOnlyCap = MpvDoviBuildCapability(
+      schema: 'fira.dovi-capability.v2',
+      manifestPresent: true,
+      libplaceboDoviEnabled: true,
+      libplaceboLibdoviEnabled: false,
+      buildSupportsDovi: true,
+      buildHasLibdoviSymbols: false,
+      rpuParserAvailable: false,
+    );
+    const fullVerifiedCap = MpvDoviBuildCapability(
+      schema: 'fira.dovi-capability.v2',
+      manifestPresent: true,
+      libplaceboDoviEnabled: true,
+      libplaceboLibdoviEnabled: true,
+      libdoviVersion: '3.5.0',
+      buildSupportsDovi: true,
+      buildHasLibdoviSymbols: true,
+      rpuParserAvailable: true,
+      rpuRuntimeParsed: true,
+      rpuApplied: true,
+      reshapingVerified: true,
+      rpuRuntimeVerified: true,
+      pixelOutputVerified: true,
+      hdrOutputVerified: true,
+    );
 
     test('Tier 3: Android auto routes DV P5/P8.1/P8.4 to Media3 only when profile verified', () {
-      expect(
-        FiraPlaybackBackendResolver.resolveInitialKernel(
-          mode: FiraPlaybackBackendMode.auto,
-          isAndroid: true,
-          isDesktop: false,
-          title: 'Untagged.Movie.mkv',
-          uri: '/movie.mkv',
-          dolbyVisionProfile: 5,
-          dolbyVisionCompatId: 0,
-          androidCapabilities: dvP5HwCaps,
-        ),
-        FiraActivePlaybackKernel.androidMedia3,
+      final p5Decision = FiraPlaybackBackendResolver.resolveInitialKernelDecision(
+        mode: FiraPlaybackBackendMode.auto,
+        isAndroid: true,
+        isDesktop: false,
+        title: 'Untagged.Movie.mkv',
+        uri: '/movie.mkv',
+        dolbyVisionProfile: 5,
+        dolbyVisionCompatId: 0,
+        androidCapabilities: dvP5HwCaps,
       );
+      expect(p5Decision.kernel, FiraActivePlaybackKernel.androidMedia3);
+      expect(p5Decision.doviP5Confidence, DoviP5OutputConfidence.platformNativeDovi);
+      expect(p5Decision.mitigationTier, DoviP5MitigationTier.platformNativeDovi);
+      expect(p5Decision.isExperimentalCompatibilityAttempt, isFalse);
+      expect(p5Decision.isVerifiedDoviP5Output, isTrue);
+
       expect(
         FiraPlaybackBackendResolver.resolveInitialKernel(
           mode: FiraPlaybackBackendMode.auto,
@@ -686,7 +890,7 @@ void main() {
         ),
         FiraActivePlaybackKernel.androidMedia3,
       );
-      // Profile 7 is NOT in hardwareDolbyVisionProfiles {5, 8} -> Tier 2 HDR10
+      // Profile 7 is NOT in hardwareDolbyVisionProfiles {5, 8} -> Tier 2 HDR10 (base layer)
       expect(
         FiraPlaybackBackendResolver.resolveInitialKernel(
           mode: FiraPlaybackBackendMode.auto,
@@ -702,7 +906,57 @@ void main() {
       );
     });
 
-    test('Tier 2: HDR10 display without native DV routes P5 (and optical/ASS) to androidMpvHdr10', () {
+    test('Tier 2 gate: Android DoVi P5 -> androidMpvHdr10 requires build-time libdovi capability', () {
+      // 1. Without capability manifest -> blocked from androidMpvHdr10, marked experimental
+      final missingCapDecision =
+          FiraPlaybackBackendResolver.resolveInitialKernelDecision(
+            mode: FiraPlaybackBackendMode.auto,
+            isAndroid: true,
+            isDesktop: false,
+            title: 'Untagged.P5.mp4',
+            uri: '/p5.mp4',
+            dolbyVisionProfile: 5,
+            dolbyVisionCompatId: 0,
+            androidCapabilities: hdr10NoDvCaps,
+          );
+      expect(missingCapDecision.kernel, FiraActivePlaybackKernel.libmpvTexture);
+      expect(missingCapDecision.isExperimentalCompatibilityAttempt, isTrue);
+      expect(missingCapDecision.blockedByMissingLibdoviCapability, isTrue);
+      expect(
+        missingCapDecision.doviP5Confidence,
+        DoviP5OutputConfidence.experimentalCompatibilityAttempt,
+      );
+      expect(
+        missingCapDecision.mitigationTier,
+        DoviP5MitigationTier.unmitigatedFallback,
+      );
+      expect(missingCapDecision.isVerifiedDoviP5Output, isFalse);
+      expect(missingCapDecision.reason, contains('experimental compatibility'));
+
+      // 2. PL_HAVE_DOVI-only manifest (missing libdovi symbols/parser) -> blocked
+      final doviOnlyDecision =
+          FiraPlaybackBackendResolver.resolveInitialKernelDecision(
+            mode: FiraPlaybackBackendMode.auto,
+            isAndroid: true,
+            isDesktop: false,
+            title: 'Untagged.P5.mp4',
+            uri: '/p5.mp4',
+            dolbyVisionProfile: 5,
+            dolbyVisionCompatId: 0,
+            androidCapabilities: hdr10NoDvCaps,
+            doviBuildCapability: doviOnlyCap,
+          );
+      expect(doviOnlyDecision.kernel, FiraActivePlaybackKernel.libmpvTexture);
+      expect(doviOnlyDecision.isExperimentalCompatibilityAttempt, isTrue);
+      expect(doviOnlyDecision.blockedByMissingLibdoviCapability, isTrue);
+
+      // 3. Build with libdovi symbols but missing RPU parser -> blocked
+      const noParserCap = MpvDoviBuildCapability(
+        manifestPresent: true,
+        buildSupportsDovi: true,
+        buildHasLibdoviSymbols: true,
+        rpuParserAvailable: false,
+      );
       expect(
         FiraPlaybackBackendResolver.resolveInitialKernel(
           mode: FiraPlaybackBackendMode.auto,
@@ -711,12 +965,58 @@ void main() {
           title: 'Untagged.P5.mp4',
           uri: '/p5.mp4',
           dolbyVisionProfile: 5,
-          dolbyVisionCompatId: 0,
           androidCapabilities: hdr10NoDvCaps,
+          doviBuildCapability: noParserCap,
         ),
-        FiraActivePlaybackKernel.androidMpvHdr10,
+        FiraActivePlaybackKernel.libmpvTexture,
       );
-      // Styled ASS + DV P5 on HDR10 display still gets Tier 2 libmpv HDR10!
+
+      // 4. Valid build-time libdovi manifest -> routes to androidMpvHdr10, honestly marked unverified output
+      final buildLibdoviDecision =
+          FiraPlaybackBackendResolver.resolveInitialKernelDecision(
+            mode: FiraPlaybackBackendMode.auto,
+            isAndroid: true,
+            isDesktop: false,
+            title: 'Untagged.P5.mp4',
+            uri: '/p5.mp4',
+            dolbyVisionProfile: 5,
+            dolbyVisionCompatId: 0,
+            androidCapabilities: hdr10NoDvCaps,
+            doviBuildCapability: buildTimeLibdoviCap,
+          );
+      expect(buildLibdoviDecision.kernel, FiraActivePlaybackKernel.androidMpvHdr10);
+      expect(buildLibdoviDecision.isExperimentalCompatibilityAttempt, isFalse);
+      expect(buildLibdoviDecision.blockedByMissingLibdoviCapability, isFalse);
+      expect(
+        buildLibdoviDecision.doviP5Confidence,
+        DoviP5OutputConfidence.buildTimeLibdoviUnverified,
+      );
+      expect(
+        buildLibdoviDecision.mitigationTier,
+        DoviP5MitigationTier.libplaceboLibdoviReshaping,
+      );
+      expect(buildLibdoviDecision.isVerifiedDoviP5Output, isFalse);
+
+      // 5. Fully verified runtime + pixel + HDR manifest -> verifiedHdrOutput
+      final verifiedDecision =
+          FiraPlaybackBackendResolver.resolveInitialKernelDecision(
+            mode: FiraPlaybackBackendMode.auto,
+            isAndroid: true,
+            isDesktop: false,
+            title: 'Untagged.P5.mp4',
+            uri: '/p5.mp4',
+            dolbyVisionProfile: 5,
+            androidCapabilities: hdr10NoDvCaps,
+            doviBuildCapability: fullVerifiedCap,
+          );
+      expect(verifiedDecision.kernel, FiraActivePlaybackKernel.androidMpvHdr10);
+      expect(
+        verifiedDecision.doviP5Confidence,
+        DoviP5OutputConfidence.verifiedHdrOutput,
+      );
+      expect(verifiedDecision.isVerifiedDoviP5Output, isTrue);
+
+      // 6. Styled ASS + DV P5 on HDR10 display gets Tier 2 ONLY when build-time libdovi present
       expect(
         FiraPlaybackBackendResolver.resolveInitialKernel(
           mode: FiraPlaybackBackendMode.auto,
@@ -729,10 +1029,28 @@ void main() {
             FiraExternalSubtitle(uri: '/a.ass', title: 'ASS', format: 'ass'),
           ],
           androidCapabilities: dvP5HwCaps,
+          doviBuildCapability: buildTimeLibdoviCap,
         ),
         FiraActivePlaybackKernel.androidMpvHdr10,
       );
-      // Optical disc + DV P7 on HDR10 display gets Tier 2 libmpv HDR10!
+      expect(
+        FiraPlaybackBackendResolver.resolveInitialKernel(
+          mode: FiraPlaybackBackendMode.auto,
+          isAndroid: true,
+          isDesktop: false,
+          title: 'Anime.DV.mkv',
+          uri: '/anime.mkv',
+          dolbyVisionProfile: 5,
+          externalSubtitles: const [
+            FiraExternalSubtitle(uri: '/a.ass', title: 'ASS', format: 'ass'),
+          ],
+          androidCapabilities: dvP5HwCaps,
+          doviBuildCapability: doviOnlyCap,
+        ),
+        FiraActivePlaybackKernel.libmpvTexture,
+      );
+
+      // 7. Optical disc + DV P7 (base-layer HDR10) on HDR10 display gets Tier 2 libmpv HDR10
       expect(
         FiraPlaybackBackendResolver.resolveInitialKernel(
           mode: FiraPlaybackBackendMode.auto,
@@ -805,7 +1123,141 @@ void main() {
       );
     });
 
-    test('Windows auto routes DV P5 to pcNativeHdrMpv when HDR display available', () async {
+    test('Windows auto routes DV P5 to pcNativeHdrMpv when HDR display available and marks unverified desktop P5 honestly', () async {
+      // Windows libmpvTexture without build manifest must report experimentalCompatibilityAttempt (never buildTimeLibdoviUnverified)
+      final winTextureNoManifest =
+          FiraPlaybackBackendResolver.resolveInitialKernelDecision(
+            mode: FiraPlaybackBackendMode.auto,
+            isAndroid: false,
+            isDesktop: true,
+            isWindows: true,
+            title: 'Show.mkv',
+            uri: 'C:/show.mkv',
+            dolbyVisionProfile: 5,
+          );
+      expect(winTextureNoManifest.kernel, FiraActivePlaybackKernel.libmpvTexture);
+      expect(
+        winTextureNoManifest.doviP5Confidence,
+        DoviP5OutputConfidence.experimentalCompatibilityAttempt,
+      );
+      expect(winTextureNoManifest.isExperimentalCompatibilityAttempt, isTrue);
+      expect(
+        winTextureNoManifest.mitigationTier,
+        DoviP5MitigationTier.unmitigatedFallback,
+      );
+
+      // Windows pcNativeHdrMpv without manifest is still experimentalCompatibilityAttempt;
+      // with buildTimeLibdoviCap it reports buildTimeLibdoviUnverified.
+      final winHdrNoManifest =
+          FiraPlaybackBackendResolver.resolveInitialKernelDecision(
+            mode: FiraPlaybackBackendMode.auto,
+            isAndroid: false,
+            isDesktop: true,
+            isWindows: true,
+            title: 'Show.mkv',
+            uri: 'C:/show.mkv',
+            dolbyVisionProfile: 5,
+            windowsNativeHdrAvailable: true,
+          );
+      expect(winHdrNoManifest.kernel, FiraActivePlaybackKernel.pcNativeHdrMpv);
+      expect(
+        winHdrNoManifest.doviP5Confidence,
+        DoviP5OutputConfidence.experimentalCompatibilityAttempt,
+      );
+      expect(winHdrNoManifest.isExperimentalCompatibilityAttempt, isTrue);
+
+      final winHdrWithBuildCap =
+          FiraPlaybackBackendResolver.resolveInitialKernelDecision(
+            mode: FiraPlaybackBackendMode.auto,
+            isAndroid: false,
+            isDesktop: true,
+            isWindows: true,
+            title: 'Show.mkv',
+            uri: 'C:/show.mkv',
+            dolbyVisionProfile: 5,
+            windowsNativeHdrAvailable: true,
+            doviBuildCapability: buildTimeLibdoviCap,
+          );
+      expect(winHdrWithBuildCap.kernel, FiraActivePlaybackKernel.pcNativeHdrMpv);
+      expect(
+        winHdrWithBuildCap.doviP5Confidence,
+        DoviP5OutputConfidence.buildTimeLibdoviUnverified,
+      );
+      expect(winHdrWithBuildCap.isExperimentalCompatibilityAttempt, isFalse);
+      expect(
+        winHdrWithBuildCap.mitigationTier,
+        DoviP5MitigationTier.libplaceboLibdoviReshaping,
+      );
+
+      // macOS / Linux desktop branches follow the same honesty contract
+      final macTextureNoManifest =
+          FiraPlaybackBackendResolver.resolveInitialKernelDecision(
+            mode: FiraPlaybackBackendMode.auto,
+            isAndroid: false,
+            isDesktop: true,
+            isWindows: false,
+            title: 'Show.mkv',
+            uri: '/show.mkv',
+            dolbyVisionProfile: 5,
+            desktopCapabilities: const DesktopHdrCapability(
+              supported: false,
+              active: false,
+            ),
+          );
+      expect(macTextureNoManifest.kernel, FiraActivePlaybackKernel.libmpvTexture);
+      expect(
+        macTextureNoManifest.doviP5Confidence,
+        DoviP5OutputConfidence.experimentalCompatibilityAttempt,
+      );
+      expect(macTextureNoManifest.isExperimentalCompatibilityAttempt, isTrue);
+
+      final macHdrNoManifest =
+          FiraPlaybackBackendResolver.resolveInitialKernelDecision(
+            mode: FiraPlaybackBackendMode.auto,
+            isAndroid: false,
+            isDesktop: true,
+            isWindows: false,
+            title: 'Show.mkv',
+            uri: '/show.mkv',
+            dolbyVisionProfile: 5,
+            desktopCapabilities: const DesktopHdrCapability(
+              supported: true,
+              active: true,
+            ),
+          );
+      expect(macHdrNoManifest.kernel, FiraActivePlaybackKernel.pcNativeHdrMpv);
+      expect(
+        macHdrNoManifest.doviP5Confidence,
+        DoviP5OutputConfidence.experimentalCompatibilityAttempt,
+      );
+      expect(macHdrNoManifest.isExperimentalCompatibilityAttempt, isTrue);
+
+      final macHdrWithBuildCap =
+          FiraPlaybackBackendResolver.resolveInitialKernelDecision(
+            mode: FiraPlaybackBackendMode.auto,
+            isAndroid: false,
+            isDesktop: true,
+            isWindows: false,
+            title: 'Show.mkv',
+            uri: '/show.mkv',
+            dolbyVisionProfile: 5,
+            desktopCapabilities: const DesktopHdrCapability(
+              supported: true,
+              active: true,
+            ),
+            doviBuildCapability: buildTimeLibdoviCap,
+          );
+      expect(macHdrWithBuildCap.kernel, FiraActivePlaybackKernel.pcNativeHdrMpv);
+      expect(
+        macHdrWithBuildCap.doviP5Confidence,
+        DoviP5OutputConfidence.buildTimeLibdoviUnverified,
+      );
+      expect(macHdrWithBuildCap.isExperimentalCompatibilityAttempt, isFalse);
+      expect(
+        macHdrWithBuildCap.mitigationTier,
+        DoviP5MitigationTier.libplaceboLibdoviReshaping,
+      );
+
       expect(
         FiraPlaybackBackendResolver.resolveInitialKernel(
           mode: FiraPlaybackBackendMode.auto,
@@ -882,8 +1334,10 @@ void main() {
       );
     });
 
-    test('shouldAutoEscalateAndroidToMpvHdr10Async probes capabilities when cache is empty', () async {
+    test('shouldAutoEscalateAndroidToMpvHdr10Async gates P5 on probed libdovi capability', () async {
       FiraPlaybackBackendResolver.resetCachedAndroidCapabilitiesForTest();
+      MpvDoviCapabilityProbe.resetCacheForTest();
+      String? manifestResponse;
       messenger.setMockMethodCallHandler(
         FiraPlaybackBackendResolver.displayCapabilitiesChannel,
         (call) async {
@@ -894,8 +1348,61 @@ void main() {
               'hasHevc10BitDecoder': true,
             };
           }
+          if (call.method == 'getMpvDoviCapabilityManifest') {
+            return manifestResponse;
+          }
           return null;
         },
+      );
+
+      // Without capability manifest -> DoVi P5 escalation MUST be blocked & marked experimental
+      final blockedDecision =
+          await FiraPlaybackBackendResolver.evaluateAndroidMpvHdr10EscalationAsync(
+            mode: FiraPlaybackBackendMode.auto,
+            isAndroid: true,
+            alreadyHandedOff: false,
+            dolbyVisionProfile: 5,
+          );
+      expect(blockedDecision.shouldEscalateToMpvHdr10, isFalse);
+      expect(blockedDecision.isExperimentalCompatibilityAttempt, isTrue);
+      expect(blockedDecision.blockedByMissingLibdoviCapability, isTrue);
+      expect(
+        await FiraPlaybackBackendResolver.shouldAutoEscalateAndroidToMpvHdr10Async(
+          mode: FiraPlaybackBackendMode.auto,
+          isAndroid: true,
+          alreadyHandedOff: false,
+          dolbyVisionProfile: 5,
+        ),
+        isFalse,
+      );
+
+      // Once manifest reports build-time libdovi capability -> DoVi P5 escalation allowed
+      manifestResponse = '''
+      {
+        "schema": "fira.dovi-capability.v2",
+        "verification_scope": "build_time_only",
+        "build_supports_dovi": true,
+        "build_has_libdovi_symbols": true,
+        "rpu_parser_available": true,
+        "rpu_runtime_parsed": false,
+        "rpu_applied": false,
+        "reshaping_verified": false,
+        "pixel_output_verified": false,
+        "hdr_output_verified": false
+      }
+      ''';
+      final allowedDecision =
+          await FiraPlaybackBackendResolver.evaluateAndroidMpvHdr10EscalationAsync(
+            mode: FiraPlaybackBackendMode.auto,
+            isAndroid: true,
+            alreadyHandedOff: false,
+            dolbyVisionProfile: 5,
+          );
+      expect(allowedDecision.shouldEscalateToMpvHdr10, isTrue);
+      expect(allowedDecision.isExperimentalCompatibilityAttempt, isFalse);
+      expect(
+        allowedDecision.doviP5Confidence,
+        DoviP5OutputConfidence.buildTimeLibdoviUnverified,
       );
       expect(
         await FiraPlaybackBackendResolver.shouldAutoEscalateAndroidToMpvHdr10Async(
@@ -907,7 +1414,7 @@ void main() {
         isTrue,
       );
 
-      // DV + ASS/optical on DV-capable HDR10 device escalates to Tier 2 when Media3 is blocked
+      // DV P8 + ASS/optical on DV-capable HDR10 device escalates to Tier 2 when Media3 is blocked
       expect(
         FiraPlaybackBackendResolver.shouldAutoEscalateAndroidToMpvHdr10(
           mode: FiraPlaybackBackendMode.auto,
@@ -934,7 +1441,7 @@ void main() {
   });
 
   group('DoviP5MpvApplier & Badges', () {
-    test('surfaces verified libdovi capability and excludes P7/P8 from P5 static shader', () async {
+    test('surfaces granular libdovi capability and excludes P7/P8 from P5 static shader', () async {
       final props = <String, String>{
         'current-vo': 'gpu',
         'hwdec-current': 'no',
@@ -945,12 +1452,16 @@ void main() {
       };
       final writes = <String>[];
       final player = _FakePlayer();
-      const verifiedCap = MpvDoviBuildCapability(
+      const buildOnlyCap = MpvDoviBuildCapability(
         schema: 'fira.dovi-capability.v2',
+        verificationScope: 'build_time_only',
         manifestPresent: true,
         libplaceboDoviEnabled: true,
         libplaceboLibdoviEnabled: true,
         libdoviVersion: '3.5.0',
+        buildSupportsDovi: true,
+        buildHasLibdoviSymbols: true,
+        rpuParserAvailable: true,
       );
 
       // Profile 8 pre-open with null live profile must NOT attach P5 shader
@@ -959,12 +1470,15 @@ void main() {
         settings: const PlayerEngineSettings(enableDoviP5ShaderFallback: true),
         isAndroidOverride: false,
         preOpenDolbyVisionProfile: 8,
-        buildCapabilityOverride: verifiedCap,
+        buildCapabilityOverride: buildOnlyCap,
         getPropertyOverride: (k) async => props[k],
         setPropertyOverride: (k, v) async => writes.add('$k=$v'),
       );
       expect(p8Outcome.result, DoviP5FixResult.none);
-      expect(p8Outcome.hasVerifiedLibdoviRpu, isTrue);
+      expect(p8Outcome.hasBuildTimeLibdoviPath, isTrue);
+      expect(p8Outcome.hasRuntimeVerifiedDoviRpu, isFalse);
+      expect(p8Outcome.hasVerifiedDoviP5Output, isFalse);
+      expect(p8Outcome.hasVerifiedLibdoviRpu, isFalse);
       expect(writes, isEmpty);
 
       // Profile 7 pre-open must NOT attach P5 shader
@@ -973,12 +1487,186 @@ void main() {
         settings: const PlayerEngineSettings(enableDoviP5ShaderFallback: true),
         isAndroidOverride: false,
         preOpenDolbyVisionProfile: 7,
-        buildCapabilityOverride: verifiedCap,
+        buildCapabilityOverride: buildOnlyCap,
         getPropertyOverride: (k) async => props[k],
         setPropertyOverride: (k, v) async => writes.add('$k=$v'),
       );
       expect(p7Outcome.result, DoviP5FixResult.none);
       expect(writes, isEmpty);
+    });
+
+    test('resolveDolbyVisionBadgeInfo & resolveVideoOutputPathBadge honestly distinguish all DoVi P5 tiers', () {
+      const buildTimeCap = MpvDoviBuildCapability(
+        schema: 'fira.dovi-capability.v2',
+        manifestPresent: true,
+        buildSupportsDovi: true,
+        buildHasLibdoviSymbols: true,
+        rpuParserAvailable: true,
+      );
+      const runtimeOnlyCap = MpvDoviBuildCapability(
+        schema: 'fira.dovi-capability.v2',
+        manifestPresent: true,
+        buildSupportsDovi: true,
+        buildHasLibdoviSymbols: true,
+        rpuParserAvailable: true,
+        rpuRuntimeParsed: true,
+        rpuApplied: true,
+        reshapingVerified: true,
+        pixelOutputVerified: true,
+        hdrOutputVerified: false,
+      );
+      const fullyVerifiedCap = MpvDoviBuildCapability(
+        schema: 'fira.dovi-capability.v2',
+        manifestPresent: true,
+        buildSupportsDovi: true,
+        buildHasLibdoviSymbols: true,
+        rpuParserAvailable: true,
+        rpuRuntimeParsed: true,
+        rpuApplied: true,
+        reshapingVerified: true,
+        pixelOutputVerified: true,
+        hdrOutputVerified: true,
+      );
+
+      // 1. Platform native Dolby Vision (Media3 HW DV)
+      final nativeBadge = resolveDolbyVisionBadgeInfo(
+        telemetry: const FiraLivePlaybackTelemetry(
+          dolbyVisionProfile: 5,
+          playbackKernel: 'Media3',
+          isNativeHdrOutput: true,
+        ),
+        videoParams: const VideoParams(),
+        activeTrack: const Track(),
+      );
+      expect(nativeBadge.detailedStatusLabel, 'Platform native Dolby Vision');
+      expect(nativeBadge.mitigationTier, DoviP5MitigationTier.platformNativeDovi);
+      expect(nativeBadge.isVerifiedOutput, isTrue);
+      expect(nativeBadge.isExperimental, isFalse);
+
+      // 2. Build includes libdovi / gpu-next active (unverified output)
+      final buildLibdoviBadge = resolveDolbyVisionBadgeInfo(
+        telemetry: const FiraLivePlaybackTelemetry(
+          dolbyVisionProfile: 5,
+          voCurrent: 'gpu-next',
+          playbackKernel: 'libmpv HDR10',
+          isNativeHdrOutput: true,
+        ),
+        videoParams: const VideoParams(),
+        activeTrack: const Track(),
+        doviBuildCapability: buildTimeCap,
+      );
+      expect(
+        buildLibdoviBadge.detailedStatusLabel,
+        'Build includes libdovi / gpu-next active (unverified output)',
+      );
+      expect(
+        buildLibdoviBadge.mitigationTier,
+        DoviP5MitigationTier.libplaceboLibdoviReshaping,
+      );
+      expect(
+        buildLibdoviBadge.verificationLevel,
+        MpvDoviVerificationLevel.buildTimeLibdoviAvailable,
+      );
+      expect(buildLibdoviBadge.isVerifiedOutput, isFalse);
+      expect(buildLibdoviBadge.isExperimental, isFalse);
+
+      // 3. Runtime RPU verified but HDR output still false -> must NOT report verified HDR output
+      final runtimeBadge = resolveDolbyVisionBadgeInfo(
+        telemetry: const FiraLivePlaybackTelemetry(
+          dolbyVisionProfile: 5,
+          voCurrent: 'gpu-next',
+        ),
+        videoParams: const VideoParams(),
+        activeTrack: const Track(),
+        doviBuildCapability: runtimeOnlyCap,
+      );
+      expect(runtimeBadge.isVerifiedOutput, isFalse);
+      expect(
+        runtimeBadge.verificationLevel,
+        MpvDoviVerificationLevel.runtimeRpuVerified,
+      );
+      expect(
+        runtimeBadge.detailedStatusLabel,
+        isNot('Verified DoVi P5 HDR output'),
+      );
+
+      // 4. Verified DoVi P5 HDR output ONLY when runtime + pixel + HDR are ALL true
+      final verifiedBadge = resolveDolbyVisionBadgeInfo(
+        telemetry: const FiraLivePlaybackTelemetry(
+          dolbyVisionProfile: 5,
+          voCurrent: 'gpu-next',
+          isNativeHdrOutput: true,
+        ),
+        videoParams: const VideoParams(),
+        activeTrack: const Track(),
+        doviBuildCapability: fullyVerifiedCap,
+      );
+      expect(verifiedBadge.detailedStatusLabel, 'Verified DoVi P5 HDR output');
+      expect(verifiedBadge.isVerifiedOutput, isTrue);
+      expect(verifiedBadge.isExperimental, isFalse);
+
+      // 5. Experimental static IPT-PQ-C2 shader (no dynamic RPU)
+      final shaderBadge = resolveDolbyVisionBadgeInfo(
+        telemetry: const FiraLivePlaybackTelemetry(
+          dolbyVisionProfile: 5,
+          voCurrent: 'gpu',
+        ),
+        videoParams: const VideoParams(),
+        activeTrack: const Track(),
+        doviP5FixOutcome: const DoviP5FixOutcome(
+          result: DoviP5FixResult.portableGlslShader,
+          resolvedProfile: 5,
+          mitigationTier: DoviP5MitigationTier.experimentalStaticIptPqShader,
+        ),
+      );
+      expect(
+        shaderBadge.detailedStatusLabel,
+        'Experimental static IPT-PQ-C2 shader (no dynamic RPU)',
+      );
+      expect(
+        shaderBadge.mitigationTier,
+        DoviP5MitigationTier.experimentalStaticIptPqShader,
+      );
+      expect(shaderBadge.isExperimental, isTrue);
+      expect(shaderBadge.isVerifiedOutput, isFalse);
+      expect(
+        resolveVideoOutputPathBadge(
+          telemetry: const FiraLivePlaybackTelemetry(
+            dolbyVisionProfile: 5,
+            voCurrent: 'gpu',
+          ),
+          videoParams: const VideoParams(),
+          activeTrack: const Track(),
+          doviP5MitigationTier:
+              DoviP5MitigationTier.experimentalStaticIptPqShader,
+        ),
+        'Experimental static IPT-PQ-C2 shader (no dynamic RPU)',
+      );
+
+      // 6. Experimental compatibility attempt when libdovi gate blocks androidMpvHdr10
+      final gatedBadge = resolveDolbyVisionBadgeInfo(
+        telemetry: const FiraLivePlaybackTelemetry(
+          dolbyVisionProfile: 5,
+          voCurrent: 'libmpv',
+        ),
+        videoParams: const VideoParams(),
+        activeTrack: const Track(),
+        routingDecision: const FiraPlaybackRoutingDecision(
+          kernel: FiraActivePlaybackKernel.libmpvTexture,
+          reason: 'blocked',
+          doviP5Confidence:
+              DoviP5OutputConfidence.experimentalCompatibilityAttempt,
+          mitigationTier: DoviP5MitigationTier.unmitigatedFallback,
+          isExperimentalCompatibilityAttempt: true,
+          blockedByMissingLibdoviCapability: true,
+        ),
+      );
+      expect(gatedBadge.isExperimental, isTrue);
+      expect(gatedBadge.isVerifiedOutput, isFalse);
+      expect(
+        gatedBadge.detailedStatusLabel,
+        'Experimental compatibility attempt (unverified DoVi P5)',
+      );
     });
 
     test('parseDolbyVisionProfileLabel maps (8,1)->P8.1 and (8,4)->P8.4 using compatId', () {
