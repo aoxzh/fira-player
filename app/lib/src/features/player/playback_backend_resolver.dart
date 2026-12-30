@@ -551,7 +551,9 @@ class FiraPlaybackBackendResolver {
         }
       } else {
         try {
-          final cap = await PcNativeHdrSurfaceController().queryHdrCapability();
+          final cap = await PcNativeHdrSurfaceController(
+            isWindowsOverride: effectiveIsWindows,
+          ).queryHdrCapability();
           winHdrAvailable = cap.active || (autoWindowsHdr && cap.supported);
         } catch (_) {
           winHdrAvailable = false;

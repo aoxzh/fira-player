@@ -255,7 +255,7 @@ jobs:
           test -s "dist/android-lgpl-mpv/SHA256SUMS.txt"
           test -s "$libdovi_a"
           pwsh -NoProfile -File tools/check-lgpl-mpv.ps1 -BinaryPath "$mpv" -RequireBluray
-          bash tools/build-android-lgpl-mpv.sh --verify-only --require-dovi-rpu --manifest "$manifest_json" "$mpv"
+          bash tools/build-android-lgpl-mpv.sh --verify-only "$mpv" --require-dovi-rpu --manifest "$manifest_json"
           python3 tools/probe-libmpv-dovi.py \
             --binary "$mpv" \
             --archive "$libdovi_a" \
@@ -413,7 +413,7 @@ jobs:
             cp -f "$helper_so" "$lib_root/libmediakitandroidhelper.so"
           fi
           pwsh -NoProfile -File tools/check-lgpl-mpv.ps1 -BinaryPath "$lib_root/libmpv.so" -RequireBluray
-          bash tools/build-android-lgpl-mpv.sh --verify-only --require-dovi-rpu --manifest "$manifest_json" "$lib_root/libmpv.so"
+          bash tools/build-android-lgpl-mpv.sh --verify-only "$lib_root/libmpv.so" --require-dovi-rpu --manifest "$manifest_json"
           python3 tools/probe-libmpv-dovi.py \
             --binary "$lib_root/libmpv.so" \
             --require-lgpl \
@@ -485,10 +485,9 @@ jobs:
           }
           pwsh -NoProfile -File tools/check-lgpl-mpv.ps1 -BinaryPath "$verify_tmp/libmpv.so" -RequireBluray
           bash tools/build-android-lgpl-mpv.sh \
-            --verify-only \
+            --verify-only "$verify_tmp/libmpv.so" \
             --require-dovi-rpu \
-            --manifest "$verify_tmp/fira-dovi-capability-manifest.json" \
-            "$verify_tmp/libmpv.so"
+            --manifest "$verify_tmp/fira-dovi-capability-manifest.json"
           python3 tools/probe-libmpv-dovi.py \
             --binary "$verify_tmp/libmpv.so" \
             --require-lgpl \

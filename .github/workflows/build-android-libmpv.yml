@@ -163,7 +163,7 @@ jobs:
           test -s "$libdovi_a"
 
           pwsh -NoProfile -File tools/check-lgpl-mpv.ps1 -BinaryPath "$mpv" -RequireBluray
-          bash tools/build-android-lgpl-mpv.sh --verify-only --require-dovi-rpu --manifest "$manifest_json" "$mpv"
+          bash tools/build-android-lgpl-mpv.sh --verify-only "$mpv" --require-dovi-rpu --manifest "$manifest_json"
           python3 tools/probe-libmpv-dovi.py \
             --binary "$mpv" \
             --archive "$libdovi_a" \

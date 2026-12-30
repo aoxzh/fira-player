@@ -39,6 +39,7 @@ OUTPUT_DIR="$PWD/dist/android-lgpl-mpv"
 JAVA8_HOME_OVERRIDE="${JAVA8_HOME:-}"
 SKIP_BDJ_JARS=0
 VERIFY_ONLY=""
+VERIFY_ONLY_MODE=0
 REQUIRE_DOVI_RPU=0
 MANIFEST_PATH=""
 
@@ -102,20 +103,45 @@ while [ $# -gt 0 ]; do
       shift 2
       ;;
     --verify-only)
-      VERIFY_ONLY="${2:?missing value for --verify-only}"
-      shift 2
+      VERIFY_ONLY_MODE=1
+      if [ $# -ge 2 ] && [[ "${2:-}" != -* ]]; then
+        if [ -n "$VERIFY_ONLY" ]; then
+          echo "ERROR: Duplicate libmpv.so path for --verify-only: $2" >&2
+          exit 2
+        fi
+        VERIFY_ONLY="$2"
+        shift 2
+      else
+        shift
+      fi
       ;;
     -h|--help)
       usage
       exit 0
       ;;
-    *)
+    -*)
       echo "ERROR: Unknown option: $1" >&2
       usage >&2
       exit 2
       ;;
+    *)
+      if [ "$VERIFY_ONLY_MODE" = "1" ] && [ -z "$VERIFY_ONLY" ]; then
+        VERIFY_ONLY="$1"
+        shift
+      else
+        echo "ERROR: Unknown option: $1" >&2
+        usage >&2
+        exit 2
+      fi
+      ;;
   esac
 done
+
+if [ "$VERIFY_ONLY_MODE" = "1" ] && [ -z "$VERIFY_ONLY" ]; then
+  echo "ERROR: missing <libmpv.so> path for --verify-only" >&2
+  usage >&2
+  exit 2
+fi
 
 verify_android_libmpv() {
   local libmpv="$1"
