@@ -107,15 +107,29 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         ),
       );
     }
-    final desired = decision.kernel;
-    final isWinAutoHdr = !kIsWeb && Platform.isWindows && engineSettings.autoWindowsHdr;
-    if (isWinAutoHdr &&
-        (widget.target.dolbyVisionProfile != null ||
-            FiraPlaybackBackendResolver.targetLooksHdrOrDolbyVision(
-              title: widget.target.title, uri: widget.target.uri, container: widget.target.container,
-            ))) {
-      await _triggerWinAutoHdr(engineSettings, trigger: 'hint');
+    var desired = decision.kernel;
+    final isWinAutoHdr =
+        !kIsWeb && Platform.isWindows && engineSettings.autoWindowsHdr;
+    final targetLooksWinHdr =
+        (widget.target.dolbyVisionProfile != null &&
+            widget.target.dolbyVisionProfile! > 0) ||
+        FiraPlaybackBackendResolver.targetLooksHdrOrDolbyVision(
+          title: widget.target.title,
+          uri: widget.target.uri,
+          container: widget.target.container,
+        );
+    if (isWinAutoHdr && targetLooksWinHdr) {
+      final hdrActive = await _triggerWinAutoHdr(
+        engineSettings,
+        trigger: 'hint',
+        sessionGen: gen,
+      );
       if (isStale()) return false;
+      if (!hdrActive &&
+          desired == FiraActivePlaybackKernel.pcNativeHdrMpv &&
+          engineSettings.playbackBackendMode == FiraPlaybackBackendMode.auto) {
+        desired = FiraActivePlaybackKernel.libmpvTexture;
+      }
     }
     if (desired == FiraActivePlaybackKernel.androidMedia3) {
       final resumeStart = widget.startFromBeginning
@@ -179,8 +193,8 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
     } else {
       _ensureTextureVideoController(engineSettings);
     }
-    if (isWinAutoHdr && !(_pcNativeHdr?.enabledWindowsHdr ?? false)) {
-      unawaited(_triggerWinAutoHdr(engineSettings, trigger: 'probed', probe: true));
+    if (isWinAutoHdr) {
+      _scheduleWinAutoHdrProbe(engineSettings, sessionGen: gen);
     }
     return false;
   }
@@ -633,28 +647,47 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
           if (ok || isStale()) return;
           nextKernel = FiraActivePlaybackKernel.libmpvTexture;
         } else {
-          if (!kIsWeb && Platform.isWindows && engineSettings.autoWindowsHdr &&
-              (FiraPlaybackBackendResolver.targetLooksHdrOrDolbyVision(title: widget.target.title, uri: widget.target.uri, container: widget.target.container) ||
-                  (await PcNativeHdrSurfaceController.probeVideoHdrSignal(_player, gammaHint: _videoParams.gamma, colorMatrixHint: _videoParams.colormatrix) ?? false))) {
-            await _triggerWinAutoHdr(engineSettings, trigger: 'switch');
+          if (!kIsWeb &&
+              Platform.isWindows &&
+              engineSettings.autoWindowsHdr &&
+              (_hasLiveOrTargetHdrHint ||
+                  (await PcNativeHdrSurfaceController.probeVideoHdrSignal(
+                        _player,
+                        gammaHint: _videoParams.gamma,
+                        colorMatrixHint: _videoParams.colormatrix,
+                      ) ??
+                      false))) {
+            await _triggerWinAutoHdr(
+              engineSettings,
+              trigger: 'switch',
+              sessionGen: gen,
+            );
             if (isStale()) return;
           }
           final ok = await _tryStartPcNativeHdrSurface(engineSettings);
-          if (ok && !isStale()) {
-            _libmpvBackend.kernel = FiraActivePlaybackKernel.pcNativeHdrMpv;
-            _backendCoordinator.attachBackend(
-              _libmpvBackend,
-              sessionGeneration: gen,
+          if (isStale()) return;
+          if (!ok) {
+            _hdrSurfaces.pcNativeHdrFallbackAttempted = true;
+            await _restoreTextureVideoOutput(
+              engineSettings,
+              forceRestoreVo: true,
             );
-            unawaited(_onV042MediaOpened(isMedia3: false, sessionGen: gen));
-            _showTransient(
-              FiraTransientFeedback(
-                icon: Icons.hd_rounded,
-                label: reason ?? 'gpu-next · True 10-bit HDR',
-                accentColor: FiraPalette.darkFlameGold,
-              ),
-            );
+            return;
           }
+          _libmpvBackend.kernel = FiraActivePlaybackKernel.pcNativeHdrMpv;
+          _backendCoordinator.attachBackend(
+            _libmpvBackend,
+            sessionGeneration: gen,
+          );
+          _telemetryVN.value = _decorateLibmpvTelemetry(_telemetryVN.value);
+          unawaited(_onV042MediaOpened(isMedia3: false, sessionGen: gen));
+          _showTransient(
+            FiraTransientFeedback(
+              icon: Icons.hd_rounded,
+              label: reason ?? 'gpu-next · True 10-bit HDR',
+              accentColor: FiraPalette.darkFlameGold,
+            ),
+          );
           return;
         }
       }

@@ -51,6 +51,7 @@ class PcNativeHdrSurfaceController {
   PcNativeHdrSurfaceAttachment? _attachment;
   bool _disposed = false;
   bool _enabledWindowsHdr = false;
+  bool _hdrEnabledOnAttach = true;
   bool _hdrOutputVerified = false;
   bool _registeredCallbackHandler = false;
   double _lastSdrWhiteNits = 0.0;
@@ -91,6 +92,9 @@ class PcNativeHdrSurfaceController {
               cap.maxLuminanceNits > 0.0 ? cap.maxLuminanceNits : prev.maxLuminanceNits,
           isQualcommAdreno: prev.isQualcommAdreno,
         );
+        if (!prev.isRenderApi) {
+          _hdrOutputVerified = cap.active && _hdrEnabledOnAttach;
+        }
       }
       onHdrCapabilityChanged?.call(cap);
     }
@@ -136,20 +140,28 @@ class PcNativeHdrSurfaceController {
     required double baseLuminance,
     required double sdrWhiteNits,
     required String Function(double effectiveLuminance) formatMpvSubColor,
+    MpvPropertySetter? setPropertyOverride,
   }) async {
-    final platform = player.platform;
-    if (platform is! NativePlayer) return;
     final lum = computeSubtitleLuminanceForSdrWhite(
       baseLuminance: baseLuminance,
       sdrWhiteNits: sdrWhiteNits,
     );
+    if (setPropertyOverride != null) {
+      try {
+        await setPropertyOverride('sub-color', formatMpvSubColor(lum));
+      } catch (_) {}
+      return;
+    }
+    final platform = player.platform;
+    if (platform is! NativePlayer) return;
     try {
       await platform.setProperty('sub-color', formatMpvSubColor(lum));
     } catch (_) {}
   }
 
   /// Evaluates Windows Auto-HDR on open/probe/switch via a single entry point,
-  /// invoking [onChanged] when OS HDR transitioned from OFF -> ON.
+  /// invoking [onChanged] when OS HDR transitioned from OFF -> ON, or
+  /// [onRestoredToSdr] when a probed SDR stream restored OS HDR from ON -> OFF.
   Future<bool> runWindowsAutoHdr({
     required String trigger,
     required bool autoWindowsHdr,
@@ -160,6 +172,7 @@ class PcNativeHdrSurfaceController {
     required String Function(double effectiveLuminance) formatMpvSubColor,
     required void Function(String level, String message) onLog,
     required void Function() onChanged,
+    void Function()? onRestoredToSdr,
     bool probe = false,
     String? Function()? gammaHint,
     String? Function()? colorMatrixHint,
@@ -173,6 +186,7 @@ class PcNativeHdrSurfaceController {
         baseLuminance: baseSubtitleLuminance(),
         sdrWhiteNits: nits,
         formatMpvSubColor: formatMpvSubColor,
+        setPropertyOverride: setPropertyOverride,
       ),
     );
     final res = probe
@@ -183,6 +197,8 @@ class PcNativeHdrSurfaceController {
             colorMatrixHint: colorMatrixHint,
             updateColorspaceHint: updateColorspaceHint,
             onSdrWhiteNits: onWhite,
+            baseSubtitleLuminance: baseSubtitleLuminance,
+            formatMpvSubColor: formatMpvSubColor,
             onLog: onLog,
           )
         : await ensureEnabledForHdrPlayback(
@@ -193,7 +209,13 @@ class PcNativeHdrSurfaceController {
             onSdrWhiteNits: onWhite,
             onLog: onLog,
           );
-    if (res.changed && isActive()) onChanged();
+    if (res.changed && isActive()) {
+      if (res.active) {
+        onChanged();
+      } else {
+        onRestoredToSdr?.call();
+      }
+    }
     return res.active;
   }
 
@@ -386,8 +408,106 @@ class PcNativeHdrSurfaceController {
     return false;
   }
 
-  /// Polls `video-params/gamma` and `colormatrix` briefly after open and
-  /// activates per-monitor Windows HDR if HDR/DV metadata is detected.
+  void _updateWindowsAttachmentHdrState({
+    required bool hdrDisplayActive,
+    double? sdrWhiteNits,
+    bool resetSdrWhite = false,
+    double? maxLuminanceNits,
+    bool? hdrSupported,
+    bool? acmActive,
+  }) {
+    final prev = _attachment;
+    if (prev == null || _disposed) return;
+    final nextSdrWhite = resetSdrWhite
+        ? 0.0
+        : (sdrWhiteNits != null && sdrWhiteNits.isFinite && sdrWhiteNits > 0.0)
+        ? sdrWhiteNits
+        : prev.sdrWhiteNits;
+    final nextMaxNits =
+        (maxLuminanceNits != null &&
+            maxLuminanceNits.isFinite &&
+            maxLuminanceNits > 0.0)
+        ? maxLuminanceNits
+        : prev.maxLuminanceNits;
+    _attachment = PcNativeHdrSurfaceAttachment(
+      wid: prev.wid,
+      backend: prev.backend,
+      renderMode: prev.renderMode,
+      bitDepth: prev.bitDepth,
+      protocol: prev.protocol,
+      hdrDisplayActive: hdrDisplayActive,
+      hdrSupported: hdrSupported ?? prev.hdrSupported,
+      acmActive: acmActive ?? prev.acmActive,
+      sdrWhiteNits: nextSdrWhite,
+      maxLuminanceNits: nextMaxNits,
+      isQualcommAdreno: prev.isQualcommAdreno,
+    );
+    if (!prev.isRenderApi) {
+      _hdrOutputVerified = hdrDisplayActive && _hdrEnabledOnAttach;
+    }
+  }
+
+  bool _shouldSyncWindowsSwapchain(bool updateColorspaceHint) =>
+      updateColorspaceHint ||
+      (_attachment != null && !_attachment!.isRenderApi && _hdrEnabledOnAttach);
+
+  Future<void> _syncWindowsHdrSwapchainProperties(Player player) async {
+    await _setMpvProp(player, 'd3d11-output-csp', 'auto');
+    await _setMpvProp(player, 'target-colorspace-hint', 'yes');
+  }
+
+  /// Restores Windows system HDR back to OFF for SDR playback ONLY when this
+  /// controller enabled it (`_enabledWindowsHdr == true`), synchronizes
+  /// `_attachment` / `_hdrOutputVerified`, sets `target-colorspace-hint=no` on
+  /// [player], and restores base subtitle luminance.
+  Future<bool> restoreForSdrPlayback({
+    Player? player,
+    bool updateColorspaceHint = true,
+    double? baseSubtitleLuminance,
+    String Function(double effectiveLuminance)? formatMpvSubColor,
+    void Function(String level, String message)? onLog,
+    String trigger = 'sdr',
+  }) async {
+    if (!_isWindows || _disposed || !_enabledWindowsHdr) {
+      return false;
+    }
+    final restored = await restoreWindowsHdr();
+    if (!restored) {
+      onLog?.call(
+        'warn',
+        'Windows Auto-HDR restore for SDR failed ($trigger)',
+      );
+      return false;
+    }
+    _lastSdrWhiteNits = 0.0;
+    _updateWindowsAttachmentHdrState(
+      hdrDisplayActive: false,
+      resetSdrWhite: true,
+    );
+    _hdrOutputVerified = false;
+    if (updateColorspaceHint && player != null) {
+      await _setMpvProp(player, 'target-colorspace-hint', 'no');
+    }
+    if (player != null &&
+        baseSubtitleLuminance != null &&
+        formatMpvSubColor != null) {
+      await applySubtitleLuminanceToPlayer(
+        player: player,
+        baseLuminance: baseSubtitleLuminance,
+        sdrWhiteNits: 0.0,
+        formatMpvSubColor: formatMpvSubColor,
+        setPropertyOverride: setPropertyOverride,
+      );
+    }
+    onLog?.call('info', 'Windows Auto-HDR restored to SDR ($trigger)');
+    return true;
+  }
+
+  /// Polls `video-params/gamma` and `colormatrix` briefly after open:
+  /// - activates per-monitor Windows HDR when HDR/DV metadata is detected
+  /// - restores Windows HDR back to OFF when SDR metadata is confirmed after
+  ///   this controller previously enabled Windows HDR (e.g., false filename hint
+  ///   or HDR -> SDR stream reopen).
   Future<({bool active, bool changed, double sdrWhiteNits})>
   probeAndEnableForHdrPlayback({
     required Player player,
@@ -396,6 +516,8 @@ class PcNativeHdrSurfaceController {
     String? Function()? colorMatrixHint,
     bool Function()? updateColorspaceHint,
     void Function(double sdrWhiteNits)? onSdrWhiteNits,
+    double Function()? baseSubtitleLuminance,
+    String Function(double effectiveLuminance)? formatMpvSubColor,
     void Function(String level, String message)? onLog,
     List<Duration> delays = const [
       Duration(milliseconds: 900),
@@ -407,8 +529,8 @@ class PcNativeHdrSurfaceController {
     }
     for (final delay in delays) {
       await Future<void>.delayed(delay);
-      if (!isActive() || _enabledWindowsHdr) {
-        return (active: _enabledWindowsHdr, changed: false, sdrWhiteNits: 0.0);
+      if (!isActive()) {
+        return (active: false, changed: false, sdrWhiteNits: 0.0);
       }
       final isHdr = await probeVideoHdrSignal(
         player,
@@ -419,7 +541,35 @@ class PcNativeHdrSurfaceController {
         return (active: false, changed: false, sdrWhiteNits: 0.0);
       }
       if (isHdr == null) continue;
-      if (!isHdr) return (active: false, changed: false, sdrWhiteNits: 0.0);
+      if (!isHdr) {
+        if (_enabledWindowsHdr) {
+          final restored = await restoreForSdrPlayback(
+            player: player,
+            updateColorspaceHint: true,
+            baseSubtitleLuminance: baseSubtitleLuminance?.call(),
+            formatMpvSubColor: formatMpvSubColor,
+            onLog: onLog,
+            trigger: 'probed_sdr',
+          );
+          return (active: false, changed: restored, sdrWhiteNits: 0.0);
+        }
+        return (active: false, changed: false, sdrWhiteNits: 0.0);
+      }
+      if (_enabledWindowsHdr) {
+        final att = _attachment;
+        if (att != null && !att.isRenderApi && !att.hdrDisplayActive) {
+          _updateWindowsAttachmentHdrState(
+            hdrDisplayActive: true,
+            hdrSupported: true,
+            acmActive: false,
+            sdrWhiteNits: _lastSdrWhiteNits,
+          );
+          if (_shouldSyncWindowsSwapchain(updateColorspaceHint?.call() ?? false)) {
+            await _syncWindowsHdrSwapchainProperties(player);
+          }
+        }
+        return (active: true, changed: false, sdrWhiteNits: _lastSdrWhiteNits);
+      }
       return ensureEnabledForHdrPlayback(
         trigger: 'probed',
         isActive: isActive,
@@ -429,7 +579,11 @@ class PcNativeHdrSurfaceController {
         onLog: onLog,
       );
     }
-    return (active: false, changed: false, sdrWhiteNits: 0.0);
+    return (
+      active: _enabledWindowsHdr,
+      changed: false,
+      sdrWhiteNits: _enabledWindowsHdr ? _lastSdrWhiteNits : 0.0,
+    );
   }
 
   /// Ensures per-monitor Windows HDR is active for HDR playback when opted in.
@@ -460,6 +614,22 @@ class PcNativeHdrSurfaceController {
     }
     if (cap.active) {
       if (cap.sdrWhiteNits > 0) onSdrWhiteNits?.call(cap.sdrWhiteNits);
+      final wasAttachedSdr =
+          _attachment != null &&
+          !_attachment!.isRenderApi &&
+          !_attachment!.hdrDisplayActive;
+      _updateWindowsAttachmentHdrState(
+        hdrDisplayActive: true,
+        hdrSupported: true,
+        acmActive: cap.acmActive,
+        sdrWhiteNits: cap.sdrWhiteNits,
+        maxLuminanceNits: cap.maxLuminanceNits,
+      );
+      if (_shouldSyncWindowsSwapchain(updateColorspaceHint) &&
+          wasAttachedSdr &&
+          player != null) {
+        await _syncWindowsHdrSwapchainProperties(player);
+      }
       return (active: true, changed: false, sdrWhiteNits: cap.sdrWhiteNits);
     }
     final toggle = await setWindowsHdr(true);
@@ -475,21 +645,30 @@ class PcNativeHdrSurfaceController {
       return (active: false, changed: false, sdrWhiteNits: toggle.sdrWhiteNits);
     }
     var sdrWhiteNits = toggle.sdrWhiteNits;
+    var maxLuminanceNits = cap.maxLuminanceNits;
     if (sdrWhiteNits <= 0) {
       final refreshed = await queryHdrCapability();
       if (!isActive()) {
-        return (active: toggle.active, changed: toggle.changed, sdrWhiteNits: 0.0);
+        if (toggle.changed) await restoreWindowsHdr();
+        return (active: false, changed: false, sdrWhiteNits: 0.0);
       }
       sdrWhiteNits = refreshed.sdrWhiteNits;
+      if (refreshed.maxLuminanceNits > 0) {
+        maxLuminanceNits = refreshed.maxLuminanceNits;
+      }
     }
     if (sdrWhiteNits > 0) onSdrWhiteNits?.call(sdrWhiteNits);
-    if (updateColorspaceHint) {
-      final platform = player?.platform;
-      if (platform is NativePlayer) {
-        try {
-          await platform.setProperty('target-colorspace-hint', 'yes');
-        } catch (_) {}
-      }
+    _updateWindowsAttachmentHdrState(
+      hdrDisplayActive: toggle.active,
+      hdrSupported: true,
+      acmActive: false,
+      sdrWhiteNits: sdrWhiteNits,
+      maxLuminanceNits: maxLuminanceNits,
+    );
+    if (_shouldSyncWindowsSwapchain(updateColorspaceHint) &&
+        toggle.active &&
+        player != null) {
+      await _syncWindowsHdrSwapchainProperties(player);
     }
     onLog?.call(
       'info',
@@ -553,6 +732,7 @@ class PcNativeHdrSurfaceController {
         isQualcommAdreno: raw['isQualcommAdreno'] == true,
       );
       _attachment = att;
+      _hdrEnabledOnAttach = hdrEnabled;
       _hdrOutputVerified = att.hdrDisplayActive && hdrEnabled;
       return att;
     } on MissingPluginException {

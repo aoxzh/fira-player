@@ -179,28 +179,123 @@ Future<FiraPlaybackRoutingDecision> _evaluateAndroidMpvHdr10EscalationAsyncPart(
   );
 }
 
-bool _shouldAutoEscalateDesktopToNativeHdrPart({
+FiraPlaybackRoutingDecision _resolveDesktopInitialKernelDecisionPart({
   required FiraPlaybackBackendMode mode,
-  required bool isDesktop,
-  required bool isWindows,
-  required bool alreadyHandedOff,
+  required String title,
+  required String uri,
+  required String? container,
+  required bool hasHdrOrDvHint,
+  required int? knownDvProfile,
+  required bool windowsNativeHdrAvailable,
+  required bool autoWindowsHdr,
+  required bool desktopNativeHdrAvailable,
+  required DesktopHdrCapability? desktopCapabilities,
+  required MpvDoviBuildCapability? doviBuildCapability,
+  required bool? isWindows,
+}) {
+  final hasDesktopBuildLibdovi =
+      doviBuildCapability?.hasBuildTimeLibdoviPath ?? false;
+  final effectiveIsWindows = isWindows ?? (!kIsWeb && Platform.isWindows);
+  final looksHdrOrDv = FiraPlaybackBackendResolver.targetLooksHdrOrDolbyVision(
+    title: title,
+    uri: uri,
+    container: container,
+  );
+  final hasHdrSignal =
+      knownDvProfile != null || hasHdrOrDvHint || looksHdrOrDv;
+
+  if (effectiveIsWindows) {
+    final winCap = desktopCapabilities;
+    final winHdrReady =
+        windowsNativeHdrAvailable ||
+        (winCap != null &&
+            !winCap.isRenderApi &&
+            (winCap.active || (autoWindowsHdr && winCap.supported)));
+    final kernel = switch (mode) {
+      FiraPlaybackBackendMode.libmpv => FiraActivePlaybackKernel.libmpvTexture,
+      FiraPlaybackBackendMode.nativeHdr =>
+        FiraActivePlaybackKernel.pcNativeHdrMpv,
+      FiraPlaybackBackendMode.auto =>
+        (winHdrReady && hasHdrSignal)
+            ? FiraActivePlaybackKernel.pcNativeHdrMpv
+            : FiraActivePlaybackKernel.libmpvTexture,
+    };
+    final isExperimentalP5 =
+        knownDvProfile == 5 &&
+        (kernel != FiraActivePlaybackKernel.pcNativeHdrMpv ||
+            !hasDesktopBuildLibdovi);
+    return FiraPlaybackRoutingDecision(
+      kernel: kernel,
+      reason: kernel == FiraActivePlaybackKernel.pcNativeHdrMpv
+          ? 'Windows native HDR D3D11 gpu-next surface selected'
+          : 'Windows libmpvTexture selected',
+      doviP5Confidence: knownDvProfile == 5
+          ? (isExperimentalP5
+                ? DoviP5OutputConfidence.experimentalCompatibilityAttempt
+                : FiraPlaybackBackendResolver._confidenceFromMpvBuildCap(
+                    doviBuildCapability,
+                  ))
+          : DoviP5OutputConfidence.notApplicable,
+      mitigationTier:
+          knownDvProfile == 5 &&
+              kernel == FiraActivePlaybackKernel.pcNativeHdrMpv &&
+              hasDesktopBuildLibdovi
+          ? DoviP5MitigationTier.libplaceboLibdoviReshaping
+          : DoviP5MitigationTier.unmitigatedFallback,
+      isExperimentalCompatibilityAttempt: isExperimentalP5,
+      doviBuildCapability: doviBuildCapability,
+    );
+  }
+
+  // macOS EDR (`macos_edr_gl`) / Linux Wayland (`wayland_cm_egl`)
+  final desktopCap = desktopCapabilities;
+  final desktopHdrActive = desktopCap != null
+      ? (desktopCap.supported && desktopCap.active)
+      : desktopNativeHdrAvailable;
+  final desktopHdrSupported = desktopCap != null ? desktopCap.supported : true;
+  final kernel = switch (mode) {
+    FiraPlaybackBackendMode.libmpv => FiraActivePlaybackKernel.libmpvTexture,
+    FiraPlaybackBackendMode.nativeHdr => desktopHdrSupported
+        ? FiraActivePlaybackKernel.pcNativeHdrMpv
+        : FiraActivePlaybackKernel.libmpvTexture,
+    FiraPlaybackBackendMode.auto =>
+      (desktopHdrActive && hasHdrSignal)
+          ? FiraActivePlaybackKernel.pcNativeHdrMpv
+          : FiraActivePlaybackKernel.libmpvTexture,
+  };
+  final isExperimentalP5 =
+      knownDvProfile == 5 &&
+      (kernel != FiraActivePlaybackKernel.pcNativeHdrMpv ||
+          !hasDesktopBuildLibdovi);
+  return FiraPlaybackRoutingDecision(
+    kernel: kernel,
+    reason: kernel == FiraActivePlaybackKernel.pcNativeHdrMpv
+        ? 'Desktop native HDR/EDR surface selected'
+        : 'Desktop libmpvTexture selected',
+    doviP5Confidence: knownDvProfile == 5
+        ? (isExperimentalP5
+              ? DoviP5OutputConfidence.experimentalCompatibilityAttempt
+              : FiraPlaybackBackendResolver._confidenceFromMpvBuildCap(
+                  doviBuildCapability,
+                ))
+        : DoviP5OutputConfidence.notApplicable,
+    mitigationTier:
+        knownDvProfile == 5 &&
+            kernel == FiraActivePlaybackKernel.pcNativeHdrMpv &&
+            hasDesktopBuildLibdovi
+        ? DoviP5MitigationTier.libplaceboLibdoviReshaping
+        : DoviP5MitigationTier.unmitigatedFallback,
+    isExperimentalCompatibilityAttempt: isExperimentalP5,
+    doviBuildCapability: doviBuildCapability,
+  );
+}
+
+bool _probedDesktopStreamLooksHdr({
   required int? dolbyVisionProfile,
-  int? targetDolbyVisionProfile,
+  required int? targetDolbyVisionProfile,
   required String? videoGamma,
   required String? colorMatrix,
-  required DesktopHdrCapability? desktopCapabilities,
 }) {
-  if (!isDesktop ||
-      isWindows ||
-      alreadyHandedOff ||
-      mode != FiraPlaybackBackendMode.auto) {
-    return false;
-  }
-  if (desktopCapabilities == null ||
-      !desktopCapabilities.supported ||
-      !desktopCapabilities.active) {
-    return false;
-  }
   final effectiveDv = (dolbyVisionProfile != null && dolbyVisionProfile > 0)
       ? dolbyVisionProfile
       : ((targetDolbyVisionProfile != null && targetDolbyVisionProfile > 0)
@@ -216,6 +311,46 @@ bool _shouldAutoEscalateDesktopToNativeHdrPart({
       gamma == 'arib-std-b67';
 }
 
+bool _shouldAutoEscalateDesktopToNativeHdrPart({
+  required FiraPlaybackBackendMode mode,
+  required bool isDesktop,
+  required bool isWindows,
+  required bool alreadyHandedOff,
+  required int? dolbyVisionProfile,
+  int? targetDolbyVisionProfile,
+  required String? videoGamma,
+  required String? colorMatrix,
+  required DesktopHdrCapability? desktopCapabilities,
+  bool autoWindowsHdr = false,
+}) {
+  if (!isDesktop || alreadyHandedOff || mode != FiraPlaybackBackendMode.auto) {
+    return false;
+  }
+  if (desktopCapabilities == null) {
+    return false;
+  }
+  if (isWindows) {
+    // Windows uses D3D11 child HWND (`wid`), never macOS/Linux `render_api`.
+    if (desktopCapabilities.isRenderApi) {
+      return false;
+    }
+    final winHdrReady =
+        desktopCapabilities.active ||
+        (autoWindowsHdr && desktopCapabilities.supported);
+    if (!winHdrReady) {
+      return false;
+    }
+  } else if (!desktopCapabilities.supported || !desktopCapabilities.active) {
+    return false;
+  }
+  return _probedDesktopStreamLooksHdr(
+    dolbyVisionProfile: dolbyVisionProfile,
+    targetDolbyVisionProfile: targetDolbyVisionProfile,
+    videoGamma: videoGamma,
+    colorMatrix: colorMatrix,
+  );
+}
+
 Future<bool> _shouldAutoEscalateDesktopToNativeHdrAsyncPart({
   required FiraPlaybackBackendMode mode,
   required bool isDesktop,
@@ -225,13 +360,19 @@ Future<bool> _shouldAutoEscalateDesktopToNativeHdrAsyncPart({
   int? targetDolbyVisionProfile,
   required String? videoGamma,
   required String? colorMatrix,
+  bool autoWindowsHdr = false,
   Future<DesktopHdrCapability> Function()? desktopHdrProbe,
   MethodChannel? desktopHdrChannel,
 }) async {
-  if (!isDesktop ||
-      isWindows ||
-      alreadyHandedOff ||
-      mode != FiraPlaybackBackendMode.auto) {
+  if (!isDesktop || alreadyHandedOff || mode != FiraPlaybackBackendMode.auto) {
+    return false;
+  }
+  if (!_probedDesktopStreamLooksHdr(
+    dolbyVisionProfile: dolbyVisionProfile,
+    targetDolbyVisionProfile: targetDolbyVisionProfile,
+    videoGamma: videoGamma,
+    colorMatrix: colorMatrix,
+  )) {
     return false;
   }
   DesktopHdrCapability cap;
@@ -244,7 +385,7 @@ Future<bool> _shouldAutoEscalateDesktopToNativeHdrAsyncPart({
   } else {
     cap = await PcNativeHdrSurfaceController(
       channel: desktopHdrChannel,
-      isWindowsOverride: false,
+      isWindowsOverride: isWindows,
       isDesktopOverride: true,
     ).queryHdrCapability();
   }
@@ -258,6 +399,7 @@ Future<bool> _shouldAutoEscalateDesktopToNativeHdrAsyncPart({
     videoGamma: videoGamma,
     colorMatrix: colorMatrix,
     desktopCapabilities: cap,
+    autoWindowsHdr: autoWindowsHdr,
   );
 }
 

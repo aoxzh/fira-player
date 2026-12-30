@@ -194,6 +194,11 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
         _sessionController.finishEpisodeSwitch(gen);
         return false;
       }
+      await _prepareWindowsHdrBeforeTargetReplacement(nextTarget: target);
+      if (!mounted || _teardown.isDisposed || !_sessionController.isCurrentGeneration(gen)) {
+        _sessionController.finishEpisodeSwitch(gen);
+        return false;
+      }
       _sessionController.markHandingOffToReplacement();
       _stopAndSilenceSync();
       await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
@@ -389,6 +394,8 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
           onSendText: _handleRemoteText,
           onOpenQueueTarget: (next, autoPlay) async {
             if (!mounted) return;
+            await _prepareWindowsHdrBeforeTargetReplacement(nextTarget: next);
+            if (!mounted || _teardown.isDisposed) return;
             _sessionController.markHandingOffToReplacement();
             _stopAndSilenceSync();
             await Navigator.of(context).pushReplacement(
@@ -846,6 +853,11 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
               playlists: prevMenu.playlists,
               activePlaylistId: playlist.playlistId,
             );
+      await _prepareWindowsHdrBeforeTargetReplacement(nextTarget: nextTarget);
+      if (!mounted || _teardown.isDisposed || !_sessionController.isCurrentGeneration(gen)) {
+        _sessionController.finishEpisodeSwitch(gen);
+        return;
+      }
       _sessionController.markHandingOffToReplacement();
       _stopAndSilenceSync();
       await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
@@ -881,6 +893,11 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       }
       final resolved = await resolver(routeIdx, epIdx);
       if (resolved == null || !mounted || _teardown.isDisposed || !_sessionController.isCurrentGeneration(gen)) {
+        _sessionController.finishEpisodeSwitch(gen);
+        return;
+      }
+      await _prepareWindowsHdrBeforeTargetReplacement(nextTarget: resolved.$1);
+      if (!mounted || _teardown.isDisposed || !_sessionController.isCurrentGeneration(gen)) {
         _sessionController.finishEpisodeSwitch(gen);
         return;
       }
@@ -947,6 +964,12 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
           );
         });
         _showTransient(FiraTransientFeedback(icon: Icons.high_quality_rounded, label: res.activePreset.shortLabel, accentColor: FiraPalette.darkCinemaCyan));
+        unawaited(_syncWindowsHdrAfterSameSessionReopen(
+          settings,
+          activeUri: res.activeUri,
+          activePreset: res.activePreset,
+          sessionGen: gen,
+        ));
       } else {
         final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
         _showTransient(FiraTransientFeedback(icon: Icons.error_outline_rounded, label: zh ? '画质切换失败，已保持原画质' : 'Quality switch failed', accentColor: FiraPalette.darkFlameGold));

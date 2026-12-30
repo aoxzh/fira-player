@@ -306,6 +306,7 @@ class FiraPlaybackBackendResolver {
     int? dolbyVisionProfile,
     int? dolbyVisionCompatId,
     bool windowsNativeHdrAvailable = false,
+    bool autoWindowsHdr = false,
     bool desktopNativeHdrAvailable = false,
     DesktopHdrCapability? desktopCapabilities,
     FiraAndroidDisplayCapabilities? androidCapabilities,
@@ -468,90 +469,19 @@ class FiraPlaybackBackendResolver {
     }
 
     if (isDesktop) {
-      final hasDesktopBuildLibdovi =
-          doviBuildCapability?.hasBuildTimeLibdoviPath ?? false;
-      final effectiveIsWindows = isWindows ?? (!kIsWeb && Platform.isWindows);
-      if (effectiveIsWindows) {
-        final kernel = switch (mode) {
-          FiraPlaybackBackendMode.libmpv =>
-            FiraActivePlaybackKernel.libmpvTexture,
-          FiraPlaybackBackendMode.nativeHdr =>
-            FiraActivePlaybackKernel.pcNativeHdrMpv,
-          FiraPlaybackBackendMode.auto =>
-            (windowsNativeHdrAvailable && knownDvProfile == 5)
-                ? FiraActivePlaybackKernel.pcNativeHdrMpv
-                : FiraActivePlaybackKernel.libmpvTexture,
-        };
-        final isExperimentalP5 =
-            knownDvProfile == 5 &&
-            (kernel != FiraActivePlaybackKernel.pcNativeHdrMpv ||
-                !hasDesktopBuildLibdovi);
-        return FiraPlaybackRoutingDecision(
-          kernel: kernel,
-          reason: kernel == FiraActivePlaybackKernel.pcNativeHdrMpv
-              ? 'Windows native HDR D3D11 gpu-next surface selected'
-              : 'Windows libmpvTexture selected',
-          doviP5Confidence: knownDvProfile == 5
-              ? (isExperimentalP5
-                    ? DoviP5OutputConfidence.experimentalCompatibilityAttempt
-                    : _confidenceFromMpvBuildCap(doviBuildCapability))
-              : DoviP5OutputConfidence.notApplicable,
-          mitigationTier:
-              knownDvProfile == 5 &&
-                  kernel == FiraActivePlaybackKernel.pcNativeHdrMpv &&
-                  hasDesktopBuildLibdovi
-              ? DoviP5MitigationTier.libplaceboLibdoviReshaping
-              : DoviP5MitigationTier.unmitigatedFallback,
-          isExperimentalCompatibilityAttempt: isExperimentalP5,
-          doviBuildCapability: doviBuildCapability,
-        );
-      }
-      // macOS EDR (`macos_edr_gl`) / Linux Wayland (`wayland_cm_egl`)
-      final desktopCap = desktopCapabilities;
-      final desktopHdrActive = desktopCap != null
-          ? (desktopCap.supported && desktopCap.active)
-          : desktopNativeHdrAvailable;
-      final desktopHdrSupported = desktopCap != null
-          ? desktopCap.supported
-          : true;
-      final looksHdrOrDv = targetLooksHdrOrDolbyVision(
+      return _resolveDesktopInitialKernelDecisionPart(
+        mode: mode,
         title: title,
         uri: uri,
         container: container,
-      );
-      final kernel = switch (mode) {
-        FiraPlaybackBackendMode.libmpv => FiraActivePlaybackKernel.libmpvTexture,
-        FiraPlaybackBackendMode.nativeHdr => desktopHdrSupported
-            ? FiraActivePlaybackKernel.pcNativeHdrMpv
-            : FiraActivePlaybackKernel.libmpvTexture,
-        FiraPlaybackBackendMode.auto =>
-          (desktopHdrActive &&
-                  (hasHdrOrDvHint || knownDvProfile != null || looksHdrOrDv))
-              ? FiraActivePlaybackKernel.pcNativeHdrMpv
-              : FiraActivePlaybackKernel.libmpvTexture,
-      };
-      final isExperimentalP5 =
-          knownDvProfile == 5 &&
-          (kernel != FiraActivePlaybackKernel.pcNativeHdrMpv ||
-              !hasDesktopBuildLibdovi);
-      return FiraPlaybackRoutingDecision(
-        kernel: kernel,
-        reason: kernel == FiraActivePlaybackKernel.pcNativeHdrMpv
-            ? 'Desktop native HDR/EDR surface selected'
-            : 'Desktop libmpvTexture selected',
-        doviP5Confidence: knownDvProfile == 5
-            ? (isExperimentalP5
-                  ? DoviP5OutputConfidence.experimentalCompatibilityAttempt
-                  : _confidenceFromMpvBuildCap(doviBuildCapability))
-            : DoviP5OutputConfidence.notApplicable,
-        mitigationTier:
-            knownDvProfile == 5 &&
-                kernel == FiraActivePlaybackKernel.pcNativeHdrMpv &&
-                hasDesktopBuildLibdovi
-            ? DoviP5MitigationTier.libplaceboLibdoviReshaping
-            : DoviP5MitigationTier.unmitigatedFallback,
-        isExperimentalCompatibilityAttempt: isExperimentalP5,
+        hasHdrOrDvHint: hasHdrOrDvHint,
+        knownDvProfile: knownDvProfile,
+        windowsNativeHdrAvailable: windowsNativeHdrAvailable,
+        autoWindowsHdr: autoWindowsHdr,
+        desktopNativeHdrAvailable: desktopNativeHdrAvailable,
+        desktopCapabilities: desktopCapabilities,
         doviBuildCapability: doviBuildCapability,
+        isWindows: isWindows,
       );
     }
 
@@ -583,6 +513,7 @@ class FiraPlaybackBackendResolver {
     int? dolbyVisionProfile,
     int? dolbyVisionCompatId,
     bool windowsNativeHdrAvailable = false,
+    bool autoWindowsHdr = false,
     bool desktopNativeHdrAvailable = false,
     DesktopHdrCapability? desktopCapabilities,
     FiraAndroidDisplayCapabilities? androidCapabilities,
@@ -601,6 +532,7 @@ class FiraPlaybackBackendResolver {
     dolbyVisionProfile: dolbyVisionProfile,
     dolbyVisionCompatId: dolbyVisionCompatId,
     windowsNativeHdrAvailable: windowsNativeHdrAvailable,
+    autoWindowsHdr: autoWindowsHdr,
     desktopNativeHdrAvailable: desktopNativeHdrAvailable,
     desktopCapabilities: desktopCapabilities,
     androidCapabilities: androidCapabilities,
@@ -609,9 +541,9 @@ class FiraPlaybackBackendResolver {
   ).kernel;
 
   /// Async wrapper that probes Android display/codec capabilities, bundled
-  /// `libmpv` DoVi capability manifest, Windows HDR availability (for DV P5),
-  /// or macOS/Linux EDR/Wayland HDR capability before calling
-  /// [resolveInitialKernelDecision].
+  /// `libmpv` DoVi capability manifest, Windows HDR availability (for HDR10 /
+  /// HLG / Dolby Vision targets), or macOS/Linux EDR/Wayland HDR capability
+  /// before calling [resolveInitialKernelDecision].
   static Future<FiraPlaybackRoutingDecision> resolveInitialKernelDecisionAsync({
     required FiraPlaybackBackendMode mode,
     required bool isAndroid,
@@ -658,13 +590,30 @@ class FiraPlaybackBackendResolver {
     final effectiveIsWindows =
         !isAndroid && isDesktop && (isWindows ?? (!kIsWeb && Platform.isWindows));
     var winHdrAvailable = windowsNativeHdrAvailable ?? false;
+    final hasWinHdrSignal =
+        (dolbyVisionProfile != null && dolbyVisionProfile > 0) ||
+        hasHdrOrDvHint ||
+        targetLooksHdrOrDolbyVision(
+          title: title,
+          uri: uri,
+          container: container,
+        );
     if (windowsNativeHdrAvailable == null &&
         effectiveIsWindows &&
         mode == FiraPlaybackBackendMode.auto &&
-        dolbyVisionProfile == 5) {
+        hasWinHdrSignal) {
       if (windowsNativeHdrProbe != null) {
         try {
           winHdrAvailable = await windowsNativeHdrProbe();
+        } catch (_) {
+          winHdrAvailable = false;
+        }
+      } else if (desktopHdrProbe != null) {
+        try {
+          final cap = await desktopHdrProbe();
+          winHdrAvailable =
+              !cap.isRenderApi &&
+              (cap.active || (autoWindowsHdr && cap.supported));
         } catch (_) {
           winHdrAvailable = false;
         }
@@ -716,6 +665,7 @@ class FiraPlaybackBackendResolver {
       dolbyVisionProfile: dolbyVisionProfile,
       dolbyVisionCompatId: dolbyVisionCompatId,
       windowsNativeHdrAvailable: winHdrAvailable,
+      autoWindowsHdr: autoWindowsHdr,
       desktopCapabilities: desktopCap,
       androidCapabilities: caps,
       doviBuildCapability: effectiveDoviCap,
@@ -906,10 +856,10 @@ class FiraPlaybackBackendResolver {
     doviCapabilityProbe: doviCapabilityProbe,
   )).shouldEscalateToMpvHdr10;
 
-  /// Resolves whether a live macOS/Linux `libmpvTexture` session in `auto` mode
-  /// should escalate to `pcNativeHdrMpv` (`render_api` EDR / Wayland HDR10)
+  /// Resolves whether a live desktop (Windows D3D11 / macOS EDR / Linux Wayland)
+  /// `libmpvTexture` session in `auto` mode should escalate to `pcNativeHdrMpv`
   /// once post-open video params reveal HDR10, HLG, or Dolby Vision on an
-  /// active HDR/EDR display.
+  /// active HDR/EDR display (or a Windows HDR-capable display with [autoWindowsHdr]).
   static bool shouldAutoEscalateDesktopToNativeHdr({
     required FiraPlaybackBackendMode mode,
     required bool isDesktop,
@@ -920,6 +870,7 @@ class FiraPlaybackBackendResolver {
     required String? videoGamma,
     required String? colorMatrix,
     required DesktopHdrCapability? desktopCapabilities,
+    bool autoWindowsHdr = false,
   }) => _shouldAutoEscalateDesktopToNativeHdrPart(
     mode: mode,
     isDesktop: isDesktop,
@@ -930,10 +881,12 @@ class FiraPlaybackBackendResolver {
     videoGamma: videoGamma,
     colorMatrix: colorMatrix,
     desktopCapabilities: desktopCapabilities,
+    autoWindowsHdr: autoWindowsHdr,
   );
 
-  /// Async wrapper that queries macOS EDR / Linux Wayland HDR capability before
-  /// deciding whether to auto-escalate a post-open HDR/DV stream to `pcNativeHdrMpv`.
+  /// Async wrapper that queries Windows / macOS EDR / Linux Wayland HDR
+  /// capability before deciding whether to auto-escalate a post-open HDR/DV
+  /// stream to `pcNativeHdrMpv`.
   static Future<bool> shouldAutoEscalateDesktopToNativeHdrAsync({
     required FiraPlaybackBackendMode mode,
     required bool isDesktop,
@@ -943,6 +896,7 @@ class FiraPlaybackBackendResolver {
     int? targetDolbyVisionProfile,
     required String? videoGamma,
     required String? colorMatrix,
+    bool autoWindowsHdr = false,
     Future<DesktopHdrCapability> Function()? desktopHdrProbe,
     MethodChannel? desktopHdrChannel,
   }) => _shouldAutoEscalateDesktopToNativeHdrAsyncPart(
@@ -954,6 +908,7 @@ class FiraPlaybackBackendResolver {
     targetDolbyVisionProfile: targetDolbyVisionProfile,
     videoGamma: videoGamma,
     colorMatrix: colorMatrix,
+    autoWindowsHdr: autoWindowsHdr,
     desktopHdrProbe: desktopHdrProbe,
     desktopHdrChannel: desktopHdrChannel,
   );

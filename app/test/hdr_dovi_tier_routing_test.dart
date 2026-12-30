@@ -1284,6 +1284,7 @@ void main() {
         ),
         FiraActivePlaybackKernel.pcNativeHdrMpv,
       );
+      // Windows auto routes DV P8 (and all DV profiles) to pcNativeHdrMpv when HDR available
       expect(
         await FiraPlaybackBackendResolver.resolveInitialKernelAsync(
           mode: FiraPlaybackBackendMode.auto,
@@ -1295,11 +1296,49 @@ void main() {
           dolbyVisionProfile: 8,
           windowsNativeHdrProbe: () async => true,
         ),
+        FiraActivePlaybackKernel.pcNativeHdrMpv,
+      );
+      // Windows auto routes HDR10 / HLG / DV hints to pcNativeHdrMpv when HDR available,
+      // while keeping plain SDR content on libmpvTexture.
+      expect(
+        await FiraPlaybackBackendResolver.resolveInitialKernelAsync(
+          mode: FiraPlaybackBackendMode.auto,
+          isAndroid: false,
+          isDesktop: true,
+          isWindows: true,
+          title: 'Dune.2160p.HDR10.mkv',
+          uri: 'C:/dune.mkv',
+          windowsNativeHdrProbe: () async => true,
+        ),
+        FiraActivePlaybackKernel.pcNativeHdrMpv,
+      );
+      expect(
+        await FiraPlaybackBackendResolver.resolveInitialKernelAsync(
+          mode: FiraPlaybackBackendMode.auto,
+          isAndroid: false,
+          isDesktop: true,
+          isWindows: true,
+          title: 'Planet.Earth.HLG.mkv',
+          uri: 'C:/planet.mkv',
+          windowsNativeHdrProbe: () async => true,
+        ),
+        FiraActivePlaybackKernel.pcNativeHdrMpv,
+      );
+      expect(
+        await FiraPlaybackBackendResolver.resolveInitialKernelAsync(
+          mode: FiraPlaybackBackendMode.auto,
+          isAndroid: false,
+          isDesktop: true,
+          isWindows: true,
+          title: 'Comedy.1080p.mkv',
+          uri: 'C:/comedy.mkv',
+          windowsNativeHdrProbe: () async => true,
+        ),
         FiraActivePlaybackKernel.libmpvTexture,
       );
 
       // cap.supported=true with cap.active=false must NOT activate pcNativeHdrMpv
-      // unless autoWindowsHdr is enabled.
+      // unless autoWindowsHdr is enabled (for DV P5, DV P8, HDR10, and HLG).
       const hdrChannel = MethodChannel('dev.fira.player/native_hdr_surface');
       messenger.setMockMethodCallHandler(hdrChannel, (call) async {
         if (call.method == 'queryHdrCapability') {
@@ -1332,6 +1371,233 @@ void main() {
           autoWindowsHdr: true,
         ),
         FiraActivePlaybackKernel.pcNativeHdrMpv,
+      );
+      expect(
+        await FiraPlaybackBackendResolver.resolveInitialKernelAsync(
+          mode: FiraPlaybackBackendMode.auto,
+          isAndroid: false,
+          isDesktop: true,
+          isWindows: true,
+          title: 'Dune.2160p.HDR10.mkv',
+          uri: 'C:/dune.mkv',
+          autoWindowsHdr: false,
+        ),
+        FiraActivePlaybackKernel.libmpvTexture,
+      );
+      expect(
+        await FiraPlaybackBackendResolver.resolveInitialKernelAsync(
+          mode: FiraPlaybackBackendMode.auto,
+          isAndroid: false,
+          isDesktop: true,
+          isWindows: true,
+          title: 'Dune.2160p.HDR10.mkv',
+          uri: 'C:/dune.mkv',
+          autoWindowsHdr: true,
+        ),
+        FiraActivePlaybackKernel.pcNativeHdrMpv,
+      );
+      expect(
+        await FiraPlaybackBackendResolver.resolveInitialKernelAsync(
+          mode: FiraPlaybackBackendMode.auto,
+          isAndroid: false,
+          isDesktop: true,
+          isWindows: true,
+          title: 'Comedy.1080p.mkv',
+          uri: 'C:/comedy.mkv',
+          autoWindowsHdr: true,
+        ),
+        FiraActivePlaybackKernel.libmpvTexture,
+      );
+
+      // Sync resolveInitialKernelDecision honors desktopCapabilities + autoWindowsHdr on Windows
+      expect(
+        FiraPlaybackBackendResolver.resolveInitialKernel(
+          mode: FiraPlaybackBackendMode.auto,
+          isAndroid: false,
+          isDesktop: true,
+          isWindows: true,
+          title: 'Nature.4K.HLG.mkv',
+          uri: 'C:/nature.mkv',
+          desktopCapabilities: const DesktopHdrCapability(
+            supported: true,
+            active: false,
+            backend: 'd3d11',
+            renderMode: 'wid',
+          ),
+          autoWindowsHdr: true,
+        ),
+        FiraActivePlaybackKernel.pcNativeHdrMpv,
+      );
+      expect(
+        FiraPlaybackBackendResolver.resolveInitialKernel(
+          mode: FiraPlaybackBackendMode.auto,
+          isAndroid: false,
+          isDesktop: true,
+          isWindows: true,
+          title: 'Nature.4K.HLG.mkv',
+          uri: 'C:/nature.mkv',
+          desktopCapabilities: const DesktopHdrCapability(
+            supported: true,
+            active: true,
+            backend: 'd3d11',
+            renderMode: 'wid',
+          ),
+          autoWindowsHdr: false,
+        ),
+        FiraActivePlaybackKernel.pcNativeHdrMpv,
+      );
+    });
+
+    test('Windows post-open desktop auto-escalation supports HDR10/HLG/all DV profiles and rejects SDR/inactive-without-auto', () async {
+      const winActiveCap = DesktopHdrCapability(
+        supported: true,
+        active: true,
+        backend: 'd3d11',
+        renderMode: 'wid',
+      );
+      const winSupportedOffCap = DesktopHdrCapability(
+        supported: true,
+        active: false,
+        backend: 'd3d11',
+        renderMode: 'wid',
+      );
+      const winUnsupportedCap = DesktopHdrCapability(
+        supported: false,
+        active: false,
+        backend: 'd3d11',
+        renderMode: 'wid',
+      );
+
+      // Active Windows HDR escalates untagged HDR10 (pq), HLG, and DV (P5/P8) even with autoWindowsHdr=false
+      expect(
+        await FiraPlaybackBackendResolver.shouldAutoEscalateDesktopToNativeHdrAsync(
+          mode: FiraPlaybackBackendMode.auto,
+          isDesktop: true,
+          isWindows: true,
+          alreadyHandedOff: false,
+          dolbyVisionProfile: null,
+          videoGamma: 'pq',
+          colorMatrix: 'bt.2020-ncl',
+          autoWindowsHdr: false,
+          desktopHdrProbe: () async => winActiveCap,
+        ),
+        isTrue,
+      );
+      expect(
+        await FiraPlaybackBackendResolver.shouldAutoEscalateDesktopToNativeHdrAsync(
+          mode: FiraPlaybackBackendMode.auto,
+          isDesktop: true,
+          isWindows: true,
+          alreadyHandedOff: false,
+          dolbyVisionProfile: null,
+          videoGamma: 'hlg',
+          colorMatrix: 'bt.2020-ncl',
+          autoWindowsHdr: false,
+          desktopHdrProbe: () async => winActiveCap,
+        ),
+        isTrue,
+      );
+      expect(
+        await FiraPlaybackBackendResolver.shouldAutoEscalateDesktopToNativeHdrAsync(
+          mode: FiraPlaybackBackendMode.auto,
+          isDesktop: true,
+          isWindows: true,
+          alreadyHandedOff: false,
+          dolbyVisionProfile: 8,
+          videoGamma: 'pq',
+          colorMatrix: 'dolbyvision',
+          autoWindowsHdr: false,
+          desktopHdrProbe: () async => winActiveCap,
+        ),
+        isTrue,
+      );
+
+      // HDR supported but currently OFF -> escalates ONLY when autoWindowsHdr=true
+      expect(
+        await FiraPlaybackBackendResolver.shouldAutoEscalateDesktopToNativeHdrAsync(
+          mode: FiraPlaybackBackendMode.auto,
+          isDesktop: true,
+          isWindows: true,
+          alreadyHandedOff: false,
+          dolbyVisionProfile: null,
+          videoGamma: 'smpte2084',
+          colorMatrix: 'bt.2020-ncl',
+          autoWindowsHdr: false,
+          desktopHdrProbe: () async => winSupportedOffCap,
+        ),
+        isFalse,
+      );
+      expect(
+        await FiraPlaybackBackendResolver.shouldAutoEscalateDesktopToNativeHdrAsync(
+          mode: FiraPlaybackBackendMode.auto,
+          isDesktop: true,
+          isWindows: true,
+          alreadyHandedOff: false,
+          dolbyVisionProfile: null,
+          videoGamma: 'smpte2084',
+          colorMatrix: 'bt.2020-ncl',
+          autoWindowsHdr: true,
+          desktopHdrProbe: () async => winSupportedOffCap,
+        ),
+        isTrue,
+      );
+
+      // Unsupported monitor, SDR stream, alreadyHandedOff, or non-auto mode -> NEVER escalate
+      expect(
+        await FiraPlaybackBackendResolver.shouldAutoEscalateDesktopToNativeHdrAsync(
+          mode: FiraPlaybackBackendMode.auto,
+          isDesktop: true,
+          isWindows: true,
+          alreadyHandedOff: false,
+          dolbyVisionProfile: 5,
+          videoGamma: 'pq',
+          colorMatrix: 'dolbyvision',
+          autoWindowsHdr: true,
+          desktopHdrProbe: () async => winUnsupportedCap,
+        ),
+        isFalse,
+      );
+      expect(
+        await FiraPlaybackBackendResolver.shouldAutoEscalateDesktopToNativeHdrAsync(
+          mode: FiraPlaybackBackendMode.auto,
+          isDesktop: true,
+          isWindows: true,
+          alreadyHandedOff: false,
+          dolbyVisionProfile: null,
+          videoGamma: 'bt.1886',
+          colorMatrix: 'bt.709',
+          autoWindowsHdr: true,
+          desktopHdrProbe: () async => winActiveCap,
+        ),
+        isFalse,
+      );
+      expect(
+        await FiraPlaybackBackendResolver.shouldAutoEscalateDesktopToNativeHdrAsync(
+          mode: FiraPlaybackBackendMode.auto,
+          isDesktop: true,
+          isWindows: true,
+          alreadyHandedOff: true,
+          dolbyVisionProfile: null,
+          videoGamma: 'pq',
+          colorMatrix: 'bt.2020-ncl',
+          autoWindowsHdr: true,
+          desktopHdrProbe: () async => winActiveCap,
+        ),
+        isFalse,
+      );
+      expect(
+        await FiraPlaybackBackendResolver.shouldAutoEscalateDesktopToNativeHdrAsync(
+          mode: FiraPlaybackBackendMode.libmpv,
+          isDesktop: true,
+          isWindows: true,
+          alreadyHandedOff: false,
+          dolbyVisionProfile: null,
+          videoGamma: 'pq',
+          colorMatrix: 'bt.2020-ncl',
+          autoWindowsHdr: true,
+          desktopHdrProbe: () async => winActiveCap,
+        ),
+        isFalse,
       );
     });
 
