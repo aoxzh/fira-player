@@ -1123,7 +1123,141 @@ void main() {
       );
     });
 
-    test('Windows auto routes DV P5 to pcNativeHdrMpv when HDR display available', () async {
+    test('Windows auto routes DV P5 to pcNativeHdrMpv when HDR display available and marks unverified desktop P5 honestly', () async {
+      // Windows libmpvTexture without build manifest must report experimentalCompatibilityAttempt (never buildTimeLibdoviUnverified)
+      final winTextureNoManifest =
+          FiraPlaybackBackendResolver.resolveInitialKernelDecision(
+            mode: FiraPlaybackBackendMode.auto,
+            isAndroid: false,
+            isDesktop: true,
+            isWindows: true,
+            title: 'Show.mkv',
+            uri: 'C:/show.mkv',
+            dolbyVisionProfile: 5,
+          );
+      expect(winTextureNoManifest.kernel, FiraActivePlaybackKernel.libmpvTexture);
+      expect(
+        winTextureNoManifest.doviP5Confidence,
+        DoviP5OutputConfidence.experimentalCompatibilityAttempt,
+      );
+      expect(winTextureNoManifest.isExperimentalCompatibilityAttempt, isTrue);
+      expect(
+        winTextureNoManifest.mitigationTier,
+        DoviP5MitigationTier.unmitigatedFallback,
+      );
+
+      // Windows pcNativeHdrMpv without manifest is still experimentalCompatibilityAttempt;
+      // with buildTimeLibdoviCap it reports buildTimeLibdoviUnverified.
+      final winHdrNoManifest =
+          FiraPlaybackBackendResolver.resolveInitialKernelDecision(
+            mode: FiraPlaybackBackendMode.auto,
+            isAndroid: false,
+            isDesktop: true,
+            isWindows: true,
+            title: 'Show.mkv',
+            uri: 'C:/show.mkv',
+            dolbyVisionProfile: 5,
+            windowsNativeHdrAvailable: true,
+          );
+      expect(winHdrNoManifest.kernel, FiraActivePlaybackKernel.pcNativeHdrMpv);
+      expect(
+        winHdrNoManifest.doviP5Confidence,
+        DoviP5OutputConfidence.experimentalCompatibilityAttempt,
+      );
+      expect(winHdrNoManifest.isExperimentalCompatibilityAttempt, isTrue);
+
+      final winHdrWithBuildCap =
+          FiraPlaybackBackendResolver.resolveInitialKernelDecision(
+            mode: FiraPlaybackBackendMode.auto,
+            isAndroid: false,
+            isDesktop: true,
+            isWindows: true,
+            title: 'Show.mkv',
+            uri: 'C:/show.mkv',
+            dolbyVisionProfile: 5,
+            windowsNativeHdrAvailable: true,
+            doviBuildCapability: buildTimeLibdoviCap,
+          );
+      expect(winHdrWithBuildCap.kernel, FiraActivePlaybackKernel.pcNativeHdrMpv);
+      expect(
+        winHdrWithBuildCap.doviP5Confidence,
+        DoviP5OutputConfidence.buildTimeLibdoviUnverified,
+      );
+      expect(winHdrWithBuildCap.isExperimentalCompatibilityAttempt, isFalse);
+      expect(
+        winHdrWithBuildCap.mitigationTier,
+        DoviP5MitigationTier.libplaceboLibdoviReshaping,
+      );
+
+      // macOS / Linux desktop branches follow the same honesty contract
+      final macTextureNoManifest =
+          FiraPlaybackBackendResolver.resolveInitialKernelDecision(
+            mode: FiraPlaybackBackendMode.auto,
+            isAndroid: false,
+            isDesktop: true,
+            isWindows: false,
+            title: 'Show.mkv',
+            uri: '/show.mkv',
+            dolbyVisionProfile: 5,
+            desktopCapabilities: const DesktopHdrCapability(
+              supported: false,
+              active: false,
+            ),
+          );
+      expect(macTextureNoManifest.kernel, FiraActivePlaybackKernel.libmpvTexture);
+      expect(
+        macTextureNoManifest.doviP5Confidence,
+        DoviP5OutputConfidence.experimentalCompatibilityAttempt,
+      );
+      expect(macTextureNoManifest.isExperimentalCompatibilityAttempt, isTrue);
+
+      final macHdrNoManifest =
+          FiraPlaybackBackendResolver.resolveInitialKernelDecision(
+            mode: FiraPlaybackBackendMode.auto,
+            isAndroid: false,
+            isDesktop: true,
+            isWindows: false,
+            title: 'Show.mkv',
+            uri: '/show.mkv',
+            dolbyVisionProfile: 5,
+            desktopCapabilities: const DesktopHdrCapability(
+              supported: true,
+              active: true,
+            ),
+          );
+      expect(macHdrNoManifest.kernel, FiraActivePlaybackKernel.pcNativeHdrMpv);
+      expect(
+        macHdrNoManifest.doviP5Confidence,
+        DoviP5OutputConfidence.experimentalCompatibilityAttempt,
+      );
+      expect(macHdrNoManifest.isExperimentalCompatibilityAttempt, isTrue);
+
+      final macHdrWithBuildCap =
+          FiraPlaybackBackendResolver.resolveInitialKernelDecision(
+            mode: FiraPlaybackBackendMode.auto,
+            isAndroid: false,
+            isDesktop: true,
+            isWindows: false,
+            title: 'Show.mkv',
+            uri: '/show.mkv',
+            dolbyVisionProfile: 5,
+            desktopCapabilities: const DesktopHdrCapability(
+              supported: true,
+              active: true,
+            ),
+            doviBuildCapability: buildTimeLibdoviCap,
+          );
+      expect(macHdrWithBuildCap.kernel, FiraActivePlaybackKernel.pcNativeHdrMpv);
+      expect(
+        macHdrWithBuildCap.doviP5Confidence,
+        DoviP5OutputConfidence.buildTimeLibdoviUnverified,
+      );
+      expect(macHdrWithBuildCap.isExperimentalCompatibilityAttempt, isFalse);
+      expect(
+        macHdrWithBuildCap.mitigationTier,
+        DoviP5MitigationTier.libplaceboLibdoviReshaping,
+      );
+
       expect(
         FiraPlaybackBackendResolver.resolveInitialKernel(
           mode: FiraPlaybackBackendMode.auto,

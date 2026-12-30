@@ -466,6 +466,8 @@ class FiraPlaybackBackendResolver {
     }
 
     if (isDesktop) {
+      final hasDesktopBuildLibdovi =
+          doviBuildCapability?.hasBuildTimeLibdoviPath ?? false;
       final effectiveIsWindows = isWindows ?? (!kIsWeb && Platform.isWindows);
       if (effectiveIsWindows) {
         final kernel = switch (mode) {
@@ -478,21 +480,27 @@ class FiraPlaybackBackendResolver {
                 ? FiraActivePlaybackKernel.pcNativeHdrMpv
                 : FiraActivePlaybackKernel.libmpvTexture,
         };
+        final isExperimentalP5 =
+            knownDvProfile == 5 &&
+            (kernel != FiraActivePlaybackKernel.pcNativeHdrMpv ||
+                !hasDesktopBuildLibdovi);
         return FiraPlaybackRoutingDecision(
           kernel: kernel,
           reason: kernel == FiraActivePlaybackKernel.pcNativeHdrMpv
               ? 'Windows native HDR D3D11 gpu-next surface selected'
               : 'Windows libmpvTexture selected',
           doviP5Confidence: knownDvProfile == 5
-              ? (doviBuildCapability != null
-                    ? _confidenceFromMpvBuildCap(doviBuildCapability)
-                    : DoviP5OutputConfidence.buildTimeLibdoviUnverified)
+              ? (isExperimentalP5
+                    ? DoviP5OutputConfidence.experimentalCompatibilityAttempt
+                    : _confidenceFromMpvBuildCap(doviBuildCapability))
               : DoviP5OutputConfidence.notApplicable,
-          mitigationTier: knownDvProfile == 5
-              ? (kernel == FiraActivePlaybackKernel.pcNativeHdrMpv
-                    ? DoviP5MitigationTier.libplaceboLibdoviReshaping
-                    : DoviP5MitigationTier.unmitigatedFallback)
+          mitigationTier:
+              knownDvProfile == 5 &&
+                  kernel == FiraActivePlaybackKernel.pcNativeHdrMpv &&
+                  hasDesktopBuildLibdovi
+              ? DoviP5MitigationTier.libplaceboLibdoviReshaping
               : DoviP5MitigationTier.unmitigatedFallback,
+          isExperimentalCompatibilityAttempt: isExperimentalP5,
           doviBuildCapability: doviBuildCapability,
         );
       }
@@ -520,21 +528,27 @@ class FiraPlaybackBackendResolver {
               ? FiraActivePlaybackKernel.pcNativeHdrMpv
               : FiraActivePlaybackKernel.libmpvTexture,
       };
+      final isExperimentalP5 =
+          knownDvProfile == 5 &&
+          (kernel != FiraActivePlaybackKernel.pcNativeHdrMpv ||
+              !hasDesktopBuildLibdovi);
       return FiraPlaybackRoutingDecision(
         kernel: kernel,
         reason: kernel == FiraActivePlaybackKernel.pcNativeHdrMpv
             ? 'Desktop native HDR/EDR surface selected'
             : 'Desktop libmpvTexture selected',
         doviP5Confidence: knownDvProfile == 5
-            ? (doviBuildCapability != null
-                  ? _confidenceFromMpvBuildCap(doviBuildCapability)
-                  : DoviP5OutputConfidence.buildTimeLibdoviUnverified)
+            ? (isExperimentalP5
+                  ? DoviP5OutputConfidence.experimentalCompatibilityAttempt
+                  : _confidenceFromMpvBuildCap(doviBuildCapability))
             : DoviP5OutputConfidence.notApplicable,
-        mitigationTier: knownDvProfile == 5
-            ? (kernel == FiraActivePlaybackKernel.pcNativeHdrMpv
-                  ? DoviP5MitigationTier.libplaceboLibdoviReshaping
-                  : DoviP5MitigationTier.unmitigatedFallback)
+        mitigationTier:
+            knownDvProfile == 5 &&
+                kernel == FiraActivePlaybackKernel.pcNativeHdrMpv &&
+                hasDesktopBuildLibdovi
+            ? DoviP5MitigationTier.libplaceboLibdoviReshaping
             : DoviP5MitigationTier.unmitigatedFallback,
+        isExperimentalCompatibilityAttempt: isExperimentalP5,
         doviBuildCapability: doviBuildCapability,
       );
     }
@@ -542,6 +556,10 @@ class FiraPlaybackBackendResolver {
     return FiraPlaybackRoutingDecision(
       kernel: FiraActivePlaybackKernel.libmpvTexture,
       reason: 'Default libmpvTexture backend',
+      doviP5Confidence: knownDvProfile == 5
+          ? DoviP5OutputConfidence.experimentalCompatibilityAttempt
+          : DoviP5OutputConfidence.notApplicable,
+      isExperimentalCompatibilityAttempt: knownDvProfile == 5,
       doviBuildCapability: doviBuildCapability,
     );
   }
