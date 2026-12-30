@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:fira_player/src/features/player/device_memory_profile.dart';
 import 'package:fira_player/src/features/player/player_engine.dart';
 import 'package:fira_player/src/features/player/player_settings_sheet.dart';
 import 'package:fira_player/src/features/player/video_player_hud.dart';
@@ -176,7 +179,8 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('playback_engine_advanced_tile')));
     await tester.pumpAndSettle();
-    expect(find.text('150 MB'), findsOneWidget);
+    expect(find.text('64 MB'), findsOneWidget);
+    expect(find.text('128 MB'), findsOneWidget);
     expect(find.text('256 MB'), findsOneWidget);
     expect(find.text('512 MB'), findsOneWidget);
     expect(find.text('原生 libass 特效字幕与内嵌字体渲染'), findsOneWidget);
@@ -190,7 +194,8 @@ void main() {
       expect(defaults.hwdecMode, FiraHwdecMode.auto);
       expect(defaults.androidVideoRenderer, FiraAndroidVideoRenderer.auto);
       expect(defaults.hdrToneMapping, FiraHdrToneMapping.bt2446a);
-      expect(defaults.bufferSizeMb, 256);
+      expect(defaults.bufferSizeMb, 128);
+      expect(PlayerEngineSettings.bufferOptionsMb, [64, 128, 256, 512]);
       expect(defaults.deband, isTrue);
       expect(defaults.enableLibass, isTrue);
       expect(defaults.autoFrameRateMatching, isTrue);
@@ -221,8 +226,11 @@ void main() {
       expect(winProps['gamut-mapping-mode'], 'perceptual');
       expect(winProps['hdr-compute-peak'], 'no');
       expect(winProps['target-colorspace-hint'], 'no');
-      expect(winProps['demuxer-max-bytes'], '256MiB');
-      expect(winProps['demuxer-readahead-secs'], '60');
+      expect(winProps['demuxer-max-bytes'], '128MiB');
+      expect(winProps['demuxer-max-back-bytes'], '42MiB');
+      expect(winProps['demuxer-readahead-secs'], '30');
+      expect(winProps['d3d11va-zero-copy'], 'yes');
+      expect(winProps['vd-lavc-threads'], '8');
       expect(winProps['stream-lavf-o'], contains('reconnect_on_network_error=1'));
       expect(winProps['stream-lavf-o'], contains('reconnect_on_http_error=[4xx,5xx]'));
       expect(winProps['stream-lavf-o'], contains('http_persistent=1'));
@@ -319,6 +327,335 @@ void main() {
       expect(balancedProps['dscale'], 'mitchell');
       expect(balancedProps['deband'], 'no');
       expect(balancedProps['demuxer-max-bytes'], '64MiB');
+      expect(balancedProps['demuxer-max-back-bytes'], '24MiB');
+      expect(balancedProps.containsKey('d3d11va-zero-copy'), isFalse);
     });
   });
+
+  group('4K HDR Memory Optimization — Cache Caps, D3D11 Zero-Copy & Thread Bounds', () {
+    test('caps disk-cache demuxer bounds on desktop/Android and disables disk cache on constrained tiers', () {
+      const settings = PlayerEngineSettings(
+        diskCacheEnabled: true,
+        diskCacheMaxGb: 2,
+      );
+
+      final desktopDiskProps = settings.buildMpvProperties(
+        isWindows: true,
+        isAndroid: false,
+        isMacOS: false,
+        isIOS: false,
+        isLinux: false,
+        demuxerCacheDir: 'C:/Temp/fira_mpv_cache',
+      );
+      expect(desktopDiskProps['cache-on-disk'], 'yes');
+      expect(desktopDiskProps['demuxer-cache-dir'], 'C:/Temp/fira_mpv_cache');
+      expect(desktopDiskProps['demuxer-max-bytes'], '384MiB');
+      expect(desktopDiskProps['demuxer-max-back-bytes'], '128MiB');
+      expect(desktopDiskProps['demuxer-readahead-secs'], '60');
+
+      // Even 10 GB quota stays bounded to 384 MiB forward + 128 MiB back.
+      final maxQuotaProps = settings
+          .copyWith(diskCacheMaxGb: 10)
+          .buildMpvProperties(
+            isWindows: true,
+            isAndroid: false,
+            isMacOS: false,
+            isIOS: false,
+            isLinux: false,
+            demuxerCacheDir: 'C:/Temp/fira_mpv_cache',
+          );
+      expect(maxQuotaProps['demuxer-max-bytes'], '384MiB');
+      expect(maxQuotaProps['demuxer-max-back-bytes'], '128MiB');
+      expect(maxQuotaProps['demuxer-readahead-secs'], '60');
+
+      // Standard Android caps disk cache even tighter (256 MiB / 64 MiB).
+      final androidDiskProps = settings.buildMpvProperties(
+        isWindows: false,
+        isAndroid: true,
+        isMacOS: false,
+        isIOS: false,
+        isLinux: false,
+        demuxerCacheDir: '/data/local/tmp/fira_mpv_cache',
+      );
+      expect(androidDiskProps['cache-on-disk'], 'yes');
+      expect(androidDiskProps['demuxer-max-bytes'], '256MiB');
+      expect(androidDiskProps['demuxer-max-back-bytes'], '64MiB');
+      expect(androidDiskProps['demuxer-readahead-secs'], '60');
+
+      // Low-RAM constrained Android TV stays in bounded RAM mode even if diskCacheEnabled=true.
+      final lowRamTvProps = settings.buildMpvProperties(
+        isWindows: false,
+        isAndroid: true,
+        isMacOS: false,
+        isIOS: false,
+        isLinux: false,
+        demuxerCacheDir: '/data/local/tmp/fira_mpv_cache',
+        memoryTier: FiraDeviceMemoryTier.lowRamTv,
+      );
+      expect(lowRamTvProps['cache-on-disk'], 'no');
+      expect(lowRamTvProps['demuxer-max-bytes'], '${24 * 1024 * 1024}');
+      expect(lowRamTvProps['demuxer-max-back-bytes'], '8MiB');
+      expect(lowRamTvProps['demuxer-readahead-secs'], '15');
+
+      // Omitting demuxerCacheDir cleanly falls back to bounded RAM cache.
+      final fallbackRamProps = settings.buildMpvProperties(
+        isWindows: true,
+        isAndroid: false,
+        isMacOS: false,
+        isIOS: false,
+        isLinux: false,
+        demuxerCacheDir: null,
+      );
+      expect(fallbackRamProps['cache-on-disk'], 'no');
+      expect(fallbackRamProps.containsKey('demuxer-cache-dir'), isFalse);
+      expect(fallbackRamProps['demuxer-max-bytes'], '128MiB');
+      expect(fallbackRamProps['demuxer-max-back-bytes'], '42MiB');
+      expect(fallbackRamProps['demuxer-readahead-secs'], '30');
+    });
+
+    test('preserves legacy bufferSizeMb=150 in fromJson, clamps desktop back buffer, and caps initial PlayerConfiguration.bufferSize', () {
+      final legacy = PlayerEngineSettings.fromJson(const {'bufferSizeMb': 150});
+      expect(legacy.bufferSizeMb, 150);
+
+      final bigBufProps = const PlayerEngineSettings(bufferSizeMb: 512)
+          .buildMpvProperties(
+            isWindows: true,
+            isAndroid: false,
+            isMacOS: false,
+            isIOS: false,
+            isLinux: false,
+          );
+      expect(bigBufProps['demuxer-max-bytes'], '512MiB');
+      expect(bigBufProps['demuxer-max-back-bytes'], '128MiB');
+      expect(bigBufProps['demuxer-readahead-secs'], '30');
+
+      // Initial PlayerConfiguration caps at 128 MiB so media_kit does not double 512 MiB -> 1024 MiB pre-applySettings.
+      final bigCfg = MpvEngineConfigurator.createPlayerConfiguration(
+        const PlayerEngineSettings(bufferSizeMb: 512),
+        isAndroidOverride: false,
+      );
+      expect(bigCfg.bufferSize, 128 * 1024 * 1024);
+
+      final smallCfg = MpvEngineConfigurator.createPlayerConfiguration(
+        const PlayerEngineSettings(bufferSizeMb: 64),
+        isAndroidOverride: false,
+      );
+      expect(smallCfg.bufferSize, 64 * 1024 * 1024);
+    });
+
+    test('enables d3d11va-zero-copy only on Windows auto/gpuDirect and allows customMpvConf override', () {
+      for (final mode in [FiraHwdecMode.auto, FiraHwdecMode.gpuDirect]) {
+        final props = PlayerEngineSettings(hwdecMode: mode).buildMpvProperties(
+          isWindows: true,
+          isAndroid: false,
+          isMacOS: false,
+          isIOS: false,
+          isLinux: false,
+        );
+        expect(props['d3d11va-zero-copy'], 'yes', reason: 'mode=$mode');
+      }
+
+      for (final mode in [FiraHwdecMode.gpuCopy, FiraHwdecMode.software]) {
+        final props = PlayerEngineSettings(hwdecMode: mode).buildMpvProperties(
+          isWindows: true,
+          isAndroid: false,
+          isMacOS: false,
+          isIOS: false,
+          isLinux: false,
+        );
+        expect(
+          props.containsKey('d3d11va-zero-copy'),
+          isFalse,
+          reason: 'mode=$mode should not enable d3d11va-zero-copy',
+        );
+      }
+
+      // Non-Windows platforms never emit d3d11va-zero-copy.
+      for (final platform in [
+        (android: true, mac: false, ios: false, linux: false),
+        (android: false, mac: true, ios: false, linux: false),
+        (android: false, mac: false, ios: true, linux: false),
+        (android: false, mac: false, ios: false, linux: true),
+      ]) {
+        final props = const PlayerEngineSettings(hwdecMode: FiraHwdecMode.auto)
+            .buildMpvProperties(
+              isWindows: false,
+              isAndroid: platform.android,
+              isMacOS: platform.mac,
+              isIOS: platform.ios,
+              isLinux: platform.linux,
+            );
+        expect(props.containsKey('d3d11va-zero-copy'), isFalse);
+      }
+
+      // customMpvConf overrides d3d11va-zero-copy, vd-lavc-threads, and demuxer caps.
+      final overridden = const PlayerEngineSettings(
+        hwdecMode: FiraHwdecMode.auto,
+        diskCacheEnabled: true,
+        customMpvConf: '''
+d3d11va-zero-copy=no
+vd-lavc-threads=12
+demuxer-max-bytes=500MiB
+demuxer-readahead-secs=90
+''',
+      ).buildMpvProperties(
+        isWindows: true,
+        isAndroid: false,
+        isMacOS: false,
+        isIOS: false,
+        isLinux: false,
+        demuxerCacheDir: 'C:/Temp/fira_mpv_cache',
+      );
+      expect(overridden['d3d11va-zero-copy'], 'no');
+      expect(overridden['vd-lavc-threads'], '12');
+      expect(overridden['demuxer-max-bytes'], '500MiB');
+      expect(overridden['demuxer-readahead-secs'], '90');
+    });
+
+    test('bounds vd-lavc-threads by platform, memory tier, and processorCount', () {
+      const defaults = PlayerEngineSettings();
+      expect(
+        defaults.buildMpvProperties(
+          isWindows: true,
+          isAndroid: false,
+          isMacOS: false,
+          isIOS: false,
+          isLinux: false,
+        )['vd-lavc-threads'],
+        '8',
+      );
+      expect(
+        defaults.buildMpvProperties(
+          isWindows: true,
+          isAndroid: false,
+          isMacOS: false,
+          isIOS: false,
+          isLinux: false,
+          processorCount: 24,
+        )['vd-lavc-threads'],
+        '8',
+      );
+      expect(
+        defaults.buildMpvProperties(
+          isWindows: true,
+          isAndroid: false,
+          isMacOS: false,
+          isIOS: false,
+          isLinux: false,
+          processorCount: 4,
+        )['vd-lavc-threads'],
+        '4',
+      );
+      expect(
+        defaults.buildMpvProperties(
+          isWindows: false,
+          isAndroid: true,
+          isMacOS: false,
+          isIOS: false,
+          isLinux: false,
+        )['vd-lavc-threads'],
+        '6',
+      );
+      expect(
+        defaults.buildMpvProperties(
+          isWindows: false,
+          isAndroid: true,
+          isMacOS: false,
+          isIOS: false,
+          isLinux: false,
+          memoryTier: FiraDeviceMemoryTier.lowRamTv,
+        )['vd-lavc-threads'],
+        '4',
+      );
+      expect(
+        defaults.buildMpvProperties(
+          isWindows: false,
+          isAndroid: true,
+          isMacOS: false,
+          isIOS: false,
+          isLinux: false,
+          memoryTier: FiraDeviceMemoryTier.lowRam,
+          processorCount: 8,
+        )['vd-lavc-threads'],
+        '4',
+      );
+    });
+
+    test('resolveDemuxerCacheDir guards against low disk space and unwritable targets while falling back cleanly when space is unqueryable', () async {
+      final tempRoot = await Directory.systemTemp.createTemp('fira_mpv_guard_');
+      addTearDown(() async {
+        if (await tempRoot.exists()) {
+          await tempRoot.delete(recursive: true);
+        }
+      });
+
+      // 1. Critically low free space -> returns null without even creating fira_mpv_cache.
+      final lowDiskDir = await MpvEngineConfigurator.resolveDemuxerCacheDir(
+        tempDirProvider: () async => tempRoot,
+        freeSpaceBytesProvider: (_) async => 512 * 1024 * 1024,
+      );
+      expect(lowDiskDir, isNull);
+      expect(
+        Directory('${tempRoot.path}${Platform.pathSeparator}fira_mpv_cache')
+            .existsSync(),
+        isFalse,
+      );
+
+      // 2. Sufficient free space + writable -> returns cache dir and cleans probe file.
+      final okDir = await MpvEngineConfigurator.resolveDemuxerCacheDir(
+        tempDirProvider: () async => tempRoot,
+        freeSpaceBytesProvider: (_) async => 8 * 1024 * 1024 * 1024,
+      );
+      expect(okDir, isNotNull);
+      expect(Directory(okDir!).existsSync(), isTrue);
+      expect(Directory(okDir).listSync(), isEmpty);
+
+      // 3. Free space query unavailable (null) + writable -> safe fallback returns dir.
+      final unknownSpaceDir = await MpvEngineConfigurator.resolveDemuxerCacheDir(
+        tempDirProvider: () async => tempRoot,
+        freeSpaceBytesProvider: (_) async => null,
+      );
+      expect(unknownSpaceDir, okDir);
+
+      // 4. Temp dir provider throws -> returns null safely.
+      final failedDir = await MpvEngineConfigurator.resolveDemuxerCacheDir(
+        tempDirProvider: () async => throw const FileSystemException('full'),
+      );
+      expect(failedDir, isNull);
+
+      // 5. Real platform free-space query never throws (and returns >0 on Windows).
+      final probedFree = await MpvEngineConfigurator.queryFreeDiskSpaceBytes(
+        tempRoot.path,
+      );
+      if (Platform.isWindows) {
+        expect(probedFree, isNotNull);
+        expect(probedFree!, greaterThan(0));
+      }
+    });
+
+    test('applySettings omits demuxer-cache-dir and uses RAM cache when cache-dir guard rejects low disk space', () async {
+      final written = <String, String>{};
+      final dummy = _FakeApplyPlayer();
+
+      await MpvEngineConfigurator.applySettings(
+        dummy,
+        const PlayerEngineSettings(diskCacheEnabled: true, diskCacheMaxGb: 5),
+        isAndroidOverride: false,
+        setPropertyOverride: (k, v) async => written[k] = v,
+        resolveCacheDirsOverride: () async => (null, '/cache/shaders'),
+      );
+
+      expect(written['cache-on-disk'], 'no');
+      expect(written.containsKey('demuxer-cache-dir'), isFalse);
+      expect(written['gpu-shader-cache-dir'], '/cache/shaders');
+      expect(written['demuxer-max-bytes'], '128MiB');
+      expect(written['demuxer-max-back-bytes'], '42MiB');
+      expect(written['demuxer-readahead-secs'], '30');
+    });
+  });
+}
+
+class _FakeApplyPlayer extends Fake implements Player {
+  @override
+  PlatformPlayer? get platform => null;
 }

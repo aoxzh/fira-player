@@ -307,7 +307,7 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.text('Balanced · HW Auto · BT.2446a · 256 MiB · AFR'),
+        find.text('Balanced · HW Auto · BT.2446a · 128 MiB · AFR'),
         findsOneWidget,
       );
       expect(
@@ -315,13 +315,13 @@ void main() {
         findsOneWidget,
       );
 
-      // Tap Restore Max Hardware Quality -> switches to Cinema 256 MiB and hides button
+      // Tap Restore Max Hardware Quality -> switches to Cinema 128 MiB and hides button
       await tester.tap(
         find.byKey(const Key('playback_engine_restore_max_btn')),
       );
       await tester.pumpAndSettle();
       expect(
-        find.text('Cinema · HW Auto · BT.2446a · 256 MiB · AFR'),
+        find.text('Cinema · HW Auto · BT.2446a · 128 MiB · AFR'),
         findsOneWidget,
       );
       expect(
@@ -341,13 +341,13 @@ void main() {
         findsOneWidget,
       );
 
-      // Tap Restore Max Hardware Quality -> restores 256 MiB and hides button
+      // Tap Restore Max Hardware Quality -> restores 128 MiB and hides button
       await tester.tap(
         find.byKey(const Key('playback_engine_restore_max_btn')),
       );
       await tester.pumpAndSettle();
       expect(
-        find.text('Cinema · HW Auto · BT.2446a · 256 MiB · AFR'),
+        find.text('Cinema · HW Auto · BT.2446a · 128 MiB · AFR'),
         findsOneWidget,
       );
       expect(

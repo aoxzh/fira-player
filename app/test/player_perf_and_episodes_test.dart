@@ -30,7 +30,7 @@ void main() {
       expect(defaults.renderProfile, FiraRenderProfile.balanced);
       expect(defaults.deinterlaceMode, FiraDeinterlaceMode.auto);
       expect(defaults.hwdecMode, FiraHwdecMode.auto);
-      expect(defaults.bufferSizeMb, 256);
+      expect(defaults.bufferSizeMb, 128);
       expect(defaults.deband, isTrue);
       expect(defaults.autoFrameRateMatching, isTrue);
 
@@ -54,11 +54,11 @@ void main() {
       expect(winProps['framedrop'], 'vo');
       expect(winProps['hr-seek'], 'yes');
 
-      // Generous 4K UHD Blu-ray remux cache & readahead
+      // Bounded 4K UHD Blu-ray remux cache & readahead
       expect(winProps['cache'], 'yes');
-      expect(winProps['demuxer-max-bytes'], '256MiB');
-      expect(winProps['demuxer-max-back-bytes'], '85MiB');
-      expect(winProps['demuxer-readahead-secs'], '60');
+      expect(winProps['demuxer-max-bytes'], '128MiB');
+      expect(winProps['demuxer-max-back-bytes'], '42MiB');
+      expect(winProps['demuxer-readahead-secs'], '30');
 
       // Balanced 4K60 GPU scaling (prevents mobile/iGPU thermal throttle) + auto deinterlace
       expect(winProps['scale'], 'spline36');

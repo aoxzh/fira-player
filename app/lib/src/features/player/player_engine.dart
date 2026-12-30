@@ -6,6 +6,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,7 +30,7 @@ class PlayerEngineSettings {
     this.renderProfile = FiraRenderProfile.balanced,
     this.hdrToneMapping = FiraHdrToneMapping.bt2446a,
     this.hdrBrightnessPreset = FiraHdrBrightnessPreset.bright,
-    this.bufferSizeMb = 256,
+    this.bufferSizeMb = 128,
     this.enableLibass = true,
     this.audioPassthrough = false,
     this.audioPassthroughMode,
@@ -129,7 +130,14 @@ class PlayerEngineSettings {
           ? FiraAudioPassthroughMode.all
           : FiraAudioPassthroughMode.off);
 
-  static const List<int> bufferOptionsMb = [64, 150, 256, 512];
+  static const List<int> bufferOptionsMb = [64, 128, 256, 512];
+
+  /// Bounded libmpv `cache-on-disk` demuxer ceilings (prevents 2+ GB RAM
+  /// fallback when temp disk fills and limits append-only cache bloat on C:).
+  static const int maxDiskCacheForwardMb = 384;
+  static const int maxDiskCacheBackMb = 128;
+  static const int maxAndroidDiskCacheForwardMb = 256;
+  static const int maxAndroidDiskCacheBackMb = 64;
   static const List<String> defaultProtocolWhitelist = [
     'file',
     'http',
@@ -344,7 +352,7 @@ class PlayerEngineSettings {
     }
 
     final rawBuf = json['bufferSizeMb'];
-    final buf = rawBuf is num ? rawBuf.round().clamp(32, 1024) : 256;
+    final buf = rawBuf is num ? rawBuf.round().clamp(32, 1024) : 128;
     final legacyPassthrough = json['audioPassthrough'] is bool
         ? json['audioPassthrough'] as bool
         : false;
@@ -552,6 +560,19 @@ class PlayerEngineSettings {
     };
   }
 
+  /// Resolves a bounded FFmpeg software-decode thread count (`vd-lavc-threads`)
+  /// so 4K 10-bit software fallback cannot spawn 16+ frame threads and blow up
+  /// DPB RAM usage on high-core CPUs.
+  static int resolveVdLavcThreads({
+    required bool isAndroid,
+    required bool isConstrained,
+    int? processorCount,
+  }) {
+    final cap = isConstrained ? 4 : (isAndroid ? 6 : 8);
+    if (processorCount == null || processorCount <= 0) return cap;
+    return processorCount.clamp(2, cap);
+  }
+
   /// 生成下发给 libmpv 的完整性能、A/V 同步、4K 解码、HDR 色域映射与网络缓存属性表。
   Map<String, String> buildMpvProperties({
     required bool isWindows,
@@ -565,6 +586,7 @@ class PlayerEngineSettings {
     String? appLocale,
     double subtitleLuminance = 1.0,
     FiraDeviceMemoryTier? memoryTier,
+    int? processorCount,
   }) {
     final hwdec = resolveHwdecValue(
       isWindows: isWindows,
@@ -589,15 +611,33 @@ class PlayerEngineSettings {
           )
         : (isAndroid
               ? (effectiveBufferMb ~/ 3).clamp(16, 42)
-              : (effectiveBufferMb ~/ 3).clamp(32, 170));
+              : (effectiveBufferMb ~/ 3).clamp(24, 128));
     final useDiskCache =
         diskCacheEnabled &&
+        !isConstrained &&
         demuxerCacheDir != null &&
         demuxerCacheDir.isNotEmpty;
     final clampedDiskGb = diskCacheMaxGb.clamp(1, 10);
     final diskTotalMb = clampedDiskGb * 1024;
-    final diskForwardMb = (diskTotalMb * 7) ~/ 10;
-    final diskBackMb = diskTotalMb - diskForwardMb;
+    final rawDiskForwardMb = (diskTotalMb * 7) ~/ 10;
+    final rawDiskBackMb = diskTotalMb - rawDiskForwardMb;
+    final diskForwardMb = math.min(
+      rawDiskForwardMb,
+      isAndroid ? maxAndroidDiskCacheForwardMb : maxDiskCacheForwardMb,
+    );
+    final diskBackMb = math.min(
+      rawDiskBackMb,
+      isAndroid ? maxAndroidDiskCacheBackMb : maxDiskCacheBackMb,
+    );
+    final enableWindowsD3d11ZeroCopy =
+        isWindows &&
+        (hwdecMode == FiraHwdecMode.auto ||
+            hwdecMode == FiraHwdecMode.gpuDirect);
+    final lavcThreads = resolveVdLavcThreads(
+      isAndroid: isAndroid,
+      isConstrained: isConstrained,
+      processorCount: processorCount,
+    );
     final safeSubLum = subtitleLuminance.isFinite
         ? subtitleLuminance.clamp(0.5, 1.0)
         : 1.0;
@@ -618,8 +658,9 @@ class PlayerEngineSettings {
       // 交由 VideoControllerConfiguration 托管以便 Android 14+ 正常启用 Vulkan gpu-next。
       'hwdec': hwdec,
       'hwdec-codecs': 'all',
+      if (enableWindowsD3d11ZeroCopy) 'd3d11va-zero-copy': 'yes',
       if (enableGpuDumbMode) 'gpu-dumb-mode': 'yes',
-      'vd-lavc-threads': '0',
+      'vd-lavc-threads': '$lavcThreads',
       'vd-lavc-dr': 'yes',
       'vd-lavc-fast': isSmooth ? 'yes' : 'no',
       'video-sync': 'audio',
@@ -648,10 +689,10 @@ class PlayerEngineSettings {
           ? '${diskBackMb}MiB'
           : '${backBytesMb}MiB',
       'demuxer-readahead-secs': useDiskCache
-          ? '180'
+          ? '60'
           : (isConstrained
                 ? '${memoryTier!.recommendedMpvReadaheadSecs}'
-                : (isAndroid ? '30' : '60')),
+                : '30'),
       'cache-pause': 'yes',
       'cache-pause-wait': '1',
       'hr-seek': 'yes',

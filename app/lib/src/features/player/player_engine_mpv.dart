@@ -3,10 +3,12 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi' as ffi;
 import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:media_kit/ffi/ffi.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path_provider/path_provider.dart';
@@ -31,6 +33,18 @@ class MpvEngineConfigurator {
   static bool get _isIOS => !kIsWeb && Platform.isIOS;
   static bool get _isLinux => !kIsWeb && Platform.isLinux;
 
+  /// Initial `PlayerConfiguration.bufferSize` ceiling (MiB).
+  /// `media_kit` initializes both `demuxer-max-bytes` and `demuxer-max-back-bytes`
+  /// to `bufferSize` before `applySettings` runs, so capping startup at 128 MiB
+  /// prevents a transient 512–1024 MiB RAM spike.
+  static const int maxInitialPlayerConfigBufferMb = 128;
+
+  /// Minimum free disk space required on the volume hosting `fira_mpv_cache`
+  /// before enabling libmpv `cache-on-disk` (2 GiB).
+  static const int minDiskCacheFreeBytes = 2 * 1024 * 1024 * 1024;
+
+  static int _probeNonce = 0;
+
   static PlayerConfiguration createPlayerConfiguration(
     PlayerEngineSettings settings, {
     bool? isAndroidOverride,
@@ -43,7 +57,7 @@ class MpvEngineConfigurator {
     final isConstrained = effectiveTier?.isConstrained ?? false;
     final bufMb = isConstrained
         ? settings.bufferSizeMb.clamp(16, effectiveTier!.recommendedMpvBufferMb)
-        : (android ? settings.bufferSizeMb.clamp(32, 128) : settings.bufferSizeMb);
+        : settings.bufferSizeMb.clamp(32, maxInitialPlayerConfigBufferMb);
     return PlayerConfiguration(
       title: 'Fira Player',
       osc: false,
@@ -84,18 +98,133 @@ class MpvEngineConfigurator {
     );
   }
 
-  /// 解析并确保磁盘缓冲与着色器缓存目录存在。
-  static Future<(String?, String?)> _resolveCacheDirs() async {
-    String? demuxerDir;
-    String? shaderDir;
+  /// Queries available free bytes on the filesystem containing [directoryPath].
+  /// Returns `null` when unavailable (safe fallback — never throws).
+  static Future<int?> queryFreeDiskSpaceBytes(String directoryPath) async {
+    if (kIsWeb || directoryPath.trim().isEmpty) return null;
+    if (Platform.isWindows) {
+      return _queryWindowsFreeDiskSpaceBytes(directoryPath);
+    }
+    return _queryPosixFreeDiskSpaceBytes(directoryPath);
+  }
+
+  static int? _queryWindowsFreeDiskSpaceBytes(String directoryPath) {
+    ffi.Pointer<ffi.Uint16>? pathPtr;
+    ffi.Pointer<ffi.Uint64>? freeBytesPtr;
     try {
-      final tmp = await getTemporaryDirectory();
+      final kernel32 = ffi.DynamicLibrary.open('kernel32.dll');
+      final getDiskFreeSpaceExW = kernel32.lookupFunction<
+          ffi.Int32 Function(
+            ffi.Pointer<ffi.Uint16>,
+            ffi.Pointer<ffi.Uint64>,
+            ffi.Pointer<ffi.Uint64>,
+            ffi.Pointer<ffi.Uint64>,
+          ),
+          int Function(
+            ffi.Pointer<ffi.Uint16>,
+            ffi.Pointer<ffi.Uint64>,
+            ffi.Pointer<ffi.Uint64>,
+            ffi.Pointer<ffi.Uint64>,
+          )>('GetDiskFreeSpaceExW');
+      final units = directoryPath.codeUnits;
+      pathPtr = calloc<ffi.Uint16>(units.length + 1);
+      final pathView = pathPtr.asTypedList(units.length + 1);
+      pathView.setRange(0, units.length, units);
+      pathView[units.length] = 0;
+      freeBytesPtr = calloc<ffi.Uint64>();
+      final ok = getDiskFreeSpaceExW(
+        pathPtr,
+        freeBytesPtr,
+        ffi.nullptr,
+        ffi.nullptr,
+      );
+      if (ok == 0) return null;
+      final value = freeBytesPtr.value;
+      return value >= 0 ? value : null;
+    } catch (_) {
+      return null;
+    } finally {
+      if (pathPtr != null) calloc.free(pathPtr);
+      if (freeBytesPtr != null) calloc.free(freeBytesPtr);
+    }
+  }
+
+  static Future<int?> _queryPosixFreeDiskSpaceBytes(String directoryPath) async {
+    try {
+      final result = await Process.run(
+        'df',
+        ['-kP', directoryPath],
+      ).timeout(const Duration(milliseconds: 500));
+      if (result.exitCode != 0) return null;
+      final out = result.stdout?.toString() ?? '';
+      final lines = out
+          .split(RegExp(r'\r?\n'))
+          .map((l) => l.trim())
+          .where((l) => l.isNotEmpty)
+          .toList(growable: false);
+      if (lines.length < 2) return null;
+      final match = RegExp(
+        r'\s(\d+)\s+(\d+)\s+(\d+)\s+\d+%',
+      ).firstMatch(lines.last);
+      if (match == null) return null;
+      final availKiB = int.tryParse(match.group(3)!);
+      if (availKiB == null || availKiB < 0) return null;
+      return availKiB * 1024;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Resolves and validates `fira_mpv_cache` for libmpv disk caching.
+  /// Returns `null` if the directory cannot be created/written or has less than
+  /// [minFreeBytes] available (where queryable), cleanly falling back to RAM.
+  static Future<String?> resolveDemuxerCacheDir({
+    Future<Directory> Function()? tempDirProvider,
+    Future<int?> Function(String path)? freeSpaceBytesProvider,
+    int minFreeBytes = minDiskCacheFreeBytes,
+    bool probeWritable = true,
+  }) async {
+    try {
+      final tmp = await (tempDirProvider ?? getTemporaryDirectory)();
       final d = Directory('${tmp.path}${Platform.pathSeparator}fira_mpv_cache');
+      final spaceCheckPath = await d.exists() ? d.path : tmp.path;
+      final freeBytes = await (freeSpaceBytesProvider ?? queryFreeDiskSpaceBytes)(
+        spaceCheckPath,
+      );
+      if (freeBytes != null && freeBytes < minFreeBytes) {
+        return null;
+      }
       if (!await d.exists()) {
         await d.create(recursive: true);
       }
-      demuxerDir = d.path;
-    } catch (_) {}
+      if (probeWritable) {
+        final probeFile = File(
+          '${d.path}${Platform.pathSeparator}.fira_probe_${pid}_${++_probeNonce}_${DateTime.now().microsecondsSinceEpoch}',
+        );
+        try {
+          await probeFile.writeAsBytes(const <int>[0], flush: true);
+        } finally {
+          try {
+            if (await probeFile.exists()) {
+              await probeFile.delete();
+            }
+          } catch (_) {}
+        }
+      }
+      return d.path;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 解析并确保磁盘缓冲与着色器缓存目录存在。
+  static Future<(String?, String?)> _resolveCacheDirs({
+    bool includeDemuxerCache = true,
+  }) async {
+    final demuxerDir = includeDemuxerCache
+        ? await resolveDemuxerCacheDir()
+        : null;
+    String? shaderDir;
     try {
       final cache = await getApplicationCacheDirectory();
       final s = Directory(
@@ -151,16 +280,23 @@ class MpvEngineConfigurator {
     bool preserveAdrenoHdrComputePeak = false,
     bool? isAndroidOverride,
     MpvPropertySetter? setPropertyOverride,
+    Future<(String?, String?)> Function()? resolveCacheDirsOverride,
   }) async {
     final platform = player.platform;
     if (setPropertyOverride == null && platform is! NativePlayer) return;
 
     final isAndroid = isAndroidOverride ?? _isAndroid;
-    final (demuxerCacheDir, gpuShaderCacheDir) = setPropertyOverride != null
-        ? (null, null)
-        : await _resolveCacheDirs();
     final effectiveTier =
         memoryTier ?? (isAndroid ? FiraDeviceProfileClient.cachedProfile?.memoryTier : null);
+    final isConstrained = effectiveTier?.isConstrained ?? false;
+    final (demuxerCacheDir, gpuShaderCacheDir) = resolveCacheDirsOverride != null
+        ? await resolveCacheDirsOverride()
+        : (setPropertyOverride != null
+              ? (null, null)
+              : await _resolveCacheDirs(
+                  includeDemuxerCache:
+                      settings.diskCacheEnabled && !isConstrained,
+                ));
     final props = settings.buildMpvProperties(
       isWindows: isAndroid ? false : _isWindows,
       isAndroid: isAndroid,
@@ -171,6 +307,7 @@ class MpvEngineConfigurator {
       gpuShaderCacheDir: gpuShaderCacheDir,
       appLocale: appLocale,
       memoryTier: effectiveTier,
+      processorCount: kIsWeb ? null : Platform.numberOfProcessors,
     );
     final preserveAnyHdr =
         preserveNativeHdrSurfaceProps || preservePcNativeHdrSurfaceProps;

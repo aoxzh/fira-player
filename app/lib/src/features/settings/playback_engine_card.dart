@@ -72,12 +72,12 @@ bool isAtMaxHardwareQuality(PlayerEngineSettings s) =>
     s.renderProfile == FiraRenderProfile.cinema &&
     s.hdrToneMapping == FiraHdrToneMapping.bt2446a &&
     s.hdrBrightnessPreset == FiraHdrBrightnessPreset.bright &&
-    s.bufferSizeMb >= 256 &&
+    s.bufferSizeMb >= 128 &&
     s.enableLibass &&
     s.deband &&
     s.autoFrameRateMatching;
 
-/// 构造当前画质引擎的精简摘要片段（如 `Cinema · HW Auto · BT.2446A · 256 MiB · AFR`）。
+/// 构造当前画质引擎的精简摘要片段（如 `Cinema · HW Auto · BT.2446A · 128 MiB · AFR`）。
 List<String> formatPlaybackQualitySummaryParts(
   PlayerEngineSettings s,
   AppLocalizations l10n,
@@ -263,7 +263,9 @@ class _PlaybackEngineSettingsCardState
                           renderProfile: FiraRenderProfile.cinema,
                           hdrToneMapping: FiraHdrToneMapping.bt2446a,
                           hdrBrightnessPreset: FiraHdrBrightnessPreset.bright,
-                          bufferSizeMb: 256,
+                          bufferSizeMb: settings.bufferSizeMb < 128
+                              ? 128
+                              : settings.bufferSizeMb,
                           enableLibass: true,
                           deband: true,
                           autoFrameRateMatching: true,

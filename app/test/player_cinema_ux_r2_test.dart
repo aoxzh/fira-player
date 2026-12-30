@@ -431,7 +431,7 @@ void main() {
       expect(restored.renderProfile, FiraRenderProfile.cinema);
       expect(restored.hdrToneMapping, FiraHdrToneMapping.bt2446a);
       expect(restored.hdrBrightnessPreset, FiraHdrBrightnessPreset.bright);
-      expect(restored.bufferSizeMb, 256);
+      expect(restored.bufferSizeMb, 128);
       expect(restored.deband, isTrue);
       expect(restored.autoFrameRateMatching, isTrue);
       expect(restored.customMpvConf, 'video-sync=display-resample');
@@ -495,7 +495,7 @@ void main() {
       expect(find.text('HW Auto'), findsOneWidget);
       expect(find.text('Cinema'), findsOneWidget);
       expect(find.text('HDR BT.2446a'), findsOneWidget);
-      expect(find.text('256 MiB'), findsOneWidget);
+      expect(find.text('128 MiB'), findsOneWidget);
       expect(find.text('AFR'), findsOneWidget);
       expect(
         find.byKey(const Key('settings_max_quality_active_badge')),

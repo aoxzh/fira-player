@@ -282,12 +282,13 @@ void main() {
       );
       expect(props['cache-on-disk'], 'yes');
       expect(props['demuxer-cache-dir'], '/tmp/fira_mpv_cache');
-      // 5 GB = 5120 MiB -> 70% forward (3584 MiB), 30% back (1536 MiB)
-      expect(props['demuxer-max-bytes'], '3584MiB');
-      expect(props['demuxer-max-back-bytes'], '1536MiB');
-      expect(props['demuxer-readahead-secs'], '180');
+      // 5 GB disk quota is bounded to 384 MiB forward / 128 MiB back / 60s readahead
+      // to avoid runaway RAM fallback and multi-GB append-only temp bloat.
+      expect(props['demuxer-max-bytes'], '384MiB');
+      expect(props['demuxer-max-back-bytes'], '128MiB');
+      expect(props['demuxer-readahead-secs'], '60');
 
-      // Disabled keeps safe RAM defaults.
+      // Disabled keeps safe RAM defaults (128 MiB forward, 42 MiB back, 30s readahead).
       final disabledProps = resolved
           .copyWith(diskCacheEnabled: false)
           .buildMpvProperties(
@@ -299,8 +300,9 @@ void main() {
             demuxerCacheDir: '/tmp/fira_mpv_cache',
           );
       expect(disabledProps['cache-on-disk'], 'no');
-      expect(disabledProps['demuxer-max-bytes'], '256MiB');
-      expect(disabledProps['demuxer-readahead-secs'], '60');
+      expect(disabledProps['demuxer-max-bytes'], '128MiB');
+      expect(disabledProps['demuxer-max-back-bytes'], '42MiB');
+      expect(disabledProps['demuxer-readahead-secs'], '30');
     });
 
     test('withPlaybackDiskCachePrefs defaults unset keys to enabled=true, maxGb=2 and parses false-like values', () async {

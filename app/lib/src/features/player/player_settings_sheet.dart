@@ -17,13 +17,13 @@ import 'player_cinema_drawers.dart';
 import 'player_engine.dart';
 import 'subtitle_style_sheet.dart';
 
-/// 判断当前引擎配置是否处于最高硬件画质预设（HW Auto + Cinema + HDR BT.2446a + Bright + >=256MiB + Deband + AFR）。
+/// 判断当前引擎配置是否处于最高硬件画质预设（HW Auto + Cinema + HDR BT.2446a + Bright + >=128MiB + Deband + AFR）。
 bool isMaxQualityEnginePreset(PlayerEngineSettings s) =>
     s.hwdecMode == FiraHwdecMode.auto &&
     s.renderProfile == FiraRenderProfile.cinema &&
     s.hdrToneMapping == FiraHdrToneMapping.bt2446a &&
     s.hdrBrightnessPreset == FiraHdrBrightnessPreset.bright &&
-    s.bufferSizeMb >= 256 &&
+    s.bufferSizeMb >= 128 &&
     s.deband &&
     s.autoFrameRateMatching;
 
@@ -34,7 +34,7 @@ PlayerEngineSettings buildMaxQualityEnginePreset(PlayerEngineSettings base) =>
       renderProfile: FiraRenderProfile.cinema,
       hdrToneMapping: FiraHdrToneMapping.bt2446a,
       hdrBrightnessPreset: FiraHdrBrightnessPreset.bright,
-      bufferSizeMb: base.bufferSizeMb < 256 ? 256 : base.bufferSizeMb,
+      bufferSizeMb: base.bufferSizeMb < 128 ? 128 : base.bufferSizeMb,
       deband: true,
       autoFrameRateMatching: true,
     );
@@ -615,7 +615,7 @@ class _EngineActiveStatusStrip extends StatelessWidget {
               ),
               PlayerTrackBadgePill(
                 label: bufferPill,
-                tone: settings.bufferSizeMb >= 256
+                tone: settings.bufferSizeMb >= 128
                     ? PlayerTrackBadgeTone.accent
                     : PlayerTrackBadgeTone.neutral,
               ),
