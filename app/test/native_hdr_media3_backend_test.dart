@@ -366,11 +366,14 @@ void main() {
       expect(gradle, contains('androidx.media3:media3-ui:'));
 
       final mainAct = File('android/app/src/main/kotlin/dev/fira/fira_player/MainActivity.kt').readAsStringSync();
+      final channelsKt = File('android/app/src/main/kotlin/dev/fira/fira_player/FiraMainActivityChannels.kt').readAsStringSync();
+      final surfaceCoordKt = File('android/app/src/main/kotlin/dev/fira/fira_player/FiraVideoSurfaceCoordinator.kt').readAsStringSync();
       expect(mainAct, contains('BackgroundMode.transparent'));
-      expect(mainAct, contains('FiraMedia3Controller'));
+      expect(mainAct, contains('FiraMainActivityChannels'));
+      expect(channelsKt, contains('FiraMedia3Controller'));
 
       final media3Kt = File('android/app/src/main/kotlin/dev/fira/fira_player/FiraMedia3Controller.kt').readAsStringSync();
-      expect(media3Kt, contains('COLOR_MODE_HDR'));
+      expect(surfaceCoordKt, contains('COLOR_MODE_HDR'));
       expect(media3Kt, contains('setVideoSurfaceView'));
 
       final winHdr = File('windows/runner/hdr_surface_controller.cpp').readAsStringSync();

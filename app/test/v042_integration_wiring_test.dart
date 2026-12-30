@@ -291,22 +291,24 @@ void main() {
       expect(src, isNot(contains('VideoTransformWrapper(')));
     });
 
-    test('FiraMedia3Controller.kt wires WS-3 & WS-4 MethodChannel hooks', () {
-      final kt = File(
-        'android/app/src/main/kotlin/dev/fira/fira_player/FiraMedia3Controller.kt',
-      ).readAsStringSync();
-      expect(kt, contains('"seekToRelativeSubtitleCue"'));
+    test('FiraMedia3Controller modules wire WS-3 & WS-4 MethodChannel hooks', () {
+      const base = 'android/app/src/main/kotlin/dev/fira/fira_player';
+      final kt = File('$base/FiraMedia3Controller.kt').readAsStringSync();
+      final routerKt = File('$base/FiraMedia3MethodRouter.kt').readAsStringSync();
+      final audioPipelineKt = File('$base/FiraMedia3AudioPipeline.kt').readAsStringSync();
+      final telemetryKt = File('$base/FiraMedia3TelemetryCollector.kt').readAsStringSync();
+      expect(routerKt, contains('"seekToRelativeSubtitleCue"'));
       expect(kt, contains('findRelativeCuePositionMs('));
       expect(kt, contains('SeekParameters.EXACT'));
       expect(kt, contains('onCueStartMs'));
       expect(kt, contains('clearCueIndex = true'));
-      expect(kt, contains('loadExternalSubtitleCues('));
-      expect(kt, contains('FiraMedia3ChannelModeHelper.createChannelMixingProcessor()'));
-      expect(kt, contains('arrayOf(audioDelayProcessor, channelMixingProcessor)'));
-      expect(kt, contains('"setAudioChannelMode"'));
-      expect(kt, contains('"setAudioPitchCorrection"'));
-      expect(kt, contains('FiraMedia3ChannelModeHelper.requiresPcmChannelMixing(audioChannelMode)'));
-      expect(kt, contains('FiraMedia3ChannelModeHelper.buildPlaybackParameters('));
+      expect(telemetryKt, contains('loadExternalSubtitleCues('));
+      expect(audioPipelineKt, contains('FiraMedia3ChannelModeHelper.createChannelMixingProcessor()'));
+      expect(audioPipelineKt, contains('arrayOf(audioDelayProcessor, channelMixingProcessor)'));
+      expect(routerKt, contains('"setAudioChannelMode"'));
+      expect(routerKt, contains('"setAudioPitchCorrection"'));
+      expect(audioPipelineKt, contains('FiraMedia3ChannelModeHelper.requiresPcmChannelMixing(audioChannelMode)'));
+      expect(audioPipelineKt, contains('FiraMedia3ChannelModeHelper.buildPlaybackParameters('));
     });
 
     testWidgets('VideoPlayerGestureLayer forwards 1-finger pan when zoomed', (

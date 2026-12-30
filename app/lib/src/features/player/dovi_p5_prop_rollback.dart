@@ -1,38 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
-// Outcome model, per-Player property snapshot/rollback, and stale shader
-// cleanup helpers supporting `DoviP5MpvApplier`.
+// Per-Player property snapshot/rollback and stale shader cleanup helpers
+// supporting `DoviP5MpvApplier`.
 
-import 'package:flutter/foundation.dart' show immutable;
 import 'package:media_kit/media_kit.dart';
 
 import 'dovi_p5_fallback_shader.dart';
-import 'mpv_dovi_build_capability.dart';
 import 'player_engine.dart';
-
-/// Detailed result of Dolby Vision Profile 5 remediation including build-level
-/// `libdovi` RPU verification telemetry from the capability manifest.
-@immutable
-class DoviP5FixOutcome {
-  const DoviP5FixOutcome({
-    required this.result,
-    this.buildCapability,
-    this.resolvedProfile,
-  });
-
-  static const DoviP5FixOutcome none = DoviP5FixOutcome(
-    result: DoviP5FixResult.none,
-  );
-
-  final DoviP5FixResult result;
-  final MpvDoviBuildCapability? buildCapability;
-  final int? resolvedProfile;
-
-  bool get hasVerifiedLibdoviRpu =>
-      buildCapability?.hasVerifiedLibdoviRpu ?? false;
-
-  String get capabilitySummary =>
-      buildCapability?.statusSummary ?? 'unverified build (no capability manifest)';
-}
 
 /// Captures the pre-mutation values of mpv properties modified by DoVi P5
 /// remediation for a single [Player] instance.

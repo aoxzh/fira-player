@@ -7,6 +7,9 @@
 import 'package:flutter/foundation.dart';
 
 import '../../bridge/fira_core_service.dart';
+import 'dovi_p5_fallback_shader.dart';
+import 'dovi_p5_mpv_applier.dart';
+import 'mpv_dovi_build_capability.dart';
 import 'playback_backend_types.dart';
 import 'player_cinema_drawers.dart';
 
@@ -212,6 +215,8 @@ class PlaybackBackendState {
     this.pcNativeHdrFallbackAttempted = false,
     this.lastErrorCode,
     this.lastErrorMessage,
+    this.routingDecision,
+    this.doviP5FixOutcome,
   });
 
   final FiraActivePlaybackKernel activeKernel;
@@ -225,8 +230,35 @@ class PlaybackBackendState {
   final bool pcNativeHdrFallbackAttempted;
   final String? lastErrorCode;
   final String? lastErrorMessage;
+  final FiraPlaybackRoutingDecision? routingDecision;
+  final DoviP5FixOutcome? doviP5FixOutcome;
 
   bool get isUsable => lifecycleState.isUsable || firstFrameRendered;
+
+  bool get isExperimentalCompatibilityAttempt =>
+      routingDecision?.isExperimentalCompatibilityAttempt ?? false;
+
+  bool get blockedByMissingLibdoviCapability =>
+      routingDecision?.blockedByMissingLibdoviCapability ?? false;
+
+  MpvDoviBuildCapability? get doviBuildCapability =>
+      doviP5FixOutcome?.buildCapability ?? routingDecision?.doviBuildCapability;
+
+  DoviP5MitigationTier? get activeDoviP5MitigationTier {
+    final outcome = doviP5FixOutcome;
+    if (outcome != null &&
+        (outcome.resolvedProfile == 5 ||
+            outcome.result == DoviP5FixResult.libplaceboGpuNext ||
+            outcome.result == DoviP5FixResult.portableGlslShader)) {
+      return outcome.mitigationTier;
+    }
+    final decision = routingDecision;
+    if (decision != null &&
+        decision.doviP5Confidence != DoviP5OutputConfidence.notApplicable) {
+      return decision.mitigationTier;
+    }
+    return null;
+  }
 
   PlaybackBackendState copyWith({
     FiraActivePlaybackKernel? activeKernel,
@@ -241,6 +273,10 @@ class PlaybackBackendState {
     String? lastErrorCode,
     String? lastErrorMessage,
     bool clearError = false,
+    FiraPlaybackRoutingDecision? routingDecision,
+    bool clearRoutingDecision = false,
+    DoviP5FixOutcome? doviP5FixOutcome,
+    bool clearDoviP5FixOutcome = false,
   }) => PlaybackBackendState(
     activeKernel: activeKernel ?? this.activeKernel,
     lifecycleState: lifecycleState ?? this.lifecycleState,
@@ -257,6 +293,12 @@ class PlaybackBackendState {
     lastErrorMessage: clearError
         ? null
         : (lastErrorMessage ?? this.lastErrorMessage),
+    routingDecision: clearRoutingDecision
+        ? null
+        : (routingDecision ?? this.routingDecision),
+    doviP5FixOutcome: clearDoviP5FixOutcome
+        ? null
+        : (doviP5FixOutcome ?? this.doviP5FixOutcome),
   );
 }
 

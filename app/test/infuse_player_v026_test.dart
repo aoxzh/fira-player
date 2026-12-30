@@ -832,20 +832,23 @@ void main() {
       await pip.dispose();
     });
 
-    test('MainActivity.kt implements screenBrightness & PiP RemoteActions', () {
-      final kt = File(
-        'android/app/src/main/kotlin/dev/fira/fira_player/MainActivity.kt',
-      ).readAsStringSync();
-      expect(kt, contains('"getScreenBrightness"'));
-      expect(kt, contains('"setScreenBrightness"'));
-      expect(kt, contains('"resetScreenBrightness"'));
-      expect(kt, contains('BRIGHTNESS_OVERRIDE_NONE'));
-      expect(kt, contains('RemoteAction'));
-      expect(kt, contains('ACTION_PIP_CONTROL'));
-      expect(kt, contains('RECEIVER_NOT_EXPORTED'));
-      expect(kt, contains('onPipAction'));
-      expect(kt, contains('ic_media_rew'));
-      expect(kt, contains('ic_media_ff'));
+    test('Android native channels & PiP controller implement screenBrightness & PiP RemoteActions', () {
+      const base = 'android/app/src/main/kotlin/dev/fira/fira_player';
+      final mainKt = File('$base/MainActivity.kt').readAsStringSync();
+      final channelsKt = File('$base/FiraMainActivityChannels.kt').readAsStringSync();
+      final pipKt = File('$base/FiraPipController.kt').readAsStringSync();
+      expect(mainKt, contains('FiraMainActivityChannels'));
+      expect(mainKt, contains('FiraPipController'));
+      expect(channelsKt, contains('"getScreenBrightness"'));
+      expect(channelsKt, contains('"setScreenBrightness"'));
+      expect(channelsKt, contains('"resetScreenBrightness"'));
+      expect(channelsKt, contains('BRIGHTNESS_OVERRIDE_NONE'));
+      expect(pipKt, contains('RemoteAction'));
+      expect(pipKt, contains('ACTION_PIP_CONTROL'));
+      expect(pipKt, contains('RECEIVER_NOT_EXPORTED'));
+      expect(pipKt, contains('onPipAction'));
+      expect(pipKt, contains('ic_media_rew'));
+      expect(pipKt, contains('ic_media_ff'));
     });
   });
 }

@@ -491,6 +491,8 @@ extension _VideoPlayerBackendSync on _VideoPlayerPageState {
       externalSubtitles: widget.target.externalSubtitles,
       dolbyVisionProfile: widget.target.dolbyVisionProfile,
       dolbyVisionCompatId: widget.target.dolbyVisionCompatId,
+      doviBuildCapability:
+          _hdrSurfaces.doviBuildCapability ?? MpvDoviCapabilityProbe.cached,
     );
     if (initial == FiraActivePlaybackKernel.libmpvTexture) {
       _ensureTextureVideoController(settings);

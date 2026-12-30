@@ -449,13 +449,13 @@ void main() {
       expect(openArgs['initialAudioIndex'], 1);
       expect(openArgs['initialSubtitleIndex'], -1);
 
-      // Verify Kotlin controller handles initialAudioIndex, initialSubtitleIndex, and playWhenReady.
-      final ktSrc = File(
-        'android/app/src/main/kotlin/dev/fira/fira_player/FiraMedia3Controller.kt',
-      ).readAsStringSync();
+      // Verify Kotlin controller & track manager handle initialAudioIndex, initialSubtitleIndex, and playWhenReady.
+      const base = 'android/app/src/main/kotlin/dev/fira/fira_player';
+      final ktSrc = File('$base/FiraMedia3Controller.kt').readAsStringSync();
+      final trackMgrKt = File('$base/FiraMedia3TrackManager.kt').readAsStringSync();
       expect(ktSrc, contains('initialAudioIndex'));
       expect(ktSrc, contains('initialSubtitleIndex'));
-      expect(ktSrc, contains('applyPendingInitialTrackSelection'));
+      expect(trackMgrKt, contains('applyPendingInitialAndExternalSelection'));
       expect(ktSrc, contains('onPlayWhenReadyChanged'));
       expect(ktSrc, contains('"playWhenReady"'));
     });

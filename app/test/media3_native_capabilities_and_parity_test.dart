@@ -533,10 +533,9 @@ void main() {
       await engine.dispose();
     });
 
-    test('Android native Kotlin files wire capability probing, LoudnessEnhancer, MergingMediaSource, SimpleCache & AudioFocus fix', () {
-      final probeKt = File(
-        'android/app/src/main/kotlin/dev/fira/fira_player/FiraDisplayCapabilityProbe.kt',
-      ).readAsStringSync();
+    test('Android native Kotlin files wire capability probing, LoudnessEnhancer, SubtitleConfiguration, SimpleCache & AudioFocus fix', () {
+      const base = 'android/app/src/main/kotlin/dev/fira/fira_player';
+      final probeKt = File('$base/FiraDisplayCapabilityProbe.kt').readAsStringSync();
       expect(probeKt, contains('dev.fira.player/display_capabilities'));
       expect(probeKt, contains('supportedHdrTypes'));
       expect(probeKt, contains('hdrCapabilities'));
@@ -544,26 +543,28 @@ void main() {
       expect(probeKt, contains('video/dolby-vision'));
       expect(probeKt, contains('GET_DEVICES_OUTPUTS'));
 
-      final mainAct = File(
-        'android/app/src/main/kotlin/dev/fira/fira_player/MainActivity.kt',
-      ).readAsStringSync();
-      expect(mainAct, contains('FiraDisplayCapabilityProbe'));
+      final mainAct = File('$base/MainActivity.kt').readAsStringSync();
+      final channelsKt = File('$base/FiraMainActivityChannels.kt').readAsStringSync();
+      expect(mainAct, contains('FiraMainActivityChannels'));
+      expect(channelsKt, contains('FiraDisplayCapabilityProbe'));
 
-      final media3Kt = File(
-        'android/app/src/main/kotlin/dev/fira/fira_player/FiraMedia3Controller.kt',
-      ).readAsStringSync();
-      expect(media3Kt, contains('LoudnessEnhancer'));
-      expect(media3Kt, contains('MergingMediaSource'));
-      expect(media3Kt, contains('SingleSampleMediaSource'));
-      expect(media3Kt, contains('SimpleCache'));
-      expect(media3Kt, contains('CacheDataSource'));
-      expect(media3Kt, contains('fira_media3_cache'));
-      expect(media3Kt, contains('handleAudioFocus = */ false'));
-      expect(media3Kt, contains('setAspectRatio'));
-      expect(media3Kt, contains('setExternalSubtitle'));
+      final media3Kt = File('$base/FiraMedia3Controller.kt').readAsStringSync();
+      final audioEffectsKt = File('$base/FiraMedia3AudioEffects.kt').readAsStringSync();
+      final audioPipelineKt = File('$base/FiraMedia3AudioPipeline.kt').readAsStringSync();
+      final cacheSourceKt = File('$base/FiraMedia3CacheAndSource.kt').readAsStringSync();
+      final methodRouterKt = File('$base/FiraMedia3MethodRouter.kt').readAsStringSync();
+      expect(audioEffectsKt, contains('LoudnessEnhancer'));
+      expect(cacheSourceKt, contains('MediaItem.SubtitleConfiguration.Builder'));
+      expect(cacheSourceKt, contains('setSubtitleConfigurations(subConfigs)'));
+      expect(cacheSourceKt, contains('SimpleCache'));
+      expect(cacheSourceKt, contains('CacheDataSource'));
+      expect(cacheSourceKt, contains('fira_media3_cache'));
+      expect(audioPipelineKt, contains('handleAudioFocus = */ false'));
+      expect(methodRouterKt, contains('"setAspectRatio"'));
+      expect(methodRouterKt, contains('"setExternalSubtitle"'));
       expect(media3Kt, contains('exo.stop()'));
       expect(media3Kt, contains('exo.clearMediaItems()'));
-      expect(media3Kt, contains('cache != null && refCount == 0'));
+      expect(cacheSourceKt, contains('cache != null && refCount == 0'));
     });
   });
 }

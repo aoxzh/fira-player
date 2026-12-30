@@ -7,7 +7,10 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../theme/theme.dart';
+import 'dovi_p5_mpv_applier.dart';
 import 'intro_skip_overlay.dart';
+import 'mpv_dovi_build_capability.dart';
+import 'playback_backend_types.dart';
 import 'player_cinema_drawers.dart';
 import 'player_engine.dart';
 import 'player_features.dart';
@@ -82,6 +85,11 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
     this.autoAdvanceOnOutro = false,
     this.streamInfo,
     this.qualityPreset,
+    this.doviBuildCapability,
+    this.doviP5MitigationTier,
+    this.doviP5FixOutcome,
+    this.routingDecision,
+    this.isExperimentalCompatibilityAttempt,
     this.onRequestTrickplayFrame,
   });
 
@@ -142,6 +150,11 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
   final bool autoAdvanceOnOutro;
   final FiraPlaybackStreamInfo? streamInfo;
   final PlayerQualityPreset? qualityPreset;
+  final MpvDoviBuildCapability? doviBuildCapability;
+  final DoviP5MitigationTier? doviP5MitigationTier;
+  final DoviP5FixOutcome? doviP5FixOutcome;
+  final FiraPlaybackRoutingDecision? routingDecision;
+  final bool? isExperimentalCompatibilityAttempt;
   final TrickplayFrameLoader? onRequestTrickplayFrame;
 
   @override
@@ -393,6 +406,12 @@ class VideoPlayerAuxOverlays extends StatelessWidget {
                   streamInfo: streamInfo,
                   versionLabel: target.title,
                   qualityPreset: qualityPreset,
+                  doviBuildCapability: doviBuildCapability,
+                  doviP5MitigationTier: doviP5MitigationTier,
+                  doviP5FixOutcome: doviP5FixOutcome,
+                  routingDecision: routingDecision,
+                  isExperimentalCompatibilityAttempt:
+                      isExperimentalCompatibilityAttempt,
                   speed: speedBoostActive ? boostSpeed : speed,
                   volume: volumeListenable?.value ?? volume,
                   position: positionVN.value,

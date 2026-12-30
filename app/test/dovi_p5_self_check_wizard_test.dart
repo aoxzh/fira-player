@@ -38,10 +38,14 @@ class _TestEngineSettingsNotifier extends PlayerEngineSettingsNotifier {
 
 MpvDoviBuildCapability _verifiedManifestCap() => const MpvDoviBuildCapability(
   schema: 'fira.dovi-capability.v2',
+  verificationScope: 'build_time_only',
   manifestPresent: true,
   libplaceboDoviEnabled: true,
   libplaceboLibdoviEnabled: true,
   libdoviVersion: '3.5.0',
+  buildSupportsDovi: true,
+  buildHasLibdoviSymbols: true,
+  rpuParserAvailable: true,
   libdoviRpuSymbols: <String, bool>{
     'dovi_parse_unspec62_nalu': true,
     'dovi_rpu_get_header': true,
@@ -687,6 +691,98 @@ void main() {
       waylandRunner.dispose();
     });
 
+    test('probeEnvironment passes doviBuildCapability and gates Android P5 -> androidMpvHdr10', () async {
+      const hdr10NoDvCaps = FiraAndroidDisplayCapabilities(
+        probed: true,
+        sdkInt: 34,
+        displaySupportsHdr10: true,
+        displaySupportsHdr10Plus: true,
+        hasHevc10BitDecoder: true,
+      );
+
+      // 1. Missing manifest -> gated off androidMpvHdr10 to libmpvTexture (experimental)
+      final missingManifestRunner = DoviP5SelfCheckRunner(
+        platformInfo: const DoviP5PlatformInfo(
+          name: 'android',
+          isAndroid: true,
+          isDesktop: false,
+          isWindows: false,
+        ),
+        probeMpvCapabilityOverride: () async =>
+            const MpvDoviBuildCapability.unknown(),
+        probeAndroidCapabilitiesOverride: () async => hdr10NoDvCaps,
+      );
+      final missingEnv = await missingManifestRunner.probeEnvironment(
+        const PlayerEngineSettings(),
+      );
+      expect(missingEnv.resolvedKernel, FiraActivePlaybackKernel.libmpvTexture);
+      expect(
+        missingEnv.routingDecision?.blockedByMissingLibdoviCapability,
+        isTrue,
+      );
+      expect(
+        missingEnv.routingDecision?.isExperimentalCompatibilityAttempt,
+        isTrue,
+      );
+      expect(missingEnv.mpvBuildCapability.hasBuildTimeLibdoviPath, isFalse);
+      missingManifestRunner.dispose();
+
+      // 2. Build-time libdovi present (runtime/pixel unverified) -> allows androidMpvHdr10, never claims verified output
+      final buildOnlyRunner = DoviP5SelfCheckRunner(
+        platformInfo: const DoviP5PlatformInfo(
+          name: 'android',
+          isAndroid: true,
+          isDesktop: false,
+          isWindows: false,
+        ),
+        probeMpvCapabilityOverride: () async => _verifiedManifestCap(),
+        probeAndroidCapabilitiesOverride: () async => hdr10NoDvCaps,
+      );
+      final buildOnlyEnv = await buildOnlyRunner.probeEnvironment(
+        const PlayerEngineSettings(),
+      );
+      expect(
+        buildOnlyEnv.resolvedKernel,
+        FiraActivePlaybackKernel.androidMpvHdr10,
+      );
+      expect(
+        buildOnlyEnv.routingDecision?.blockedByMissingLibdoviCapability,
+        isFalse,
+      );
+      expect(
+        buildOnlyEnv.routingDecision?.isExperimentalCompatibilityAttempt,
+        isFalse,
+      );
+      expect(buildOnlyEnv.routingDecision?.isVerifiedDoviP5Output, isFalse);
+      expect(buildOnlyEnv.mpvBuildCapability.hasBuildTimeLibdoviPath, isTrue);
+      expect(buildOnlyEnv.mpvBuildCapability.hasRuntimeVerifiedDoviRpu, isFalse);
+      expect(buildOnlyEnv.mpvBuildCapability.hasVerifiedDoviP5Output, isFalse);
+
+      final report = buildDoviP5SelfCheckReportJson(
+        environment: buildOnlyEnv,
+        telemetry: const DoviP5LiveTelemetrySnapshot(
+          activeKernel: FiraActivePlaybackKernel.androidMpvHdr10,
+          requestedKernel: FiraActivePlaybackKernel.androidMpvHdr10,
+          playbackStarted: true,
+        ),
+        evaluation: const DoviP5VerdictEvaluation(
+          verdict: DoviP5SelfCheckVerdict.misconfiguredOrUnverified,
+          visualResponse: DoviP5VisualCheckResponse.accurate,
+          recommendedActions: <DoviP5QuickActionKind>[],
+        ),
+      );
+      final capReport =
+          (report['environment'] as Map)['mpvBuildCapability'] as Map;
+      expect(capReport['hasBuildTimeLibdoviPath'], isTrue);
+      expect(capReport['hasRuntimeVerifiedDoviRpu'], isFalse);
+      expect(capReport['hasVerifiedDoviP5Output'], isFalse);
+      expect(
+        capReport['verificationLevel'],
+        MpvDoviVerificationLevel.buildTimeLibdoviAvailable.name,
+      );
+      buildOnlyRunner.dispose();
+    });
+
     test('materializeColorCardAsset writes bytes to temp cache and reuses file', () async {
       final tmp = await Directory.systemTemp.createTemp('fira_dovi_test_');
       addTearDown(() async {
@@ -1161,6 +1257,88 @@ void main() {
         find.byKey(const Key('dovi_wizard_confirm_accurate_btn')),
         findsOneWidget,
       );
+    });
+
+    testWidgets('Step 1 Probe view distinguishes build-only libdovi vs runtime RPU vs verified DoVi P5', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1024, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      // 1. Build-time libdovi only -> must say "libdovi (build only)", never Verified
+      await tester.pumpWidget(
+        _wrapWizard(
+          child: Scaffold(
+            body: SingleChildScrollView(
+              child: DoviP5ProbeStepView(
+                environment: _makeEnv(mpvCap: _verifiedManifestCap()),
+                isProbing: false,
+                onReprobe: () {},
+                onStartPlayback: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('libdovi (build only)'), findsOneWidget);
+      expect(find.text('Verified DoVi P5'), findsNothing);
+      expect(find.text('Runtime RPU'), findsNothing);
+
+      // 2. Runtime RPU verified (HDR output still unverified) -> "Runtime RPU"
+      await tester.pumpWidget(
+        _wrapWizard(
+          child: Scaffold(
+            body: SingleChildScrollView(
+              child: DoviP5ProbeStepView(
+                environment: _makeEnv(
+                  mpvCap: _verifiedManifestCap().copyWith(
+                    rpuRuntimeParsed: true,
+                    rpuApplied: true,
+                    reshapingVerified: true,
+                    pixelOutputVerified: true,
+                    hdrOutputVerified: false,
+                  ),
+                ),
+                isProbing: false,
+                onReprobe: () {},
+                onStartPlayback: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Runtime RPU'), findsOneWidget);
+      expect(find.text('Verified DoVi P5'), findsNothing);
+
+      // 3. Fully verified DoVi P5 HDR output -> "Verified DoVi P5"
+      await tester.pumpWidget(
+        _wrapWizard(
+          child: Scaffold(
+            body: SingleChildScrollView(
+              child: DoviP5ProbeStepView(
+                environment: _makeEnv(
+                  mpvCap: _verifiedManifestCap().copyWith(
+                    rpuRuntimeParsed: true,
+                    rpuApplied: true,
+                    reshapingVerified: true,
+                    pixelOutputVerified: true,
+                    hdrOutputVerified: true,
+                  ),
+                ),
+                isProbing: false,
+                onReprobe: () {},
+                onStartPlayback: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Verified DoVi P5'), findsOneWidget);
     });
 
     testWidgets('Wizard renders cleanly in Japanese (ja) and Traditional Chinese (zh-Hant)', (

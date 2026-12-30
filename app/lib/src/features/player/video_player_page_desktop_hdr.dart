@@ -377,31 +377,46 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
   ) async {
     final gen = _sessionController.generation;
     if (_teardown.isDisposed || !mounted) return;
-    final desired = await FiraPlaybackBackendResolver.resolveInitialKernelAsync(
-      mode: settings.playbackBackendMode,
-      isAndroid: !kIsWeb && Platform.isAndroid,
-      isDesktop: PcNativeHdrSurfaceController.isDesktopPlatform,
-      title: widget.target.title,
-      uri: _activeStreamUri,
-      container: widget.target.container,
-      opticalDisc: widget.opticalDisc,
-      externalSubtitles: _mergedExternalSubtitles,
-      dolbyVisionProfile:
-          _telemetryVN.value.dolbyVisionProfile ??
-          widget.target.dolbyVisionProfile,
-      dolbyVisionCompatId: widget.target.dolbyVisionCompatId,
-      autoWindowsHdr: settings.autoWindowsHdr,
-      windowsNativeHdrAvailable:
-          (!kIsWeb && Platform.isWindows && _isPcNativeHdrActive) ? true : null,
-      hasHdrOrDvHint: _hasLiveOrTargetHdrHint,
-    );
+    final doviCap = await _ensureDoviBuildCapability();
     if (_teardown.isDisposed ||
         !mounted ||
         !_sessionController.isCurrentGeneration(gen)) {
       return;
     }
-    if (desired != _activeKernel) {
-      await _switchPlaybackKernelLive(desired, reason: desired.shortTag);
+    final decision =
+        await FiraPlaybackBackendResolver.resolveInitialKernelDecisionAsync(
+          mode: settings.playbackBackendMode,
+          isAndroid: !kIsWeb && Platform.isAndroid,
+          isDesktop: PcNativeHdrSurfaceController.isDesktopPlatform,
+          title: widget.target.title,
+          uri: _activeStreamUri,
+          container: widget.target.container,
+          opticalDisc: widget.opticalDisc,
+          externalSubtitles: _mergedExternalSubtitles,
+          dolbyVisionProfile:
+              _telemetryVN.value.dolbyVisionProfile ??
+              widget.target.dolbyVisionProfile,
+          dolbyVisionCompatId: widget.target.dolbyVisionCompatId,
+          autoWindowsHdr: settings.autoWindowsHdr,
+          windowsNativeHdrAvailable:
+              (!kIsWeb && Platform.isWindows && _isPcNativeHdrActive)
+              ? true
+              : null,
+          hasHdrOrDvHint: _hasLiveOrTargetHdrHint,
+          doviBuildCapability: doviCap,
+        );
+    if (_teardown.isDisposed ||
+        !mounted ||
+        !_sessionController.isCurrentGeneration(gen)) {
+      return;
+    }
+    _recordDoviRoutingDecision(decision, sessionGen: gen);
+    if (decision.kernel != _activeKernel) {
+      await _switchPlaybackKernelLive(
+        decision.kernel,
+        reason: decision.kernel.shortTag,
+        routingDecision: decision,
+      );
     }
   }
 
@@ -459,33 +474,63 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
           activeSubtitleIsAss: activeSubIsAss,
         )) {
           if (isStale()) return;
+          final effectiveDvProfile =
+              snap.dolbyVisionProfile ?? widget.target.dolbyVisionProfile;
+          final media3Decision = FiraPlaybackRoutingDecision(
+            kernel: FiraActivePlaybackKernel.androidMedia3,
+            reason: effectiveDvProfile != null
+                ? 'Android Media3 hardware Dolby Vision P$effectiveDvProfile auto-escalation'
+                : 'Android Media3 native HDR10/HLG auto-escalation',
+            doviP5Confidence: effectiveDvProfile == 5
+                ? DoviP5OutputConfidence.platformNativeDovi
+                : DoviP5OutputConfidence.notApplicable,
+            mitigationTier: effectiveDvProfile != null
+                ? DoviP5MitigationTier.platformNativeDovi
+                : DoviP5MitigationTier.unmitigatedFallback,
+            doviBuildCapability: _effectiveDoviBuildCapability,
+          );
           await _switchPlaybackKernelLive(
             FiraActivePlaybackKernel.androidMedia3,
-            reason: (snap.dolbyVisionProfile ??
-                        widget.target.dolbyVisionProfile) !=
-                    null
+            reason: effectiveDvProfile != null
                 ? 'Media3 · Hardware Dolby Vision'
                 : 'Media3 · True 10-bit HDR',
+            routingDecision: media3Decision,
           );
           return;
         }
         if (!_isAndroidMpvHdrActive &&
-            !_hdrSurfaces.androidMpvHdrFallbackAttempted &&
-            await FiraPlaybackBackendResolver
-                .shouldAutoEscalateAndroidToMpvHdr10Async(
-              mode: settings.playbackBackendMode,
-              isAndroid: true,
-              alreadyHandedOff: _androidKernelHandedOff,
-              dolbyVisionProfile: snap.dolbyVisionProfile,
-              targetDolbyVisionProfile: widget.target.dolbyVisionProfile,
-              media3BlockedByOpticalOrAss: media3Blocked,
-            )) {
+            !_hdrSurfaces.androidMpvHdrFallbackAttempted) {
+          final doviCap = await _ensureDoviBuildCapability();
           if (isStale()) return;
-          await _switchPlaybackKernelLive(
-            FiraActivePlaybackKernel.androidMpvHdr10,
-            reason: 'libmpv · HDR10',
-          );
-          return;
+          final escalationDecision = await FiraPlaybackBackendResolver
+              .evaluateAndroidMpvHdr10EscalationAsync(
+                mode: settings.playbackBackendMode,
+                isAndroid: true,
+                alreadyHandedOff: _androidKernelHandedOff,
+                dolbyVisionProfile: snap.dolbyVisionProfile,
+                targetDolbyVisionProfile: widget.target.dolbyVisionProfile,
+                media3BlockedByOpticalOrAss: media3Blocked,
+                doviBuildCapability: doviCap,
+              );
+          if (isStale()) return;
+          if (escalationDecision.shouldEscalateToMpvHdr10) {
+            await _switchPlaybackKernelLive(
+              FiraActivePlaybackKernel.androidMpvHdr10,
+              reason: 'libmpv · HDR10',
+              routingDecision: escalationDecision,
+            );
+            return;
+          }
+          if (escalationDecision.blockedByMissingLibdoviCapability ||
+              escalationDecision.isExperimentalCompatibilityAttempt) {
+            _recordDoviRoutingDecision(escalationDecision, sessionGen: gen);
+            unawaited(
+              AppDiagnosticLog.instance.info(
+                'Player',
+                'Android DoVi P5 escalation gated: ${escalationDecision.reason}',
+              ),
+            );
+          }
         }
       }
 
@@ -509,9 +554,26 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
           colorMatrix: snap.colorMatrix ?? _videoParams.colormatrix,
         )) {
           if (isStale()) return;
+          final desktopDecision =
+              FiraPlaybackBackendResolver.resolveInitialKernelDecision(
+                mode: settings.playbackBackendMode,
+                isAndroid: false,
+                isDesktop: true,
+                isWindows: false,
+                title: widget.target.title,
+                uri: _activeStreamUri,
+                container: widget.target.container,
+                hasHdrOrDvHint: true,
+                dolbyVisionProfile:
+                    snap.dolbyVisionProfile ?? widget.target.dolbyVisionProfile,
+                dolbyVisionCompatId: widget.target.dolbyVisionCompatId,
+                desktopNativeHdrAvailable: true,
+                doviBuildCapability: _effectiveDoviBuildCapability,
+              );
           await _switchPlaybackKernelLive(
             FiraActivePlaybackKernel.pcNativeHdrMpv,
             reason: 'Native HDR10 · EDR',
+            routingDecision: desktopDecision,
           );
           return;
         }
@@ -528,18 +590,14 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
               settings: settings,
               preOpenDolbyVisionProfile: widget.target.dolbyVisionProfile,
               preferHdr10Output: _isAndroidMpvHdrActive,
-              buildCapabilityOverride: _hdrSurfaces.doviBuildCapability,
+              buildCapabilityOverride: _effectiveDoviBuildCapability,
               isCancelled: isStale,
             );
         if (isStale()) return;
         _hdrSurfaces.doviBuildCapability =
             outcome.buildCapability ?? _hdrSurfaces.doviBuildCapability;
         outcomeHandled = true;
-        _handleDoviP5FixOutcome(
-          outcome.result,
-          settings: settings,
-          buildCapability: outcome.buildCapability,
-        );
+        _handleDoviP5FixOutcome(outcome, settings: settings);
       } finally {
         if (!outcomeHandled &&
             !_androidDv5FixApplied &&

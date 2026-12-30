@@ -39,6 +39,9 @@ void main() {
       final mainKt = File(
         'android/app/src/main/kotlin/dev/fira/fira_player/MainActivity.kt',
       ).readAsStringSync();
+      final channelsKt = File(
+        'android/app/src/main/kotlin/dev/fira/fira_player/FiraMainActivityChannels.kt',
+      ).readAsStringSync();
       final afrKt = File(
         'android/app/src/main/kotlin/dev/fira/fira_player/FiraFrameRateController.kt',
       ).readAsStringSync();
@@ -46,8 +49,8 @@ void main() {
       expect(mainKt, contains('activity = this'));
       expect(mainKt, contains('videoSurfaceProvider'));
       expect(mainKt, contains('enableHighRefreshRate()'));
-      expect(mainKt, contains('"referer" to sniffer.lastSniffedReferer'));
-      expect(mainKt, contains('"userAgent" to sniffer.lastSniffedUserAgent'));
+      expect(channelsKt, contains('"referer" to sniffer.lastSniffedReferer'));
+      expect(channelsKt, contains('"userAgent" to sniffer.lastSniffedUserAgent'));
       expect(afrKt, contains('fun enableHighRefreshRate()'));
       expect(afrKt, contains('preferredDisplayModeId'));
       expect(afrKt, contains('supportedModes'));

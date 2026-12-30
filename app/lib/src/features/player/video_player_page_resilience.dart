@@ -431,13 +431,28 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
   }
 
   void _handleDoviP5FixOutcome(
-    DoviP5FixResult result, {
+    DoviP5FixOutcome outcome, {
     required PlayerEngineSettings settings,
-    MpvDoviBuildCapability? buildCapability,
   }) {
     if (_teardown.isDisposed || !mounted) return;
-    switch (result) {
+    final tier = outcome.mitigationTier;
+    final statusLabel = outcome.tierStatusLabel;
+    final isVerifiedOutput = outcome.hasVerifiedDoviP5Output;
+    final isExperimentalTier =
+        tier.isExperimental || outcome.isExperimentalFallback;
+
+    switch (outcome.result) {
       case DoviP5FixResult.none:
+        if (outcome.resolvedProfile == 5) {
+          _recordDoviP5FixOutcome(outcome);
+          final badgeGen = _sessionController.generation;
+          unawaited(
+            Future<void>.delayed(
+              const Duration(milliseconds: 250),
+              () => _refreshStartupFormatBadges(sessionGen: badgeGen),
+            ),
+          );
+        }
         if (!_androidDv5FixApplied &&
             settings.hwdecMode != FiraHwdecMode.software) {
           _hwdecWatcher.setSuppressed(false);
@@ -445,13 +460,14 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
         return;
       case DoviP5FixResult.cleanedUp:
         _androidDv5FixApplied = false;
+        _recordDoviP5FixOutcome(null);
         if (settings.hwdecMode != FiraHwdecMode.software) {
           _hwdecWatcher.setSuppressed(false);
         }
         unawaited(
           AppDiagnosticLog.instance.info(
             'Player',
-            'Removed stale Dolby Vision Profile 5 experimental GLSL shader',
+            outcome.diagnosticLogMessage,
           ),
         );
         return;
@@ -459,24 +475,27 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
         final firstTime = !_androidDv5FixApplied;
         _androidDv5FixApplied = true;
         _hwdecWatcher.setSuppressed(true);
-        final verifiedRpu = buildCapability?.hasVerifiedLibdoviRpu ?? false;
-        final capSummary =
-            buildCapability?.statusSummary ??
-            'unverified build (no capability manifest)';
+        _recordDoviP5FixOutcome(outcome);
         unawaited(
           AppDiagnosticLog.instance.info(
             'Player',
-            'Dolby Vision Profile 5 (IPTPQc2) detected: switched to vo=gpu-next + multi-threaded SW HEVC decode ($capSummary)',
+            'DoVi P5 gpu-next applied: tier=${tier.diagnosticTag}, '
+                'verifiedOutput=$isVerifiedOutput, status="$statusLabel" '
+                '(${outcome.diagnosticLogMessage})',
           ),
         );
         if (firstTime) {
           _showTransient(
             FiraTransientFeedback(
-              icon: Icons.hd_rounded,
-              label: verifiedRpu
-                  ? 'Dolby Vision P5 · gpu-next (libdovi)'
-                  : 'Dolby Vision P5 · gpu-next',
-              accentColor: FiraPalette.darkFlameGold,
+              icon: isVerifiedOutput
+                  ? Icons.verified_rounded
+                  : (isExperimentalTier
+                        ? Icons.science_outlined
+                        : Icons.hd_rounded),
+              label: statusLabel,
+              accentColor: isVerifiedOutput
+                  ? FiraPalette.darkFlameGold
+                  : FiraPalette.darkCinemaCyan,
             ),
           );
         }
@@ -501,6 +520,7 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
       case DoviP5FixResult.portableGlslShader:
         final firstTime = !_androidDv5FixApplied;
         _androidDv5FixApplied = true;
+        _recordDoviP5FixOutcome(outcome);
         if (!kIsWeb && Platform.isAndroid) {
           _hwdecWatcher.setSuppressed(true);
         } else if (settings.hwdecMode != FiraHwdecMode.software) {
@@ -509,15 +529,17 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
         unawaited(
           AppDiagnosticLog.instance.info(
             'Player',
-            'Dolby Vision Profile 5 (IPTPQc2) detected: attached experimental static IPT-PQ-c2 GLSL shader on vo=gpu (no frame-level RPU metadata)',
+            'DoVi P5 static shader attached: tier=${tier.diagnosticTag}, '
+                'verifiedOutput=$isVerifiedOutput, status="$statusLabel" '
+                '(${outcome.diagnosticLogMessage})',
           ),
         );
         if (firstTime) {
           _showTransient(
-            const FiraTransientFeedback(
-              icon: Icons.hd_rounded,
-              label: 'DoVi P5 · Experimental Shader',
-              accentColor: FiraPalette.darkFlameGold,
+            FiraTransientFeedback(
+              icon: Icons.science_outlined,
+              label: statusLabel,
+              accentColor: FiraPalette.darkCinemaCyan,
             ),
           );
         }
@@ -551,19 +573,34 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
         mounted &&
         !_teardown.isDisposed &&
         _sessionController.isCurrentGeneration(gen)) {
+      final fallbackOutcome = DoviP5FixOutcome(
+        result: DoviP5FixResult.portableGlslShader,
+        buildCapability: _effectiveDoviBuildCapability,
+        resolvedProfile: 5,
+        mitigationTier: DoviP5MitigationTier.experimentalStaticIptPqShader,
+        verificationLevel:
+            _effectiveDoviBuildCapability?.verificationLevel ??
+            MpvDoviVerificationLevel.unverified,
+        voCurrent: 'gpu',
+        isAndroid: !kIsWeb && Platform.isAndroid,
+        diagnosticNote:
+            'vo=gpu-next unavailable after VO reinit: attached experimental static DoVi P5 GLSL shader on vo=gpu (no frame-level RPU metadata)',
+      );
+      _recordDoviP5FixOutcome(fallbackOutcome, sessionGen: gen);
       unawaited(
         AppDiagnosticLog.instance.info(
           'Player',
-          'vo=gpu-next unavailable after VO reinit: attached experimental static DoVi P5 GLSL shader on vo=gpu (no frame-level RPU metadata)',
+          fallbackOutcome.diagnosticLogMessage,
         ),
       );
       _showTransient(
-        const FiraTransientFeedback(
-          icon: Icons.hd_rounded,
-          label: 'DoVi P5 · Experimental Shader',
-          accentColor: FiraPalette.darkFlameGold,
+        FiraTransientFeedback(
+          icon: Icons.science_outlined,
+          label: fallbackOutcome.tierStatusLabel,
+          accentColor: FiraPalette.darkCinemaCyan,
         ),
       );
+      unawaited(_refreshStartupFormatBadges(sessionGen: gen));
     }
   }
 }

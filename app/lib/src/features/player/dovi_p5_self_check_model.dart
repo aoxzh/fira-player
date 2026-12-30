@@ -175,6 +175,7 @@ class DoviP5EnvironmentSnapshot {
     required this.desktopHdrCapability,
     required this.resolvedKernel,
     required this.engineSettings,
+    this.routingDecision,
   });
 
   final String platform;
@@ -186,6 +187,7 @@ class DoviP5EnvironmentSnapshot {
   final DesktopHdrCapability desktopHdrCapability;
   final FiraActivePlaybackKernel resolvedKernel;
   final PlayerEngineSettings engineSettings;
+  final FiraPlaybackRoutingDecision? routingDecision;
 
   /// Number of required `libdovi` RPU symbols recorded present in the manifest.
   int get presentRpuSymbolCount => kRequiredLibdoviRpuSymbols
@@ -747,6 +749,19 @@ Map<String, dynamic> buildDoviP5SelfCheckReportJson({
     'environment': <String, dynamic>{
       'platform': environment.platform,
       'resolvedKernel': environment.resolvedKernel.name,
+      if (environment.routingDecision != null)
+        'routingDecision': <String, dynamic>{
+          'doviP5Confidence':
+              environment.routingDecision!.doviP5Confidence.name,
+          'mitigationTier':
+              environment.routingDecision!.mitigationTier.diagnosticTag,
+          'isExperimentalCompatibilityAttempt':
+              environment.routingDecision!.isExperimentalCompatibilityAttempt,
+          'blockedByMissingLibdoviCapability':
+              environment.routingDecision!.blockedByMissingLibdoviCapability,
+          'isVerifiedDoviP5Output':
+              environment.routingDecision!.isVerifiedDoviP5Output,
+        },
       'mpvBuildCapability': <String, dynamic>{
         'schema': cap.schema,
         'manifestPresent': cap.manifestPresent,
@@ -754,6 +769,11 @@ Map<String, dynamic> buildDoviP5SelfCheckReportJson({
         'plHaveLibdovi': cap.libplaceboLibdoviEnabled,
         'libdoviVersion': cap.libdoviVersion,
         'hasAllRequiredRpuSymbols': cap.hasAllRequiredRpuSymbols,
+        'hasBuildTimeLibdoviPath': cap.hasBuildTimeLibdoviPath,
+        'hasRuntimeVerifiedDoviRpu': cap.hasRuntimeVerifiedDoviRpu,
+        'hasVerifiedDoviP5Output': cap.hasVerifiedDoviP5Output,
+        'verificationLevel': cap.verificationLevel.name,
+        'statusSummary': cap.statusSummary,
         'rpuSymbols': <String, bool>{
           for (final sym in kRequiredLibdoviRpuSymbols)
             sym: cap.libdoviRpuSymbols[sym] == true,

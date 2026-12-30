@@ -449,18 +449,18 @@ void main() {
       expect(hdrEq.localizedNotice(const Locale('zh')), contains('libmpv'));
     });
 
-    test('Kotlin FiraMedia3Controller wires PixelCopy, mirror, pan clamping, capabilities, and zero GPL filters', () {
-      final kt = File(
-        'android/app/src/main/kotlin/dev/fira/fira_player/FiraMedia3Controller.kt',
-      ).readAsStringSync();
-      expect(kt, contains('"setVideoMirror"'));
-      expect(kt, contains('"setVideoPan"'));
-      expect(kt, contains('"getCapabilities"'));
-      expect(kt, contains('"captureScreenshot"'));
-      expect(kt, contains('PixelCopy.request'));
-      expect(kt, contains('((safeZoom - 1f) / 2f).coerceAtLeast(0f)'));
-      expect(kt, contains('DRM_PROTECTED'));
-      expect(kt, contains('SURFACE_NOT_READY'));
+    test('Kotlin FiraMedia3Controller modules wire PixelCopy, mirror, pan clamping, capabilities, and zero GPL filters', () {
+      const base = 'android/app/src/main/kotlin/dev/fira/fira_player';
+      final routerKt = File('$base/FiraMedia3MethodRouter.kt').readAsStringSync();
+      final videoPresKt = File('$base/FiraMedia3VideoPresentation.kt').readAsStringSync();
+      expect(routerKt, contains('"setVideoMirror"'));
+      expect(routerKt, contains('"setVideoPan"'));
+      expect(routerKt, contains('"getCapabilities"'));
+      expect(routerKt, contains('"captureScreenshot"'));
+      expect(videoPresKt, contains('PixelCopy.request'));
+      expect(videoPresKt, contains('((safeZoom - 1f) / 2f).coerceAtLeast(0f)'));
+      expect(videoPresKt, contains('DRM_PROTECTED'));
+      expect(videoPresKt, contains('SURFACE_NOT_READY'));
 
       // LGPL compliance guard across all WS-1 files (zero GPL-only filters).
       for (final path in [

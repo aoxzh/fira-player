@@ -432,6 +432,12 @@ void main() {
       () {
         const base = 'android/app/src/main/kotlin/dev/fira/fira_player';
         final controllerKt = File('$base/FiraMedia3Controller.kt').readAsStringSync();
+        final audioPipelineKt = File('$base/FiraMedia3AudioPipeline.kt').readAsStringSync();
+        final cacheSourceKt = File('$base/FiraMedia3CacheAndSource.kt').readAsStringSync();
+        final methodRouterKt = File('$base/FiraMedia3MethodRouter.kt').readAsStringSync();
+        final telemetryKt = File('$base/FiraMedia3TelemetryCollector.kt').readAsStringSync();
+        final trackMgrKt = File('$base/FiraMedia3TrackManager.kt').readAsStringSync();
+        final videoPresKt = File('$base/FiraMedia3VideoPresentation.kt').readAsStringSync();
         final httpKt = File('$base/FiraMedia3HttpClientFactory.kt').readAsStringSync();
         final delayKt = File('$base/FiraAudioDelayProcessor.kt').readAsStringSync();
         final fxKt = File('$base/FiraMedia3AudioEffects.kt').readAsStringSync();
@@ -444,12 +450,13 @@ void main() {
         expect(httpKt, contains('ConnectionPool'));
         expect(httpKt, contains('allowInsecureTls'));
         expect(controllerKt, isNot(contains('DefaultHttpDataSource')));
-        expect(controllerKt, contains('FiraMedia3HttpClientHolder.createDataSourceFactory'));
+        expect(cacheSourceKt, isNot(contains('DefaultHttpDataSource')));
+        expect(cacheSourceKt, contains('FiraMedia3HttpClientHolder.createDataSourceFactory'));
 
         // P0-3: EXTENSION_RENDERER_MODE_ON + DefaultAudioSink + AudioCapabilities + AudioOffloadPreferences
-        expect(controllerKt, contains('EXTENSION_RENDERER_MODE_ON'));
-        expect(controllerKt, contains('override fun buildAudioSink'));
-        expect(controllerKt, contains('DefaultAudioSink.Builder'));
+        expect(audioPipelineKt, contains('EXTENSION_RENDERER_MODE_ON'));
+        expect(audioPipelineKt, contains('override fun buildAudioSink'));
+        expect(audioPipelineKt, contains('DefaultAudioSink.Builder'));
         expect(fxKt, contains('AudioCapabilities.getCapabilities'));
         expect(fxKt, contains('AudioOffloadPreferences'));
 
@@ -457,36 +464,36 @@ void main() {
         expect(fxKt, contains('DynamicsProcessing'));
         expect(fxKt, contains('Build.VERSION_CODES.P'));
         expect(fxKt, contains('2500f'));
-        expect(controllerKt, contains('"setAudioEnhance"'));
+        expect(methodRouterKt, contains('"setAudioEnhance"'));
 
         // P0-4: BaseAudioProcessor ring-buffer audio sync delay
         expect(delayKt, contains('BaseAudioProcessor'));
         expect(delayKt, contains('ringBuffer'));
         expect(delayKt, contains('override fun onFlush()'));
-        expect(controllerKt, contains('"setAudioDelayMs"'));
+        expect(methodRouterKt, contains('"setAudioDelayMs"'));
 
         // P0-4: Subtitle delay + Frame-step
         expect(subSyncKt, contains('SubtitleParser.Factory'));
         expect(subSyncKt, contains('CuesWithTiming'));
-        expect(controllerKt, contains('"setSubtitleDelayMs"'));
-        expect(controllerKt, contains('"stepFrame"'));
+        expect(methodRouterKt, contains('"setSubtitleDelayMs"'));
+        expect(methodRouterKt, contains('"stepFrame"'));
         expect(controllerKt, contains('SeekParameters.EXACT'));
 
         // P0-4: DefaultBandwidthMeter + AnalyticsListener live telemetry
-        expect(controllerKt, contains('DefaultBandwidthMeter'));
-        expect(controllerKt, contains('onBandwidthEstimate'));
-        expect(controllerKt, contains('onDroppedVideoFrames'));
-        expect(controllerKt, contains('onVideoInputFormatChanged'));
-        expect(controllerKt, contains('onAudioInputFormatChanged'));
-        expect(controllerKt, contains('"cacheSpeedBps"'));
-        expect(controllerKt, contains('"cacheDurationSec"'));
+        expect(audioPipelineKt, contains('DefaultBandwidthMeter'));
+        expect(telemetryKt, contains('onBandwidthEstimate'));
+        expect(telemetryKt, contains('onDroppedVideoFrames'));
+        expect(telemetryKt, contains('onVideoInputFormatChanged'));
+        expect(telemetryKt, contains('onAudioInputFormatChanged'));
+        expect(videoPresKt, contains('"cacheSpeedBps"'));
+        expect(videoPresKt, contains('"cacheDurationSec"'));
 
         // Slice C & Slice B #4 (#231): loopback SimpleCache exclusion, MediaItem.SubtitleConfiguration,
         // zero-reload external sub switch, safe HDR/DV Surface recovery, and Android wid guard
-        expect(controllerKt, contains('host == "127.0.0.1"'));
-        expect(controllerKt, contains('setSubtitleConfigurations(subConfigs)'));
-        expect(controllerKt, contains('selectLoadedExternalSubtitleWithoutReload'));
-        expect(controllerKt, contains('selectedExternalSubUri'));
+        expect(cacheSourceKt, contains('host == "127.0.0.1"'));
+        expect(cacheSourceKt, contains('setSubtitleConfigurations(subConfigs)'));
+        expect(trackMgrKt, contains('selectLoadedExternalSubtitleWithoutReload'));
+        expect(methodRouterKt, contains('selectedExternalSubUri'));
         expect(controllerKt, contains('exo.setVideoSurfaceView(sv)'));
         final nativeBackendDart = File(
           'lib/src/features/player/video_player_page_native_backend.dart',
@@ -502,7 +509,7 @@ void main() {
         expect(chapKt, contains('if (dataEnd <= pos) break'));
         expect(chapKt, contains('val allOnes = (1L shl (7 * length)) - 1L'));
         expect(chapKt, contains('if (offset > 0L && resp.code != 206) return null'));
-        expect(controllerKt, contains('"chapters"'));
+        expect(telemetryKt, contains('"chapters"'));
       },
     );
   });
