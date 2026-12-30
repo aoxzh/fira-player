@@ -98,13 +98,21 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
     PlayerEngineSettings s, {
     required String trigger,
     bool probe = false,
-    int? sessionGen,
   }) {
-    final gen = sessionGen ?? _sessionController.generation;
-    bool isStillCurrent() =>
+    final capturedUri = _activeStreamUri;
+    final capturedPreset = _qualityPreset;
+    // Decouple Auto-HDR liveness from kernel-switch generation bumps so
+    // escalating `libmpvTexture -> pcNativeHdrMpv` never triggers a rollback
+    // inside an in-flight `ensureEnabledForHdrPlayback`, while still rolling
+    // back on dispose, episode/quality switch, or user disabling autoWindowsHdr.
+    bool isStreamAlive() =>
         !_teardown.isDisposed &&
         mounted &&
-        _sessionController.isCurrentGeneration(gen);
+        !_handingOffToReplacement &&
+        !_switchingEpisode &&
+        _activeStreamUri == capturedUri &&
+        _qualityPreset == capturedPreset &&
+        ref.read(playerEngineSettingsProvider).autoWindowsHdr;
     return (_pcNativeHdr ??= PcNativeHdrSurfaceController(
       onHdrCapabilityChanged: _onDesktopHdrCapabilityChanged,
     )).runWindowsAutoHdr(
@@ -112,7 +120,7 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
       probe: probe,
       autoWindowsHdr: s.autoWindowsHdr,
       player: _player,
-      isActive: isStillCurrent,
+      isActive: isStreamAlive,
       updateColorspaceHint: () => _isPcNativeHdrActive,
       gammaHint: () => _videoParams.gamma,
       colorMatrixHint: () => _videoParams.colormatrix,
@@ -128,7 +136,7 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
             : AppDiagnosticLog.instance.info('Player', m),
       ),
       onChanged: () {
-        if (_isPcNativeHdrActive && isStillCurrent()) {
+        if (_isPcNativeHdrActive && isStreamAlive()) {
           _telemetryVN.value = _decorateLibmpvTelemetry(_telemetryVN.value);
         }
         _showTransient(
@@ -140,17 +148,19 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
         );
       },
       onRestoredToSdr: () {
-        if (!isStillCurrent()) return;
+        if (!isStreamAlive()) return;
         if (_isPcNativeHdrActive) {
           _telemetryVN.value = _decorateLibmpvTelemetry(_telemetryVN.value);
           final currentSettings = ref.read(playerEngineSettingsProvider);
           if (currentSettings.playbackBackendMode ==
                   FiraPlaybackBackendMode.auto &&
               !_switchingKernel) {
+            _androidKernelHandedOff = false;
             unawaited(
               _switchPlaybackKernelLive(
                 FiraActivePlaybackKernel.libmpvTexture,
                 reason: 'libmpv SDR',
+                markHandedOff: false,
               ),
             );
           }
@@ -159,24 +169,25 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
     );
   }
 
-  void _scheduleWinAutoHdrProbe(
-    PlayerEngineSettings engineSettings, {
-    required int sessionGen,
-  }) {
+  void _scheduleWinAutoHdrProbe(PlayerEngineSettings engineSettings) {
     if (kIsWeb || !Platform.isWindows || !engineSettings.autoWindowsHdr) {
       return;
     }
+    final capturedUri = _activeStreamUri;
+    final capturedPreset = _qualityPreset;
     unawaited(
       _triggerWinAutoHdr(
         engineSettings,
         trigger: 'probed',
         probe: true,
-        sessionGen: sessionGen,
       ).then((hdrActive) {
         if (!hdrActive ||
             _teardown.isDisposed ||
             !mounted ||
-            !_sessionController.isCurrentGeneration(sessionGen) ||
+            _handingOffToReplacement ||
+            _switchingEpisode ||
+            _activeStreamUri != capturedUri ||
+            _qualityPreset != capturedPreset ||
             _isPcNativeHdrActive ||
             _switchingKernel ||
             _hdrSurfaces.pcNativeHdrFallbackAttempted) {
@@ -184,11 +195,12 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
         }
         final latestSettings = ref.read(playerEngineSettingsProvider);
         if (latestSettings.playbackBackendMode ==
-            FiraPlaybackBackendMode.auto) {
+                FiraPlaybackBackendMode.auto &&
+            latestSettings.autoWindowsHdr) {
           unawaited(
             _maybeApplyAndroidDolbyVisionProfile5Fix(
               forceRecheck: true,
-              sessionGen: sessionGen,
+              sessionGen: _sessionController.generation,
             ),
           );
         }
@@ -285,9 +297,11 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
       if (settings.playbackBackendMode == FiraPlaybackBackendMode.auto &&
           _isPcNativeHdrActive &&
           !_switchingKernel) {
+        _androidKernelHandedOff = false;
         await _switchPlaybackKernelLive(
           FiraActivePlaybackKernel.libmpvTexture,
           reason: 'libmpv SDR',
+          markHandedOff: false,
         );
       }
       return;
@@ -304,14 +318,10 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
           container: widget.target.container,
         );
     if (settings.autoWindowsHdr && looksHdr) {
-      await _triggerWinAutoHdr(
-        settings,
-        trigger: 'hint',
-        sessionGen: sessionGen,
-      );
+      await _triggerWinAutoHdr(settings, trigger: 'hint');
       if (isStale()) return;
     }
-    _scheduleWinAutoHdrProbe(settings, sessionGen: sessionGen);
+    _scheduleWinAutoHdrProbe(settings);
     if (settings.playbackBackendMode == FiraPlaybackBackendMode.auto &&
         !_isPcNativeHdrActive &&
         !_switchingKernel) {
@@ -733,35 +743,62 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
         }
       }
 
-      if (!kIsWeb &&
-          Platform.isWindows &&
-          forceRecheck &&
-          !settings.autoWindowsHdr &&
-          (_pcNativeHdr?.enabledWindowsHdr ?? false)) {
-        final subStyle = ref.read(subtitleStyleConfigProvider);
-        final restored = await _pcNativeHdr!.restoreForSdrPlayback(
-          player: _player,
-          updateColorspaceHint: _isPcNativeHdrActive,
-          baseSubtitleLuminance: subStyle.luminance,
-          formatMpvSubColor: (l) =>
-              formatMpvColor(subStyle.colorPreset.color, luminance: l),
-          onLog: (lv, m) => unawaited(
-            lv == 'warn'
-                ? AppDiagnosticLog.instance.warn('Player', m)
-                : AppDiagnosticLog.instance.info('Player', m),
-          ),
-          trigger: 'settings_disabled',
-        );
-        if (isStale()) return;
-        if (restored && _isPcNativeHdrActive) {
-          _telemetryVN.value = _decorateLibmpvTelemetry(_telemetryVN.value);
-          if (settings.playbackBackendMode == FiraPlaybackBackendMode.auto) {
-            await _switchPlaybackKernelLive(
-              FiraActivePlaybackKernel.libmpvTexture,
-              reason: 'libmpv SDR',
-            );
-            return;
+      if (!kIsWeb && Platform.isWindows && forceRecheck) {
+        if (!settings.autoWindowsHdr &&
+            (_pcNativeHdr?.enabledWindowsHdr ?? false)) {
+          final subStyle = ref.read(subtitleStyleConfigProvider);
+          final restored = await _pcNativeHdr!.restoreForSdrPlayback(
+            player: _player,
+            updateColorspaceHint: _isPcNativeHdrActive,
+            baseSubtitleLuminance: subStyle.luminance,
+            formatMpvSubColor: (l) =>
+                formatMpvColor(subStyle.colorPreset.color, luminance: l),
+            onLog: (lv, m) => unawaited(
+              lv == 'warn'
+                  ? AppDiagnosticLog.instance.warn('Player', m)
+                  : AppDiagnosticLog.instance.info('Player', m),
+            ),
+            trigger: 'settings_disabled',
+          );
+          if (isStale()) return;
+          if (restored && _isPcNativeHdrActive) {
+            _telemetryVN.value = _decorateLibmpvTelemetry(_telemetryVN.value);
+            if (settings.playbackBackendMode == FiraPlaybackBackendMode.auto) {
+              _androidKernelHandedOff = false;
+              await _switchPlaybackKernelLive(
+                FiraActivePlaybackKernel.libmpvTexture,
+                reason: 'libmpv SDR',
+                markHandedOff: false,
+              );
+              return;
+            }
           }
+        } else if (settings.autoWindowsHdr &&
+            _isPcNativeHdrActive &&
+            !(_pcNativeHdr?.attachment?.hdrDisplayActive ?? false)) {
+          // User toggled autoWindowsHdr ON in Settings while already attached
+          // on pcNativeHdrMpv (e.g. explicit nativeHdr mode with OS HDR OFF).
+          final isHdr =
+              _hasLiveOrTargetHdrHint ||
+              (await PcNativeHdrSurfaceController.probeVideoHdrSignal(
+                    _player,
+                    gammaHint: _videoParams.gamma,
+                    colorMatrixHint: _videoParams.colormatrix,
+                  ) ??
+                  false);
+          if (isStale()) return;
+          if (isHdr) {
+            await _triggerWinAutoHdr(settings, trigger: 'settings_enabled');
+            if (isStale()) return;
+          }
+        } else if (settings.autoWindowsHdr &&
+            !_isPcNativeHdrActive &&
+            !_hdrSurfaces.pcNativeHdrFallbackAttempted &&
+            settings.playbackBackendMode == FiraPlaybackBackendMode.auto) {
+          // Allow re-escalation if the user re-enabled autoWindowsHdr after
+          // an earlier kernel handoff (only pcNativeHdrFallbackAttempted blocks
+          // after an actual Windows native HDR attach/bind failure).
+          _androidKernelHandedOff = false;
         }
       }
 
@@ -802,7 +839,6 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
             final hdrActive = await _triggerWinAutoHdr(
               settings,
               trigger: 'probed',
-              sessionGen: gen,
             );
             if (isStale()) return;
             if (!hdrActive) {

@@ -447,9 +447,11 @@ class PcNativeHdrSurfaceController {
     }
   }
 
-  bool _shouldSyncWindowsSwapchain(bool updateColorspaceHint) =>
-      updateColorspaceHint ||
-      (_attachment != null && !_attachment!.isRenderApi && _hdrEnabledOnAttach);
+  bool _shouldSyncWindowsSwapchain(bool updateColorspaceHint) {
+    final att = _attachment;
+    if (att != null && !att.isRenderApi) return _hdrEnabledOnAttach;
+    return updateColorspaceHint;
+  }
 
   Future<void> _syncWindowsHdrSwapchainProperties(Player player) async {
     await _setMpvProp(player, 'd3d11-output-csp', 'auto');
@@ -545,7 +547,7 @@ class PcNativeHdrSurfaceController {
         if (_enabledWindowsHdr) {
           final restored = await restoreForSdrPlayback(
             player: player,
-            updateColorspaceHint: true,
+            updateColorspaceHint: updateColorspaceHint?.call() ?? true,
             baseSubtitleLuminance: baseSubtitleLuminance?.call(),
             formatMpvSubColor: formatMpvSubColor,
             onLog: onLog,

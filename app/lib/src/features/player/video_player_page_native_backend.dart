@@ -122,7 +122,6 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       final hdrActive = await _triggerWinAutoHdr(
         engineSettings,
         trigger: 'hint',
-        sessionGen: gen,
       );
       if (isStale()) return false;
       if (!hdrActive &&
@@ -194,7 +193,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       _ensureTextureVideoController(engineSettings);
     }
     if (isWinAutoHdr) {
-      _scheduleWinAutoHdrProbe(engineSettings, sessionGen: gen);
+      _scheduleWinAutoHdrProbe(engineSettings);
     }
     return false;
   }
@@ -522,6 +521,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
     String? reason,
     SubtitleTrack? pendingSubtitleTrack,
     FiraPlaybackRoutingDecision? routingDecision,
+    bool markHandedOff = true,
   }) async {
     if (_teardown.isDisposed ||
         !mounted ||
@@ -564,6 +564,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       targetKernel: nextKernel,
       reason: reason ?? 'kernel_${nextKernel.name}',
       routingDecision: routingDecision,
+      markHandedOff: markHandedOff,
     );
     if (routingDecision?.doviBuildCapability != null) {
       _hdrSurfaces.doviBuildCapability = routingDecision!.doviBuildCapability;
@@ -657,11 +658,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
                         colorMatrixHint: _videoParams.colormatrix,
                       ) ??
                       false))) {
-            await _triggerWinAutoHdr(
-              engineSettings,
-              trigger: 'switch',
-              sessionGen: gen,
-            );
+            await _triggerWinAutoHdr(engineSettings, trigger: 'switch');
             if (isStale()) return;
           }
           final ok = await _tryStartPcNativeHdrSurface(engineSettings);

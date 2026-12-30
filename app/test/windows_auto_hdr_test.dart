@@ -855,6 +855,91 @@ void main() {
       await ctrl.detachFromPlayer(player);
     });
 
+    test('Gap 2/3 hardening: Reinhard hdrEnabled=false blocks swapchain HDR hint and probe SDR restore honors updateColorspaceHint=false', () async {
+      var osHdrActive = false;
+      final mpvWrites = <String>[];
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            calls.add(call);
+            switch (call.method) {
+              case 'attach':
+                return <String, dynamic>{
+                  'supported': true,
+                  'wid': 3333,
+                  'backend': 'd3d11',
+                  'renderMode': 'wid',
+                  'hdrDisplayActive': osHdrActive,
+                  'hdrSupported': true,
+                };
+              case 'queryHdrCapability':
+                return <String, dynamic>{
+                  'supported': true,
+                  'active': osHdrActive,
+                  'sdrWhiteNits': osHdrActive ? 240.0 : 0.0,
+                };
+              case 'setWindowsHdr':
+                osHdrActive = true;
+                return <String, dynamic>{
+                  'ok': true,
+                  'active': true,
+                  'changed': true,
+                  'strategy': 'set_hdr_state_v2',
+                  'sdrWhiteNits': 240.0,
+                };
+              case 'restoreWindowsHdr':
+                osHdrActive = false;
+                return true;
+              case 'detach':
+                return true;
+              default:
+                return null;
+            }
+          });
+
+      final player = _FakePlayer();
+      final ctrl = PcNativeHdrSurfaceController(
+        channel: channel,
+        isWindowsOverride: true,
+        setPropertyOverride: (k, v) async => mpvWrites.add('$k=$v'),
+      );
+
+      // Attach with hdrEnabled: false (Reinhard tone-mapping)
+      await ctrl.attach(hdrEnabled: false);
+      expect(ctrl.hdrOutputVerified, isFalse);
+
+      // Even with updateColorspaceHint: true, Reinhard attach must NOT force target-colorspace-hint=yes
+      final res = await ctrl.ensureEnabledForHdrPlayback(
+        trigger: 'probed',
+        isActive: () => true,
+        player: player,
+        updateColorspaceHint: true,
+      );
+      expect(res.active, isTrue);
+      expect(ctrl.attachment!.hdrDisplayActive, isTrue);
+      expect(ctrl.hdrOutputVerified, isFalse);
+      expect(mpvWrites, isEmpty);
+
+      // Probed SDR restore honors updateColorspaceHint: () => false (restores OS HDR + sub-color without redundant colorspace write)
+      final sdrRes = await ctrl.probeAndEnableForHdrPlayback(
+        player: player,
+        isActive: () => true,
+        gammaHint: () => 'bt.1886',
+        colorMatrixHint: () => 'bt.709',
+        updateColorspaceHint: () => false,
+        baseSubtitleLuminance: () => 0.85,
+        formatMpvSubColor: (lum) => 'lum:${lum.toStringAsFixed(2)}',
+        delays: const [Duration.zero],
+      );
+      expect(sdrRes.active, isFalse);
+      expect(sdrRes.changed, isTrue);
+      expect(osHdrActive, isFalse);
+      expect(ctrl.attachment!.hdrDisplayActive, isFalse);
+      expect(mpvWrites, equals(['sub-color=lum:0.85']));
+
+      await ctrl.detachFromPlayer(player);
+    });
+
     test('Gap 1: Windows auto routes HDR10/HLG/DV via desktopHdrChannel and keeps SDR on libmpvTexture', () async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, (call) async {
