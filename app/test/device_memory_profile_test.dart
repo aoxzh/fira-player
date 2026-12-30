@@ -3,6 +3,7 @@ import 'package:fira_player/src/features/player/player_engine.dart';
 import 'package:fira_player/src/features/player/subtitle_pgs_probe.dart';
 import 'package:fira_player/src/features/settings/playback_engine_card.dart';
 import 'package:fira_player/src/l10n/generated/app_localizations.dart';
+import 'package:fira_player/src/platform/memory_budget.dart';
 import 'package:fira_player/src/theme/theme.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -68,7 +69,26 @@ void main() {
       expect(desktop.memoryTier, FiraDeviceMemoryTier.highRam);
       expect(desktop.isConstrained, isFalse);
       expect(desktop.budget.mpvDemuxerMaxMb, 256);
-      expect(desktop.budget.imageCacheMaxBytes, 150 * 1024 * 1024);
+      expect(
+        desktop.budget.imageCacheMaxBytes,
+        FiraMemoryBudget.desktopImageCacheMaxBytes,
+      );
+      expect(
+        desktop.budget.imageCacheMaxEntries,
+        FiraMemoryBudget.desktopImageCacheMaxEntries,
+      );
+
+      final desktopCache = ImageCache();
+      FiraMemoryBudget.configureImageCache(
+        cache: desktopCache,
+        isDesktopOverride: true,
+      );
+      FiraDeviceProfileClient.applyImageCacheBudget(
+        desktop,
+        imageCacheOverride: desktopCache,
+      );
+      expect(desktopCache.maximumSizeBytes, 44 << 20);
+      expect(desktopCache.maximumSize, 180);
     });
 
     test('FiraDeviceProfileClient.probe falls back safely on non-Android and channel failures', () async {

@@ -40,6 +40,23 @@ class FiraMemoryBudget {
         : mobileImageCacheMaxBytes;
   }
 
+  /// Releases idle decoded poster/backdrop bitmaps when entering video playback
+  /// so poster-wall rasters do not remain pinned in RAM during 4K HDR playback.
+  static void trimForVideoPlayback({ImageCache? cache}) {
+    if (cache != null) {
+      cache.clear();
+      cache.clearLiveImages();
+      return;
+    }
+    try {
+      final target = PaintingBinding.instance.imageCache;
+      target.clear();
+      target.clearLiveImages();
+    } catch (_) {
+      // Safe no-op if Flutter binding is not initialized in pure-Dart tests.
+    }
+  }
+
   /// Releases cached decoded bitmaps when the app is hidden or paused.
   static void trimImageCacheOnBackground({ImageCache? cache}) {
     final target = cache ?? PaintingBinding.instance.imageCache;

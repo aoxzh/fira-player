@@ -25,6 +25,8 @@ import 'package:media_kit/generated/libmpv/bindings.dart' as generated;
 import 'media_kit_lazy_init.dart';
 import 'player_seekbar_track.dart';
 
+part 'live_thumbnail_preview_worker.dart';
+
 /// Encodes raw 32-bit BGRA / BGR0 pixels (as returned by libmpv `screenshot-raw`)
 /// into a standard uncompressed 24-bit top-down Windows BMP (`Uint8List`) that
 /// Flutter's `Image.memory` decodes natively in < 1ms with zero alpha artifacts.
@@ -105,6 +107,66 @@ List<MapEntry<String, String>> buildMpvThumbnailHeaderOptions(
   return options;
 }
 
+/// Builds the isolated software thumbnail worker's libmpv options.
+///
+/// Uses `vd-lavc-threads=1` to avoid software 4K HEVC frame-threading DPB
+/// bloat and `demuxer-max-back-bytes=0` since single-keyframe snapshots do not
+/// need a backward seek cache.
+Map<String, String> buildMpvThumbnailWorkerOptions({required bool isNetwork}) {
+  return <String, String>{
+    'config': 'no',
+    'terminal': 'no',
+    'input-default-bindings': 'no',
+    'input-vo-keyboard': 'no',
+    'load-scripts': 'no',
+    'osc': 'no',
+    'load-stats-overlay': 'no',
+    'load-console': 'no',
+    'load-commands': 'no',
+    'load-auto-profiles': 'no',
+    'load-select': 'no',
+    'load-context-menu': 'no',
+    'load-positioning': 'no',
+    'ytdl': 'no',
+    'access-references': 'no',
+    'autoload-files': 'no',
+    'sub-auto': 'no',
+    'audio': 'no',
+    'aid': 'no',
+    'sid': 'no',
+    'vid': 'auto',
+    'osd-level': '0',
+    'pause': 'yes',
+    'keep-open': 'yes',
+    'idle': 'yes',
+    'hwdec': 'no',
+    'vo': 'null',
+    'screenshot-sw': 'yes',
+    'vd-lavc-threads': '1',
+    'vd-lavc-skiploopfilter': 'all',
+    'vd-lavc-fast': 'yes',
+    'demuxer-max-back-bytes': '0',
+    'sws-scaler': 'fast-bilinear',
+    'sws-fast': 'yes',
+    'vf':
+        'lavfi=[scale=320:180:force_original_aspect_ratio=decrease:force_divisible_by=2]',
+    if (isNetwork) ...const <String, String>{
+      'cache': 'yes',
+      'demuxer-max-bytes': '4MiB',
+      'demuxer-readahead-secs': '2',
+      'network-timeout': '8',
+      'load-unsafe-playlists': 'yes',
+      'demuxer-lavf-o':
+          'seg_max_retry=3,strict=experimental,allowed_extensions=ALL,'
+          'protocol_whitelist=[file,http,https,tcp,tls,crypto,data,pipe,rtmp,rtsp,udp,rtp]',
+    } else ...const <String, String>{
+      'cache': 'no',
+      'demuxer-max-bytes': '256KiB',
+      'demuxer-readahead-secs': '0',
+    },
+  };
+}
+
 /// Abstract headless frame extractor (injectable for pure-Dart unit tests).
 abstract class LiveThumbnailFrameExtractor {
   Future<void> ensureOpened(String uri, {Map<String, String>? httpHeaders});
@@ -112,8 +174,21 @@ abstract class LiveThumbnailFrameExtractor {
   Future<void> dispose();
 }
 
+/// Optional capability for extractors that can tear down their background
+/// worker / native handle on idle and transparently reopen on next hover.
+abstract interface class IdleReleasableThumbnailExtractor
+    implements LiveThumbnailFrameExtractor {
+  Future<void> releaseWorker();
+}
+
+void _ignoreError(void Function() fn) {
+  try {
+    fn();
+  } catch (_) {}
+}
+
 /// Isolated background-Isolate libmpv frame extractor (HC-Player ThumbnailBridge).
-class MpvLiveThumbnailExtractor implements LiveThumbnailFrameExtractor {
+class MpvLiveThumbnailExtractor implements IdleReleasableThumbnailExtractor {
   MpvLiveThumbnailExtractor({this.libmpvPath});
 
   final String? libmpvPath;
@@ -123,12 +198,18 @@ class MpvLiveThumbnailExtractor implements LiveThumbnailFrameExtractor {
   StreamSubscription<dynamic>? _portSub;
   SendPort? _workerPort;
   Completer<void>? _openCompleter;
+  Completer<SendPort?>? _handshakeCompleter;
   Completer<void>? _disposeAckCompleter;
+  Future<void>? _teardownFuture;
   final Map<int, Completer<Uint8List?>> _pending = {};
   int _nextReqId = 1;
+  int _sessionEpoch = 0;
   bool _opened = false;
   bool _ready = false;
   bool _disposed = false;
+
+  bool get isWorkerRunning =>
+      _isolate != null || _workerPort != null || _openCompleter != null;
 
   static bool _isUnsupportedUri(String uri) {
     final lower = uri.trim().toLowerCase();
@@ -144,9 +225,11 @@ class MpvLiveThumbnailExtractor implements LiveThumbnailFrameExtractor {
     Map<String, String>? httpHeaders,
   }) async {
     if (_disposed) return;
-    if (_openCompleter != null) {
-      return _openCompleter!.future;
+    while (_teardownFuture != null) {
+      await _teardownFuture;
+      if (_disposed) return;
     }
+    if (_openCompleter != null) return _openCompleter!.future;
     if (_opened) return;
     _opened = true;
 
@@ -156,6 +239,7 @@ class MpvLiveThumbnailExtractor implements LiveThumbnailFrameExtractor {
     }
     ensureMediaKitInitialized();
 
+    final epoch = _sessionEpoch;
     final completer = Completer<void>();
     _openCompleter = completer;
 
@@ -163,6 +247,7 @@ class MpvLiveThumbnailExtractor implements LiveThumbnailFrameExtractor {
       final rx = ReceivePort();
       _receivePort = rx;
       final handshakeCompleter = Completer<SendPort?>();
+      _handshakeCompleter = handshakeCompleter;
 
       _portSub = rx.listen((dynamic message) {
         if (message is SendPort) {
@@ -178,6 +263,7 @@ class MpvLiveThumbnailExtractor implements LiveThumbnailFrameExtractor {
             if (ack != null && !ack.isCompleted) ack.complete();
             return;
           }
+          if (epoch != _sessionEpoch) return;
           if (type == 'opened') {
             _ready = message['ok'] == true;
             if (!completer.isCompleted) completer.complete();
@@ -200,27 +286,34 @@ class MpvLiveThumbnailExtractor implements LiveThumbnailFrameExtractor {
         }
       });
 
-      _isolate = await Isolate.spawn(
+      final spawnedIso = await Isolate.spawn(
         _thumbnailWorkerEntry,
         rx.sendPort,
         debugName: 'fira_thumb_worker',
       );
-      if (_disposed) {
+      if (_disposed || epoch != _sessionEpoch) {
+        _ignoreError(() => spawnedIso.kill(priority: Isolate.beforeNextEvent));
         if (!completer.isCompleted) completer.complete();
-        await dispose();
         return;
       }
+      _isolate = spawnedIso;
 
       final workerPort = await handshakeCompleter.future.timeout(
         const Duration(seconds: 3),
         onTimeout: () => null,
       );
-      if (_disposed || workerPort == null) {
+      if (identical(_handshakeCompleter, handshakeCompleter)) {
+        _handshakeCompleter = null;
+      }
+      if (_disposed || epoch != _sessionEpoch || workerPort == null) {
         if (!completer.isCompleted) completer.complete();
         if (workerPort != null) {
-          try {
-            workerPort.send(const <String, Object?>{'type': 'dispose'});
-          } catch (_) {}
+          _ignoreError(() => workerPort.send(const <String, Object?>{'type': 'dispose'}));
+        }
+        if (!_disposed && epoch == _sessionEpoch) {
+          final failedEpoch = _sessionEpoch + 1;
+          await _teardownWorker();
+          if (!_disposed && _sessionEpoch == failedEpoch) _opened = true;
         }
         return;
       }
@@ -239,6 +332,15 @@ class MpvLiveThumbnailExtractor implements LiveThumbnailFrameExtractor {
     } catch (_) {
       _ready = false;
       if (!completer.isCompleted) completer.complete();
+    } finally {
+      if (!completer.isCompleted) completer.complete();
+      if (identical(_openCompleter, completer)) _openCompleter = null;
+    }
+
+    if (!_ready && !_disposed && epoch == _sessionEpoch) {
+      final failedEpoch = _sessionEpoch + 1;
+      await _teardownWorker();
+      if (!_disposed && _sessionEpoch == failedEpoch) _opened = true;
     }
   }
 
@@ -268,503 +370,113 @@ class MpvLiveThumbnailExtractor implements LiveThumbnailFrameExtractor {
   }
 
   @override
-  Future<void> dispose() async {
-    if (_disposed && _isolate == null && _receivePort == null) return;
+  Future<void> releaseWorker() {
+    if (_disposed) return _teardownFuture ?? Future<void>.value();
+    return _teardownWorker();
+  }
+
+  @override
+  Future<void> dispose() {
     _disposed = true;
+    return _teardownWorker();
+  }
+
+  Future<void> _teardownWorker() {
+    _sessionEpoch++;
+    _opened = false;
     _ready = false;
     if (_openCompleter != null && !_openCompleter!.isCompleted) {
       _openCompleter!.complete();
     }
+    _openCompleter = null;
+    if (_handshakeCompleter != null && !_handshakeCompleter!.isCompleted) {
+      _handshakeCompleter!.complete(null);
+    }
+    _handshakeCompleter = null;
     for (final c in _pending.values) {
       if (!c.isCompleted) c.complete(null);
     }
     _pending.clear();
 
+    final existing = _teardownFuture;
+    if (existing != null) return existing;
+
     final port = _workerPort;
     _workerPort = null;
     final iso = _isolate;
     _isolate = null;
-
-    if (port != null && iso != null) {
-      final ack = _disposeAckCompleter ??= Completer<void>();
-      final exitRx = ReceivePort();
-      StreamSubscription<dynamic>? exitSub;
-      try {
-        exitSub = exitRx.listen((_) {
-          if (!ack.isCompleted) ack.complete();
-        });
-        iso.addOnExitListener(exitRx.sendPort);
-        port.send(const <String, Object?>{'type': 'dispose'});
-        // Wait for the worker to finish mpv_terminate_destroy cleanly instead
-        // of force-killing after 250ms while native mpv_wait_event/open is active.
-        await ack.future.timeout(
-          const Duration(seconds: 5),
-          onTimeout: () {},
-        );
-      } catch (_) {
-      } finally {
-        try {
-          iso.removeOnExitListener(exitRx.sendPort);
-        } catch (_) {}
-        try {
-          await exitSub?.cancel();
-        } catch (_) {}
-        try {
-          exitRx.close();
-        } catch (_) {}
-      }
-      if (!ack.isCompleted) {
-        // Last-resort kill only if the isolate failed to tear down within 5s.
-        try {
-          iso.kill(priority: Isolate.beforeNextEvent);
-        } catch (_) {}
-      }
-    } else if (iso != null) {
-      try {
-        iso.kill(priority: Isolate.beforeNextEvent);
-      } catch (_) {}
-    }
-
-    try {
-      await _portSub?.cancel();
-    } catch (_) {}
+    final portSub = _portSub;
     _portSub = null;
-    try {
-      _receivePort?.close();
-    } catch (_) {}
+    final rx = _receivePort;
     _receivePort = null;
-  }
-}
 
-/// Entrypoint for the isolated background libmpv thumbnail worker.
-void _thumbnailWorkerEntry(SendPort mainPort) {
-  final workerRx = ReceivePort();
-  mainPort.send(workerRx.sendPort);
-
-  generated.MPV? mpv;
-  ffi.Pointer<generated.mpv_handle> ctx = ffi.nullptr;
-
-  void setOption(String name, String value) {
-    if (mpv == null || ctx == ffi.nullptr) return;
-    final n = name.toNativeUtf8();
-    final v = value.toNativeUtf8();
-    try {
-      mpv!.mpv_set_option_string(ctx, n.cast(), v.cast());
-    } finally {
-      calloc.free(n);
-      calloc.free(v);
-    }
-  }
-
-  void setProperty(String name, String value) {
-    if (mpv == null || ctx == ffi.nullptr) return;
-    final n = name.toNativeUtf8();
-    final v = value.toNativeUtf8();
-    try {
-      mpv!.mpv_set_property_string(ctx, n.cast(), v.cast());
-    } finally {
-      calloc.free(n);
-      calloc.free(v);
-    }
-  }
-
-  int runCommand(List<String> args) {
-    if (mpv == null || ctx == ffi.nullptr) return -1;
-    final ptrs = args.map((a) => a.toNativeUtf8()).toList();
-    final arr = calloc<ffi.Pointer<ffi.Int8>>(ptrs.length + 1);
-    try {
-      for (var i = 0; i < ptrs.length; i++) {
-        arr[i] = ptrs[i].cast<ffi.Int8>();
-      }
-      arr[ptrs.length] = ffi.nullptr;
-      return mpv!.mpv_command(ctx, arr);
-    } finally {
-      calloc.free(arr);
-      for (final p in ptrs) {
-        calloc.free(p);
-      }
-    }
-  }
-
-  void drainEvents() {
-    if (mpv == null || ctx == ffi.nullptr) return;
-    for (var i = 0; i < 64; i++) {
-      final ev = mpv!.mpv_wait_event(ctx, 0.0);
-      if (ev == ffi.nullptr ||
-          ev.ref.event_id == generated.mpv_event_id.MPV_EVENT_NONE) {
-        break;
-      }
-    }
-  }
-
-  double? getDoubleProp(String name) {
-    if (mpv == null || ctx == ffi.nullptr) return null;
-    final n = name.toNativeUtf8();
-    final out = calloc<ffi.Double>();
-    try {
-      final rc = mpv!.mpv_get_property(
-        ctx,
-        n.cast(),
-        generated.mpv_format.MPV_FORMAT_DOUBLE,
-        out.cast(),
-      );
-      return rc >= 0 ? out.value : null;
-    } finally {
-      calloc.free(n);
-      calloc.free(out);
-    }
-  }
-
-  bool? getFlagProp(String name) {
-    if (mpv == null || ctx == ffi.nullptr) return null;
-    final n = name.toNativeUtf8();
-    final out = calloc<ffi.Int32>();
-    try {
-      final rc = mpv!.mpv_get_property(
-        ctx,
-        n.cast(),
-        generated.mpv_format.MPV_FORMAT_FLAG,
-        out.cast(),
-      );
-      return rc >= 0 ? out.value != 0 : null;
-    } finally {
-      calloc.free(n);
-      calloc.free(out);
-    }
-  }
-
-  Uint8List? captureBmpOnce(List<String> cmd) {
-    if (mpv == null || ctx == ffi.nullptr) return null;
-    final ptrs = cmd.map((a) => a.toNativeUtf8()).toList();
-    final arr = calloc<ffi.Pointer<ffi.Int8>>(ptrs.length + 1);
-    final node = calloc<generated.mpv_node>();
-    var needFreeNode = false;
-    try {
-      for (var i = 0; i < ptrs.length; i++) {
-        arr[i] = ptrs[i].cast<ffi.Int8>();
-      }
-      arr[ptrs.length] = ffi.nullptr;
-      final rc = mpv!.mpv_command_ret(ctx, arr, node);
-      if (rc < 0) return null;
-      needFreeNode = true;
-
-      if (node.ref.format != generated.mpv_format.MPV_FORMAT_NODE_MAP ||
-          node.ref.u.list == ffi.nullptr) {
-        return null;
-      }
-
-      var width = 0;
-      var height = 0;
-      var stride = 0;
-      var format = '';
-      ffi.Pointer<generated.mpv_byte_array> ba = ffi.nullptr;
-
-      final list = node.ref.u.list.ref;
-      for (var i = 0; i < list.num; i++) {
-        if (list.keys == ffi.nullptr) break;
-        final keyPtr = list.keys[i];
-        if (keyPtr == ffi.nullptr) continue;
-        final key = keyPtr.cast<Utf8>().toDartString();
-        final val = list.values[i];
-        if (key == 'w' &&
-            val.format == generated.mpv_format.MPV_FORMAT_INT64) {
-          width = val.u.int64;
-        } else if (key == 'h' &&
-            val.format == generated.mpv_format.MPV_FORMAT_INT64) {
-          height = val.u.int64;
-        } else if (key == 'stride' &&
-            val.format == generated.mpv_format.MPV_FORMAT_INT64) {
-          stride = val.u.int64;
-        } else if (key == 'format' &&
-            val.format == generated.mpv_format.MPV_FORMAT_STRING &&
-            val.u.string != ffi.nullptr) {
-          format = val.u.string.cast<Utf8>().toDartString();
-        } else if (key == 'data' &&
-            val.format == generated.mpv_format.MPV_FORMAT_BYTE_ARRAY) {
-          ba = val.u.ba;
-        }
-      }
-
-      if (width <= 0 ||
-          height <= 0 ||
-          stride <= 0 ||
-          ba == ffi.nullptr ||
-          ba.ref.data == ffi.nullptr) {
-        return null;
-      }
-      // Accept both bgra and bgr0 (identical B,G,R channel layout in bytes 0..2).
-      if (format != 'bgra' && format != 'bgr0') {
-        return null;
-      }
-      final required = stride * (height - 1) + width * 4;
-      final byteSize = ffi.sizeOf<ffi.IntPtr>() == 4
-          ? (ba.ref.size & 0xFFFFFFFF)
-          : ba.ref.size;
-      if (byteSize < required) return null;
-
-      final pixels = ba.ref.data.cast<ffi.Uint8>().asTypedList(required);
-      return encodeBgraToBmp24(
-        bgraBytes: pixels,
-        width: width,
-        height: height,
-        stride: stride,
-      );
-    } finally {
-      if (needFreeNode) {
-        mpv!.mpv_free_node_contents(node);
-      }
-      calloc.free(node);
-      calloc.free(arr);
-      for (final p in ptrs) {
-        calloc.free(p);
-      }
-    }
-  }
-
-  void shutdown() {
-    if (mpv != null && ctx != ffi.nullptr) {
-      try {
-        mpv!.mpv_terminate_destroy(ctx);
-      } catch (_) {}
-      ctx = ffi.nullptr;
-    }
-  }
-
-  var disposeRequested = false;
-  var disposedSent = false;
-  var busy = false;
-  var workQueue = Future<void>.value();
-
-  void finishDispose() {
-    shutdown();
-    if (!disposedSent) {
-      disposedSent = true;
-      try {
-        mainPort.send(const {'type': 'disposed'});
-      } catch (_) {}
-    }
-    workerRx.close();
-  }
-
-  Future<void> handleOpen(Map<dynamic, dynamic> raw) async {
-    if (disposeRequested) return;
-    final libPath = raw['libmpvPath'] as String?;
-    final uri = raw['uri'] as String?;
-    final headers = (raw['headers'] as Map?)?.cast<String, String>();
-    if (libPath == null || uri == null) {
-      mainPort.send(const {'type': 'opened', 'ok': false});
-      return;
-    }
-    try {
-      shutdown();
-      mpv = generated.MPV(ffi.DynamicLibrary.open(libPath));
-      ctx = mpv!.mpv_create();
-      if (ctx == ffi.nullptr) {
-        mainPort.send(const {'type': 'opened', 'ok': false});
-        return;
-      }
-
-      // HC-Player ThumbnailBridge isolated software scanner options.
-      setOption('config', 'no');
-      setOption('terminal', 'no');
-      setOption('input-default-bindings', 'no');
-      setOption('input-vo-keyboard', 'no');
-      setOption('load-scripts', 'no');
-      setOption('osc', 'no');
-      setOption('load-stats-overlay', 'no');
-      setOption('load-console', 'no');
-      setOption('load-commands', 'no');
-      setOption('load-auto-profiles', 'no');
-      setOption('load-select', 'no');
-      setOption('load-context-menu', 'no');
-      setOption('load-positioning', 'no');
-      setOption('ytdl', 'no');
-      setOption('access-references', 'no');
-      setOption('autoload-files', 'no');
-      setOption('sub-auto', 'no');
-      setOption('audio', 'no');
-      setOption('aid', 'no');
-      setOption('sid', 'no');
-      setOption('vid', 'auto');
-      setOption('osd-level', '0');
-      setOption('pause', 'yes');
-      setOption('keep-open', 'yes');
-      setOption('idle', 'yes');
-      setOption('hwdec', 'no');
-      setOption('vo', 'null');
-      setOption('screenshot-sw', 'yes');
-      setOption('vd-lavc-threads', '2');
-      setOption('vd-lavc-skiploopfilter', 'all');
-      setOption('vd-lavc-fast', 'yes');
-      setOption('sws-scaler', 'fast-bilinear');
-      setOption('sws-fast', 'yes');
-      setOption(
-        'vf',
-        'lavfi=[scale=320:180:force_original_aspect_ratio=decrease:force_divisible_by=2]',
-      );
-
-      final lowerUri = uri.trim().toLowerCase();
-      final isNetwork =
-          lowerUri.startsWith('http://') ||
-          lowerUri.startsWith('https://') ||
-          lowerUri.startsWith('rtmp://') ||
-          lowerUri.startsWith('rtsp://');
-      if (isNetwork) {
-        setOption('cache', 'yes');
-        setOption('demuxer-max-bytes', '4MiB');
-        setOption('demuxer-readahead-secs', '2');
-        setOption('network-timeout', '8');
-        setOption('load-unsafe-playlists', 'yes');
-        setOption(
-          'demuxer-lavf-o',
-          'seg_max_retry=3,strict=experimental,allowed_extensions=ALL,'
-          'protocol_whitelist=[file,http,https,tcp,tls,crypto,data,pipe,rtmp,rtsp,udp,rtp]',
-        );
-        for (final entry in buildMpvThumbnailHeaderOptions(headers)) {
-          setOption(entry.key, entry.value);
-        }
-      } else {
-        setOption('cache', 'no');
-        setOption('demuxer-max-bytes', '256KiB');
-        setOption('demuxer-readahead-secs', '0');
-      }
-
-      if (mpv!.mpv_initialize(ctx) < 0) {
-        shutdown();
-        mainPort.send(const {'type': 'opened', 'ok': false});
-        return;
-      }
-
-      if (runCommand(['loadfile', uri, 'replace']) < 0) {
-        shutdown();
-        mainPort.send(const {'type': 'opened', 'ok': false});
-        return;
-      }
-
-      // Wait briefly for demuxer metadata (duration > 0) while yielding to the
-      // isolate event loop so 'dispose' can abort immediately without leaking ctx.
-      for (var i = 0; i < 160; i++) {
-        if (disposeRequested) {
-          shutdown();
-          return;
-        }
-        drainEvents();
-        final dur = getDoubleProp('duration');
-        if (dur != null && dur.isFinite && dur > 0.0) {
-          break;
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 15));
-      }
-      if (disposeRequested) {
-        shutdown();
-        return;
-      }
-      setProperty('pause', 'yes');
-      drainEvents();
-      mainPort.send(const {'type': 'opened', 'ok': true});
-    } catch (_) {
-      shutdown();
-      if (!disposeRequested) {
-        mainPort.send(const {'type': 'opened', 'ok': false});
-      }
-    }
-  }
-
-  Future<void> handleExtract(Map<dynamic, dynamic> raw) async {
-    final id = raw['id'] as int;
-    final seconds = (raw['seconds'] as num?)?.toDouble() ?? 0.0;
-    if (disposeRequested || mpv == null || ctx == ffi.nullptr) {
-      if (!disposeRequested) {
-        mainPort.send({'type': 'frame', 'id': id, 'data': null});
-      }
-      return;
+    if (port == null && iso == null && portSub == null && rx == null) {
+      _disposeAckCompleter = null;
+      return Future<void>.value();
     }
 
-    try {
-      drainEvents();
-      final secArg = (seconds.isFinite && seconds > 0.0 ? seconds : 0.0)
-          .toStringAsFixed(3);
-      if (runCommand(['seek', secArg, 'absolute+keyframes']) < 0) {
-        mainPort.send({'type': 'frame', 'id': id, 'data': null});
-        return;
-      }
-      setProperty('pause', 'yes');
-
-      for (var i = 0; i < 55; i++) {
-        if (disposeRequested) {
-          shutdown();
-          return;
-        }
-        drainEvents();
-        final seeking = getFlagProp('seeking');
-        if (seeking == false) break;
-        await Future<void>.delayed(const Duration(milliseconds: 6));
-      }
-
-      Uint8List? bmp;
-      for (var attempt = 0; attempt < 18; attempt++) {
-        if (disposeRequested) {
-          shutdown();
-          return;
-        }
-        drainEvents();
-        bmp = captureBmpOnce(const ['screenshot-raw', 'video', 'bgra']);
-        if (bmp == null && attempt == 3) {
-          bmp = captureBmpOnce(const ['screenshot-raw', 'video']);
-        }
-        if (bmp != null) break;
-        await Future<void>.delayed(const Duration(milliseconds: 8));
-      }
-
-      if (!disposeRequested) {
-        mainPort.send({
-          'type': 'frame',
-          'id': id,
-          'data': bmp == null ? null : TransferableTypedData.fromList([bmp]),
-        });
-      }
-    } catch (_) {
-      if (!disposeRequested) {
-        mainPort.send({'type': 'frame', 'id': id, 'data': null});
-      }
-    }
-  }
-
-  workerRx.listen((dynamic raw) {
-    if (raw is! Map) return;
-    final type = raw['type'];
-    if (type == 'dispose') {
-      disposeRequested = true;
-      if (!busy) {
-        finishDispose();
-      }
-      return;
-    }
-
-    if (disposeRequested) return;
-    workQueue = workQueue.then((_) async {
-      if (disposeRequested) {
-        finishDispose();
-        return;
-      }
-      busy = true;
-      try {
-        if (type == 'open') {
-          await handleOpen(raw);
-        } else if (type == 'extract') {
-          await handleExtract(raw);
-        }
-      } finally {
-        busy = false;
-        if (disposeRequested) {
-          finishDispose();
-        }
-      }
+    final future = _shutdownCapturedResources(
+      port: port,
+      iso: iso,
+      portSub: portSub,
+      rx: rx,
+    );
+    _teardownFuture = future;
+    future.whenComplete(() {
+      if (identical(_teardownFuture, future)) _teardownFuture = null;
     });
-  });
+    return future;
+  }
+
+  Future<void> _shutdownCapturedResources({
+    required SendPort? port,
+    required Isolate? iso,
+    required StreamSubscription<dynamic>? portSub,
+    required ReceivePort? rx,
+  }) async {
+    try {
+      if (port != null && iso != null) {
+        final ack = _disposeAckCompleter ??= Completer<void>();
+        final exitRx = ReceivePort();
+        StreamSubscription<dynamic>? exitSub;
+        try {
+          exitSub = exitRx.listen((_) {
+            if (!ack.isCompleted) ack.complete();
+          });
+          iso.addOnExitListener(exitRx.sendPort);
+          port.send(const <String, Object?>{'type': 'dispose'});
+          // Wait for the worker to finish mpv_terminate_destroy cleanly instead
+          // of force-killing while native mpv_wait_event/open is active.
+          await ack.future.timeout(const Duration(seconds: 5), onTimeout: () {});
+        } catch (_) {
+        } finally {
+          _ignoreError(() => iso.removeOnExitListener(exitRx.sendPort));
+          try {
+            await exitSub?.cancel();
+          } catch (_) {}
+          _ignoreError(exitRx.close);
+        }
+        if (!ack.isCompleted) {
+          _ignoreError(() => iso.kill(priority: Isolate.beforeNextEvent));
+        }
+      } else if (iso != null) {
+        _ignoreError(() => iso.kill(priority: Isolate.beforeNextEvent));
+      }
+      try {
+        await portSub?.cancel();
+      } catch (_) {}
+      if (rx != null) _ignoreError(rx.close);
+    } finally {
+      _disposeAckCompleter = null;
+    }
+  }
 }
 
 /// Lazy, debounced, single-flight, LRU-cached real-time seekbar thumbnail controller.
+///
+/// Automatically releases its background libmpv worker after [idleReleaseTimeout]
+/// of inactivity while retaining the small BMP [_lru] cache, transparently
+/// reopening the worker on the next uncached hover.
 class LiveThumbnailPreviewController {
   LiveThumbnailPreviewController({
     required this.uri,
@@ -772,8 +484,9 @@ class LiveThumbnailPreviewController {
     String? libmpvPath,
     LiveThumbnailFrameExtractor? extractor,
     this.bucketSeconds = 2,
-    this.maxCacheEntries = 48,
+    this.maxCacheEntries = 32,
     this.debounceDuration = const Duration(milliseconds: 55),
+    this.idleReleaseTimeout = const Duration(seconds: 20),
   }) : _extractor =
            extractor ?? MpvLiveThumbnailExtractor(libmpvPath: libmpvPath);
 
@@ -783,16 +496,22 @@ class LiveThumbnailPreviewController {
   final int bucketSeconds;
   final int maxCacheEntries;
   final Duration debounceDuration;
+  final Duration idleReleaseTimeout;
 
   final LinkedHashMap<int, Uint8List> _lru = LinkedHashMap<int, Uint8List>();
   bool _disposed = false;
   bool _inFlight = false;
+  bool _workerActive = false;
   int _generation = 0;
+  int _workerEpoch = 0;
   Timer? _debounceTimer;
+  Timer? _idleTimer;
+  Future<void>? _idleReleaseFuture;
   Duration? _queuedPosition;
   Completer<TrickplayPreviewFrame?>? _queuedCompleter;
 
   bool get isDisposed => _disposed;
+  bool get isWorkerActive => _workerActive;
   int get cacheLength => _lru.length;
 
   int bucketFor(Duration position) {
@@ -810,12 +529,17 @@ class LiveThumbnailPreviewController {
     final cached = _lru.remove(bucket);
     if (cached != null) {
       _lru[bucket] = cached; // refresh LRU recency
+      if (_workerActive && !_inFlight && _idleReleaseFuture == null) {
+        _scheduleIdleRelease();
+      }
       return Future<TrickplayPreviewFrame?>.value(
         TrickplayPreviewFrame(position: position, imageBytes: cached),
       );
     }
 
-    // Cancel superseded pending request before queuing the new one.
+    // Active uncached scrub: suspend idle teardown and supersede stale request.
+    _idleTimer?.cancel();
+    _idleTimer = null;
     final gen = ++_generation;
     _debounceTimer?.cancel();
     if (_queuedCompleter != null && !_queuedCompleter!.isCompleted) {
@@ -838,9 +562,52 @@ class LiveThumbnailPreviewController {
     return completer.future;
   }
 
+  void _scheduleIdleRelease() {
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    if (_disposed || !_workerActive || idleReleaseTimeout.isNegative) return;
+    _idleTimer = Timer(idleReleaseTimeout, () {
+      _idleTimer = null;
+      if (_disposed || _inFlight || _queuedPosition != null || !_workerActive) {
+        return;
+      }
+      unawaited(releaseWorker());
+    });
+  }
+
+  /// Releases the background Isolate + `mpv_handle` while preserving [_lru] so
+  /// already-extracted thumbnails stay instant and future uncached hovers reopen.
+  Future<void> releaseWorker() {
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    final pending = _idleReleaseFuture;
+    if (pending != null) return pending;
+    if (!_workerActive) return Future<void>.value();
+
+    _workerEpoch++;
+    _workerActive = false;
+    final future = () async {
+      try {
+        final extractor = _extractor;
+        if (extractor is IdleReleasableThumbnailExtractor) {
+          await extractor.releaseWorker();
+        } else {
+          await extractor.dispose();
+        }
+      } catch (_) {}
+    }();
+    _idleReleaseFuture = future;
+    future.whenComplete(() {
+      if (identical(_idleReleaseFuture, future)) _idleReleaseFuture = null;
+    });
+    return future;
+  }
+
   Future<void> _drainQueue() async {
     if (_inFlight || _disposed) return;
     _inFlight = true;
+    _idleTimer?.cancel();
+    _idleTimer = null;
     try {
       while (!_disposed && _queuedPosition != null && _queuedCompleter != null) {
         final pos = _queuedPosition!;
@@ -861,10 +628,30 @@ class LiveThumbnailPreviewController {
           continue;
         }
 
+        // Await any in-progress idle teardown before reopening the worker.
+        while (_idleReleaseFuture != null) {
+          await _idleReleaseFuture;
+          if (_disposed) break;
+        }
+        if (_disposed) {
+          if (!completer.isCompleted) completer.complete(null);
+          break;
+        }
+        if (gen != _generation && _queuedPosition != null) {
+          if (!completer.isCompleted) completer.complete(null);
+          continue;
+        }
+
+        final epoch = _workerEpoch;
+        _workerActive = true;
         await _extractor.ensureOpened(uri, httpHeaders: httpHeaders);
         if (_disposed) {
           if (!completer.isCompleted) completer.complete(null);
           break;
+        }
+        if (epoch != _workerEpoch) {
+          if (!completer.isCompleted) completer.complete(null);
+          continue;
         }
         if (gen != _generation && _queuedPosition != null) {
           if (!completer.isCompleted) completer.complete(null);
@@ -876,6 +663,10 @@ class LiveThumbnailPreviewController {
         if (_disposed) {
           if (!completer.isCompleted) completer.complete(null);
           break;
+        }
+        if (epoch != _workerEpoch) {
+          if (!completer.isCompleted) completer.complete(null);
+          continue;
         }
         if (bytes != null && bytes.isNotEmpty) {
           _putCache(bucket, bytes);
@@ -890,6 +681,9 @@ class LiveThumbnailPreviewController {
       }
     } finally {
       _inFlight = false;
+      if (!_disposed && _workerActive && _queuedPosition == null) {
+        _scheduleIdleRelease();
+      }
     }
   }
 
@@ -917,16 +711,27 @@ class LiveThumbnailPreviewController {
   }
 
   Future<void> dispose() async {
-    if (_disposed) return;
+    if (_disposed) {
+      final pending = _idleReleaseFuture;
+      if (pending != null) await pending;
+      return;
+    }
     _disposed = true;
+    _generation++;
+    _workerEpoch++;
     _debounceTimer?.cancel();
     _debounceTimer = null;
+    _idleTimer?.cancel();
+    _idleTimer = null;
     if (_queuedCompleter != null && !_queuedCompleter!.isCompleted) {
       _queuedCompleter!.complete(null);
     }
     _queuedCompleter = null;
     _queuedPosition = null;
     _lru.clear();
+    final pending = _idleReleaseFuture;
+    if (pending != null) await pending;
+    _workerActive = false;
     await _extractor.dispose();
   }
 }

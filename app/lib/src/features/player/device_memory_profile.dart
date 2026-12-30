@@ -12,6 +12,8 @@ import 'package:flutter/painting.dart' show ImageCache, PaintingBinding;
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../platform/memory_budget.dart';
+
 /// Adaptive memory tier used to right-size Flutter `ImageCache` and `libmpv`
 /// buffers/scalers across 1.5–2 GB TV sticks, mainstream phones, and desktops.
 enum FiraDeviceMemoryTier {
@@ -65,19 +67,25 @@ extension FiraDeviceMemoryTierX on FiraDeviceMemoryTier {
   };
 
   /// Recommended Flutter `ImageCache.maximumSizeBytes`.
+  ///
+  /// Desktop ([highRam]) defers to [FiraMemoryBudget.desktopImageCacheMaxBytes]
+  /// (44 MiB) so the startup probe never clobbers the desktop raster cap.
   int get recommendedImageCacheMaxBytes => switch (this) {
     FiraDeviceMemoryTier.lowRamTv => 24 * 1024 * 1024,
     FiraDeviceMemoryTier.lowRam => 32 * 1024 * 1024,
     FiraDeviceMemoryTier.standard => 80 * 1024 * 1024,
-    FiraDeviceMemoryTier.highRam => 150 * 1024 * 1024,
+    FiraDeviceMemoryTier.highRam => FiraMemoryBudget.desktopImageCacheMaxBytes,
   };
 
   /// Recommended Flutter `ImageCache.maximumSize` (image count).
+  ///
+  /// Desktop ([highRam]) defers to [FiraMemoryBudget.desktopImageCacheMaxEntries]
+  /// (180 entries) so the startup probe never clobbers the desktop raster cap.
   int get recommendedImageCacheMaxEntries => switch (this) {
     FiraDeviceMemoryTier.lowRamTv => 60,
     FiraDeviceMemoryTier.lowRam => 80,
     FiraDeviceMemoryTier.standard => 200,
-    FiraDeviceMemoryTier.highRam => 500,
+    FiraDeviceMemoryTier.highRam => FiraMemoryBudget.desktopImageCacheMaxEntries,
   };
 }
 

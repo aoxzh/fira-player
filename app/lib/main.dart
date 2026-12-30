@@ -22,7 +22,11 @@ void main(List<String> args) {
   );
   unawaited(
     FiraDeviceProfileClient.probe()
-        .then<void>(FiraDeviceProfileClient.applyImageCacheBudget)
+        .then<void>((profile) {
+          if (profile.isAndroid) {
+            FiraDeviceProfileClient.applyImageCacheBudget(profile);
+          }
+        })
         .catchError((Object _) {}),
   );
   FiraFileDropChannel.instance.setInitialLaunchArgs(args);

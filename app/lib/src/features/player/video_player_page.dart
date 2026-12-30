@@ -24,6 +24,7 @@ import '../../layout/tv_focus.dart';
 import '../../platform/android_pip.dart';
 import '../../platform/file_drop.dart';
 import '../../platform/media_session_bridge.dart';
+import '../../platform/memory_budget.dart';
 import '../../platform/wakelock.dart';
 import '../../theme/theme.dart';
 import '../cast/connect_runtime.dart';
@@ -293,6 +294,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    FiraMemoryBudget.trimForVideoPlayback();
     _sessionController = PlaybackSessionController.forTarget(
       target: widget.target,
       httpHeaders: widget.httpHeaders,
