@@ -1,5 +1,9 @@
 // Stream quality metadata, transcodability detection, Rust loopback proxy
 // re-negotiation, and atomic quality switch coordinator with rollback (Issue #9).
+//
+// Prefers explicit [PlaybackDeliveryContext] carried on [FiraPlaybackTarget] /
+// [PlaybackSession] over legacy URI inference; falls back to Rust URI lookup
+// ONLY when explicit delivery context is absent.
 
 import 'dart:convert';
 
@@ -31,6 +35,8 @@ class FiraPlaybackStreamInfo {
     this.requestedMaxHeight,
     this.playSessionId,
     this.mediaSourceId,
+    this.proxyCredentialToken,
+    this.isLegacyUriInferred = false,
   });
 
   final String uri;
@@ -47,6 +53,11 @@ class FiraPlaybackStreamInfo {
   final int? requestedMaxHeight;
   final String? playSessionId;
   final String? mediaSourceId;
+  final String? proxyCredentialToken;
+
+  /// `true` when this metadata came from legacy URI-based inference rather than
+  /// explicit session/delivery context.
+  final bool isLegacyUriInferred;
 
   bool get isTranscoding => deliveryMode == 'hls_transcode';
 
@@ -67,7 +78,7 @@ class FiraPlaybackStreamInfo {
   factory FiraPlaybackStreamInfo.fromJson(Map<String, dynamic> json) {
     return FiraPlaybackStreamInfo(
       uri: json['uri']?.toString().trim() ?? '',
-      transcodable: json['transcodable'] == true,
+      transcodable: json['transcodable'] == true || json['can_transcode'] == true,
       deliveryMode: _optStr(json['delivery_mode']) ?? 'proxy_stream',
       sourceKind: _optStr(json['source_kind']) ?? '',
       container: _optStr(json['container']) ?? '',
@@ -78,6 +89,8 @@ class FiraPlaybackStreamInfo {
       requestedMaxHeight: _optInt(json['requested_max_height']),
       playSessionId: _optStr(json['play_session_id']),
       mediaSourceId: _optStr(json['media_source_id']),
+      proxyCredentialToken: _optStr(json['proxy_credential_token']),
+      isLegacyUriInferred: json['is_legacy_uri_inferred'] == true,
     );
   }
 
@@ -97,7 +110,62 @@ class FiraPlaybackStreamInfo {
     return null;
   }
 
+  /// Builds [FiraPlaybackStreamInfo] directly from an explicit
+  /// [PlaybackDeliveryContext] without any URI-based guessing.
+  factory FiraPlaybackStreamInfo.fromDeliveryContext(
+    PlaybackDeliveryContext context, {
+    required String uri,
+    String? container,
+    String? versionLabel,
+  }) {
+    final resolvedContainer =
+        context.container.isNotEmpty ? context.container : (container ?? '');
+    final resolvedVersion = context.versionLabel ??
+        ((versionLabel?.trim().isNotEmpty ?? false) ? versionLabel!.trim() : null);
+    return FiraPlaybackStreamInfo(
+      uri: uri.trim().isNotEmpty ? uri.trim() : (context.proxyStreamUri ?? ''),
+      transcodable: context.canTranscode,
+      deliveryMode: context.deliveryMode,
+      sourceKind: context.sourceKind,
+      container: resolvedContainer,
+      versionLabel: resolvedVersion,
+      sourceBitrateBps: context.sourceBitrateBps,
+      requestedBitrateBps: context.requestedBitrateBps,
+      actualBitrateBps: context.actualBitrateBps,
+      requestedMaxHeight: context.requestedMaxHeight,
+      playSessionId: context.playSessionId,
+      mediaSourceId: context.mediaSourceId,
+      proxyCredentialToken: context.proxyCredentialToken,
+      isLegacyUriInferred: context.isLegacyUriInferred,
+    );
+  }
+
+  /// Builds [FiraPlaybackStreamInfo] from [target], preferring
+  /// [FiraPlaybackTarget.deliveryContext] when present and falling back to
+  /// legacy target metadata otherwise.
+  factory FiraPlaybackStreamInfo.fromTarget(FiraPlaybackTarget target) {
+    final ctx = target.deliveryContext;
+    if (ctx != null) {
+      return FiraPlaybackStreamInfo.fromDeliveryContext(
+        ctx,
+        uri: target.uri,
+        container: target.container,
+        versionLabel: target.title,
+      );
+    }
+    return FiraPlaybackStreamInfo.fallbackForTarget(target);
+  }
+
   factory FiraPlaybackStreamInfo.fallbackForTarget(FiraPlaybackTarget target) {
+    final ctx = target.deliveryContext;
+    if (ctx != null && ctx.isExplicit) {
+      return FiraPlaybackStreamInfo.fromDeliveryContext(
+        ctx,
+        uri: target.uri,
+        container: target.container,
+        versionLabel: target.title,
+      );
+    }
     final mode = target.viaProxy ? 'proxy_stream' : 'local_file';
     return FiraPlaybackStreamInfo(
       uri: target.uri,
@@ -105,6 +173,44 @@ class FiraPlaybackStreamInfo {
       deliveryMode: mode,
       container: target.container,
       versionLabel: target.title.trim().isEmpty ? null : target.title.trim(),
+      isLegacyUriInferred: true,
+    );
+  }
+
+  /// Converts this stream info back into an explicit [PlaybackDeliveryContext].
+  PlaybackDeliveryContext toDeliveryContext({
+    bool? viaProxy,
+    String? proxyCredentialToken,
+    int? sourceId,
+    String? remoteId,
+  }) {
+    final effectiveViaProxy =
+        viaProxy ??
+        (deliveryMode == 'proxy_stream' ||
+            uri.trim().startsWith('http://127.0.0.1:'));
+    return PlaybackDeliveryContext(
+      deliveryMode: deliveryMode,
+      sourceKind: sourceKind,
+      playSessionId: playSessionId,
+      mediaSourceId: mediaSourceId,
+      sourceId: sourceId,
+      remoteId: remoteId,
+      canTranscode: transcodable,
+      viaProxy: effectiveViaProxy,
+      proxyCredentialToken:
+          this.proxyCredentialToken ??
+          proxyCredentialToken ??
+          (effectiveViaProxy
+              ? extractLoopbackProxyCredentialToken(uri)
+              : null),
+      proxyStreamUri: effectiveViaProxy ? uri : null,
+      isLegacyUriInferred: isLegacyUriInferred,
+      container: container,
+      versionLabel: versionLabel,
+      sourceBitrateBps: sourceBitrateBps,
+      requestedBitrateBps: requestedBitrateBps,
+      actualBitrateBps: actualBitrateBps,
+      requestedMaxHeight: requestedMaxHeight,
     );
   }
 
@@ -190,7 +296,34 @@ PlayerQualityPreset? suggestLowerQualityPreset(
   };
 }
 
-/// Queries Rust `fira-core` for transcodability and playback stream metadata.
+/// Resolves stream metadata using explicit [deliveryContext] (or
+/// [FiraPlaybackTarget.deliveryContext]) directly WITHOUT calling Rust URI
+/// inference; falls back to [queryPlaybackStreamInfo] ONLY when explicit
+/// delivery context is absent (legacy path).
+Future<FiraPlaybackStreamInfo> resolvePlaybackStreamInfo({
+  required FiraCoreService core,
+  required FiraPlaybackTarget target,
+  String? activeUri,
+  PlaybackDeliveryContext? deliveryContext,
+}) async {
+  final effectiveUri = (activeUri?.trim().isNotEmpty ?? false)
+      ? activeUri!.trim()
+      : target.uri.trim();
+  final explicit = deliveryContext ?? target.deliveryContext;
+  if (explicit != null && explicit.isExplicit) {
+    return FiraPlaybackStreamInfo.fromDeliveryContext(
+      explicit,
+      uri: effectiveUri,
+      container: target.container,
+      versionLabel: target.title,
+    );
+  }
+  final queried = await queryPlaybackStreamInfo(core: core, uri: effectiveUri);
+  return queried ?? FiraPlaybackStreamInfo.fallbackForTarget(target);
+}
+
+/// Queries Rust `fira-core` for transcodability and playback stream metadata
+/// (legacy URI-based lookup fallback when explicit [PlaybackDeliveryContext] is absent).
 Future<FiraPlaybackStreamInfo?> queryPlaybackStreamInfo({
   required FiraCoreService core,
   required String uri,
@@ -206,11 +339,13 @@ Future<FiraPlaybackStreamInfo?> queryPlaybackStreamInfo({
 }
 
 /// Re-negotiates a transcodable stream URI via Rust `fira-core` for [preset].
-/// Returns `null` if the backend rejects or fails re-negotiation.
+/// Passes explicit [deliveryContext] session identifiers when present and
+/// preserves them on the returned [FiraPlaybackStreamInfo].
 Future<FiraPlaybackStreamInfo?> renegotiatePlaybackQuality({
   required FiraCoreService core,
   required String uri,
   required PlayerQualityPreset preset,
+  PlaybackDeliveryContext? deliveryContext,
 }) async {
   final cleanUri = uri.trim();
   if (cleanUri.isEmpty) return null;
@@ -220,6 +355,14 @@ Future<FiraPlaybackStreamInfo?> renegotiatePlaybackQuality({
         ? preset.maxBitrateKbps! * 1000
         : null,
     'max_height': preset.maxHeight,
+    if (deliveryContext != null && deliveryContext.isExplicit) ...<String, Object?>{
+      'delivery_mode': deliveryContext.deliveryMode,
+      if (deliveryContext.sourceKind.isNotEmpty)
+        'source_kind': deliveryContext.sourceKind,
+      'play_session_id': ?deliveryContext.playSessionId,
+      'media_source_id': ?deliveryContext.mediaSourceId,
+      'proxy_credential_token': ?deliveryContext.proxyCredentialToken,
+    },
   });
   try {
     final raw = await core.getSetting(
@@ -227,7 +370,31 @@ Future<FiraPlaybackStreamInfo?> renegotiatePlaybackQuality({
     );
     final parsed = FiraPlaybackStreamInfo.tryParseJsonString(raw);
     if (parsed == null || parsed.uri.isEmpty) return null;
-    return parsed;
+    if (deliveryContext == null || !deliveryContext.isExplicit) {
+      return parsed;
+    }
+    return FiraPlaybackStreamInfo(
+      uri: parsed.uri,
+      transcodable: parsed.transcodable || deliveryContext.canTranscode,
+      deliveryMode: parsed.deliveryMode,
+      sourceKind: parsed.sourceKind.isNotEmpty
+          ? parsed.sourceKind
+          : deliveryContext.sourceKind,
+      container: parsed.container.isNotEmpty
+          ? parsed.container
+          : deliveryContext.container,
+      versionLabel: parsed.versionLabel ?? deliveryContext.versionLabel,
+      sourceBitrateBps:
+          parsed.sourceBitrateBps ?? deliveryContext.sourceBitrateBps,
+      requestedBitrateBps: parsed.requestedBitrateBps,
+      actualBitrateBps: parsed.actualBitrateBps,
+      requestedMaxHeight: parsed.requestedMaxHeight,
+      playSessionId: parsed.playSessionId ?? deliveryContext.playSessionId,
+      mediaSourceId: parsed.mediaSourceId ?? deliveryContext.mediaSourceId,
+      proxyCredentialToken:
+          parsed.proxyCredentialToken ?? deliveryContext.proxyCredentialToken,
+      isLegacyUriInferred: false,
+    );
   } catch (_) {
     return null;
   }
@@ -241,22 +408,26 @@ class PlayerQualitySwitchResult {
     required this.activePreset,
     required this.activeUri,
     required this.streamInfo,
+    this.deliveryContext,
   });
 
   final bool succeeded;
   final PlayerQualityPreset activePreset;
   final String activeUri;
   final FiraPlaybackStreamInfo? streamInfo;
+  final PlaybackDeliveryContext? deliveryContext;
 }
 
 /// Coordinates quality re-negotiation and stream reopen with atomic rollback:
-/// active preset & URI are committed ONLY after both re-negotiation and player
-/// open succeed, while preserving exact playback position and play/pause state.
+/// active preset, URI, and [PlaybackDeliveryContext] are committed ONLY after
+/// both re-negotiation and player open succeed, while preserving exact playback
+/// position and play/pause state.
 Future<PlayerQualitySwitchResult> executePlayerQualitySwitch({
   required PlayerQualityPreset currentPreset,
   required PlayerQualityPreset requestedPreset,
   required String currentUri,
   required FiraPlaybackStreamInfo? currentStreamInfo,
+  PlaybackDeliveryContext? currentDeliveryContext,
   required Duration resumePosition,
   required bool shouldResumePlayback,
   required Future<FiraPlaybackStreamInfo?> Function(
@@ -277,15 +448,20 @@ Future<PlayerQualitySwitchResult> executePlayerQualitySwitch({
       activePreset: currentPreset,
       activeUri: currentUri,
       streamInfo: currentStreamInfo,
+      deliveryContext: currentDeliveryContext,
     );
   }
-  final canTranscode = currentStreamInfo?.transcodable ?? false;
+  final canTranscode = currentDeliveryContext != null &&
+          currentDeliveryContext.isExplicit
+      ? currentDeliveryContext.canTranscode
+      : (currentStreamInfo?.transcodable ?? false);
   if (!canTranscode && requestedPreset != PlayerQualityPreset.original) {
     return PlayerQualitySwitchResult(
       succeeded: false,
       activePreset: currentPreset,
       activeUri: currentUri,
       streamInfo: currentStreamInfo,
+      deliveryContext: currentDeliveryContext,
     );
   }
 
@@ -301,6 +477,7 @@ Future<PlayerQualitySwitchResult> executePlayerQualitySwitch({
       activePreset: currentPreset,
       activeUri: currentUri,
       streamInfo: currentStreamInfo,
+      deliveryContext: currentDeliveryContext,
     );
   }
 
@@ -321,13 +498,21 @@ Future<PlayerQualitySwitchResult> executePlayerQualitySwitch({
       activePreset: currentPreset,
       activeUri: currentUri,
       streamInfo: currentStreamInfo,
+      deliveryContext: currentDeliveryContext,
     );
   }
 
+  final nextDelivery = negotiated.toDeliveryContext(
+    viaProxy: currentDeliveryContext?.viaProxy,
+    proxyCredentialToken: currentDeliveryContext?.proxyCredentialToken,
+    sourceId: currentDeliveryContext?.sourceId,
+    remoteId: currentDeliveryContext?.remoteId,
+  );
   return PlayerQualitySwitchResult(
     succeeded: true,
     activePreset: requestedPreset,
     activeUri: negotiated.uri,
     streamInfo: negotiated,
+    deliveryContext: nextDelivery,
   );
 }

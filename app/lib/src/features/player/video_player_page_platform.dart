@@ -6,109 +6,43 @@ part of 'video_player_page.dart';
 extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
   void _handleLibmpvTracksEvent(Tracks nextTracks) {
     _tracks = nextTracks;
+    final gen = _sessionController.generation;
     if (shouldRunInitialVideoStreamProbe(
       alreadyProbed: _initialVideoProbeRan,
       tracks: nextTracks,
     )) {
       _initialVideoProbeRan = true;
-      unawaited(_maybeApplyAndroidDolbyVisionProfile5Fix());
+      unawaited(_maybeApplyAndroidDolbyVisionProfile5Fix(sessionGen: gen));
     }
 
-    if (hasRealMediaTracks(nextTracks)) {
-      final pendingAudio = _pendingPostSwitchAudio;
-      if (pendingAudio != null) {
-        final matchedAudio =
-            matchAudioTrackAfterKernelSwitch(nextTracks.audio, pendingAudio);
-        if (matchedAudio != null) {
-          _pendingPostSwitchAudio = null;
-          unawaited(_backendSelectAudioTrack(matchedAudio));
-        }
-      }
-
-      final pendingSubtitle = _pendingPostSwitchSubtitle;
-      if (pendingSubtitle != null) {
-        final matchedSubtitle = matchSubtitleTrackAfterKernelSwitch(
-          nextTracks.subtitle,
-          pendingSubtitle,
-        );
-        if (matchedSubtitle != null) {
-          _pendingPostSwitchSubtitle = null;
-          unawaited(_selectSubtitleTrack(matchedSubtitle, persistPref: false));
-        }
-      }
+    final postSwitch = _trackController.consumePostSwitchMatches(nextTracks);
+    if (postSwitch.audio != null) {
+      unawaited(_selectAudioTrack(postSwitch.audio!, persistPref: false));
+    }
+    if (postSwitch.subtitle != null) {
+      unawaited(_selectSubtitleTrack(postSwitch.subtitle!, persistPref: false));
     }
 
-    if (_trackPrefApplied || !hasRealMediaTracks(nextTracks)) return;
-    final selectableAudio =
-        nextTracks.audio.where((t) => t.id != 'auto' && t.id != 'no').length;
-    final selectableSubtitle =
-        nextTracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no').length;
-    if (selectableAudio == 0 && selectableSubtitle == 0) return;
-
-    final signature = [
-      ...nextTracks.video.map((t) => '${t.id}:${t.codec}'),
-      ...nextTracks.audio.map((t) => '${t.id}:${t.language}:${t.codec}'),
-      ...nextTracks.subtitle.map((t) => '${t.id}:${t.language}:${t.codec}'),
-    ].join('|');
-    if (signature == _lastTrackRestoreSignature) {
-      _sameTrackRestoreSignatureCount++;
-    } else {
-      _lastTrackRestoreSignature = signature;
-      _sameTrackRestoreSignatureCount = 1;
-    }
-
-    final debounceDelay = _sameTrackRestoreSignatureCount >= 2
-        ? const Duration(milliseconds: 180)
-        : const Duration(milliseconds: 650);
-    _scheduleTrackRestore(debounceDelay);
-  }
-
-  void _scheduleTrackRestore(Duration delay) {
-    _trackRestoreDebounce?.cancel();
-    final gen = _trackRestoreGen;
     final capturedPlayer = _player;
-    _trackRestoreDebounce = Timer(delay, () {
-      if (!mounted ||
-          _teardown.isDisposed ||
-          _isMedia3Active ||
-          _switchingKernel ||
-          _switchingEpisode ||
-          _trackPrefApplied ||
-          gen != _trackRestoreGen ||
-          !identical(capturedPlayer, _player)) {
-        return;
-      }
-      _trackPrefApplied = true;
-      unawaited(
-        _restoreTrackPreferences(_tracks).then((ok) {
-          if (!ok &&
-              mounted &&
-              !_teardown.isDisposed &&
-              !_isMedia3Active &&
-              !_switchingKernel &&
-              gen == _trackRestoreGen &&
-              identical(capturedPlayer, _player)) {
-            _trackPrefApplied = false;
-          }
-        }),
-      );
-    });
+    _trackController.scheduleRestoreIfNeeded(
+      tracks: nextTracks,
+      sessionGeneration: gen,
+      canRestore: () =>
+          mounted &&
+          !_teardown.isDisposed &&
+          !_isMedia3Active &&
+          !_switchingKernel &&
+          !_switchingEpisode &&
+          identical(capturedPlayer, _player),
+      onRestore: (t) => _restoreTrackPreferences(t, sessionGen: gen),
+    );
   }
 
   void _resetTrackRestoreState({
     bool clearPostSwitchTracks = false,
     bool clearDv5Flags = false,
   }) {
-    _trackRestoreGen++;
-    _trackRestoreDebounce?.cancel();
-    _trackRestoreDebounce = null;
-    _trackPrefApplied = false;
-    _lastTrackRestoreSignature = null;
-    _sameTrackRestoreSignatureCount = 0;
-    if (clearPostSwitchTracks) {
-      _pendingPostSwitchAudio = null;
-      _pendingPostSwitchSubtitle = null;
-    }
+    _trackController.reset(clearPostSwitchTracks: clearPostSwitchTracks);
     if (clearDv5Flags) {
       _v042.doviGpuNextVerifyTimer?.cancel();
       _v042.doviGpuNextVerifyTimer = null;
@@ -477,8 +411,13 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     await _toggleMiniWindow();
   }
 
-  Future<void> _maybeApplyAutoFrameRate() async {
-    if (_teardown.isDisposed || !mounted) return;
+  Future<void> _maybeApplyAutoFrameRate({int? sessionGen}) async {
+    final gen = sessionGen ?? _sessionController.generation;
+    if (_teardown.isDisposed ||
+        !mounted ||
+        !_sessionController.isCurrentGeneration(gen)) {
+      return;
+    }
     final settings = ref.read(playerEngineSettingsProvider);
     if (!settings.autoFrameRateMatching) {
       if (_platformSession.isAfrActive) {
@@ -495,12 +434,19 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
         : (await queryPlayerVideoFps(_player) ??
               _telemetryVN.value.actualFps ??
               _activeTrack.video.fps);
-    if (_teardown.isDisposed || !mounted || fps == null) return;
+    if (_teardown.isDisposed ||
+        !mounted ||
+        !_sessionController.isCurrentGeneration(gen) ||
+        fps == null) {
+      return;
+    }
     if (_desktopPlatform.isAfrSupported) {
       final status = await _desktopPlatform.maybeApplyAfr(
         videoFps: fps, enabled: settings.autoFrameRateMatching,
       );
-      if (!_teardown.isDisposed) _platformSession.afrStatusVN.value = status;
+      if (!_teardown.isDisposed && _sessionController.isCurrentGeneration(gen)) {
+        _platformSession.afrStatusVN.value = status;
+      }
       return;
     }
     await _platformSession.maybeApplyAfr(
@@ -737,9 +683,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
         onVolumeChanged: _setVolumeLevel,
         onToggleMute: _toggleMute,
         onSelectAudioTrack: (t) {
-          _userChangedAudioTrack = true; _media3InitialTrackApplier?.markUserAudioChanged();
-          _update(() => _activeTrack = _activeTrack.copyWith(audio: t));
-          _saveTrackPreferences(); unawaited(_backendSelectAudioTrack(t));
+          unawaited(_selectAudioTrack(t));
         },
         onSelectSubtitleTrack: (t) {
           unawaited(_selectSubtitleTrack(t));
@@ -763,25 +707,47 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     );
   }
 
-  Future<void> _refreshLiveTelemetryOnce() async {
-    if (_teardown.isDisposed || !mounted || _isMedia3Active) return;
+  Future<void> _refreshLiveTelemetryOnce({int? sessionGen}) async {
+    final gen = sessionGen ?? _sessionController.generation;
+    if (_teardown.isDisposed ||
+        !mounted ||
+        _isMedia3Active ||
+        !_sessionController.isCurrentGeneration(gen)) {
+      return;
+    }
     final snapshot = _decorateLibmpvTelemetry(
       await MpvEngineConfigurator.queryTelemetry(_player),
     );
-    if (_teardown.isDisposed || !mounted || _isMedia3Active) return;
+    if (_teardown.isDisposed ||
+        !mounted ||
+        _isMedia3Active ||
+        !_sessionController.isCurrentGeneration(gen)) {
+      return;
+    }
     _telemetryVN.value = snapshot;
     _handleHwdecObservation(snapshot.hwdecCurrent, videoReady: (_videoWidth ?? 0) > 0);
   }
 
-  Future<void> _refreshStartupFormatBadges() async {
-    if (_teardown.isDisposed || !mounted || _isMedia3Active) return;
+  Future<void> _refreshStartupFormatBadges({int? sessionGen}) async {
+    final gen = sessionGen ?? _sessionController.generation;
+    if (_teardown.isDisposed ||
+        !mounted ||
+        _isMedia3Active ||
+        !_sessionController.isCurrentGeneration(gen)) {
+      return;
+    }
     final snapshot = _decorateLibmpvTelemetry(
       await MpvEngineConfigurator.queryTelemetry(_player),
     );
-    if (_teardown.isDisposed || !mounted || _isMedia3Active) return;
+    if (_teardown.isDisposed ||
+        !mounted ||
+        _isMedia3Active ||
+        !_sessionController.isCurrentGeneration(gen)) {
+      return;
+    }
     _telemetryVN.value = snapshot;
     if (_isPcNativeHdrActive && (_pcNativeHdr?.attachment?.isRenderApi ?? false)) {
-      unawaited(_configureDesktopRenderApiHdrForCurrentVideo());
+      unawaited(_configureDesktopRenderApiHdrForCurrentVideo(sessionGen: gen));
     }
     _handleHwdecObservation(snapshot.hwdecCurrent, videoReady: (_videoWidth ?? 0) > 0);
     final badges = detectPlayerMediaFormatBadges(
@@ -824,21 +790,27 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     if (list.isEmpty) return;
     final curIdx = list.indexWhere((t) => t.id == _activeTrack.audio.id);
     final next = list[(curIdx + 1) % list.length];
-    _userChangedAudioTrack = true; _media3InitialTrackApplier?.markUserAudioChanged();
-    _update(() => _activeTrack = _activeTrack.copyWith(audio: next));
-    _saveTrackPreferences();
+    final gen = _sessionController.generation;
     unawaited(
-      _backendSelectAudioTrack(next).then(
-        (_) => Future<void>.delayed(
-          const Duration(milliseconds: 250),
-          _refreshStartupFormatBadges,
-        ),
-      ),
+      _selectAudioTrack(next).then((res) {
+        if (!res.isSelected ||
+            !mounted ||
+            _teardown.isDisposed ||
+            !_sessionController.isCurrentGeneration(gen)) {
+          return;
+        }
+        _showTransient(FiraTransientFeedback(
+          icon: Icons.audiotrack_rounded,
+          label: next.title ?? next.language ?? 'Audio #${next.id}',
+          accentColor: FiraPalette.darkCinemaCyan,
+        ));
+        unawaited(
+          Future<void>.delayed(
+            const Duration(milliseconds: 250),
+            () => _refreshStartupFormatBadges(sessionGen: gen),
+          ),
+        );
+      }),
     );
-    _showTransient(FiraTransientFeedback(
-      icon: Icons.audiotrack_rounded,
-      label: next.title ?? next.language ?? 'Audio #${next.id}',
-      accentColor: FiraPalette.darkCinemaCyan,
-    ));
   }
 }

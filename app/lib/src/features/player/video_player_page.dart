@@ -42,12 +42,17 @@ import 'danmaku_engine.dart';
 import 'desktop_platform_bridge.dart';
 import 'disc_menu_interactive_layer.dart';
 import 'dovi_p5_fallback_shader.dart';
+import 'external_subtitle_registry.dart';
 import 'live_thumbnail_preview.dart';
 import 'media_kit_lazy_init.dart';
 import 'mpv_dovi_build_capability.dart';
-import 'mpv_error_resilience.dart';
 import 'pc_native_hdr_surface.dart';
+import 'playback_backend.dart';
 import 'playback_backend_resolver.dart';
+import 'playback_recovery_controller.dart';
+import 'playback_session.dart';
+import 'playback_session_controller.dart';
+import 'playback_track_controller.dart';
 import 'player_audio_devices.dart';
 import 'player_bookmarks_sheet.dart';
 import 'player_cellular_guard.dart';
@@ -168,20 +173,17 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
 
   late Player _player;
   VideoController? _controller;
-  FiraActivePlaybackKernel _activeKernel = FiraActivePlaybackKernel.libmpvTexture;
+  late final PlaybackSessionController _sessionController;
+  late final ExternalSubtitleRegistry _externalSubtitleRegistry;
+  late final PlaybackBackendCoordinator _backendCoordinator;
+  late final LibmpvPlaybackBackend _libmpvBackend;
+  Media3PlaybackBackend? _media3Backend;
+  late final PlaybackTrackController _trackController;
+  late final PlaybackRecoveryController _recoveryController;
   FiraPlaybackBackendMode? _lastBackendMode;
   PcNativeHdrSurfaceController? _pcNativeHdr;
   AndroidMedia3Engine? _androidMedia3;
   final _HdrSurfaceSessionState _hdrSurfaces = _HdrSurfaceSessionState();
-  bool _androidKernelHandedOff = false;
-  bool _switchingKernel = false;
-  bool _checkingDv5Fix = false;
-  SubtitleTrack? _pendingPostSwitchSubtitle;
-  AudioTrack? _pendingPostSwitchAudio;
-  Timer? _trackRestoreDebounce;
-  int _trackRestoreGen = 0;
-  String? _lastTrackRestoreSignature;
-  int _sameTrackRestoreSignatureCount = 0;
   final TvDoubleBackGuard _tvBackGuard = TvDoubleBackGuard();
   final List<StreamSubscription<dynamic>> _media3Subs = [];
   late final PlayerTeardownCoordinator _teardown;
@@ -240,12 +242,11 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   FiraPlaybackQueue? _queue;
   bool _locked = false, _showLockHint = false, _showStatsHud = false, _autoSkipIntro = false;
   bool _discMenuInteractive = false, _discMenuPinned = false, _discMenuActiveProp = true, _discFallbackAttempted = false, _startupBadgeShown = false, _androidDv5FixApplied = false, _initialVideoProbeRan = false;
-  bool _handingOffToReplacement = false, _shortcutsDialogOpen = false, _pointerOverOsd = false;
+  bool _shortcutsDialogOpen = false, _pointerOverOsd = false;
   Future<void> Function()? _unobserveDiscMenuActive;
   Future<void> Function()? _unobserveHwdecCurrent;
   late final PlayerCellularGuard _cellularGuard;
   late final HwdecFallbackWatcher _hwdecWatcher;
-  final Set<String> _registeredExternalSubKeys = <String>{};
   int _secondarySubPos = DualSubtitleMpvControls.defaultSecondaryPos;
   double _secondarySubDelaySec = 0.0;
   BlurayDiagnosticAlert? _lastBlurayAlert;
@@ -266,12 +267,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   PlayerAudioEnhanceState _audioEnhance = const PlayerAudioEnhanceState();
   List<DanmakuItem> _danmakuItems = const [];
   DanmakuConfig _danmakuConfig = const DanmakuConfig();
-  bool _playing = false, _desiredPlaying = false, _trackPrefApplied = false, _switchingEpisode = false, _switchingQuality = false, _autoNextDismissed = false;
-  bool _userChangedAudioTrack = false, _userChangedSubtitleTrack = false;
-  Media3InitialTrackApplier? _media3InitialTrackApplier;
-  late String _activeStreamUri;
-  Map<String, String>? _activeHttpHeaders;
-  FiraPlaybackStreamInfo? _playbackStreamInfo;
+  bool _playing = false, _autoNextDismissed = false;
   Tracks _tracks = const Tracks();
   Track _activeTrack = const Track();
   int? _videoWidth, _videoHeight, _autoNextSecondsLeft;
@@ -290,17 +286,28 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   late final SyncPlayController _syncPlay;
   late final AutoSyncController _autoSyncController;
   late final LanSyncController _lanSyncNotifier;
-  final _errorSelfHeal = MpvStreamErrorSelfHealState();
-  PlayerQualityPreset _qualityPreset = PlayerQualityPreset.original;
   final List<StreamSubscription<dynamic>> _subs = [];
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _desiredPlaying = widget.autoPlay;
-    _activeStreamUri = widget.target.uri;
-    _activeHttpHeaders = widget.httpHeaders;
+    _sessionController = PlaybackSessionController.forTarget(
+      target: widget.target,
+      httpHeaders: widget.httpHeaders,
+      autoPlay: widget.autoPlay,
+      startFromBeginning: widget.startFromBeginning,
+      initialAudioIndex: widget.initialAudioIndex,
+      initialSubtitleIndex: widget.initialSubtitleIndex,
+    );
+    _externalSubtitleRegistry = ExternalSubtitleRegistry();
+    _trackController = PlaybackTrackController(
+      sessionController: _sessionController,
+      subtitleRegistry: _externalSubtitleRegistry,
+    );
+    _recoveryController = PlaybackRecoveryController(
+      sessionController: _sessionController,
+    );
     _queue = widget.queue;
     _core = ref.read(firaCoreProvider);
     _connectNotifier = ref.read(connectRuntimeProvider.notifier);
@@ -360,8 +367,25 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     }
     ensureMediaKitInitialized();
     _player = Player(configuration: MpvEngineConfigurator.createPlayerConfiguration(engineSettings));
+    _externalSubtitleRegistry.bindPlayer(_player);
     _hdrSurfaces.switchableControl = _SwitchablePlayerControl(_player);
     _teardown = widget.teardownCoordinator ?? PlayerTeardownCoordinator(_hdrSurfaces.switchableControl!);
+    _libmpvBackend = LibmpvPlaybackBackend(
+      driver: MediaKitLibmpvDriver(
+        playerGetter: () => _player,
+        isMounted: () => mounted,
+        isDisposed: () => _teardown.isDisposed,
+        teardown: _teardown,
+        core: _core,
+      ),
+      subtitleRegistry: _externalSubtitleRegistry,
+    );
+    _backendCoordinator = PlaybackBackendCoordinator(
+      sessionController: _sessionController,
+      initialBackend: _libmpvBackend,
+      onBackendFirstFrame: _onBackendFirstFrame,
+      onBackendFailed: _onBackendLifecycleFailed,
+    );
     _initV042Session();
     _initHdrSurfaceSync();
     _initControllerIfTextureKernel(engineSettings);
@@ -382,7 +406,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
 
   void _onPositionUpdate(Duration pos) {
     if (_teardown.isDisposed || _switchingKernel || _switchingEpisode || _handingOffToReplacement) return;
-    if (!_isMedia3Active && _errorSelfHeal.onPositionTick(position: pos, isPlaying: _playing, isBuffering: _bufferingVN.value, hasVideoFrame: (_videoWidth ?? 0) > 0, playbackSpeed: _speed)) { _playbackErrorVN.value = null; }
+    if (!_isMedia3Active && _recoveryController.onPositionTick(position: pos, isPlaying: _playing, isBuffering: _bufferingVN.value, hasVideoFrame: (_videoWidth ?? 0) > 0, playbackSpeed: _speed)) { _playbackErrorVN.value = null; }
     if (_abRepeat.shouldLoop(pos)) {
       final now = DateTime.now();
       if (now.difference(_lastAbSeekAt) >= const Duration(milliseconds: 350)) {
@@ -409,23 +433,32 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   }
 
   Future<void> _openMedia(PlayerEngineSettings initialSettings) async {
+    final gen = _sessionController.generation;
+    bool isStale() =>
+        !_sessionController.isCurrentGeneration(gen) ||
+        !mounted ||
+        _teardown.isDisposed;
     final loadedSettings =
         await ref.read(playerEngineSettingsProvider.notifier).ensureLoaded();
+    if (isStale()) return;
     final engineSettings =
         await PlayerEngineSettings.resolveWithDiskCacheSettings(
           _core,
           loadedSettings,
         );
+    if (isStale()) return;
     _lastBackendMode = engineSettings.playbackBackendMode;
     _hwdecWatcher.updateRequestedMode(engineSettings.hwdecMode);
-    if (!await _ensureCellularStreamingAllowed()) return;
-    if (mounted && !_teardown.isDisposed && engineSettings != initialSettings) {
+    if (!await _ensureCellularStreamingAllowed() || isStale()) return;
+    if (engineSettings != initialSettings) {
       setState(() => _hydrateLocalPrefsFromEngine(engineSettings));
     }
     final subtitleStyle =
         await ref.read(subtitleStyleConfigProvider.notifier).ensureLoaded();
+    if (isStale()) return;
     final gesturePrefs =
         await ref.read(playerGesturePrefsProvider.notifier).ensureLoaded();
+    if (isStale()) return;
     unawaited(ref.read(playerHotkeyBindingsProvider.notifier).ensureLoaded());
     final appLocale = mounted
         ? Localizations.maybeLocaleOf(context)?.toLanguageTag()
@@ -437,20 +470,29 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
       core: _core,
       target: widget.target,
     );
-    if (mounted && !_teardown.isDisposed) {
-      _downloadedSubs = discoveredSubs.downloaded;
-      _sidecarSubs = discoveredSubs.sidecarsAndTarget;
-    }
-    unawaited(_loadPlaybackStreamInfo());
-    if (await _preparePlaybackKernelForOpen(engineSettings, subtitleStyle)) {
+    if (isStale()) return;
+    _downloadedSubs = discoveredSubs.downloaded;
+    _sidecarSubs = discoveredSubs.sidecarsAndTarget;
+    unawaited(_loadPlaybackStreamInfo(sessionGen: gen));
+    if (await _preparePlaybackKernelForOpen(
+      engineSettings,
+      subtitleStyle,
+      sessionGen: gen,
+    )) {
       return;
     }
+    if (isStale()) return;
+    _externalSubtitleRegistry.clearForMediaReopen();
+    _sessionController.updateLifecycle(
+      gen,
+      PlaybackBackendLifecycleState.opening,
+    );
     await openPlayerMediaTarget(
       player: _player,
       target: widget.target,
       engineSettings: engineSettings,
       autoPlay: widget.autoPlay,
-      isMounted: () => mounted,
+      isMounted: () => mounted && _sessionController.isCurrentGeneration(gen),
       isDisposed: () => _teardown.isDisposed,
       teardown: _teardown,
       httpHeaders: _activeHttpHeaders,
@@ -464,22 +506,24 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
       preservePcNativeHdrSurfaceProps: _isPcNativeHdrActive,
       preserveAdrenoHdrComputePeak: _isPcNativeHdrAdreno,
     );
-    if (mounted && !_teardown.isDisposed) {
-      if (_isAndroidMpvHdrActive) unawaited(_verifyAndroidMpvHdr10AfterOpen());
+    if (!isStale()) {
+      if (_isAndroidMpvHdrActive) {
+        unawaited(_verifyAndroidMpvHdr10AfterOpen(sessionGen: gen));
+      }
       if (_isPcNativeHdrActive) {
         _syncWindowsHdrChrome(force: true);
         if (_pcNativeHdr?.attachment?.isRenderApi == true) {
-          unawaited(_configureDesktopRenderApiHdrForCurrentVideo());
+          unawaited(_configureDesktopRenderApiHdrForCurrentVideo(sessionGen: gen));
         }
       }
       unawaited(PlayerGesturePrefs.applyToPlayer(_player, gesturePrefs));
       if (isOptical) unawaited(_attachDiscMenuActiveObserver());
-      unawaited(_reapplyLibmpvPlaybackStateAfterOpen(engineSettings));
+      unawaited(_reapplyLibmpvPlaybackStateAfterOpen(engineSettings, sessionGen: gen));
       unawaited(_startPlatformMediaSession(engineSettings));
-      unawaited(_loadSeriesSkipPreferences());
-      unawaited(_loadPersistedIntros());
-      unawaited(_loadChaptersDelayed());
-      unawaited(_onV042MediaOpened(isMedia3: false));
+      unawaited(_loadSeriesSkipPreferences(sessionGen: gen));
+      unawaited(_loadPersistedIntros(sessionGen: gen));
+      unawaited(_loadChaptersDelayed(sessionGen: gen));
+      unawaited(_onV042MediaOpened(isMedia3: false, sessionGen: gen));
     }
   }
 
@@ -528,9 +572,11 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     final unobserveHw = _unobserveHwdecCurrent;
     _unobserveHwdecCurrent = null;
     if (unobserveHw != null) unawaited(unobserveHw());
-    for (final t in [_hideTimer, _lockHintTimer, _feedbackTimer, _connectTimer, _telemetryTimer, _autoNextTimer, _badgeHideTimer, _timeHudTimer, _batteryPollTimer, _trackRestoreDebounce]) {
+    for (final t in [_hideTimer, _lockHintTimer, _feedbackTimer, _connectTimer, _telemetryTimer, _autoNextTimer, _badgeHideTimer, _timeHudTimer, _batteryPollTimer]) {
       try { t?.cancel(); } catch (_) {}
     }
+    _trackController.dispose();
+    _recoveryController.cancelTimers();
     for (final s in _subs) {
       try { unawaited(s.cancel()); } catch (_) {}
     }
@@ -593,8 +639,12 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _sessionController.markDisposing();
     _disposeHdrSurfaceSyncListeners();
     _cancelTimersAndSubs();
+    _recoveryController.dispose();
+    unawaited(_backendCoordinator.dispose());
+    _sessionController.dispose();
     _androidPip.isInPipMode.removeListener(_onAndroidPipModeChanged);
     _desktopPlatform.isPipActiveVN.removeListener(_onDesktopPipChanged);
     final desktopSub = _desktopMediaSub;
@@ -926,7 +976,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                 topPad: topPad,
                 onRetry: () => unawaited(_retryPlaybackFromError()),
                 onSwitchSwDecode: () => unawaited(_switchToSoftwareDecodeAndReopen()),
-                onDismiss: () { _errorSelfHeal.clearError(); _playbackErrorVN.value = null; },
+                onDismiss: () { _recoveryController.clearError(); _playbackErrorVN.value = null; },
                 onExit: () => unawaited(_exitPlayer()),
               ),
             ],

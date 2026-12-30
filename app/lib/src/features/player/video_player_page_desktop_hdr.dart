@@ -176,12 +176,16 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
     );
   }
 
-  Future<void> _configureDesktopRenderApiHdrForCurrentVideo() async {
+  Future<void> _configureDesktopRenderApiHdrForCurrentVideo({
+    int? sessionGen,
+  }) async {
+    final gen = sessionGen ?? _sessionController.generation;
     final ctrl = _pcNativeHdr;
     final att = ctrl?.attachment;
     if (_teardown.isDisposed ||
         !mounted ||
         !_isPcNativeHdrActive ||
+        !_sessionController.isCurrentGeneration(gen) ||
         ctrl == null ||
         att == null ||
         !att.isRenderApi) {
@@ -225,7 +229,11 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
       player: _player,
       settings: ref.read(playerEngineSettingsProvider),
     );
-    if (!mounted || _teardown.isDisposed) return;
+    if (!mounted ||
+        _teardown.isDisposed ||
+        !_sessionController.isCurrentGeneration(gen)) {
+      return;
+    }
     if (ok && enableHdr) {
       _telemetryVN.value = _decorateLibmpvTelemetry(_telemetryVN.value);
     }
@@ -254,23 +262,29 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
   /// native HDR by recreating `_player` without a `VideoController` so
   /// `mpv_render_context` never collides with Flutter's texture controller.
   Future<bool> _switchToPcNativeHdrRenderApiLive({
+    required int sessionGen,
     required Duration resumePos,
     required bool shouldResumePlayback,
     required PlayerEngineSettings engineSettings,
     required SubtitleStyleConfig subtitleStyle,
     required FiraKernelHandoffPlan handoffPlan,
+    required TrackHandoffSnapshot trackHandoff,
     required String? appLocale,
     String? reason,
   }) async {
+    bool isStale() =>
+        _teardown.isDisposed ||
+        !mounted ||
+        !_sessionController.isCurrentGeneration(sessionGen);
     await _disposeNativeBackends();
-    if (_teardown.isDisposed || !mounted) return false;
+    if (isStale()) return false;
     final recreated = await _recreateLibmpvPlayerForKernelSwitch(
       engineSettings,
       attachTextureController: false,
     );
-    if (!recreated || _teardown.isDisposed || !mounted) return false;
+    if (!recreated || isStale()) return false;
     final ok = await _tryStartPcNativeHdrSurface(engineSettings);
-    if (_teardown.isDisposed || !mounted) return false;
+    if (isStale()) return false;
     if (!ok) {
       _hdrSurfaces.pcNativeHdrFallbackAttempted = true;
       await _recreateLibmpvPlayerForKernelSwitch(
@@ -279,21 +293,27 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
       );
       return false;
     }
+    _libmpvBackend.kernel = FiraActivePlaybackKernel.pcNativeHdrMpv;
+    _backendCoordinator.attachBackend(
+      _libmpvBackend,
+      sessionGeneration: sessionGen,
+    );
     final effectivePendingSub = handoffPlan.preservedSubtitleTrack;
     if (handoffPlan.overridesAutoTrackPreferences) {
-      _trackPrefApplied = true;
-      _pendingPostSwitchSubtitle =
-          (effectivePendingSub != null && effectivePendingSub.uri)
-              ? null
-              : effectivePendingSub;
-      _pendingPostSwitchAudio = handoffPlan.preservedAudioTrack;
+      _trackController.setPendingPostSwitchIdentities(
+        audio: trackHandoff.audioIdentity,
+        subtitle: (effectivePendingSub != null && effectivePendingSub.uri)
+            ? null
+            : trackHandoff.subtitleIdentity,
+        suppressAutoPreferenceRestore: true,
+      );
     }
     await openPlayerMediaTarget(
       player: _player,
       target: _buildActiveResumeTarget(resumePos),
       engineSettings: engineSettings,
       autoPlay: shouldResumePlayback,
-      isMounted: () => mounted,
+      isMounted: () => mounted && _sessionController.isCurrentGeneration(sessionGen),
       isDisposed: () => _teardown.isDisposed,
       teardown: _teardown,
       httpHeaders: _activeHttpHeaders,
@@ -307,46 +327,55 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
       preservePcNativeHdrSurfaceProps: true,
       preserveAdrenoHdrComputePeak: _isPcNativeHdrAdreno,
     );
-    if (_teardown.isDisposed || !mounted) return true;
+    if (isStale()) return true;
     unawaited(
       _reapplyLibmpvPlaybackStateAfterOpen(
         engineSettings,
         restoreDelaysAndVolume: true,
+        sessionGen: sessionGen,
       ),
     );
-    unawaited(_configureDesktopRenderApiHdrForCurrentVideo());
-    unawaited(_onV042MediaOpened(isMedia3: false));
+    unawaited(_configureDesktopRenderApiHdrForCurrentVideo(sessionGen: sessionGen));
+    unawaited(_onV042MediaOpened(isMedia3: false, sessionGen: sessionGen));
     if (effectivePendingSub != null && effectivePendingSub.uri) {
       try {
         final decision = await _evaluateSubtitleRenderDecision(
           effectivePendingSub,
         );
+        if (isStale()) return true;
         final mountedTrack = await mountSubtitleTrackOnPlayer(
           player: _player,
           track: effectivePendingSub,
           subtitleStyle: subtitleStyle,
           renderDecision: decision,
         );
-        if (mounted && !_teardown.isDisposed) {
+        _externalSubtitleRegistry.markRegistered(
+          effectivePendingSub.id,
+          player: _player,
+        );
+        if (!isStale()) {
           _update(
             () => _activeTrack = _activeTrack.copyWith(subtitle: mountedTrack),
           );
         }
       } catch (_) {}
     }
-    _showTransient(
-      FiraTransientFeedback(
-        icon: Icons.hd_rounded,
-        label: reason ?? 'Native HDR10 · EDR',
-        accentColor: FiraPalette.darkFlameGold,
-      ),
-    );
+    if (!isStale()) {
+      _showTransient(
+        FiraTransientFeedback(
+          icon: Icons.hd_rounded,
+          label: reason ?? 'Native HDR10 · EDR',
+          accentColor: FiraPalette.darkFlameGold,
+        ),
+      );
+    }
     return true;
   }
 
   Future<void> _handleBackendModeChangedInPlayer(
     PlayerEngineSettings settings,
   ) async {
+    final gen = _sessionController.generation;
     if (_teardown.isDisposed || !mounted) return;
     final desired = await FiraPlaybackBackendResolver.resolveInitialKernelAsync(
       mode: settings.playbackBackendMode,
@@ -366,7 +395,11 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
           (!kIsWeb && Platform.isWindows && _isPcNativeHdrActive) ? true : null,
       hasHdrOrDvHint: _hasLiveOrTargetHdrHint,
     );
-    if (_teardown.isDisposed || !mounted) return;
+    if (_teardown.isDisposed ||
+        !mounted ||
+        !_sessionController.isCurrentGeneration(gen)) {
+      return;
+    }
     if (desired != _activeKernel) {
       await _switchPlaybackKernelLive(desired, reason: desired.shortTag);
     }
@@ -374,12 +407,16 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
 
   Future<void> _maybeApplyAndroidDolbyVisionProfile5Fix({
     bool forceRecheck = false,
+    int? sessionGen,
   }) async {
-    if (_teardown.isDisposed ||
+    final gen = sessionGen ?? _sessionController.generation;
+    bool isStale() =>
+        _teardown.isDisposed ||
         !mounted ||
         _isMedia3Active ||
         _switchingKernel ||
-        _checkingDv5Fix) {
+        !_sessionController.isCurrentGeneration(gen);
+    if (isStale() || _checkingDv5Fix) {
       return;
     }
     _checkingDv5Fix = true;
@@ -390,9 +427,7 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
           !_androidKernelHandedOff &&
           settings.playbackBackendMode == FiraPlaybackBackendMode.auto) {
         final snap = await MpvEngineConfigurator.queryTelemetry(_player);
-        if (_teardown.isDisposed || !mounted || _isMedia3Active || _switchingKernel) {
-          return;
-        }
+        if (isStale()) return;
         final activeSub = _activeTrack.subtitle;
         final activeSubStr =
             '${activeSub.codec ?? ''} ${activeSub.title ?? ''}'.toLowerCase();
@@ -423,12 +458,7 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
           colorMatrix: snap.colorMatrix,
           activeSubtitleIsAss: activeSubIsAss,
         )) {
-          if (_teardown.isDisposed ||
-              !mounted ||
-              _isMedia3Active ||
-              _switchingKernel) {
-            return;
-          }
+          if (isStale()) return;
           await _switchPlaybackKernelLive(
             FiraActivePlaybackKernel.androidMedia3,
             reason: (snap.dolbyVisionProfile ??
@@ -450,6 +480,7 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
               targetDolbyVisionProfile: widget.target.dolbyVisionProfile,
               media3BlockedByOpticalOrAss: media3Blocked,
             )) {
+          if (isStale()) return;
           await _switchPlaybackKernelLive(
             FiraActivePlaybackKernel.androidMpvHdr10,
             reason: 'libmpv · HDR10',
@@ -465,7 +496,7 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
           !_hdrSurfaces.pcNativeHdrFallbackAttempted &&
           settings.playbackBackendMode == FiraPlaybackBackendMode.auto) {
         final snap = await MpvEngineConfigurator.queryTelemetry(_player);
-        if (_teardown.isDisposed || !mounted || _switchingKernel) return;
+        if (isStale()) return;
         if (await FiraPlaybackBackendResolver
             .shouldAutoEscalateDesktopToNativeHdrAsync(
           mode: settings.playbackBackendMode,
@@ -477,6 +508,7 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
           videoGamma: snap.videoGamma ?? _videoParams.gamma,
           colorMatrix: snap.colorMatrix ?? _videoParams.colormatrix,
         )) {
+          if (isStale()) return;
           await _switchPlaybackKernelLive(
             FiraActivePlaybackKernel.pcNativeHdrMpv,
             reason: 'Native HDR10 · EDR',
@@ -497,12 +529,9 @@ extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
               preOpenDolbyVisionProfile: widget.target.dolbyVisionProfile,
               preferHdr10Output: _isAndroidMpvHdrActive,
               buildCapabilityOverride: _hdrSurfaces.doviBuildCapability,
-              isCancelled: () =>
-                  _teardown.isDisposed ||
-                  !mounted ||
-                  _isMedia3Active ||
-                  _switchingKernel,
+              isCancelled: isStale,
             );
+        if (isStale()) return;
         _hdrSurfaces.doviBuildCapability =
             outcome.buildCapability ?? _hdrSurfaces.doviBuildCapability;
         outcomeHandled = true;

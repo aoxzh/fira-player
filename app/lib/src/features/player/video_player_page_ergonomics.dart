@@ -99,25 +99,19 @@ extension _VideoPlayerErgonomics on _VideoPlayerPageState {
   }
 
   void _markExternalSubtitleRegistered(String rawUri) {
-    final trimmed = rawUri.trim();
-    if (trimmed.isEmpty) return;
-    final key = isRemoteSubtitleUri(trimmed)
-        ? trimmed.toLowerCase()
-        : normalizeSubtitleLocalPath(trimmed).toLowerCase();
-    _registeredExternalSubKeys.add(key);
+    _externalSubtitleRegistry.markRegistered(rawUri, player: _player);
   }
 
   /// Pre-registers all discovered external & downloaded subtitles with libmpv
-  /// (`sub-add <path> auto`) so embedded+external and external+external pairs
-  /// appear as selectable `secondary-sid` tracks without duplicate entries.
+  /// (`sub-add <path> auto`) via [_externalSubtitleRegistry] bound to the
+  /// active [_player] instance lifecycle (Review #1).
   Future<void> _preRegisterExternalSubtitlesOnMpv() async {
     if (_teardown.isDisposed || _isMedia3Active) return;
     final subs = _mergedExternalSubtitles;
     if (subs.isEmpty) return;
-    await preRegisterExternalSubtitlesOnPlayer(
+    await _externalSubtitleRegistry.syncExternalSubtitles(
       player: _player,
       externalSubtitles: subs,
-      registeredKeys: _registeredExternalSubKeys,
       existingTracks: _tracks.subtitle,
     );
   }
@@ -136,16 +130,13 @@ extension _VideoPlayerErgonomics on _VideoPlayerPageState {
     var effectiveSid = trimmed;
     final isKnownMpvTrack = _tracks.subtitle.any((t) => t.id == trimmed);
     if (!isKnownMpvTrack) {
-      // External subtitle URI selected before mpv emitted its numeric sid:
-      // pre-register via `sub-add <path> auto` and try matching by title/id.
       final ext = _mergedExternalSubtitles
           .where((e) => e.uri.trim() == trimmed)
           .firstOrNull;
       if (ext != null) {
-        await preRegisterExternalSubtitlesOnPlayer(
+        await _externalSubtitleRegistry.syncExternalSubtitles(
           player: _player,
           externalSubtitles: [ext],
-          registeredKeys: _registeredExternalSubKeys,
           existingTracks: _tracks.subtitle,
         );
         final matched = findRegisteredSubtitleTrackMatch(
@@ -242,10 +233,8 @@ extension _VideoPlayerErgonomics on _VideoPlayerPageState {
       itemUid: widget.target.itemUid,
       path: sub.uri,
     );
-    final normKey = isRemoteSubtitleUri(sub.uri)
-        ? sub.uri.trim().toLowerCase()
-        : normalizeSubtitleLocalPath(sub.uri).toLowerCase();
-    _registeredExternalSubKeys.remove(normKey);
+    final normKey = ExternalSubtitleRegistry.normalizeKey(sub.uri);
+    _externalSubtitleRegistry.unregister(sub.uri);
 
     final wasPrimary =
         _activeTrack.subtitle.id.trim().toLowerCase() == normKey ||

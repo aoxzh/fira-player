@@ -1,7 +1,8 @@
 // Dual-kernel playback bridge for VideoPlayerPage:
-// 1. Android native Media3 / ExoPlayer (`SurfaceView` hardware Dolby Vision & 10-bit HDR)
-// 2. PC native `vo=gpu-next` 10-bit HDR surface (Windows D3D11 child HWND / macOS Metal EDR)
-// 3. Classic `media_kit` `libmpv` Flutter texture (ASS subtitles, shaders, Blu-ray/DVD menus)
+// Routes core playback actions through [PlaybackBackendCoordinator] and
+// coordinates live kernel handoffs (`Media3` <-> `androidMpvHdr10` <->
+// `pcNativeHdrMpv` <-> `libmpvTexture`) with strict session generation guards
+// and explicit Media3 lifecycle/first-frame readiness (Reviews #2, #5, Stage 2).
 
 part of 'video_player_page.dart';
 
@@ -16,210 +17,23 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
 
   bool get _usesTransparentNativeSurface => _usesNativeUnderlay;
 
-  Future<void> _backendPlay() async {
-    if (_teardown.isDisposed) return;
-    _desiredPlaying = true;
-    await (_isMedia3Active ? _androidMedia3!.play() : _player.play());
-  }
-
-  Future<void> _backendPause() async {
-    if (_teardown.isDisposed) return;
-    _desiredPlaying = false;
-    await (_isMedia3Active ? _androidMedia3!.pause() : _player.pause());
-  }
-
-  Future<void> _backendPlayOrPause() async {
-    if (_teardown.isDisposed) return;
-    final shouldPause = _playing || (_bufferingVN.value && _desiredPlaying);
-    _desiredPlaying = !shouldPause;
-    if (_isMedia3Active) {
-      await (shouldPause ? _androidMedia3!.pause() : _androidMedia3!.play());
-    } else {
-      await (shouldPause ? _player.pause() : _player.play());
-    }
-  }
-
-  int? _currentAudioIndexForReopen() {
-    final tracks = _tracks.audio
-        .where((t) => t.id.isNotEmpty && t.id != 'auto' && t.id != 'no')
-        .toList(growable: false);
-    final id = _activeTrack.audio.id;
-    final index = tracks.indexWhere((track) => track.id == id);
-    return index >= 0 ? index : null;
-  }
-
-  int? _currentSubtitleIndexForReopen() {
-    if (_activeTrack.subtitle.id == 'no') return -1;
-    final tracks = _tracks.subtitle
-        .where((t) => t.id.isNotEmpty && t.id != 'auto' && t.id != 'no')
-        .toList(growable: false);
-    final id = _activeTrack.subtitle.id;
-    final index = tracks.indexWhere((track) => track.id == id);
-    return index >= 0 ? index : null;
-  }
-
-  Future<bool> _reopenActiveStreamForQuality({
-    required String uri,
-    required Duration startPosition,
-    required bool autoPlay,
-    required PlayerEngineSettings engineSettings,
-    Map<String, String>? httpHeaders,
-    bool overrideHttpHeaders = false,
-    List<FiraExternalSubtitle>? externalSubtitles,
+  /// Selects a subtitle track on the active backend, returning a structured
+  /// [TrackSelectionResult]. When selecting ASS/SSA or PGS/VobSub triggers a
+  /// live handoff from Media3 to `libmpvTexture`, sets `triggeredKernelSwitch`.
+  Future<TrackSelectionResult> _backendSelectSubtitleTrack(
+    SubtitleTrack track, {
+    StableTrackIdentity? identity,
+    SubtitleStyleConfig? subtitleStyle,
+    FiraSubtitleRenderDecision? renderDecision,
   }) async {
-    if (_teardown.isDisposed || !mounted) return false;
-    _resetTrackRestoreState(clearPostSwitchTracks: true, clearDv5Flags: true);
-    final effectiveHeaders =
-        overrideHttpHeaders ? httpHeaders : (httpHeaders ?? _activeHttpHeaders);
-    if (_isMedia3Active) {
-      final allowInsecure = await AndroidMedia3Engine.resolveAllowInsecureTls(
-        core: _core, uri: uri, directSourceId: _directMediaRef?.sourceId,
-      );
-      final selectedExtSubUri = _androidMedia3!.externalSubtitleUriForTrack(
-        _activeTrack.subtitle,
-      );
-      return _androidMedia3!.open(
-        uri: uri,
-        httpHeaders: effectiveHeaders,
-        start: startPosition,
-        autoPlay: autoPlay,
-        externalSubtitles: externalSubtitles ?? _mergedExternalSubtitles,
-        cacheEnabled: engineSettings.diskCacheEnabled,
-        cacheMaxBytes: engineSettings.diskCacheMaxGb * 1024 * 1024 * 1024,
-        allowInsecureTls: allowInsecure,
-        audioPassthroughMode: engineSettings.effectiveAudioPassthroughMode,
-        initialAudioIndex: _currentAudioIndexForReopen(),
-        initialSubtitleIndex: selectedExtSubUri != null
-            ? null
-            : _currentSubtitleIndexForReopen(),
-        selectedExternalSubUri: selectedExtSubUri,
+    if (_teardown.isDisposed) {
+      return TrackSelectionResult.backendRejected(
+        trackId: track.id,
+        requestedTrackId: track.id,
+        reason: 'Player disposed',
+        generation: _sessionController.generation,
       );
     }
-    final opened = await openPlayerMediaTarget(
-      player: _player,
-      target: _buildResumeTargetForUri(
-        uri,
-        startPosition,
-        externalSubtitles: externalSubtitles,
-      ),
-      engineSettings: engineSettings,
-      autoPlay: autoPlay,
-      isMounted: () => mounted,
-      isDisposed: () => _teardown.isDisposed,
-      teardown: _teardown,
-      httpHeaders: effectiveHeaders,
-      opticalDisc: widget.opticalDisc,
-      bluraySettings: ref.read(blurayMenuSettingsProvider),
-      subtitleStyle: ref.read(subtitleStyleConfigProvider),
-      startFromBeginning: false,
-      deferExternalSubtitleMount: true,
-      preserveNativeHdrSurfaceProps: _isAndroidMpvHdrActive,
-      preservePcNativeHdrSurfaceProps: _isPcNativeHdrActive,
-      preserveAdrenoHdrComputePeak: _isPcNativeHdrAdreno,
-    );
-    if (!opened || _teardown.isDisposed || !mounted) return false;
-    unawaited(
-      _reapplyLibmpvPlaybackStateAfterOpen(
-        engineSettings,
-        restoreDelaysAndVolume: true,
-      ),
-    );
-    return true;
-  }
-
-  Future<void> _backendSeek(Duration pos) async {
-    if (_teardown.isDisposed) return;
-    _errorSelfHeal.notifySeekStarted();
-    _v042.stallDowngradeGuard.notifySeek();
-    _v042.stallCheckTimer?.cancel();
-    if (_isMedia3Active) {
-      await _androidMedia3!.seek(pos);
-    } else {
-      await _player.seek(pos);
-    }
-  }
-
-  Future<void> _backendSetRate(double rate) async {
-    if (_teardown.isDisposed) return;
-    if (_isMedia3Active) {
-      await _androidMedia3!.setRate(rate);
-    } else {
-      await _player.setRate(rate);
-    }
-  }
-
-  Future<void> _backendSetVolume(double vol) async {
-    if (_teardown.isDisposed) return;
-    if (_isMedia3Active) {
-      await _androidMedia3!.setVolume(vol);
-      if (_androidMedia3!.lastAudioEnhance.nightModeDrc !=
-              _audioEnhance.nightModeDrc ||
-          _androidMedia3!.lastAudioEnhance.voiceBoost !=
-              _audioEnhance.voiceBoost) {
-        await _androidMedia3!.setAudioEnhance(_audioEnhance);
-      }
-    } else {
-      await _player.setVolume(vol);
-    }
-  }
-
-  void _backendSyncBoxFit(FiraVideoFit fit) {
-    if (_teardown.isDisposed) return;
-    if (_isMedia3Active) {
-      unawaited(_androidMedia3!.setBoxFit(fit));
-    }
-  }
-
-  Future<void> _backendSetZoom(double scale) async {
-    if (_teardown.isDisposed) return;
-    if (_isMedia3Active) {
-      await _androidMedia3!.setVideoZoom(scale);
-    } else {
-      await MpvEngineConfigurator.setVideoZoom(_player, scale);
-    }
-  }
-
-  Future<void> _backendSelectAudioTrack(AudioTrack track) async {
-    if (_teardown.isDisposed) return;
-    if (_isMedia3Active) {
-      await _androidMedia3!.selectAudioTrack(track);
-    } else {
-      await _player.setAudioTrack(track);
-    }
-  }
-
-  void _backendApplySubtitleStyle(SubtitleStyleConfig style) {
-    if (_isMedia3Active) {
-      unawaited(
-        _androidMedia3!.applySubtitleStyle(
-          style,
-          hdrBrightness: style.luminance,
-        ),
-      );
-    }
-  }
-
-  Future<void> _backendSyncAspectRatio(FiraAspectRatioPreset preset) async {
-    if (!_isMedia3Active) return;
-    await _androidMedia3!.setAspectRatio(preset);
-    if (preset == FiraAspectRatioPreset.auto && _isMedia3Active) {
-      await _androidMedia3!.setBoxFit(_videoFit);
-    }
-    if (_isMedia3Active) {
-      final settings = ref.read(playerEngineSettingsProvider);
-      await _androidMedia3!.setAudioPassthroughMode(
-        settings.effectiveAudioPassthroughMode,
-      );
-      await _androidMedia3!.setAudioEnhance(_audioEnhance);
-      await _androidMedia3!.setAudioDelayMs((_audioDelaySec * 1000).round());
-      await _androidMedia3!.setSubtitleDelayMs((_subDelaySec * 1000).round());
-    }
-  }
-
-  /// Selects a subtitle track on the active backend.
-  /// Returns `true` if selecting an ASS/SSA or PGS/VobSub track triggered a live
-  /// kernel switch from Media3 to `libmpvTexture` (so callers do not persist stale Media3 IDs).
-  Future<bool> _backendSelectSubtitleTrack(SubtitleTrack track) async {
     if (_isMedia3Active) {
       final fallbackReason =
           AndroidMedia3Engine.libmpvFallbackReasonForSubtitle(track);
@@ -230,43 +44,36 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
           reason: fallbackReason,
           pendingSubtitleTrack: track,
         );
-        return true;
+        return TrackSelectionResult.unsupported(
+          trackId: track.id,
+          requestedTrackId: track.id,
+          reason: fallbackReason,
+          generation: _sessionController.generation,
+          triggeredKernelSwitch: true,
+        );
       }
-      await _androidMedia3!.selectSubtitleTrack(track);
-      return false;
-    } else {
-      await _player.setSubtitleTrack(track);
-      return false;
+      return _backendCoordinator.selectSubtitle(track, identity: identity);
     }
-  }
-
-  /// Synchronously initializes `media_kit` texture controller only when the
-  /// initial kernel is `libmpvTexture` (avoids premature `vo=libmpv` binding
-  /// when PC Native HDR `gpu-next` or Android Media3 takes ownership).
-  void _initControllerIfTextureKernel(PlayerEngineSettings settings) {
-    final initial = FiraPlaybackBackendResolver.resolveInitialKernel(
-      mode: settings.playbackBackendMode,
-      isAndroid: !kIsWeb && Platform.isAndroid,
-      isDesktop: PcNativeHdrSurfaceController.isDesktopPlatform,
-      title: widget.target.title,
-      uri: widget.target.uri,
-      container: widget.target.container,
-      opticalDisc: widget.opticalDisc,
-      externalSubtitles: widget.target.externalSubtitles,
-      dolbyVisionProfile: widget.target.dolbyVisionProfile,
-      dolbyVisionCompatId: widget.target.dolbyVisionCompatId,
+    return _backendCoordinator.selectSubtitle(
+      track,
+      identity: identity,
+      subtitleStyle: subtitleStyle,
+      renderDecision: renderDecision,
     );
-    if (initial == FiraActivePlaybackKernel.libmpvTexture) {
-      _ensureTextureVideoController(settings);
-    }
   }
 
   /// Prepares the selected playback kernel right before opening media.
   /// Returns `true` if Android Media3 started playback directly (skipping `libmpv` open).
   Future<bool> _preparePlaybackKernelForOpen(
     PlayerEngineSettings engineSettings,
-    SubtitleStyleConfig subtitleStyle,
-  ) async {
+    SubtitleStyleConfig subtitleStyle, {
+    int? sessionGen,
+  }) async {
+    final gen = sessionGen ?? _sessionController.generation;
+    bool isStale() =>
+        _teardown.isDisposed ||
+        !mounted ||
+        !_sessionController.isCurrentGeneration(gen);
     final desired = await FiraPlaybackBackendResolver.resolveInitialKernelAsync(
       mode: engineSettings.playbackBackendMode,
       isAndroid: !kIsWeb && Platform.isAndroid,
@@ -280,7 +87,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       dolbyVisionCompatId: widget.target.dolbyVisionCompatId,
       autoWindowsHdr: engineSettings.autoWindowsHdr,
     );
-    if (_teardown.isDisposed || !mounted) return false;
+    if (isStale()) return false;
     final isWinAutoHdr = !kIsWeb && Platform.isWindows && engineSettings.autoWindowsHdr;
     if (isWinAutoHdr &&
         (widget.target.dolbyVisionProfile != null ||
@@ -288,7 +95,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
               title: widget.target.title, uri: widget.target.uri, container: widget.target.container,
             ))) {
       await _triggerWinAutoHdr(engineSettings, trigger: 'hint');
-      if (_teardown.isDisposed || !mounted) return false;
+      if (isStale()) return false;
     }
     if (desired == FiraActivePlaybackKernel.androidMedia3) {
       final resumeStart = widget.startFromBeginning
@@ -297,17 +104,18 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
               milliseconds: widget.target.resumePositionMs.clamp(0, 1 << 40),
             );
       final started = await _tryStartAndroidMedia3(
+        sessionGen: gen,
         engineSettings: engineSettings,
         subtitleStyle: subtitleStyle,
         startPosition: resumeStart,
         autoPlay: widget.autoPlay,
       );
-      if (started && mounted && !_teardown.isDisposed) {
-        _startPlatformMediaSession(engineSettings);
-        unawaited(_loadSeriesSkipPreferences());
-        unawaited(_loadPersistedIntros());
-        unawaited(_loadMedia3ChaptersAndSegments());
-        unawaited(_onV042MediaOpened(isMedia3: true));
+      if (started && !isStale()) {
+        unawaited(_startPlatformMediaSession(engineSettings));
+        unawaited(_loadSeriesSkipPreferences(sessionGen: gen));
+        unawaited(_loadPersistedIntros(sessionGen: gen));
+        unawaited(_loadMedia3ChaptersAndSegments(sessionGen: gen));
+        unawaited(_onV042MediaOpened(isMedia3: true, sessionGen: gen));
         return true;
       }
     }
@@ -317,10 +125,17 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
           engineSettings,
           attachTextureController: false,
         );
-        if (!ok || _teardown.isDisposed || !mounted) return false;
+        if (!ok || isStale()) return false;
       }
       final attached = await _startAndroidMpvHdr10Surface(engineSettings);
-      if (attached) return false;
+      if (attached) {
+        _libmpvBackend.kernel = FiraActivePlaybackKernel.androidMpvHdr10;
+        _backendCoordinator.attachBackend(
+          _libmpvBackend,
+          sessionGeneration: gen,
+        );
+        return false;
+      }
       _ensureTextureVideoController(engineSettings);
     } else if (desired == FiraActivePlaybackKernel.pcNativeHdrMpv) {
       final isRenderApiPlatform = !kIsWeb && !Platform.isWindows;
@@ -329,10 +144,16 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
           engineSettings,
           attachTextureController: false,
         );
-        if (!ok || _teardown.isDisposed || !mounted) return false;
+        if (!ok || isStale()) return false;
       }
       final attached = await _tryStartPcNativeHdrSurface(engineSettings);
-      if (!attached && !_teardown.isDisposed && mounted) {
+      if (attached) {
+        _libmpvBackend.kernel = FiraActivePlaybackKernel.pcNativeHdrMpv;
+        _backendCoordinator.attachBackend(
+          _libmpvBackend,
+          sessionGeneration: gen,
+        );
+      } else if (!isStale()) {
         _ensureTextureVideoController(engineSettings);
       }
     } else {
@@ -344,111 +165,76 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
     return false;
   }
 
-  /// Ensures `media_kit`'s `VideoController` exists for texture rendering.
-  VideoController _ensureTextureVideoController(PlayerEngineSettings settings) {
-    ensureMediaKitInitialized();
-    return _controller ??= VideoController(
-      _player,
-      configuration: MpvEngineConfigurator.createVideoControllerConfiguration(
-        settings,
-      ),
-    );
-  }
-
-  /// Restores Flutter texture rendering when switching back to `libmpvTexture`
-  /// from `pcNativeHdrMpv` or `androidMedia3`.
-  ///
-  /// On Android, `AndroidVideoController` owns `--wid` (JNI Surface GlobalRef) and `vo`;
-  /// NEVER clobber `wid='0'` on Android or libmpv will render a permanent black screen!
-  Future<void> _restoreTextureVideoOutput(
-    PlayerEngineSettings settings, {
-    bool forceRestoreVo = false,
-  }) async {
-    final hadController = _controller != null;
-    final ctrl = _ensureTextureVideoController(settings);
-    final isAndroid = !kIsWeb && Platform.isAndroid;
-    if (isAndroid) {
-      try {
-        await ctrl.platform.future;
-      } catch (_) {}
-      if (hadController || forceRestoreVo) {
-        final platform = _player.platform;
-        if (platform is NativePlayer) {
-          try {
-            await platform.setProperty('vid', 'auto');
-          } catch (_) {}
-        }
-      }
-      return;
-    }
-    final platform = _player.platform;
-    if (platform is NativePlayer) {
-      try {
-        await platform.setProperty('wid', '0');
-      } catch (_) {}
-      if (hadController || forceRestoreVo) {
-        try {
-          await platform.setProperty('vo', 'libmpv');
-        } catch (_) {}
-        try {
-          await platform.setProperty('vid', 'auto');
-        } catch (_) {}
-      }
-    }
-  }
-
   /// Starts playback on Android's native Media3 / ExoPlayer (`SurfaceView` hardware
-  /// `video/dolby-vision` + 10-bit HDR10/HLG). Returns `false` if unavailable so caller
-  /// falls back seamlessly to `libmpv`.
+  /// `video/dolby-vision` + 10-bit HDR10/HLG). Note: `openWithResult` returning
+  /// `accepted == true` only transitions to `opening`; readiness is tracked via
+  /// `lifecycleStateStream` (`firstFrame` / `playing` / `failed`).
   Future<bool> _tryStartAndroidMedia3({
+    required int sessionGen,
     required PlayerEngineSettings engineSettings,
     required SubtitleStyleConfig subtitleStyle,
     required Duration startPosition,
     required bool autoPlay,
     FiraKernelHandoffPlan? handoffPlan,
+    TrackHandoffSnapshot? trackHandoff,
   }) async {
-    if (_teardown.isDisposed || !mounted) return false;
+    bool isStale() =>
+        _teardown.isDisposed ||
+        !mounted ||
+        !_sessionController.isCurrentGeneration(sessionGen);
+    if (isStale()) return false;
     await _disposeAndroidMedia3Only();
     final m3 = AndroidMedia3Engine();
     final ok = await m3.initialize(
       audioPassthroughMode: engineSettings.effectiveAudioPassthroughMode,
     );
-    if (!ok || _teardown.isDisposed || !mounted) {
+    if (!ok || isStale()) {
       await m3.dispose();
       return false;
     }
 
     _androidMedia3 = m3;
-    _attachMedia3Listeners(m3);
+    final media3Backend = Media3PlaybackBackend(
+      engine: m3,
+      ownsEngineLifecycle: false,
+    );
+    _media3Backend = media3Backend;
+    _backendCoordinator.attachBackend(
+      media3Backend,
+      sessionGeneration: sessionGen,
+    );
+    _attachMedia3Listeners(m3, sessionGen: sessionGen);
     _update(() => _activeKernel = FiraActivePlaybackKernel.androidMedia3);
 
-    await m3.applySubtitleStyle(
-      subtitleStyle,
-      hdrBrightness: subtitleStyle.luminance,
+    await media3Backend.applySubtitleStyle(subtitleStyle);
+    await media3Backend.setVideoTransform(
+      PlaybackVideoTransformPolicy(
+        aspectRatio: engineSettings.aspectRatio,
+        boxFit: engineSettings.aspectRatio == FiraAspectRatioPreset.auto
+            ? _videoFit
+            : null,
+        zoom: (_videoZoom - 1.0).abs() > 0.01 ? _videoZoom : null,
+      ),
     );
-    await m3.setAspectRatio(engineSettings.aspectRatio);
-    if (engineSettings.aspectRatio == FiraAspectRatioPreset.auto) {
-      await m3.setBoxFit(_videoFit);
-    }
-    if ((_speed - 1.0).abs() > 0.01) await m3.setRate(_speed);
-    if ((_videoZoom - 1.0).abs() > 0.01) await m3.setVideoZoom(_videoZoom);
-    if ((_volume - 100.0).abs() > 0.5) await m3.setVolume(_volume);
-    if (_audioEnhance.hasFilters || _audioEnhance.clampedGain > 100.5) {
-      await m3.setAudioEnhance(_audioEnhance);
-    }
-    if (_audioDelaySec.abs() > 0.001) {
-      await m3.setAudioDelayMs((_audioDelaySec * 1000).round());
-    }
-    if (_subDelaySec.abs() > 0.001) {
-      await m3.setSubtitleDelayMs((_subDelaySec * 1000).round());
-    }
+    if ((_speed - 1.0).abs() > 0.01) await media3Backend.setRate(_speed);
+    if ((_volume - 100.0).abs() > 0.5) await media3Backend.setVolume(_volume);
+    await media3Backend.setAudioPolicy(
+      PlaybackAudioPolicy(
+        enhance: (_audioEnhance.hasFilters || _audioEnhance.clampedGain > 100.5)
+            ? _audioEnhance
+            : null,
+        audioDelaySec: _audioDelaySec.abs() > 0.001 ? _audioDelaySec : null,
+        subDelaySec: _subDelaySec.abs() > 0.001 ? _subDelaySec : null,
+        pitchCorrection: engineSettings.audioPitchCorrection,
+      ),
+    );
 
     final allowInsecureTls = await AndroidMedia3Engine.resolveAllowInsecureTls(
       core: _core,
       uri: _activeStreamUri,
       directSourceId: _directMediaRef?.sourceId,
     );
-    if (_teardown.isDisposed || !mounted) {
+    if (isStale()) {
       await _disposeAndroidMedia3Only();
       return false;
     }
@@ -462,8 +248,9 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
     final effectiveInitialSub = handoffPlan != null
         ? handoffPlan.media3InitialSubtitleIndex
         : (_userChangedSubtitleTrack ? null : widget.initialSubtitleIndex);
-    _media3InitialTrackApplier = Media3InitialTrackApplier(
-      initialAudioIndex: effectiveInitialAudio, initialSubtitleIndex: effectiveInitialSub,
+    _trackController.configureMedia3InitialApplier(
+      initialAudioIndex: effectiveInitialAudio,
+      initialSubtitleIndex: effectiveInitialSub,
     );
     final initialSelectedExternalSubUri =
         handoffPlan != null && handoffPlan.subtitleExplicitlyOff
@@ -482,7 +269,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
                       : null;
                 })());
 
-    final opened = await m3.open(
+    final openResult = await m3.openWithResult(
       uri: _activeStreamUri,
       httpHeaders: _activeHttpHeaders,
       start: startPosition,
@@ -497,24 +284,38 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       initialSubtitleIndex: initialSelectedExternalSubUri != null
           ? null
           : effectiveInitialSub,
+      initialAudioIdentity: trackHandoff?.audioIdentity,
+      initialSubtitleIdentity:
+          initialSelectedExternalSubUri != null ? null : trackHandoff?.subtitleIdentity,
     );
-    if (!opened || _teardown.isDisposed || !mounted) {
+    if (!openResult.accepted || isStale()) {
       await _disposeAndroidMedia3Only();
       return false;
     }
+    _sessionController.updateLifecycle(
+      sessionGen,
+      openResult.state,
+      backendGeneration: openResult.generation,
+    );
     unawaited(
       AppDiagnosticLog.instance.info(
         'Player',
-        'Android Media3 SurfaceView HDR/DV engine started at ${startPosition.inMilliseconds}ms',
+        'Android Media3 opening (state=${openResult.state.wireValue}, gen=${openResult.generation}, start=${startPosition.inMilliseconds}ms)',
       ),
     );
     return true;
   }
 
-  void _attachMedia3Listeners(AndroidMedia3Engine m3) {
+  void _attachMedia3Listeners(
+    AndroidMedia3Engine m3, {
+    required int sessionGen,
+  }) {
     _cancelMedia3Subs();
     bool isStale() =>
-        _teardown.isDisposed || !identical(_androidMedia3, m3) || !_isMedia3Active;
+        _teardown.isDisposed ||
+        !identical(_androidMedia3, m3) ||
+        !_isMedia3Active ||
+        !_sessionController.isCurrentGeneration(sessionGen);
     _media3Subs.addAll([
       m3.positionStream.listen((pos) {
         if (!isStale()) _onPositionUpdate(pos);
@@ -589,7 +390,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
             unawaited(
               Future<void>.delayed(
                 const Duration(milliseconds: 500),
-                _maybeApplyAutoFrameRate,
+                () => _maybeApplyAutoFrameRate(sessionGen: sessionGen),
               ),
             );
           }
@@ -613,12 +414,14 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       m3.tracksStream.listen((v) {
         if (isStale()) return;
         _update(() => _tracks = v);
-        final pending = _media3InitialTrackApplier?.resolvePendingForTracks(v);
+        final pending =
+            _trackController.media3InitialTrackApplier?.resolvePendingForTracks(v);
         if (pending?.audio != null) {
-          _update(() => _activeTrack = _activeTrack.copyWith(audio: pending!.audio!));
-          unawaited(_backendSelectAudioTrack(pending!.audio!));
+          unawaited(_selectAudioTrack(pending!.audio!, persistPref: false));
         }
-        if (pending?.subtitle != null) unawaited(_selectSubtitleTrack(pending!.subtitle!, persistPref: false));
+        if (pending?.subtitle != null) {
+          unawaited(_selectSubtitleTrack(pending!.subtitle!, persistPref: false));
+        }
       }),
       m3.activeTrackStream.listen((v) {
         if (!isStale()) _update(() => _activeTrack = v);
@@ -658,7 +461,18 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         }
       }),
       m3.errorStream.listen((msg) {
-        if (isStale() || !mounted || _switchingKernel || _switchingEpisode || _handingOffToReplacement) return;
+        if (isStale() ||
+            !mounted ||
+            _switchingKernel ||
+            _switchingEpisode ||
+            _handingOffToReplacement) {
+          return;
+        }
+        // If lifecycleState already triggered fallback, avoid duplicate handoff.
+        if (_sessionController.session.backend.lifecycleState ==
+            PlaybackBackendLifecycleState.failed) {
+          return;
+        }
         unawaited(
           AppDiagnosticLog.instance.warn(
             'Player',
@@ -675,24 +489,8 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
     ]);
   }
 
-  void _cancelMedia3Subs() {
-    for (final s in _media3Subs) {
-      unawaited(s.cancel());
-    }
-    _media3Subs.clear();
-  }
-
-  Future<void> _disposeAndroidMedia3Only() async {
-    _cancelMedia3Subs();
-    final m3 = _androidMedia3;
-    _androidMedia3 = null;
-    if (m3 != null) {
-      await m3.dispose();
-    }
-  }
-
   /// Seamlessly switches playback kernel live at the exact current timestamp
-  /// (e.g., Android `libmpv` ↔ `Media3 Hardware DV/HDR`, or PC `gpu-next HDR` ↔ `libmpv texture`).
+  /// with monotonic generation guards and [StableTrackIdentity] preservation.
   Future<void> _switchPlaybackKernelLive(
     FiraActivePlaybackKernel nextKernel, {
     String? reason,
@@ -704,32 +502,47 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         _switchingKernel) {
       return;
     }
-    _switchingKernel = true;
+    final previousKernel = _activeKernel;
+    final resumePos = _positionVN.value;
+    final desiredBeforeSwitch = _isMedia3Active
+        ? (_androidMedia3?.playWhenReady ?? _desiredPlaying)
+        : _desiredPlaying;
+    final shouldResumePlayback = resolveBackendSwitchAutoPlay(
+      isPlaying: _playing,
+      isBuffering: _bufferingVN.value,
+      desiredPlaying: desiredBeforeSwitch,
+    );
+    final handoffPlan = FiraKernelHandoffPlan.capture(
+      isPlaying: _playing,
+      isBuffering: _bufferingVN.value,
+      desiredPlaying: desiredBeforeSwitch,
+      activeTrack: _activeTrack,
+      availableTracks: _tracks,
+      userChangedAudio: _userChangedAudioTrack,
+      userChangedSubtitle: _userChangedSubtitleTrack,
+      explicitPendingSubtitle: pendingSubtitleTrack,
+      fallbackInitialAudioIndex: widget.initialAudioIndex,
+      fallbackInitialSubtitleIndex: widget.initialSubtitleIndex,
+    );
+    final trackHandoff = _trackController.captureHandoffIdentities(
+      activeTrack: _activeTrack,
+      availableTracks: _tracks,
+      knownIdentities: _androidMedia3?.trackIdentitiesById,
+      explicitPendingSubtitle: pendingSubtitleTrack,
+      activeExternalSubUri:
+          _androidMedia3?.externalSubtitleUriForTrack(_activeTrack.subtitle),
+      subtitleExplicitlyOff: handoffPlan.subtitleExplicitlyOff,
+    );
+    final gen = _sessionController.beginKernelSwitch(
+      targetKernel: nextKernel,
+      reason: reason ?? 'kernel_${nextKernel.name}',
+    );
+    bool isStale() =>
+        _teardown.isDisposed ||
+        !mounted ||
+        !_sessionController.isCurrentGeneration(gen);
     _resetPlaybackRecoveryState();
     try {
-      final previousKernel = _activeKernel;
-      _androidKernelHandedOff = true;
-      final resumePos = _positionVN.value;
-      final desiredBeforeSwitch = _isMedia3Active
-          ? (_androidMedia3?.playWhenReady ?? _desiredPlaying)
-          : _desiredPlaying;
-      final shouldResumePlayback = resolveBackendSwitchAutoPlay(
-        isPlaying: _playing,
-        isBuffering: _bufferingVN.value,
-        desiredPlaying: desiredBeforeSwitch,
-      );
-      final handoffPlan = FiraKernelHandoffPlan.capture(
-        isPlaying: _playing,
-        isBuffering: _bufferingVN.value,
-        desiredPlaying: desiredBeforeSwitch,
-        activeTrack: _activeTrack,
-        availableTracks: _tracks,
-        userChangedAudio: _userChangedAudioTrack,
-        userChangedSubtitle: _userChangedSubtitleTrack,
-        explicitPendingSubtitle: pendingSubtitleTrack,
-        fallbackInitialAudioIndex: widget.initialAudioIndex,
-        fallbackInitialSubtitleIndex: widget.initialSubtitleIndex,
-      );
       _resetTrackRestoreState();
       _desiredPlaying = shouldResumePlayback;
       final baseSettings = ref.read(playerEngineSettingsProvider);
@@ -738,6 +551,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
             _core,
             baseSettings,
           );
+      if (isStale()) return;
       final subtitleStyle = ref.read(subtitleStyleConfigProvider);
       final appLocale = mounted
           ? Localizations.maybeLocaleOf(context)?.toLanguageTag()
@@ -745,20 +559,22 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
 
       if (nextKernel == FiraActivePlaybackKernel.androidMedia3) {
         await _disposeAndroidMpvHdrOnly();
-        // Silence and pause libmpv before presenting Media3 SurfaceView.
         try {
           await _player.pause();
           await _player.stop();
         } catch (_) {}
+        if (isStale()) return;
         final ok = await _tryStartAndroidMedia3(
+          sessionGen: gen,
           engineSettings: engineSettings,
           subtitleStyle: subtitleStyle,
           startPosition: resumePos,
           autoPlay: shouldResumePlayback,
           handoffPlan: handoffPlan,
+          trackHandoff: trackHandoff,
         );
-        if (ok) {
-          unawaited(_onV042MediaOpened(isMedia3: true));
+        if (ok && !isStale()) {
+          unawaited(_onV042MediaOpened(isMedia3: true, sessionGen: gen));
           _showTransient(
             FiraTransientFeedback(
               icon: Icons.hd_rounded,
@@ -768,43 +584,52 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
           );
           return;
         }
-        // If Media3 init failed, continue on libmpv seamlessly.
+        if (isStale()) return;
         nextKernel = FiraActivePlaybackKernel.libmpvTexture;
       }
 
       if (nextKernel == FiraActivePlaybackKernel.androidMpvHdr10) {
         final ok = await _switchToAndroidMpvHdr10Live(
+          sessionGen: gen,
           resumePos: resumePos, shouldResumePlayback: shouldResumePlayback,
           engineSettings: engineSettings, subtitleStyle: subtitleStyle,
-          handoffPlan: handoffPlan, appLocale: appLocale, reason: reason,
+          handoffPlan: handoffPlan, trackHandoff: trackHandoff,
+          appLocale: appLocale, reason: reason,
         );
-        if (ok) return;
+        if (ok || isStale()) return;
         nextKernel = FiraActivePlaybackKernel.libmpvTexture;
       }
 
       if (nextKernel == FiraActivePlaybackKernel.pcNativeHdrMpv) {
         if (!kIsWeb && !Platform.isWindows) {
           final ok = await _switchToPcNativeHdrRenderApiLive(
+            sessionGen: gen,
             resumePos: resumePos,
             shouldResumePlayback: shouldResumePlayback,
             engineSettings: engineSettings,
             subtitleStyle: subtitleStyle,
             handoffPlan: handoffPlan,
+            trackHandoff: trackHandoff,
             appLocale: appLocale,
             reason: reason,
           );
-          if (ok || _teardown.isDisposed || !mounted) return;
+          if (ok || isStale()) return;
           nextKernel = FiraActivePlaybackKernel.libmpvTexture;
         } else {
           if (!kIsWeb && Platform.isWindows && engineSettings.autoWindowsHdr &&
               (FiraPlaybackBackendResolver.targetLooksHdrOrDolbyVision(title: widget.target.title, uri: widget.target.uri, container: widget.target.container) ||
                   (await PcNativeHdrSurfaceController.probeVideoHdrSignal(_player, gammaHint: _videoParams.gamma, colorMatrixHint: _videoParams.colormatrix) ?? false))) {
             await _triggerWinAutoHdr(engineSettings, trigger: 'switch');
-            if (_teardown.isDisposed || !mounted) return;
+            if (isStale()) return;
           }
           final ok = await _tryStartPcNativeHdrSurface(engineSettings);
-          if (ok) {
-            unawaited(_onV042MediaOpened(isMedia3: false));
+          if (ok && !isStale()) {
+            _libmpvBackend.kernel = FiraActivePlaybackKernel.pcNativeHdrMpv;
+            _backendCoordinator.attachBackend(
+              _libmpvBackend,
+              sessionGeneration: gen,
+            );
+            unawaited(_onV042MediaOpened(isMedia3: false, sessionGen: gen));
             _showTransient(
               FiraTransientFeedback(
                 icon: Icons.hd_rounded,
@@ -817,42 +642,49 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         }
       }
 
-      // Target is libmpvTexture (either fallback from Media3/HDR10 or user switched from PC Native HDR).
+      // Target is libmpvTexture (fallback from Media3/HDR10 or switch from PC Native HDR).
       final wasRenderApiPcHdr =
           previousKernel == FiraActivePlaybackKernel.pcNativeHdrMpv &&
           (_pcNativeHdr?.attachment?.isRenderApi ?? false);
       await _disposeNativeBackends();
-      if (_teardown.isDisposed || !mounted) return;
+      if (isStale()) return;
       if (previousKernel == FiraActivePlaybackKernel.androidMpvHdr10 ||
           wasRenderApiPcHdr) {
         final recreated = await _recreateLibmpvPlayerForKernelSwitch(
           engineSettings,
           attachTextureController: true,
         );
-        if (!recreated || _teardown.isDisposed || !mounted) return;
+        if (!recreated || isStale()) return;
       } else {
         await _restoreTextureVideoOutput(
           engineSettings,
           forceRestoreVo:
               previousKernel == FiraActivePlaybackKernel.pcNativeHdrMpv,
         );
+        _externalSubtitleRegistry.clearForMediaReopen();
       }
-      if (_teardown.isDisposed || !mounted) return;
+      if (isStale()) return;
+      _libmpvBackend.kernel = FiraActivePlaybackKernel.libmpvTexture;
+      _backendCoordinator.attachBackend(
+        _libmpvBackend,
+        sessionGeneration: gen,
+      );
       _update(() => _activeKernel = FiraActivePlaybackKernel.libmpvTexture);
 
       final effectivePendingSub = handoffPlan.preservedSubtitleTrack;
       if (handoffPlan.overridesAutoTrackPreferences) {
-        // Prevent auto track-preference restoration from clobbering the user's
-        // explicitly selected track or explicit "Subtitles Off" after kernel handoff.
-        _trackPrefApplied = true;
-        _pendingPostSwitchSubtitle =
-            (effectivePendingSub != null && effectivePendingSub.uri)
-                ? null
-                : effectivePendingSub;
-        _pendingPostSwitchAudio = handoffPlan.preservedAudioTrack;
+        _trackController.setPendingPostSwitchIdentities(
+          audio: trackHandoff.audioIdentity,
+          subtitle: (effectivePendingSub != null && effectivePendingSub.uri)
+              ? null
+              : trackHandoff.subtitleIdentity,
+          suppressAutoPreferenceRestore: true,
+        );
       } else {
-        _pendingPostSwitchSubtitle = null;
-        _pendingPostSwitchAudio = null;
+        _trackController.setPendingPostSwitchIdentities(
+          audio: null,
+          subtitle: null,
+        );
       }
 
       await openPlayerMediaTarget(
@@ -860,7 +692,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         target: _buildActiveResumeTarget(resumePos),
         engineSettings: engineSettings,
         autoPlay: shouldResumePlayback,
-        isMounted: () => mounted,
+        isMounted: () => mounted && _sessionController.isCurrentGeneration(gen),
         isDisposed: () => _teardown.isDisposed,
         teardown: _teardown,
         httpHeaders: _activeHttpHeaders,
@@ -872,24 +704,30 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         deferExternalSubtitleMount:
             handoffPlan.overridesAutoTrackPreferences || !_trackPrefApplied,
       );
-      if (_teardown.isDisposed || !mounted) return;
+      if (isStale()) return;
       unawaited(
         _reapplyLibmpvPlaybackStateAfterOpen(
           engineSettings,
           restoreDelaysAndVolume: true,
+          sessionGen: gen,
         ),
       );
-      unawaited(_onV042MediaOpened(isMedia3: false));
+      unawaited(_onV042MediaOpened(isMedia3: false, sessionGen: gen));
       if (effectivePendingSub != null && effectivePendingSub.uri) {
         try {
           final decision = await _evaluateSubtitleRenderDecision(effectivePendingSub);
+          if (isStale()) return;
           final mountedTrack = await mountSubtitleTrackOnPlayer(
             player: _player,
             track: effectivePendingSub,
             subtitleStyle: subtitleStyle,
             renderDecision: decision,
           );
-          if (mounted && !_teardown.isDisposed) {
+          _externalSubtitleRegistry.markRegistered(
+            effectivePendingSub.id,
+            player: _player,
+          );
+          if (!isStale()) {
             _update(
               () => _activeTrack = _activeTrack.copyWith(subtitle: mountedTrack),
             );
@@ -899,7 +737,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
           }
         } catch (_) {}
       }
-      if (reason != null && mounted && !_teardown.isDisposed) {
+      if (reason != null && !isStale()) {
         _showTransient(
           FiraTransientFeedback(
             icon: Icons.subtitles_rounded,
@@ -909,21 +747,59 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         );
       }
     } finally {
-      _switchingKernel = false;
+      _sessionController.finishKernelSwitchLock(gen);
       final pendingFallback = _hdrSurfaces.pendingAndroidMpvHdrFallbackReason;
       _hdrSurfaces.pendingAndroidMpvHdrFallbackReason = null;
       final shouldVerify = _hdrSurfaces.pendingAndroidMpvHdrVerify;
       _hdrSurfaces.pendingAndroidMpvHdrVerify = false;
       if (pendingFallback != null &&
-          !_teardown.isDisposed &&
-          mounted &&
+          !isStale() &&
           _activeKernel == FiraActivePlaybackKernel.androidMpvHdr10) {
-        unawaited(_fallbackAndroidMpvHdr10ToTexture(reason: pendingFallback));
-      } else if (shouldVerify &&
-          !_teardown.isDisposed &&
-          mounted &&
-          _isAndroidMpvHdrActive) {
-        unawaited(_verifyAndroidMpvHdr10AfterOpen());
+        unawaited(
+          _fallbackAndroidMpvHdr10ToTexture(
+            reason: pendingFallback,
+            sessionGen: gen,
+          ),
+        );
+      } else if (shouldVerify && !isStale() && _isAndroidMpvHdrActive) {
+        unawaited(_verifyAndroidMpvHdr10AfterOpen(sessionGen: gen));
+      }
+    }
+  }
+
+  Future<void> _restoreTextureVideoOutput(
+    PlayerEngineSettings settings, {
+    bool forceRestoreVo = false,
+  }) async {
+    final hadController = _controller != null;
+    final ctrl = _ensureTextureVideoController(settings);
+    final isAndroid = !kIsWeb && Platform.isAndroid;
+    if (isAndroid) {
+      try {
+        await ctrl.platform.future;
+      } catch (_) {}
+      if (hadController || forceRestoreVo) {
+        final platform = _player.platform;
+        if (platform is NativePlayer) {
+          try {
+            await platform.setProperty('vid', 'auto');
+          } catch (_) {}
+        }
+      }
+      return;
+    }
+    final platform = _player.platform;
+    if (platform is NativePlayer) {
+      try {
+        await platform.setProperty('wid', '0');
+      } catch (_) {}
+      if (hadController || forceRestoreVo) {
+        try {
+          await platform.setProperty('vo', 'libmpv');
+        } catch (_) {}
+        try {
+          await platform.setProperty('vid', 'auto');
+        } catch (_) {}
       }
     }
   }
@@ -954,11 +830,12 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       return;
     }
     _update(() => _discMenuInteractive = false);
-    unawaited(_loadChaptersDelayed());
+    final gen = _sessionController.generation;
+    unawaited(_loadChaptersDelayed(sessionGen: gen));
     unawaited(
       Future<void>.delayed(
         const Duration(milliseconds: 500),
-        _refreshStartupFormatBadges,
+        () => _refreshStartupFormatBadges(sessionGen: gen),
       ),
     );
   }
