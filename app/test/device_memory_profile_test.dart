@@ -312,7 +312,7 @@ void main() {
         memoryTier: FiraDeviceMemoryTier.highRam,
       );
       expect(desktopProps['demuxer-max-bytes'], '256MiB');
-      expect(desktopProps['demuxer-readahead-secs'], '60');
+      expect(desktopProps['demuxer-readahead-secs'], '30');
       expect(desktopProps['scale'], 'ewa_lanczossharp');
       expect(desktopProps['fbo-format'], 'rgba16hf');
       expect(desktopProps['hdr-compute-peak'], 'yes');
