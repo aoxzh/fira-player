@@ -174,7 +174,7 @@ class PlaybackDrawerTab extends StatelessWidget {
                   ),
                   PlayerTrackBadgePill(
                     label: '${settings.bufferSizeMb} MiB',
-                    tone: settings.bufferSizeMb >= 256
+                    tone: settings.bufferSizeMb >= 128
                         ? PlayerTrackBadgeTone.accent
                         : PlayerTrackBadgeTone.neutral,
                   ),

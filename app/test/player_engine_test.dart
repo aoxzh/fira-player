@@ -1,8 +1,12 @@
 import 'dart:io';
 
 import 'package:fira_player/src/features/player/device_memory_profile.dart';
+import 'package:fira_player/src/features/player/player_cinema_drawers.dart';
 import 'package:fira_player/src/features/player/player_engine.dart';
+import 'package:fira_player/src/features/player/player_pro_controls.dart';
 import 'package:fira_player/src/features/player/player_settings_sheet.dart';
+import 'package:fira_player/src/features/player/player_unified_drawer_tabs.dart';
+import 'package:fira_player/src/features/player/series_skip_preferences.dart';
 import 'package:fira_player/src/features/player/video_player_hud.dart';
 import 'package:fira_player/src/features/settings/playback_engine_card.dart';
 import 'package:fira_player/src/l10n/generated/app_localizations.dart';
@@ -651,6 +655,60 @@ demuxer-readahead-secs=90
       expect(written['demuxer-max-bytes'], '128MiB');
       expect(written['demuxer-max-back-bytes'], '42MiB');
       expect(written['demuxer-readahead-secs'], '30');
+    });
+
+    testWidgets('PlaybackDrawerTab highlights >=128 MiB buffer pill as accent and restores to 128 MiB', (
+      tester,
+    ) async {
+      var current = const PlayerEngineSettings(
+        renderProfile: FiraRenderProfile.cinema,
+        bufferSizeMb: 64,
+      );
+
+      await tester.pumpWidget(
+        _wrapApp(
+          SingleChildScrollView(
+            child: StatefulBuilder(
+              builder: (context, setState) => PlaybackDrawerTab(
+                copy: PlayerDrawerCopy.of(context),
+                settings: current,
+                speed: 1.0,
+                speedSteps: const [1.0, 1.5, 2.0],
+                abRepeat: const PlayerAbRepeatState(),
+                sleepTimer: null,
+                seriesSkip: const SeriesSkipPreference(),
+                onSettingsChanged: (next) => setState(() => current = next),
+                onSelectSpeed: (_) {},
+                onSetPointA: () {},
+                onSetPointB: () {},
+                onClearAb: () {},
+                onSeriesSkipChanged: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      PlayerTrackBadgePill findBufferPill(String label) => tester
+          .widgetList<PlayerTrackBadgePill>(find.byType(PlayerTrackBadgePill))
+          .firstWhere((p) => p.label == label);
+
+      expect(findBufferPill('64 MiB').tone, PlayerTrackBadgeTone.neutral);
+      expect(
+        find.byKey(const Key('drawer_restore_max_quality_btn')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const Key('drawer_restore_max_quality_btn')));
+      await tester.pumpAndSettle();
+
+      expect(current.bufferSizeMb, 128);
+      expect(findBufferPill('128 MiB').tone, PlayerTrackBadgeTone.accent);
+      expect(
+        find.byKey(const Key('drawer_restore_max_quality_btn')),
+        findsNothing,
+      );
     });
   });
 }
