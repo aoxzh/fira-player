@@ -14,25 +14,27 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
       unawaited(_maybeApplyAndroidDolbyVisionProfile5Fix());
     }
 
-    final pendingAudio = _pendingPostSwitchAudio;
-    if (pendingAudio != null) {
-      final matchedAudio =
-          matchAudioTrackAfterKernelSwitch(nextTracks.audio, pendingAudio);
-      if (matchedAudio != null) {
-        _pendingPostSwitchAudio = null;
-        unawaited(_backendSelectAudioTrack(matchedAudio));
+    if (hasRealMediaTracks(nextTracks)) {
+      final pendingAudio = _pendingPostSwitchAudio;
+      if (pendingAudio != null) {
+        final matchedAudio =
+            matchAudioTrackAfterKernelSwitch(nextTracks.audio, pendingAudio);
+        if (matchedAudio != null) {
+          _pendingPostSwitchAudio = null;
+          unawaited(_backendSelectAudioTrack(matchedAudio));
+        }
       }
-    }
 
-    final pendingSubtitle = _pendingPostSwitchSubtitle;
-    if (pendingSubtitle != null) {
-      final matchedSubtitle = matchSubtitleTrackAfterKernelSwitch(
-        nextTracks.subtitle,
-        pendingSubtitle,
-      );
-      if (matchedSubtitle != null) {
-        _pendingPostSwitchSubtitle = null;
-        unawaited(_selectSubtitleTrack(matchedSubtitle, persistPref: false));
+      final pendingSubtitle = _pendingPostSwitchSubtitle;
+      if (pendingSubtitle != null) {
+        final matchedSubtitle = matchSubtitleTrackAfterKernelSwitch(
+          nextTracks.subtitle,
+          pendingSubtitle,
+        );
+        if (matchedSubtitle != null) {
+          _pendingPostSwitchSubtitle = null;
+          unawaited(_selectSubtitleTrack(matchedSubtitle, persistPref: false));
+        }
       }
     }
 
@@ -63,18 +65,29 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
 
   void _scheduleTrackRestore(Duration delay) {
     _trackRestoreDebounce?.cancel();
+    final gen = _trackRestoreGen;
+    final capturedPlayer = _player;
     _trackRestoreDebounce = Timer(delay, () {
       if (!mounted ||
           _teardown.isDisposed ||
+          _isMedia3Active ||
           _switchingKernel ||
           _switchingEpisode ||
-          _trackPrefApplied) {
+          _trackPrefApplied ||
+          gen != _trackRestoreGen ||
+          !identical(capturedPlayer, _player)) {
         return;
       }
       _trackPrefApplied = true;
       unawaited(
         _restoreTrackPreferences(_tracks).then((ok) {
-          if (!ok && mounted && !_teardown.isDisposed) {
+          if (!ok &&
+              mounted &&
+              !_teardown.isDisposed &&
+              !_isMedia3Active &&
+              !_switchingKernel &&
+              gen == _trackRestoreGen &&
+              identical(capturedPlayer, _player)) {
             _trackPrefApplied = false;
           }
         }),
@@ -86,6 +99,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     bool clearPostSwitchTracks = false,
     bool clearDv5Flags = false,
   }) {
+    _trackRestoreGen++;
     _trackRestoreDebounce?.cancel();
     _trackRestoreDebounce = null;
     _trackPrefApplied = false;
@@ -507,152 +521,30 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     );
     unawaited(_maybeApplyAutoFrameRate());
 
-    // Live 1-tap kernel switch when user changes playbackBackendMode in-player.
-    final desired = FiraPlaybackBackendResolver.resolveInitialKernel(
-      mode: settings.playbackBackendMode,
-      isAndroid: !kIsWeb && Platform.isAndroid,
-      isDesktop: PcNativeHdrSurfaceController.isDesktopPlatform,
-      title: widget.target.title,
-      uri: _activeStreamUri,
-      container: widget.target.container,
-      opticalDisc: widget.opticalDisc,
-      externalSubtitles: _mergedExternalSubtitles,
-      dolbyVisionProfile: widget.target.dolbyVisionProfile,
-      dolbyVisionCompatId: widget.target.dolbyVisionCompatId,
-      windowsNativeHdrAvailable: _isPcNativeHdrActive,
-      hasHdrOrDvHint:
-          _telemetryVN.value.dolbyVisionProfile != null ||
-          (_telemetryVN.value.videoGamma?.toLowerCase() == 'pq') ||
-          (_telemetryVN.value.videoGamma?.toLowerCase() == 'hlg'),
-    );
-    if (desired != _activeKernel) {
-      unawaited(
-        _switchPlaybackKernelLive(
-          desired,
-          reason: desired.shortTag,
-        ),
-      );
+    final backendModeChanged =
+        _lastBackendMode != null &&
+        settings.playbackBackendMode != _lastBackendMode;
+    _lastBackendMode = settings.playbackBackendMode;
+
+    // Only trigger a live kernel switch when the user explicitly changed
+    // playbackBackendMode; unrelated edits (Deband, Loudnorm, etc.) must never
+    // re-enter failed/handed-off kernels or override runtime-probed DV routing.
+    if (backendModeChanged) {
+      _androidKernelHandedOff = false;
+      _hdrSurfaces.androidMpvHdrFallbackAttempted = false;
+      _hdrSurfaces.pcNativeHdrFallbackAttempted = false;
+      unawaited(_handleBackendModeChangedInPlayer(settings));
       return;
     }
     if (_isMedia3Active) {
       unawaited(_backendSyncAspectRatio(settings.aspectRatio));
       unawaited(_syncMedia3AudioSettingsV042(settings));
+    } else if (_isPcNativeHdrActive &&
+        (_pcNativeHdr?.attachment?.isRenderApi ?? false)) {
+      _hdrSurfaces.lastDesktopHdrConfigSig = null;
+      unawaited(_configureDesktopRenderApiHdrForCurrentVideo());
     }
     unawaited(_maybeApplyAndroidDolbyVisionProfile5Fix(forceRecheck: true));
-  }
-
-  Future<void> _maybeApplyAndroidDolbyVisionProfile5Fix({
-    bool forceRecheck = false,
-  }) async {
-    if (_teardown.isDisposed ||
-        !mounted ||
-        _isMedia3Active ||
-        _switchingKernel ||
-        _checkingDv5Fix) {
-      return;
-    }
-    _checkingDv5Fix = true;
-    try {
-      final settings = ref.read(playerEngineSettingsProvider);
-      // On Android in Auto mode, if libmpv probes Dolby Vision or HDR10/HLG metadata
-      // from a file whose filename had no DV/HDR tags (e.g. Pachinko - S02E07.mp4),
-      // automatically escalate to native Media3 SurfaceView hardware DV / 10-bit HDR!
-      if (!kIsWeb &&
-          Platform.isAndroid &&
-          !_androidKernelHandedOff &&
-          settings.playbackBackendMode == FiraPlaybackBackendMode.auto) {
-        final snap = await MpvEngineConfigurator.queryTelemetry(_player);
-        if (_teardown.isDisposed || !mounted || _isMedia3Active || _switchingKernel) return;
-        final activeSub = _activeTrack.subtitle;
-        final activeSubStr =
-            '${activeSub.codec ?? ''} ${activeSub.title ?? ''}'.toLowerCase();
-        final activeSubIsAss =
-            activeSub.id != 'no' &&
-            (activeSubStr.contains('ass') || activeSubStr.contains('ssa'));
-        if (!_isAndroidMpvHdrActive &&
-            !FiraPlaybackBackendResolver.hasStyledAssSubtitle(
-              _mergedExternalSubtitles,
-            ) &&
-            await FiraPlaybackBackendResolver
-            .shouldAutoEscalateAndroidToMedia3Async(
-          mode: settings.playbackBackendMode,
-          isAndroid: true,
-          isOpticalDisc: FiraPlaybackBackendResolver.isOpticalDiscTarget(
-            uri: _activeStreamUri,
-            container: widget.target.container,
-            opticalDisc: widget.opticalDisc,
-          ),
-          alreadyHandedOff: _androidKernelHandedOff,
-          dolbyVisionProfile: snap.dolbyVisionProfile,
-          targetDolbyVisionProfile: widget.target.dolbyVisionProfile,
-          dolbyVisionCompatId: widget.target.dolbyVisionCompatId,
-          videoGamma: snap.videoGamma,
-          colorMatrix: snap.colorMatrix,
-          activeSubtitleIsAss: activeSubIsAss,
-        )) {
-          if (_teardown.isDisposed ||
-              !mounted ||
-              _isMedia3Active ||
-              _switchingKernel) {
-            return;
-          }
-          await _switchPlaybackKernelLive(
-            FiraActivePlaybackKernel.androidMedia3,
-            reason: (snap.dolbyVisionProfile ?? widget.target.dolbyVisionProfile) != null
-                ? 'Media3 · Hardware Dolby Vision'
-                : 'Media3 · True 10-bit HDR',
-          );
-          return;
-        }
-        if (!_isAndroidMpvHdrActive &&
-            !_hdrSurfaces.androidMpvHdrFallbackAttempted &&
-            await FiraPlaybackBackendResolver
-                .shouldAutoEscalateAndroidToMpvHdr10Async(
-              mode: settings.playbackBackendMode,
-              isAndroid: true,
-              alreadyHandedOff: _androidKernelHandedOff,
-              dolbyVisionProfile: snap.dolbyVisionProfile,
-              targetDolbyVisionProfile: widget.target.dolbyVisionProfile,
-            )) {
-          await _switchPlaybackKernelLive(
-            FiraActivePlaybackKernel.androidMpvHdr10,
-            reason: 'libmpv · HDR10',
-          );
-          return;
-        }
-      }
-
-      if (!forceRecheck && _androidDv5FixApplied) return;
-      final wasSuppressed = _hwdecWatcher.suppressed;
-      _hwdecWatcher.setSuppressed(true);
-      var outcomeHandled = false;
-      try {
-        final outcome =
-            await MpvEngineConfigurator.applyDolbyVisionProfile5FixDetailed(
-              _player,
-              settings: settings,
-              preOpenDolbyVisionProfile: widget.target.dolbyVisionProfile,
-              preferHdr10Output: _isAndroidMpvHdrActive,
-              buildCapabilityOverride: _hdrSurfaces.doviBuildCapability,
-            );
-        _hdrSurfaces.doviBuildCapability =
-            outcome.buildCapability ?? _hdrSurfaces.doviBuildCapability;
-        outcomeHandled = true;
-        _handleDoviP5FixOutcome(
-          outcome.result,
-          settings: settings,
-          buildCapability: outcome.buildCapability,
-        );
-      } finally {
-        if (!outcomeHandled &&
-            !_androidDv5FixApplied &&
-            settings.hwdecMode != FiraHwdecMode.software) {
-          _hwdecWatcher.setSuppressed(wasSuppressed);
-        }
-      }
-    } finally {
-      _checkingDv5Fix = false;
-    }
   }
 
   void _maybeReportDirectLiveProgress({bool force = false}) {
@@ -873,7 +765,9 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
 
   Future<void> _refreshLiveTelemetryOnce() async {
     if (_teardown.isDisposed || !mounted || _isMedia3Active) return;
-    final snapshot = await MpvEngineConfigurator.queryTelemetry(_player);
+    final snapshot = _decorateLibmpvTelemetry(
+      await MpvEngineConfigurator.queryTelemetry(_player),
+    );
     if (_teardown.isDisposed || !mounted || _isMedia3Active) return;
     _telemetryVN.value = snapshot;
     _handleHwdecObservation(snapshot.hwdecCurrent, videoReady: (_videoWidth ?? 0) > 0);
@@ -881,9 +775,14 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
 
   Future<void> _refreshStartupFormatBadges() async {
     if (_teardown.isDisposed || !mounted || _isMedia3Active) return;
-    final snapshot = await MpvEngineConfigurator.queryTelemetry(_player);
+    final snapshot = _decorateLibmpvTelemetry(
+      await MpvEngineConfigurator.queryTelemetry(_player),
+    );
     if (_teardown.isDisposed || !mounted || _isMedia3Active) return;
     _telemetryVN.value = snapshot;
+    if (_isPcNativeHdrActive && (_pcNativeHdr?.attachment?.isRenderApi ?? false)) {
+      unawaited(_configureDesktopRenderApiHdrForCurrentVideo());
+    }
     _handleHwdecObservation(snapshot.hwdecCurrent, videoReady: (_videoWidth ?? 0) > 0);
     final badges = detectPlayerMediaFormatBadges(
       telemetry: snapshot,

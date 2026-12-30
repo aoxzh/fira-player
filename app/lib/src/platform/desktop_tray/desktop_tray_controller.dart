@@ -1,8 +1,10 @@
 // 桌面端（Windows / macOS / Linux）系统托盘控制器（Windows 使用 tray_icon.ico，macOS/Linux 使用 mark.png，测试环境自动跳过）。
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
@@ -37,11 +39,16 @@ bool get _isFlutterTest => Platform.environment.containsKey('FLUTTER_TEST');
 class DesktopTrayController {
   DesktopTrayController(this._ref);
 
+  static const MethodChannel _nativeHdrSurfaceChannel = MethodChannel(
+    'dev.fira.player/native_hdr_surface',
+  );
+
   final Ref _ref;
   TrayIcon? _trayIcon;
   Image? _trayImage;
   Window? _window;
   int? _closeListener;
+  Timer? _quitFallbackTimer;
   bool _quitting = false;
 
   Future<void> applySettings(DesktopTraySettings settings) async {
@@ -77,7 +84,7 @@ class DesktopTrayController {
         if (event is MenuItemClickedEvent) _showWindow();
       });
       quitItem?.addListener((event) {
-        if (event is MenuItemClickedEvent) _quitApp();
+        if (event is MenuItemClickedEvent) unawaited(_quitApp());
       });
       if (showItem != null) menu.addItem(showItem);
       menu.addSeparator();
@@ -136,9 +143,49 @@ class DesktopTrayController {
     } catch (_) {}
   }
 
-  void _quitApp() {
+  Future<void> _quitApp() async {
+    if (_quitting) return;
     _quitting = true;
+    if (_closeListener != null) {
+      try {
+        _window?.removeListener(_closeListener!);
+      } catch (_) {}
+      _closeListener = null;
+    }
     _disposeTray();
+
+    // Restore Windows Auto-HDR before teardown so OS HDR is never left enabled
+    // even if graceful window close falls back to exit(0).
+    if (Platform.isWindows) {
+      try {
+        await _nativeHdrSurfaceChannel
+            .invokeMethod<bool>('restoreWindowsHdr')
+            .timeout(const Duration(milliseconds: 500));
+      } catch (_) {}
+    }
+
+    var closeRequested = false;
+    try {
+      final win = _window ?? WindowManager.instance.getCurrent();
+      if (win != null && Window.isCloseSupported()) {
+        closeRequested = win.close();
+      }
+    } catch (_) {
+      closeRequested = false;
+    }
+
+    if (closeRequested) {
+      // Allow native window close (WM_CLOSE/WM_DESTROY on Windows, NSWindow
+      // close/applicationWillTerminate on macOS, gtk_window_close on Linux) to
+      // complete graceful shutdown before falling back to exit(0).
+      _quitFallbackTimer?.cancel();
+      _quitFallbackTimer = Timer(const Duration(milliseconds: 1200), () {
+        _quitFallbackTimer = null;
+        exit(0);
+      });
+      return;
+    }
+
     exit(0);
   }
 
@@ -153,6 +200,8 @@ class DesktopTrayController {
   }
 
   void dispose() {
+    _quitFallbackTimer?.cancel();
+    _quitFallbackTimer = null;
     if (_closeListener != null) {
       try {
         _window?.removeListener(_closeListener!);

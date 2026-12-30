@@ -4,6 +4,7 @@
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
@@ -24,13 +25,18 @@ import 'player_unified_drawer.dart';
 import 'player_video_dsp.dart';
 import 'series_skip_preferences.dart';
 import 'subtitle_style_sheet.dart';
+import 'windows_hdr_chrome_sync.dart';
 
 /// Presents the Unified 4-Tab Cinema Player Drawer inside an adaptive Liquid Glass sheet.
 Future<void> showPlayerUnifiedDrawer(
   BuildContext context, {
-  required Player player,
+  Player? player,
+  Player Function()? getPlayer,
+  ValueListenable<int>? playerGenerationListenable,
   Stream<Tracks>? extraTracksStream,
   Stream<Track>? extraActiveTrackStream,
+  Stream<Tracks>? Function()? getExtraTracksStream,
+  Stream<Track>? Function()? getExtraActiveTrackStream,
   PlayerDrawerTab initialTab = PlayerDrawerTab.playback,
   required double Function() getSpeed,
   required List<double> speedSteps,
@@ -89,6 +95,9 @@ Future<void> showPlayerUnifiedDrawer(
   Future<void> Function()? onToggleRecording,
   bool Function()? getIsMedia3Active,
   bool Function()? getIsNativeHdrMpvActive,
+  bool Function()? getIsPcNativeHdrActive,
+  bool Function()? getIsAdrenoPcHdrActive,
+  Future<T> Function<T>(Future<T> modal)? wrapNestedModal,
   Set<String> Function()? getDeletableSubtitleUris,
   Future<void> Function(FiraExternalSubtitle sub)? onDeleteDownloadedSubtitle,
   VoidCallback? onBrowseRemoteSubtitles,
@@ -121,34 +130,34 @@ Future<void> showPlayerUnifiedDrawer(
   VoidCallback? onAiTranslateBilingual,
   VoidCallback? onOpenSubtitleStyleSheet,
 }) {
-  return showFiraAdaptiveSheet<void>(
-    context: context,
-    preferSideSheetOnWide: true,
-    isScrollControlled: true,
-    builder: (sheetCtx) => LivePlayerDrawerStreamHost(
-      player: player,
-      extraTracksStream: extraTracksStream,
-      extraActiveTrackStream: extraActiveTrackStream,
-      builder: (ctx, triggerSheetRefresh) => Consumer(
-        builder: (ctx, sheetRef, _) {
-          final settings = sheetRef.watch(playerEngineSettingsProvider);
-          final subStyle = sheetRef.watch(subtitleStyleConfigProvider);
-          final gesturePrefs = sheetRef.watch(playerGesturePrefsProvider);
-          final shaderStudioEnabled =
-              sheetRef.watch(officialShaderStudioPluginProvider);
-          final customShaderChain = sheetRef.watch(customShaderChainProvider);
-          void setSheetState(VoidCallback fn) {
-            fn();
-            triggerSheetRefresh();
-          }
+  assert(player != null || getPlayer != null);
+  Player currentPlayer() => getPlayer?.call() ?? player!;
 
-          void popAndRun(VoidCallback? fn) {
-            if (fn == null) return;
-            Navigator.of(sheetCtx).pop();
-            fn();
-          }
+  Widget buildDrawerHost(BuildContext sheetCtx) => LivePlayerDrawerStreamHost(
+    player: currentPlayer(),
+    extraTracksStream: getExtraTracksStream?.call() ?? extraTracksStream,
+    extraActiveTrackStream:
+        getExtraActiveTrackStream?.call() ?? extraActiveTrackStream,
+    builder: (ctx, triggerSheetRefresh) => Consumer(
+      builder: (ctx, sheetRef, _) {
+        final settings = sheetRef.watch(playerEngineSettingsProvider);
+        final subStyle = sheetRef.watch(subtitleStyleConfigProvider);
+        final gesturePrefs = sheetRef.watch(playerGesturePrefsProvider);
+        final shaderStudioEnabled =
+            sheetRef.watch(officialShaderStudioPluginProvider);
+        final customShaderChain = sheetRef.watch(customShaderChainProvider);
+        void setSheetState(VoidCallback fn) {
+          fn();
+          triggerSheetRefresh();
+        }
 
-          return PlayerUnifiedDrawer(
+        void popAndRun(VoidCallback? fn) {
+          if (fn == null) return;
+          Navigator.of(sheetCtx).pop();
+          fn();
+        }
+
+        final drawer = PlayerUnifiedDrawer(
             initialTab: initialTab,
             settings: settings,
             speed: getSpeed(),
@@ -327,7 +336,9 @@ Future<void> showPlayerUnifiedDrawer(
               unawaited(
                 sheetRef.read(subtitleStyleConfigProvider.notifier).reset(),
               );
-              unawaited(def.applyToPlayer(player));
+              if (!(getIsMedia3Active?.call() ?? false)) {
+                unawaited(def.applyToPlayer(currentPlayer()));
+              }
               setSheetState(() {});
             },
             qualityLabel: qualityLabel,
@@ -341,7 +352,11 @@ Future<void> showPlayerUnifiedDrawer(
                     .read(playerGesturePrefsProvider.notifier)
                     .update(next),
               );
-              unawaited(PlayerGesturePrefs.applyToPlayer(player, next));
+              if (!(getIsMedia3Active?.call() ?? false)) {
+                unawaited(
+                  PlayerGesturePrefs.applyToPlayer(currentPlayer(), next),
+                );
+              }
               setSheetState(() {});
             },
             onSettingsChanged: (next) {
@@ -351,18 +366,23 @@ Future<void> showPlayerUnifiedDrawer(
                     .update(next),
               );
               if (!(getIsMedia3Active?.call() ?? false)) {
+                final activePlayer = currentPlayer();
+                final isPcHdr = getIsPcNativeHdrActive?.call() ?? false;
+                final isAnyNativeHdr = getIsNativeHdrMpvActive?.call() ?? false;
                 unawaited(
                   MpvEngineConfigurator.applySettings(
-                    player,
+                    activePlayer,
                     next,
                     subtitleStyle: subStyle,
-                    preserveNativeHdrSurfaceProps:
-                        getIsNativeHdrMpvActive?.call() ?? false,
+                    preserveNativeHdrSurfaceProps: isAnyNativeHdr && !isPcHdr,
+                    preservePcNativeHdrSurfaceProps: isPcHdr,
+                    preserveAdrenoHdrComputePeak:
+                        getIsAdrenoPcHdrActive?.call() ?? false,
                   ),
                 );
                 unawaited(
                   MpvEngineConfigurator.applyAudioOutput(
-                    player,
+                    activePlayer,
                     passthroughMode: next.effectiveAudioPassthroughMode,
                     channelMode: next.audioChannelMode,
                     enhance: getAudioEnhance(),
@@ -385,7 +405,7 @@ Future<void> showPlayerUnifiedDrawer(
               if (!(getIsMedia3Active?.call() ?? false)) {
                 unawaited(
                   MpvEngineConfigurator.applyAudioOutput(
-                    player,
+                    currentPlayer(),
                     passthroughMode:
                         nextSettings.effectiveAudioPassthroughMode,
                     channelMode: nextSettings.audioChannelMode,
@@ -465,7 +485,9 @@ Future<void> showPlayerUnifiedDrawer(
                     .read(subtitleStyleConfigProvider.notifier)
                     .update(cfg),
               );
-              unawaited(cfg.applyToPlayer(player));
+              if (!(getIsMedia3Active?.call() ?? false)) {
+                unawaited(cfg.applyToPlayer(currentPlayer()));
+              }
               setSheetState(() {});
             },
             onOpenQuality:
@@ -495,8 +517,26 @@ Future<void> showPlayerUnifiedDrawer(
                 ? null
                 : () => popAndRun(onOpenSubtitleStyleSheet),
           );
+          if (wrapNestedModal != null) {
+            return WindowsHdrOverlayScope(
+              trackModal: wrapNestedModal,
+              child: drawer,
+            );
+          }
+          return drawer;
         },
       ),
-    ),
+    );
+
+  return showFiraAdaptiveSheet<void>(
+    context: context,
+    preferSideSheetOnWide: true,
+    isScrollControlled: true,
+    builder: (sheetCtx) => playerGenerationListenable == null
+        ? buildDrawerHost(sheetCtx)
+        : ValueListenableBuilder<int>(
+            valueListenable: playerGenerationListenable,
+            builder: (_, _, _) => buildDrawerHost(sheetCtx),
+          ),
   );
 }

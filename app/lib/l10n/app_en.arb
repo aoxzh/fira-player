@@ -763,7 +763,7 @@
   "enginePlaybackBackendNativeHdrAndroid": "Android Media3 (HW DV / 10-bit HDR)",
   "enginePlaybackBackendNativeHdrPc": "Native gpu-next (10-bit HDR Surface)",
   "enginePlaybackBackendLibmpv": "libmpv (ASS Subtitles / Shaders)",
-  "enginePlaybackBackendHint": "Auto uses Android Media3 SurfaceView for probed HDR10/HLG (keeping Dolby Vision on libmpv conservatively) or PC gpu-next native HDR surface, and falls back to libmpv for ASS subtitles, Blu-ray menus & exotic codecs. Dolby Vision P5 on libmpv attempts gpu-next with an opt-in experimental static shader fallback.",
+  "enginePlaybackBackendHint": "Auto uses 3-tier Dolby Vision routing on Android (Tier 3: Media3 SurfaceView when display + HW decoder support the DV profile or HDR10/HLG without ASS/disc; Tier 2: Android libmpv HDR10 Vulkan SurfaceView; Tier 1: libmpv SDR tone-mapping with opt-in static P5 shader fallback). On Desktop, Windows defaults to libmpv texture and engages native D3D11 HDR10 for DV P5 on HDR-active displays, while macOS EDR and Linux Wayland (wp_color_management) engage native HDR10 when display HDR/EDR is active.",
   "engineHdrToneMappingLabel": "HDR Tone Mapping",
   "engineHdrPassthrough": "HDR Passthrough",
   "engineHdrBrightnessLabel": "HDR→SDR Brightness Preset",
@@ -2724,5 +2724,144 @@
   },
   "scrobblerSimklSyncOk": "Simkl credentials verified and history synced",
   "crashBlackboxPerfTelemetryTitle": "Performance Telemetry (P95)",
-  "crashBlackboxPerfTelemetryEmpty": "No latency samples recorded in this session yet."
+  "crashBlackboxPerfTelemetryEmpty": "No latency samples recorded in this session yet.",
+  "doviWizardEntryTitle": "Dolby Vision P5 + RPU Self-Check",
+  "doviWizardEntrySubtitle": "Verify IPTPQc2 color reshaping with the built-in 720p24 test card & live telemetry",
+  "doviWizardPageTitle": "Dolby Vision P5 Self-Check",
+  "doviWizardStepProbe": "1. Probe",
+  "doviWizardStepCard": "2. Color Card",
+  "doviWizardStepVerdict": "3. Verdict",
+  "doviWizardBackBtn": "Back",
+  "doviWizardReprobeBtn": "Re-probe",
+  "doviWizardStartCardBtn": "Run Live Color Card",
+  "doviWizardResolvedRouteTitle": "Resolved Dolby Vision P5 Route",
+  "doviWizardRouteTier3Media3": "Tier 3 · Android Media3 Hardware DV",
+  "doviWizardRouteTier2AndroidHdr10": "Tier 2 · Android libmpv HDR10 (Vulkan)",
+  "doviWizardRouteTier2DesktopHdr": "Tier 2 · Desktop Native HDR10 / EDR",
+  "doviWizardRouteTier1LibmpvSdr": "Tier 1 · libmpv SDR Tone-Mapped",
+  "doviWizardManifestSectionTitle": "Bundled libmpv & libdovi Capability",
+  "doviWizardManifestPresentLabel": "Capability Manifest",
+  "doviWizardPlHaveDoviLabel": "libplacebo PL_HAVE_DOVI",
+  "doviWizardPlHaveLibdoviLabel": "libplacebo PL_HAVE_LIBDOVI",
+  "doviWizardLibdoviVersionLabel": "libdovi Version",
+  "doviWizardRpuSymbolsLabel": "RPU Symbols ({present}/{total})",
+  "@doviWizardRpuSymbolsLabel": {
+    "placeholders": {
+      "present": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "doviWizardPlatformSectionTitle": "Display & Decoder Capabilities",
+  "doviWizardAndroidDisplayDvLabel": "Display Dolby Vision",
+  "doviWizardAndroidDisplayHdr10Label": "Display HDR10 / HDR10+",
+  "doviWizardAndroidHwDvP5Label": "MediaCodec HW DV Profile 5",
+  "doviWizardMaxLuminanceLabel": "Peak Luminance",
+  "doviWizardDesktopBackendLabel": "Desktop HDR Backend",
+  "doviWizardDesktopRenderModeLabel": "Render Mode",
+  "doviWizardDesktopHdrSupportedLabel": "Display HDR Supported",
+  "doviWizardDesktopHdrActiveLabel": "OS HDR / EDR Active",
+  "doviWizardDesktopAcmLabel": "Windows ACM Active",
+  "doviWizardDesktopSdrWhiteLabel": "SDR White Level",
+  "doviWizardStatusYes": "Yes",
+  "doviWizardStatusNo": "No",
+  "doviWizardStatusUnavailable": "Unavailable",
+  "doviWizardNitsValue": "{nits} nits",
+  "@doviWizardNitsValue": {
+    "placeholders": {
+      "nits": {
+        "type": "int"
+      }
+    }
+  },
+  "doviWizardTierOverrideLabel": "Test Route",
+  "doviWizardTierAuto": "Auto",
+  "doviWizardTierMedia3": "Tier 3 Media3",
+  "doviWizardTierAndroidHdr10": "Tier 2 HDR10",
+  "doviWizardTierDesktopHdr": "Desktop HDR",
+  "doviWizardTierLibmpvSdr": "Tier 1 libmpv",
+  "doviWizardUnderlayActiveHint": "Native hardware surface active — compare the video above with the calibrated swatches below.",
+  "doviWizardPlaybackStarting": "Starting Dolby Vision Profile 5 color card…",
+  "doviWizardPlaybackError": "Playback failed: {error}",
+  "@doviWizardPlaybackError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "doviWizardSwatchesTitle": "Calibrated Reference Swatches (3×2)",
+  "doviWizardSwatchesSubtitle": "Compare the live card against these 6 calibrated targets. Unreshaped IPTPQc2 shifts Red to magenta, Blue to green, and Skin to violet.",
+  "doviWizardSwatchDiffuseWhite": "Diffuse White",
+  "doviWizardSwatchNeutralGray": "Neutral Gray 18%",
+  "doviWizardSwatchCinemaRed": "Cinema Red",
+  "doviWizardSwatchEmeraldGreen": "Emerald Green",
+  "doviWizardSwatchCobaltBlue": "Cobalt Blue",
+  "doviWizardSwatchWarmSkin": "Warm Skin",
+  "doviWizardUnreshapedCue": "Unreshaped: {hex}",
+  "@doviWizardUnreshapedCue": {
+    "placeholders": {
+      "hex": {
+        "type": "String"
+      }
+    }
+  },
+  "doviWizardTelemetryTitle": "Live Pipeline Telemetry",
+  "doviWizardBadgeContainerP5": "DV P5 Container",
+  "doviWizardBadgeRpuActive": "RPU Active",
+  "doviWizardBadgeRpuInactive": "RPU Inactive",
+  "doviWizardBadgeShaderFallback": "Static Shader",
+  "doviWizardMetricVo": "Video Out",
+  "doviWizardMetricHwdec": "Decoder",
+  "doviWizardMetricMatrix": "Color Matrix",
+  "doviWizardMetricTransfer": "Primaries / Transfer",
+  "doviWizardMetricOutTransfer": "Output Gamma",
+  "doviWizardMetricSigPeak": "Signal Peak",
+  "doviWizardMetricPixFmt": "Pixel Format",
+  "doviWizardMetricFrames": "Frames / Dropped",
+  "doviWizardVisualCheckPrompt": "How does the live color card look?",
+  "doviWizardConfirmAccurate": "Accurate",
+  "doviWizardConfirmColorCast": "Purple / Green Cast",
+  "doviWizardConfirmBlackScreen": "Black Screen",
+  "doviWizardVerdictTier3Title": "Tier 3 Native Dolby Vision Verified",
+  "doviWizardVerdictTier3Desc": "Android Media3 hardware Dolby Vision decoder and DV-capable display rendered Profile 5 + RPU accurately.",
+  "doviWizardVerdictTier2Title": "Tier 2 HDR10 RPU Reshaping Verified",
+  "doviWizardVerdictTier2Desc": "libmpv + libplacebo reshaped Dolby Vision Profile 5 + RPU into native 10-bit PQ HDR10 / EDR output with accurate colors.",
+  "doviWizardVerdictTier1Title": "Tier 1 SDR RPU Reshaping Verified",
+  "doviWizardVerdictTier1Desc": "libmpv + libplacebo reshaped Dolby Vision Profile 5 + RPU and tone-mapped accurately for SDR display output.",
+  "doviWizardVerdictShaderTitle": "Experimental Static Shader Active",
+  "doviWizardVerdictShaderDesc": "Colors are converted via Fira's static IPT-PQ-c2 GLSL fallback shader on vo=gpu without dynamic per-frame RPU metadata. Prefer gpu-next when supported.",
+  "doviWizardVerdictCastTitle": "Color Cast Detected (Unreshaped IPTPQc2)",
+  "doviWizardVerdictCastDesc": "Purple/magenta or green color cast indicates Dolby Vision Profile 5 IPTPQc2 frames were not reshaped by libplacebo or a hardware DV decoder.",
+  "doviWizardVerdictBlackTitle": "Black Screen Detected",
+  "doviWizardVerdictBlackDesc": "The selected native surface or renderer did not present visible frames. Switch back to libmpv texture or software decode and re-test.",
+  "doviWizardVerdictUnverifiedTitle": "Pipeline Misconfigured or Unverified",
+  "doviWizardVerdictUnverifiedDesc": "Live telemetry did not confirm Dolby Vision Profile 5 container parsing and active RPU reshaping. Apply a recommended fix and re-test.",
+  "doviWizardQuickActionsTitle": "Recommended Quick Actions",
+  "doviWizardActionBackendAuto": "Set Playback Kernel to Auto",
+  "doviWizardActionBackendLibmpv": "Switch Playback Kernel to libmpv",
+  "doviWizardActionAndroidGpuNext": "Use Android gpu-next (Vulkan)",
+  "doviWizardActionHwdecSoftware": "Switch Decoder to Software (CPU)",
+  "doviWizardActionEnableShader": "Enable Experimental P5 Static Shader",
+  "doviWizardActionDisableShader": "Disable Experimental P5 Static Shader",
+  "doviWizardActionEnableWinHdr": "Enable Auto Windows System HDR",
+  "doviWizardActionRetest": "Re-test Color Card",
+  "doviWizardActionAppliedSnack": "Setting updated: {action}",
+  "@doviWizardActionAppliedSnack": {
+    "placeholders": {
+      "action": {
+        "type": "String"
+      }
+    }
+  },
+  "doviWizardReportTitle": "Privacy-Clean Diagnostic Report",
+  "doviWizardReportPrivacyNote": "Schema fira.dovi-p5-self-check.v1 — contains capability flags and telemetry only (no hostnames, paths, or secrets).",
+  "doviWizardCopyReportBtn": "Copy JSON Report",
+  "doviWizardReportCopiedSnack": "Diagnostic JSON copied to clipboard",
+  "doviWizardDoneBtn": "Done",
+  "doviWizardFullscreenPreviewBtn": "Full-Screen Preview",
+  "doviWizardExitFullscreenBtn": "Exit Preview"
 }

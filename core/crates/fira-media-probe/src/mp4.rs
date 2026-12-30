@@ -264,16 +264,70 @@ fn parse_moov_boxes(
     Some((info, dv_config)).filter(|(i, _)| !i.streams.is_empty() || i.duration_ms > 0)
 }
 
-fn find_moov_box(buf: &[u8]) -> Option<&[u8]> {
-    let mut pos = 0;
-    while let Some((btype, payload, next)) = read_box_strict(buf, pos) {
-        if btype == b"moov" {
-            return is_plausible_moov_payload(payload).then_some(payload);
+fn is_valid_fourcc(btype: &[u8]) -> bool {
+    btype.len() == 4 && btype.iter().all(|b| b.is_ascii_graphic() || *b == b' ')
+}
+
+/// Parses a top-level ISO BMFF box header (`[size32][fourcc]` + optional `size64` when `size32 == 1`).
+/// Returns `(fourcc, total_box_size)` validated against `remaining_file_bytes`.
+pub(crate) fn parse_top_level_box_header(
+    buf: &[u8],
+    remaining_file_bytes: u64,
+) -> Option<([u8; 4], u64)> {
+    if buf.len() < 8 {
+        return None;
+    }
+    let size32 = u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]) as u64;
+    let btype = [buf[4], buf[5], buf[6], buf[7]];
+    if !is_valid_fourcc(&btype) {
+        return None;
+    }
+    match size32 {
+        0 => (remaining_file_bytes >= 8).then_some((btype, remaining_file_bytes)),
+        1 => {
+            if buf.len() < 16 {
+                return None;
+            }
+            let size64 = u64::from_be_bytes([
+                buf[8], buf[9], buf[10], buf[11], buf[12], buf[13], buf[14], buf[15],
+            ]);
+            (size64 >= 16).then_some((btype, size64))
         }
-        if next <= pos {
+        n if n >= 8 => Some((btype, n)),
+        _ => None,
+    }
+}
+
+fn find_moov_box(buf: &[u8]) -> Option<&[u8]> {
+    // Walk top-level ISO BMFF boxes from `pos == 0`.
+    // Faststart MP4s (and seeked trailing `moov` windows) commonly have `moov > 512 KiB` while
+    // `mvhd` + `trak -> stsd -> dvcC/colr` sit in the first few KiB, so allow a truncated
+    // top-level `moov` validated by `is_plausible_moov_prefix`.
+    let mut pos = 0usize;
+    while pos < buf.len() {
+        if let Some((btype, payload, next)) = read_box_strict(buf, pos) {
+            if !is_valid_fourcc(btype) {
+                break;
+            }
+            if btype == b"moov" {
+                return is_plausible_moov_payload(payload).then_some(payload);
+            }
+            if next <= pos {
+                break;
+            }
+            pos = next;
+        } else if let Some((btype, payload, _)) = read_box(buf, pos) {
+            if !is_valid_fourcc(btype) {
+                break;
+            }
+            if btype == b"moov" {
+                return is_plausible_moov_prefix(payload).then_some(payload);
+            }
+            // Truncated non-`moov` top-level box (e.g. `mdat` extending past the 512 KiB head).
+            break;
+        } else {
             break;
         }
-        pos = next;
     }
     // Tail fallback (buffer starts mid-`mdat`): require exact un-clamped box bounds
     // and valid `moov` child structure so arbitrary "moov" payload bytes never match.
@@ -312,6 +366,9 @@ fn read_box_strict(buf: &[u8], pos: usize) -> Option<(&[u8], &[u8], usize)> {
                 buf[pos + 14],
                 buf[pos + 15],
             ]);
+            if size64 < 16 {
+                return None;
+            }
             (16usize, usize::try_from(size64).ok()?)
         }
         n if n >= 8 => (8usize, n as usize),
@@ -331,7 +388,7 @@ fn is_plausible_moov_payload(payload: &[u8]) -> bool {
         let Some((btype, _, next)) = read_box_strict(payload, pos) else {
             return false;
         };
-        if !btype.iter().all(|b| b.is_ascii_graphic() || *b == b' ') {
+        if !is_valid_fourcc(btype) {
             return false;
         }
         if btype == b"mvhd" || btype == b"trak" {
@@ -343,6 +400,84 @@ fn is_plausible_moov_payload(payload: &[u8]) -> bool {
         pos = next;
     }
     has_mvhd_or_trak && pos == payload.len()
+}
+
+/// Validates a truncated top-level `moov` prefix: every complete child box before the truncation
+/// boundary must have valid strict bounds and ASCII 4CC, the boundary may cut cleanly through at
+/// most one final child box (or its header), and `mvhd`/`trak` structure must be present.
+fn is_plausible_moov_prefix(payload: &[u8]) -> bool {
+    let mut pos = 0usize;
+    let mut has_mvhd_or_trak = false;
+    while pos < payload.len() {
+        if let Some((btype, _, next)) = read_box_strict(payload, pos) {
+            if !is_valid_fourcc(btype) {
+                return false;
+            }
+            if btype == b"mvhd" || btype == b"trak" {
+                has_mvhd_or_trak = true;
+            }
+            if next <= pos {
+                return false;
+            }
+            pos = next;
+        } else {
+            let rem = payload.len() - pos;
+            if rem < 8 {
+                return has_mvhd_or_trak;
+            }
+            let size32 = u32::from_be_bytes([
+                payload[pos],
+                payload[pos + 1],
+                payload[pos + 2],
+                payload[pos + 3],
+            ]) as u64;
+            let btype = &payload[pos + 4..pos + 8];
+            if !is_valid_fourcc(btype) {
+                return false;
+            }
+            if size32 == 1 && rem < 16 {
+                return has_mvhd_or_trak;
+            }
+            let Some((_, child_payload, _)) = read_box(payload, pos) else {
+                return false;
+            };
+            if has_mvhd_or_trak {
+                return true;
+            }
+            if btype == b"trak" {
+                return is_plausible_trak_prefix(child_payload);
+            }
+            if btype == b"mvhd" {
+                return parse_mvhd_duration_ms(child_payload).is_some();
+            }
+            return false;
+        }
+    }
+    has_mvhd_or_trak
+}
+
+fn is_plausible_trak_prefix(payload: &[u8]) -> bool {
+    let mut pos = 0usize;
+    while pos < payload.len() {
+        if let Some((btype, _, next)) = read_box_strict(payload, pos) {
+            if !is_valid_fourcc(btype) {
+                return false;
+            }
+            if matches!(btype, b"tkhd" | b"mdia" | b"edts" | b"tref" | b"udta") {
+                return true;
+            }
+            if next <= pos {
+                return false;
+            }
+            pos = next;
+        } else {
+            let Some((btype, _, _)) = read_box(payload, pos) else {
+                return false;
+            };
+            return matches!(btype, b"tkhd" | b"mdia" | b"edts" | b"tref" | b"udta");
+        }
+    }
+    false
 }
 
 fn read_box(buf: &[u8], pos: usize) -> Option<(&[u8], &[u8], usize)> {
@@ -367,12 +502,15 @@ fn read_box(buf: &[u8], pos: usize) -> Option<(&[u8], &[u8], usize)> {
                 buf[pos + 14],
                 buf[pos + 15],
             ]);
-            (16usize, usize::try_from(size64).ok()?)
+            if size64 < 16 {
+                return None;
+            }
+            (16usize, usize::try_from(size64).unwrap_or(usize::MAX))
         }
         n if n >= 8 => (8usize, n as usize),
         _ => return None,
     };
-    let end = pos.checked_add(total_size)?.min(buf.len());
+    let end = pos.saturating_add(total_size).min(buf.len());
     if end < pos + header_len {
         return None;
     }
@@ -819,6 +957,92 @@ pub(crate) mod tests {
 
         let mut out = ftyp;
         out.extend(mkbox(b"moov", &moov_body));
+        out
+    }
+
+    fn build_large_moov_box(
+        dv_fourcc: &[u8; 4],
+        dv_record: &[u8; 24],
+        stsz_padding_bytes: usize,
+    ) -> Vec<u8> {
+        let mut mvhd_body = vec![0u8; 20];
+        mvhd_body[12..16].copy_from_slice(&1000u32.to_be_bytes());
+        mvhd_body[16..20].copy_from_slice(&5_400_000u32.to_be_bytes()); // 90 min
+        let mvhd = mkbox(b"mvhd", &mvhd_body);
+
+        let mut tkhd_body = vec![0u8; 84];
+        tkhd_body[12..16].copy_from_slice(&1u32.to_be_bytes());
+        tkhd_body[76..80].copy_from_slice(&(3840u32 << 16).to_be_bytes());
+        tkhd_body[80..84].copy_from_slice(&(2160u32 << 16).to_be_bytes());
+        let tkhd = mkbox(b"tkhd", &tkhd_body);
+
+        let mut hdlr_v = vec![0u8; 12];
+        hdlr_v[8..12].copy_from_slice(b"vide");
+        let hdlr_v = mkbox(b"hdlr", &hdlr_v);
+
+        let mut entry_body = vec![0u8; 78];
+        entry_body[24..26].copy_from_slice(&3840u16.to_be_bytes());
+        entry_body[26..28].copy_from_slice(&2160u16.to_be_bytes());
+        entry_body.extend(mkbox(b"dvcC", dv_record));
+        let entry = mkbox(dv_fourcc, &entry_body);
+
+        let mut stsd_v_body = vec![0u8; 8];
+        stsd_v_body[7] = 1;
+        stsd_v_body.extend(entry);
+
+        let mut stbl_body = mkbox(b"stsd", &stsd_v_body);
+        // Realistic large sample-size table (`stsz`) pushing `moov` well past 512 KiB.
+        stbl_body.extend(mkbox(b"stsz", &vec![0u8; stsz_padding_bytes]));
+        let minf_v = mkbox(b"minf", &mkbox(b"stbl", &stbl_body));
+
+        let mut mdia_v = Vec::new();
+        mdia_v.extend(hdlr_v);
+        mdia_v.extend(minf_v);
+        let mut trak_v_body = Vec::new();
+        trak_v_body.extend(tkhd);
+        trak_v_body.extend(mkbox(b"mdia", &mdia_v));
+        let trak_v = mkbox(b"trak", &trak_v_body);
+
+        let mut moov_body = Vec::new();
+        moov_body.extend(mvhd);
+        moov_body.extend(trak_v);
+        mkbox(b"moov", &moov_body)
+    }
+
+    pub(crate) fn build_faststart_mp4_with_large_moov(
+        dv_fourcc: &[u8; 4],
+        dv_record: &[u8; 24],
+        stsz_padding_bytes: usize,
+    ) -> Vec<u8> {
+        let mut out = mkbox(b"ftyp", b"isom\0\0\x02\0isom");
+        out.extend(build_large_moov_box(
+            dv_fourcc,
+            dv_record,
+            stsz_padding_bytes,
+        ));
+        out.extend(mkbox(b"mdat", &vec![0x11u8; 16 * 1024]));
+        out
+    }
+
+    pub(crate) fn build_trailing_mp4_with_large_moov(
+        dv_fourcc: &[u8; 4],
+        dv_record: &[u8; 24],
+        mdat_bytes: usize,
+        stsz_padding_bytes: usize,
+    ) -> Vec<u8> {
+        let mut out = mkbox(b"ftyp", b"isom\0\0\x02\0isom");
+        out.extend(mkbox(b"free", b"pad"));
+        // Use a 64-bit `mdat` header (`size32 == 1`) to also exercise 64-bit top-level stepping.
+        let mdat_total = 16u64 + mdat_bytes as u64;
+        out.extend_from_slice(&1u32.to_be_bytes());
+        out.extend_from_slice(b"mdat");
+        out.extend_from_slice(&mdat_total.to_be_bytes());
+        out.extend(vec![0x22u8; mdat_bytes]);
+        out.extend(build_large_moov_box(
+            dv_fourcc,
+            dv_record,
+            stsz_padding_bytes,
+        ));
         out
     }
 }

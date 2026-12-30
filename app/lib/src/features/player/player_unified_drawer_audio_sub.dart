@@ -16,6 +16,7 @@ import 'player_subtitle_nav.dart';
 import 'player_track_selection.dart';
 import 'player_unified_drawer_copy.dart';
 import 'subtitle_style_sheet.dart';
+import 'windows_hdr_chrome_sync.dart';
 
 /// Tab 3: Audio (GAP-08: Track picker, Live Audio Sync Offset ±50ms, Passthrough,
 /// 5.1->Stereo Downmix, Center Dialogue Boost, Night Mode DRC, Loudnorm).
@@ -461,23 +462,26 @@ class SubtitlesDrawerTab extends StatelessWidget {
             'Delete',
           ),
         };
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        key: const Key('drawer_sub_delete_confirm_dialog'),
-        title: Text(title),
-        content: Text(body),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text(cancelLabel),
-          ),
-          FilledButton(
-            key: const Key('drawer_sub_delete_confirm_btn'),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(deleteLabel),
-          ),
-        ],
+    final confirmed = await WindowsHdrOverlayScope.maybeTrack<bool?>(
+      context,
+      showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          key: const Key('drawer_sub_delete_confirm_dialog'),
+          title: Text(title),
+          content: Text(body),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(cancelLabel),
+            ),
+            FilledButton(
+              key: const Key('drawer_sub_delete_confirm_btn'),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(deleteLabel),
+            ),
+          ],
+        ),
       ),
     );
     if (confirmed == true) {

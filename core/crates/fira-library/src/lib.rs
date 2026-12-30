@@ -493,31 +493,59 @@ fn load_media_detail_for_profile_in_db(
         episodes.push(ep_cand.summary);
     }
 
+    let blocked_sources = profile.effective_blocked_source_ids();
     let mut file_stmt = conn
         .prepare_cached(
-            "SELECT mf.id, mf.source_id, mf.path, mf.size, mf.container, mf.dv_profile, mf.dv_compat_id
+            "SELECT mf.id, mf.source_id, mf.path, mf.size, mf.container, mf.dv_profile, mf.dv_compat_id, s.enabled
              FROM media_item_file mif
              INNER JOIN media_file mf ON mf.id = mif.file_id
+             INNER JOIN source s ON s.id = mf.source_id
              WHERE mif.item_id = ?1
-             ORDER BY mif.quality_score DESC, mf.size DESC
-             LIMIT 1",
+             ORDER BY mif.quality_score DESC, mf.size DESC, mf.id ASC",
         )
         .db()?;
     #[allow(clippy::type_complexity)]
-    let file_row: Option<(i64, i64, String, i64, String, Option<i64>, Option<i64>)> = file_stmt
-        .query_row(params![id.0], |r| {
+    let file_rows = file_stmt
+        .query_map(params![id.0], |r| {
             Ok((
-                r.get(0)?,
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-                r.get(4)?,
-                r.get(5)?,
-                r.get(6)?,
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, Option<i64>>(5)?,
+                r.get::<_, Option<i64>>(6)?,
+                r.get::<_, i32>(7)? != 0,
             ))
         })
-        .optional()
         .db()?;
+
+    #[allow(clippy::type_complexity)]
+    let mut selected_file: Option<(i64, i64, String, i64, String, Option<i64>, Option<i64>)> = None;
+    let mut has_blocked_file = false;
+    for row in file_rows {
+        let (fid, sid, path, size, container, dvp, dvc, enabled) = row.db()?;
+        if blocked_sources.contains(&sid) {
+            has_blocked_file = true;
+            continue;
+        }
+        if !enabled {
+            continue;
+        }
+        if selected_file.is_none() {
+            selected_file = Some((fid, sid, path, size, container, dvp, dvc));
+            break;
+        }
+    }
+    if selected_file.is_none() && has_blocked_file {
+        return Err(FiraError::new(
+            ErrorCode::PermissionDenied,
+            format!(
+                "media item {id} is restricted for profile '{}'",
+                profile.name
+            ),
+        ));
+    }
 
     let (
         primary_file_id,
@@ -528,7 +556,7 @@ fn load_media_detail_for_profile_in_db(
         dv_profile,
         dv_compat_id,
         streams,
-    ) = if let Some((fid, sid, path, size, container, dvp, dvc)) = file_row {
+    ) = if let Some((fid, sid, path, size, container, dvp, dvc)) = selected_file {
         let streams = load_file_streams_in_db(conn, fid)?;
         (
             Some(fid),
@@ -717,6 +745,8 @@ impl Library {
                         detail.file_path = Some(first_allowed.path.clone());
                         detail.file_size = first_allowed.size_bytes;
                         detail.container = first_allowed.container.clone();
+                        detail.dv_profile = first_allowed.dv_profile;
+                        detail.dv_compat_id = first_allowed.dv_compat_id;
                         detail.streams = load_file_streams_in_db(conn, first_allowed.file_id)
                             .unwrap_or_default();
                         primary_file_id = Some(first_allowed.file_id);
@@ -2104,10 +2134,26 @@ impl Library {
         &self,
         source_id: SourceId,
     ) -> Result<HashMap<String, (u64, i64)>> {
+        self.list_known_source_files_for_scan(source_id, false)
+            .await
+    }
+
+    /// 预加载指定媒体源已入库的文件快照；当 `exclude_unprobed_dv == true`（开启容器头尾探测的增量扫描）时，
+    /// 排除 `hdr_type = 'dolby_vision' AND dv_profile IS NULL` 的历史 v18 存量记录，使其在一次增量扫描中自动补齐 DV Profile。
+    pub async fn list_known_source_files_for_scan(
+        &self,
+        source_id: SourceId,
+        exclude_unprobed_dv: bool,
+    ) -> Result<HashMap<String, (u64, i64)>> {
         self.read(move |conn| {
-            let mut stmt = conn
-                .prepare("SELECT path, size, mtime_ms FROM media_file WHERE source_id = ?1")
-                .db()?;
+            let sql = if exclude_unprobed_dv {
+                "SELECT path, size, mtime_ms FROM media_file
+                 WHERE source_id = ?1
+                   AND NOT (hdr_type = 'dolby_vision' AND dv_profile IS NULL)"
+            } else {
+                "SELECT path, size, mtime_ms FROM media_file WHERE source_id = ?1"
+            };
+            let mut stmt = conn.prepare(sql).db()?;
             let rows = stmt
                 .query_map(params![source_id.0], |r| {
                     Ok((
@@ -2132,13 +2178,28 @@ impl Library {
         &self,
         source_id: SourceId,
     ) -> Result<HashMap<String, VideoProbeInfo>> {
+        self.list_known_source_probes_for_scan(source_id, false)
+            .await
+    }
+
+    /// 预加载指定媒体源已入库的文件探测快照；当 `exclude_unprobed_dv == true` 时，
+    /// 排除 `hdr_type = 'dolby_vision' AND dv_profile IS NULL` 的历史存量记录，避免 NFO 刷新或增量扫描继续复用缺失 DV Profile 的旧缓存。
+    pub async fn list_known_source_probes_for_scan(
+        &self,
+        source_id: SourceId,
+        exclude_unprobed_dv: bool,
+    ) -> Result<HashMap<String, VideoProbeInfo>> {
         self.read(move |conn| {
-            let mut file_stmt = conn
-                .prepare(
-                    "SELECT id, path, container, duration_ms, video_codec, width, height, hdr_type, bitrate_bps, dv_profile, dv_compat_id
-                     FROM media_file WHERE source_id = ?1",
-                )
-                .db()?;
+            let file_sql = if exclude_unprobed_dv {
+                "SELECT id, path, container, duration_ms, video_codec, width, height, hdr_type, bitrate_bps, dv_profile, dv_compat_id
+                 FROM media_file
+                 WHERE source_id = ?1
+                   AND NOT (hdr_type = 'dolby_vision' AND dv_profile IS NULL)"
+            } else {
+                "SELECT id, path, container, duration_ms, video_codec, width, height, hdr_type, bitrate_bps, dv_profile, dv_compat_id
+                 FROM media_file WHERE source_id = ?1"
+            };
+            let mut file_stmt = conn.prepare(file_sql).db()?;
             let mut by_file_id: HashMap<i64, (String, VideoProbeInfo)> = HashMap::new();
             let file_rows = file_stmt
                 .query_map(params![source_id.0], |r| {
@@ -7694,6 +7755,105 @@ mod tests {
         );
         lib.delete_source(sid).await.unwrap();
         assert_eq!(lib.get_setting(fp_key).await.unwrap(), None);
+
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_file(db_path.with_extension("sqlite-wal"));
+        let _ = std::fs::remove_file(db_path.with_extension("sqlite-shm"));
+    }
+
+    #[tokio::test]
+    async fn known_source_files_and_probes_for_scan_exclude_unprobed_v18_dv_rows() {
+        let db_path = std::env::temp_dir().join(format!(
+            "fira_lib_dv_backfill_known_{}_{}.sqlite",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_file(&db_path);
+        let lib = Library::open(&db_path).expect("open db");
+        let sid = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Local".into(),
+                addresses: vec!["/media".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: std::collections::BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+
+        let make_video =
+            |name: &str, hdr: HdrFormat, dv_profile: Option<u8>, dv_compat: Option<u8>| {
+                ScannedVideo {
+                    path: VfsPath::parse(name).unwrap(),
+                    size: 5_000_000,
+                    mtime_ms: 1_700_000_000_000,
+                    parsed: fira_scanner::filename::parse_video_filename(name, None),
+                    nfo: None,
+                    series_nfo: None,
+                    season_nfo: None,
+                    probe: Some(VideoProbeInfo {
+                        container: "mp4".into(),
+                        duration_ms: 60_000,
+                        video_codec: Some("hevc".into()),
+                        width: Some(3840),
+                        height: Some(2160),
+                        hdr,
+                        dv_profile,
+                        dv_compat_id: dv_compat,
+                        ..Default::default()
+                    }),
+                    external_subtitles: vec![],
+                    sidecar_poster: None,
+                    sidecar_backdrop: None,
+                    sidecar_clearlogo: None,
+                    sidecar_season_poster: None,
+                    sidecar_episode_thumb: None,
+                }
+            };
+
+        lib.ingest_scanned_videos(
+            sid,
+            vec![
+                make_video("LegacyV18.DV.mp4", HdrFormat::DolbyVision, None, None),
+                make_video("ProbedP81.DV.mp4", HdrFormat::DolbyVision, Some(8), Some(1)),
+                make_video("RegularHDR10.mp4", HdrFormat::Hdr10, None, None),
+            ],
+        )
+        .await
+        .unwrap();
+
+        // probe_headers == false -> all 3 files/probes remain cached.
+        let files_no_probe = lib
+            .list_known_source_files_for_scan(sid, false)
+            .await
+            .unwrap();
+        let probes_no_probe = lib
+            .list_known_source_probes_for_scan(sid, false)
+            .await
+            .unwrap();
+        assert_eq!(files_no_probe.len(), 3);
+        assert_eq!(probes_no_probe.len(), 3);
+
+        // probe_headers == true -> ONLY LegacyV18.DV.mp4 (hdr_type='dolby_vision' AND dv_profile IS NULL)
+        // is excluded so incremental scan lazily backfills it.
+        let files_probe = lib
+            .list_known_source_files_for_scan(sid, true)
+            .await
+            .unwrap();
+        let probes_probe = lib
+            .list_known_source_probes_for_scan(sid, true)
+            .await
+            .unwrap();
+        assert!(!files_probe.contains_key("LegacyV18.DV.mp4"));
+        assert!(files_probe.contains_key("ProbedP81.DV.mp4"));
+        assert!(files_probe.contains_key("RegularHDR10.mp4"));
+        assert!(!probes_probe.contains_key("LegacyV18.DV.mp4"));
+        assert!(probes_probe.contains_key("ProbedP81.DV.mp4"));
+        assert!(probes_probe.contains_key("RegularHDR10.mp4"));
 
         let _ = std::fs::remove_file(&db_path);
         let _ = std::fs::remove_file(db_path.with_extension("sqlite-wal"));

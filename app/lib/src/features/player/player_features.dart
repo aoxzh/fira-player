@@ -523,20 +523,8 @@ FiraPlaybackTarget? resolveConnectQueueTarget(FiraLocalCommand cmd) {
   if (cmd.targets.isEmpty) return null;
   final index = (cmd.start ?? 0).clamp(0, cmd.targets.length - 1);
   final raw = cmd.targets[index];
-  return FiraPlaybackTarget(
-    itemId: raw.itemId,
-    itemUid: raw.itemUid,
-    title: raw.title,
-    subtitle: raw.subtitle,
-    uri: raw.uri,
-    viaProxy: raw.viaProxy,
-    container: raw.container,
-    sizeBytes: raw.sizeBytes,
+  return raw.copyWith(
     resumePositionMs: cmd.positionMs ?? raw.resumePositionMs,
-    durationMs: raw.durationMs,
-    externalSubtitles: raw.externalSubtitles,
-    profileId: raw.profileId,
-    fileId: raw.fileId,
   );
 }
 

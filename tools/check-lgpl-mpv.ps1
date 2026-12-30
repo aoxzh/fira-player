@@ -7,15 +7,16 @@ param(
     [switch]$RequireBluray
 )
 
-if (-not (Test-Path $BinaryPath)) {
+if (-not (Test-Path -LiteralPath $BinaryPath -PathType Leaf)) {
     Write-Error "Binary not found: $BinaryPath"
     exit 1
 }
 
-$bytes = [System.IO.File]::ReadAllBytes($BinaryPath)
+$resolvedPath = (Resolve-Path -LiteralPath $BinaryPath).Path
+$bytes = [System.IO.File]::ReadAllBytes($resolvedPath)
 $ascii = [System.Text.Encoding]::ASCII.GetString($bytes)
 
-$forbidden = @('--enable-gpl', 'libx264', 'libx265', 'libxvid', 'libdvdnav', 'libsmbclient', 'gpl=true', 'gpl = true')
+$forbidden = @('--enable-gpl', 'libx264', 'libx265', 'libxvid', 'libdvdnav', 'libsmbclient')
 $hits = @()
 foreach ($token in $forbidden) {
     if ($ascii.Contains($token)) {
@@ -25,7 +26,7 @@ foreach ($token in $forbidden) {
 if ([regex]::IsMatch($ascii, '(?m)\bCONFIG_GPL\s*[= ]\s*1\b') -and -not ($hits -contains 'CONFIG_GPL=1')) {
     $hits += 'CONFIG_GPL=1'
 }
-if ([regex]::IsMatch($ascii, '(?i)(?<![a-z_-])gpl\s*=\s*true\b') -and -not ($hits -contains 'gpl=true')) {
+if ([regex]::IsMatch($ascii, '(?i)(?<![a-z0-9_-])gpl\s*=\s*true\b') -and -not ($hits -contains 'gpl=true')) {
     $hits += 'gpl=true'
 }
 

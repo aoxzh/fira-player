@@ -1867,7 +1867,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get enginePlaybackBackendHint =>
-      '自动模式下：安卓端已探测的 HDR10 / HLG 影片走 Media3 SurfaceView 硬件直出，杜比视界保守走 libmpv（ASS 字幕与蓝光盘亦走 libmpv）；libmpv 对杜比视界 P5 优先尝试 gpu-next，并可选启用实验性静态着色器回退；PC 端自动走 gpu-next 原生 10-bit HDR 硬件表面。';
+      '自动模式下：Android 端采用 3 级杜比视界路由（Tier 3：屏幕与硬解支持当前 DV Profile 或 HDR10/HLG 且无 ASS/光盘时走 Media3 SurfaceView 直出；Tier 2：HDR10 屏幕走 Android libmpv HDR10 Vulkan SurfaceView；Tier 1：libmpv SDR 色调映射，老设备可选静态 P5 着色器回退）。桌面端：Windows 默认走 libmpv 纹理，HDR 屏幕播 DV P5 自动切 D3D11 原生 HDR10；macOS EDR 与 Linux Wayland (wp_color_management) 在系统 HDR/EDR 开启时自动直出真 HDR10。';
 
   @override
   String get engineHdrToneMappingLabel => 'HDR / 杜比视界 色调映射';
@@ -5102,6 +5102,329 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get crashBlackboxPerfTelemetryEmpty => '本次会话暂未采集到延迟样本。';
+
+  @override
+  String get doviWizardEntryTitle => '杜比视界 P5 + RPU 本机自检';
+
+  @override
+  String get doviWizardEntrySubtitle => '使用内置 720p24 合成色卡与实时遥测验证 IPTPQc2 重塑链路';
+
+  @override
+  String get doviWizardPageTitle => '杜比视界 P5 自检向导';
+
+  @override
+  String get doviWizardStepProbe => '1. 环境探测';
+
+  @override
+  String get doviWizardStepCard => '2. 实时色卡';
+
+  @override
+  String get doviWizardStepVerdict => '3. 诊断结论';
+
+  @override
+  String get doviWizardBackBtn => '返回';
+
+  @override
+  String get doviWizardReprobeBtn => '重新探测';
+
+  @override
+  String get doviWizardStartCardBtn => '开始色卡实测';
+
+  @override
+  String get doviWizardResolvedRouteTitle => '当前解析的杜比视界 P5 路由';
+
+  @override
+  String get doviWizardRouteTier3Media3 => 'Tier 3 · Android Media3 硬件杜比视界';
+
+  @override
+  String get doviWizardRouteTier2AndroidHdr10 =>
+      'Tier 2 · Android libmpv HDR10 (Vulkan)';
+
+  @override
+  String get doviWizardRouteTier2DesktopHdr => 'Tier 2 · 桌面原生 HDR10 / EDR';
+
+  @override
+  String get doviWizardRouteTier1LibmpvSdr => 'Tier 1 · libmpv SDR 色调映射';
+
+  @override
+  String get doviWizardManifestSectionTitle => '内置 libmpv 与 libdovi 构建能力';
+
+  @override
+  String get doviWizardManifestPresentLabel => '能力清单 (Manifest v2)';
+
+  @override
+  String get doviWizardPlHaveDoviLabel => 'libplacebo PL_HAVE_DOVI';
+
+  @override
+  String get doviWizardPlHaveLibdoviLabel => 'libplacebo PL_HAVE_LIBDOVI';
+
+  @override
+  String get doviWizardLibdoviVersionLabel => 'libdovi 版本';
+
+  @override
+  String doviWizardRpuSymbolsLabel(int present, int total) {
+    return 'RPU 关键符号 ($present/$total)';
+  }
+
+  @override
+  String get doviWizardPlatformSectionTitle => '显示与硬件解码能力';
+
+  @override
+  String get doviWizardAndroidDisplayDvLabel => '屏幕支持杜比视界';
+
+  @override
+  String get doviWizardAndroidDisplayHdr10Label => '屏幕支持 HDR10 / HDR10+';
+
+  @override
+  String get doviWizardAndroidHwDvP5Label => 'MediaCodec 硬件 DV P5';
+
+  @override
+  String get doviWizardMaxLuminanceLabel => '峰值亮度';
+
+  @override
+  String get doviWizardDesktopBackendLabel => '桌面 HDR 后端';
+
+  @override
+  String get doviWizardDesktopRenderModeLabel => '渲染模式';
+
+  @override
+  String get doviWizardDesktopHdrSupportedLabel => '显示器支持 HDR';
+
+  @override
+  String get doviWizardDesktopHdrActiveLabel => '系统 HDR / EDR 已开启';
+
+  @override
+  String get doviWizardDesktopAcmLabel => 'Windows ACM 已开启';
+
+  @override
+  String get doviWizardDesktopSdrWhiteLabel => 'SDR 白点亮度';
+
+  @override
+  String get doviWizardStatusYes => '支持';
+
+  @override
+  String get doviWizardStatusNo => '否';
+
+  @override
+  String get doviWizardStatusUnavailable => '不可用';
+
+  @override
+  String doviWizardNitsValue(int nits) {
+    return '$nits nits';
+  }
+
+  @override
+  String get doviWizardTierOverrideLabel => '测试通道';
+
+  @override
+  String get doviWizardTierAuto => '自动';
+
+  @override
+  String get doviWizardTierMedia3 => 'Tier 3 Media3';
+
+  @override
+  String get doviWizardTierAndroidHdr10 => 'Tier 2 HDR10';
+
+  @override
+  String get doviWizardTierDesktopHdr => '桌面原生 HDR';
+
+  @override
+  String get doviWizardTierLibmpvSdr => 'Tier 1 libmpv';
+
+  @override
+  String get doviWizardUnderlayActiveHint => '原生硬件底层表面已挂载——请对比上方实时画面与下方基准色块。';
+
+  @override
+  String get doviWizardPlaybackStarting => '正在启动杜比视界 Profile 5 色卡…';
+
+  @override
+  String doviWizardPlaybackError(String error) {
+    return '播放失败：$error';
+  }
+
+  @override
+  String get doviWizardSwatchesTitle => '校准基准色卡（3×2）';
+
+  @override
+  String get doviWizardSwatchesSubtitle =>
+      '将实时画面与下方 6 块校准色标比对。若未完成 IPTPQc2 重塑，红块会发紫、蓝块会发绿、肤色会偏紫。';
+
+  @override
+  String get doviWizardSwatchDiffuseWhite => '漫反射白';
+
+  @override
+  String get doviWizardSwatchNeutralGray => '18% 中性灰';
+
+  @override
+  String get doviWizardSwatchCinemaRed => '影院红';
+
+  @override
+  String get doviWizardSwatchEmeraldGreen => '祖母绿';
+
+  @override
+  String get doviWizardSwatchCobaltBlue => '钴蓝';
+
+  @override
+  String get doviWizardSwatchWarmSkin => '暖肤色';
+
+  @override
+  String doviWizardUnreshapedCue(String hex) {
+    return '异常发色：$hex';
+  }
+
+  @override
+  String get doviWizardTelemetryTitle => '实时管线遥测';
+
+  @override
+  String get doviWizardBadgeContainerP5 => '已识别 DV P5 容器';
+
+  @override
+  String get doviWizardBadgeRpuActive => 'RPU 重塑生效';
+
+  @override
+  String get doviWizardBadgeRpuInactive => 'RPU 未生效';
+
+  @override
+  String get doviWizardBadgeShaderFallback => '静态着色器回退';
+
+  @override
+  String get doviWizardMetricVo => '视频输出 (VO)';
+
+  @override
+  String get doviWizardMetricHwdec => '解码器';
+
+  @override
+  String get doviWizardMetricMatrix => '色彩矩阵';
+
+  @override
+  String get doviWizardMetricTransfer => '色域 / 传递函数';
+
+  @override
+  String get doviWizardMetricOutTransfer => '输出 Gamma';
+
+  @override
+  String get doviWizardMetricSigPeak => '信号峰值';
+
+  @override
+  String get doviWizardMetricPixFmt => '像素格式';
+
+  @override
+  String get doviWizardMetricFrames => '已解码 / 丢帧';
+
+  @override
+  String get doviWizardVisualCheckPrompt => '上方色卡画面色彩是否准确？';
+
+  @override
+  String get doviWizardConfirmAccurate => '色彩准确';
+
+  @override
+  String get doviWizardConfirmColorCast => '发紫 / 偏绿';
+
+  @override
+  String get doviWizardConfirmBlackScreen => '黑屏无画面';
+
+  @override
+  String get doviWizardVerdictTier3Title => 'Tier 3 原生硬件杜比视界已验证';
+
+  @override
+  String get doviWizardVerdictTier3Desc =>
+      'Android Media3 硬件杜比视界解码器与杜比视界屏幕已准确渲染 Profile 5 + RPU 画面。';
+
+  @override
+  String get doviWizardVerdictTier2Title => 'Tier 2 HDR10 动态 RPU 重塑已验证';
+
+  @override
+  String get doviWizardVerdictTier2Desc =>
+      'libmpv + libplacebo 已将杜比视界 Profile 5 + RPU 准确重塑并直出至 10-bit PQ HDR10 / EDR 显示表面。';
+
+  @override
+  String get doviWizardVerdictTier1Title => 'Tier 1 SDR 动态 RPU 重塑已验证';
+
+  @override
+  String get doviWizardVerdictTier1Desc =>
+      'libmpv + libplacebo 已完成杜比视界 Profile 5 + RPU 重塑并准确色调映射至 SDR 显示输出。';
+
+  @override
+  String get doviWizardVerdictShaderTitle => '实验性静态着色器回退生效中';
+
+  @override
+  String get doviWizardVerdictShaderDesc =>
+      '当前通过 Fira 静态 IPT-PQ-c2 GLSL 着色器在 vo=gpu 上转换色彩，不含逐帧动态 RPU 元数据；设备支持时优先使用 gpu-next。';
+
+  @override
+  String get doviWizardVerdictCastTitle => '检测到偏色（IPTPQc2 未重塑）';
+
+  @override
+  String get doviWizardVerdictCastDesc =>
+      '画面偏紫或发绿表明杜比视界 Profile 5 的 IPTPQc2 帧未被 libplacebo 或硬件杜比视界解码器正确重塑。';
+
+  @override
+  String get doviWizardVerdictBlackTitle => '检测到黑屏';
+
+  @override
+  String get doviWizardVerdictBlackDesc =>
+      '当前原生渲染表面或解码通道未能正常出帧。建议切回 libmpv 纹理或软件解码后重测。';
+
+  @override
+  String get doviWizardVerdictUnverifiedTitle => '管线配置异常或未通过遥测校验';
+
+  @override
+  String get doviWizardVerdictUnverifiedDesc =>
+      '实时遥测未同时确认杜比视界 Profile 5 容器解析与 RPU 重塑生效。请先应用下方推荐修复后重测。';
+
+  @override
+  String get doviWizardQuickActionsTitle => '一键修复与建议操作';
+
+  @override
+  String get doviWizardActionBackendAuto => '将播放内核设为自动';
+
+  @override
+  String get doviWizardActionBackendLibmpv => '将播放内核切换为 libmpv';
+
+  @override
+  String get doviWizardActionAndroidGpuNext => '启用 Android gpu-next (Vulkan)';
+
+  @override
+  String get doviWizardActionHwdecSoftware => '将解码切换为纯软解 (CPU)';
+
+  @override
+  String get doviWizardActionEnableShader => '开启实验性 P5 静态着色器';
+
+  @override
+  String get doviWizardActionDisableShader => '关闭实验性 P5 静态着色器';
+
+  @override
+  String get doviWizardActionEnableWinHdr => '开启播放时自动启用 Windows HDR';
+
+  @override
+  String get doviWizardActionRetest => '重新测试色卡';
+
+  @override
+  String doviWizardActionAppliedSnack(String action) {
+    return '已更新设置：$action';
+  }
+
+  @override
+  String get doviWizardReportTitle => '无隐私诊断报告';
+
+  @override
+  String get doviWizardReportPrivacyNote =>
+      '格式 fira.dovi-p5-self-check.v1 —— 仅包含能力标记与管线遥测，不含主机名、本地路径或凭据。';
+
+  @override
+  String get doviWizardCopyReportBtn => '复制 JSON 报告';
+
+  @override
+  String get doviWizardReportCopiedSnack => '诊断 JSON 已复制到剪贴板';
+
+  @override
+  String get doviWizardDoneBtn => '完成';
+
+  @override
+  String get doviWizardFullscreenPreviewBtn => '全屏查看色卡';
+
+  @override
+  String get doviWizardExitFullscreenBtn => '退出全屏';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hant`).
@@ -6968,7 +7291,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get enginePlaybackBackendHint =>
-      '自動模式下：Android 端已探測的 HDR10 / HLG 影片走 Media3 SurfaceView 硬體直出，杜比視界保守走 libmpv（ASS 字幕與藍光片亦走 libmpv）；libmpv 對杜比視界 P5 優先嘗試 gpu-next，並可選啟用實驗性靜態著色器回退；PC 端自動走 gpu-next 原生 10-bit HDR 硬體表面。';
+      '自動模式下：Android 端採用 3 級杜比視界路由（Tier 3：螢幕與硬解支援目前 DV Profile 或 HDR10/HLG 且無 ASS/光碟時走 Media3 SurfaceView 直出；Tier 2：HDR10 螢幕走 Android libmpv HDR10 Vulkan SurfaceView；Tier 1：libmpv SDR 色調映射，舊裝置可選靜態 P5 著色器回退）。桌面端：Windows 預設走 libmpv 紋理，HDR 螢幕播放 DV P5 自動切 D3D11 原生 HDR10；macOS EDR 與 Linux Wayland (wp_color_management) 在系統 HDR/EDR 開啟時自動直出真 HDR10。';
 
   @override
   String get engineHdrToneMappingLabel => 'HDR / 杜比視界 色調映射';
@@ -10206,6 +10529,329 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get crashBlackboxPerfTelemetryEmpty => '本次工作階段尚未採集到延遲樣本。';
+
+  @override
+  String get doviWizardEntryTitle => '杜比視界 P5 + RPU 本機自檢';
+
+  @override
+  String get doviWizardEntrySubtitle => '使用內建 720p24 合成色卡與即時遙測驗證 IPTPQc2 重塑鏈路';
+
+  @override
+  String get doviWizardPageTitle => '杜比視界 P5 自檢精靈';
+
+  @override
+  String get doviWizardStepProbe => '1. 環境探測';
+
+  @override
+  String get doviWizardStepCard => '2. 即時色卡';
+
+  @override
+  String get doviWizardStepVerdict => '3. 診斷結論';
+
+  @override
+  String get doviWizardBackBtn => '返回';
+
+  @override
+  String get doviWizardReprobeBtn => '重新探測';
+
+  @override
+  String get doviWizardStartCardBtn => '開始色卡實測';
+
+  @override
+  String get doviWizardResolvedRouteTitle => '目前解析的杜比視界 P5 路由';
+
+  @override
+  String get doviWizardRouteTier3Media3 => 'Tier 3 · Android Media3 硬體杜比視界';
+
+  @override
+  String get doviWizardRouteTier2AndroidHdr10 =>
+      'Tier 2 · Android libmpv HDR10 (Vulkan)';
+
+  @override
+  String get doviWizardRouteTier2DesktopHdr => 'Tier 2 · 桌面原生 HDR10 / EDR';
+
+  @override
+  String get doviWizardRouteTier1LibmpvSdr => 'Tier 1 · libmpv SDR 色調映射';
+
+  @override
+  String get doviWizardManifestSectionTitle => '內建 libmpv 與 libdovi 建置能力';
+
+  @override
+  String get doviWizardManifestPresentLabel => '能力清單 (Manifest v2)';
+
+  @override
+  String get doviWizardPlHaveDoviLabel => 'libplacebo PL_HAVE_DOVI';
+
+  @override
+  String get doviWizardPlHaveLibdoviLabel => 'libplacebo PL_HAVE_LIBDOVI';
+
+  @override
+  String get doviWizardLibdoviVersionLabel => 'libdovi 版本';
+
+  @override
+  String doviWizardRpuSymbolsLabel(int present, int total) {
+    return 'RPU 關鍵符號 ($present/$total)';
+  }
+
+  @override
+  String get doviWizardPlatformSectionTitle => '顯示與硬體解碼能力';
+
+  @override
+  String get doviWizardAndroidDisplayDvLabel => '螢幕支援杜比視界';
+
+  @override
+  String get doviWizardAndroidDisplayHdr10Label => '螢幕支援 HDR10 / HDR10+';
+
+  @override
+  String get doviWizardAndroidHwDvP5Label => 'MediaCodec 硬體 DV P5';
+
+  @override
+  String get doviWizardMaxLuminanceLabel => '峰值亮度';
+
+  @override
+  String get doviWizardDesktopBackendLabel => '桌面 HDR 後端';
+
+  @override
+  String get doviWizardDesktopRenderModeLabel => '算繪模式';
+
+  @override
+  String get doviWizardDesktopHdrSupportedLabel => '顯示器支援 HDR';
+
+  @override
+  String get doviWizardDesktopHdrActiveLabel => '系統 HDR / EDR 已開啟';
+
+  @override
+  String get doviWizardDesktopAcmLabel => 'Windows ACM 已開啟';
+
+  @override
+  String get doviWizardDesktopSdrWhiteLabel => 'SDR 白點亮度';
+
+  @override
+  String get doviWizardStatusYes => '支援';
+
+  @override
+  String get doviWizardStatusNo => '否';
+
+  @override
+  String get doviWizardStatusUnavailable => '不可用';
+
+  @override
+  String doviWizardNitsValue(int nits) {
+    return '$nits nits';
+  }
+
+  @override
+  String get doviWizardTierOverrideLabel => '測試通道';
+
+  @override
+  String get doviWizardTierAuto => '自動';
+
+  @override
+  String get doviWizardTierMedia3 => 'Tier 3 Media3';
+
+  @override
+  String get doviWizardTierAndroidHdr10 => 'Tier 2 HDR10';
+
+  @override
+  String get doviWizardTierDesktopHdr => '桌面原生 HDR';
+
+  @override
+  String get doviWizardTierLibmpvSdr => 'Tier 1 libmpv';
+
+  @override
+  String get doviWizardUnderlayActiveHint => '原生硬體底層表面已掛載——請對比上方即時畫面與下方基準色塊。';
+
+  @override
+  String get doviWizardPlaybackStarting => '正在啟動杜比視界 Profile 5 色卡…';
+
+  @override
+  String doviWizardPlaybackError(String error) {
+    return '播放失敗：$error';
+  }
+
+  @override
+  String get doviWizardSwatchesTitle => '校準基準色卡（3×2）';
+
+  @override
+  String get doviWizardSwatchesSubtitle =>
+      '將即時畫面與下方 6 塊校準色標比對。若未完成 IPTPQc2 重塑，紅塊會偏紫、藍塊會偏綠、膚色會偏紫。';
+
+  @override
+  String get doviWizardSwatchDiffuseWhite => '漫反射白';
+
+  @override
+  String get doviWizardSwatchNeutralGray => '18% 中性灰';
+
+  @override
+  String get doviWizardSwatchCinemaRed => '影院紅';
+
+  @override
+  String get doviWizardSwatchEmeraldGreen => '祖母綠';
+
+  @override
+  String get doviWizardSwatchCobaltBlue => '鈷藍';
+
+  @override
+  String get doviWizardSwatchWarmSkin => '暖膚色';
+
+  @override
+  String doviWizardUnreshapedCue(String hex) {
+    return '異常發色：$hex';
+  }
+
+  @override
+  String get doviWizardTelemetryTitle => '即時管線遙測';
+
+  @override
+  String get doviWizardBadgeContainerP5 => '已識別 DV P5 容器';
+
+  @override
+  String get doviWizardBadgeRpuActive => 'RPU 重塑生效';
+
+  @override
+  String get doviWizardBadgeRpuInactive => 'RPU 未生效';
+
+  @override
+  String get doviWizardBadgeShaderFallback => '靜態著色器回退';
+
+  @override
+  String get doviWizardMetricVo => '視訊輸出 (VO)';
+
+  @override
+  String get doviWizardMetricHwdec => '解碼器';
+
+  @override
+  String get doviWizardMetricMatrix => '色彩矩陣';
+
+  @override
+  String get doviWizardMetricTransfer => '色域 / 傳遞函式';
+
+  @override
+  String get doviWizardMetricOutTransfer => '輸出 Gamma';
+
+  @override
+  String get doviWizardMetricSigPeak => '訊號峰值';
+
+  @override
+  String get doviWizardMetricPixFmt => '像素格式';
+
+  @override
+  String get doviWizardMetricFrames => '已解碼 / 掉幀';
+
+  @override
+  String get doviWizardVisualCheckPrompt => '上方色卡畫面色彩是否準確？';
+
+  @override
+  String get doviWizardConfirmAccurate => '色彩準確';
+
+  @override
+  String get doviWizardConfirmColorCast => '偏紫 / 偏綠';
+
+  @override
+  String get doviWizardConfirmBlackScreen => '黑畫面無影像';
+
+  @override
+  String get doviWizardVerdictTier3Title => 'Tier 3 原生硬體杜比視界已驗證';
+
+  @override
+  String get doviWizardVerdictTier3Desc =>
+      'Android Media3 硬體杜比視界解碼器與杜比視界螢幕已準確算繪 Profile 5 + RPU 畫面。';
+
+  @override
+  String get doviWizardVerdictTier2Title => 'Tier 2 HDR10 動態 RPU 重塑已驗證';
+
+  @override
+  String get doviWizardVerdictTier2Desc =>
+      'libmpv + libplacebo 已將杜比視界 Profile 5 + RPU 準確重塑並直出至 10-bit PQ HDR10 / EDR 顯示表面。';
+
+  @override
+  String get doviWizardVerdictTier1Title => 'Tier 1 SDR 動態 RPU 重塑已驗證';
+
+  @override
+  String get doviWizardVerdictTier1Desc =>
+      'libmpv + libplacebo 已完成杜比視界 Profile 5 + RPU 重塑並準確色調映射至 SDR 顯示輸出。';
+
+  @override
+  String get doviWizardVerdictShaderTitle => '實驗性靜態著色器回退生效中';
+
+  @override
+  String get doviWizardVerdictShaderDesc =>
+      '目前透過 Fira 靜態 IPT-PQ-c2 GLSL 著色器在 vo=gpu 上轉換色彩，不含逐幀動態 RPU 中繼資料；裝置支援時建議優先使用 gpu-next。';
+
+  @override
+  String get doviWizardVerdictCastTitle => '偵測到偏色（IPTPQc2 未重塑）';
+
+  @override
+  String get doviWizardVerdictCastDesc =>
+      '畫面偏紫或偏綠表示杜比視界 Profile 5 的 IPTPQc2 影格未被 libplacebo 或硬體杜比視界解碼器正確重塑。';
+
+  @override
+  String get doviWizardVerdictBlackTitle => '偵測到黑畫面';
+
+  @override
+  String get doviWizardVerdictBlackDesc =>
+      '目前原生算繪表面或解碼通道未能正常輸出影格。建議切回 libmpv 紋理或軟體解碼後重測。';
+
+  @override
+  String get doviWizardVerdictUnverifiedTitle => '管線組態異常或未通過遙測校驗';
+
+  @override
+  String get doviWizardVerdictUnverifiedDesc =>
+      '即時遙測未同時確認杜比視界 Profile 5 容器解析與 RPU 重塑生效。請先套用下方建議修復後重測。';
+
+  @override
+  String get doviWizardQuickActionsTitle => '一鍵修復與建議操作';
+
+  @override
+  String get doviWizardActionBackendAuto => '將播放核心設為自動';
+
+  @override
+  String get doviWizardActionBackendLibmpv => '將播放核心切換為 libmpv';
+
+  @override
+  String get doviWizardActionAndroidGpuNext => '啟用 Android gpu-next (Vulkan)';
+
+  @override
+  String get doviWizardActionHwdecSoftware => '將解碼切換為純軟解 (CPU)';
+
+  @override
+  String get doviWizardActionEnableShader => '開啟實驗性 P5 靜態著色器';
+
+  @override
+  String get doviWizardActionDisableShader => '關閉實驗性 P5 靜態著色器';
+
+  @override
+  String get doviWizardActionEnableWinHdr => '開啟播放時自動啟用 Windows HDR';
+
+  @override
+  String get doviWizardActionRetest => '重新測試色卡';
+
+  @override
+  String doviWizardActionAppliedSnack(String action) {
+    return '已更新設定：$action';
+  }
+
+  @override
+  String get doviWizardReportTitle => '無隱私診斷報告';
+
+  @override
+  String get doviWizardReportPrivacyNote =>
+      '格式 fira.dovi-p5-self-check.v1 —— 僅包含能力標記與管線遙測，不含主機名稱、本機路徑或憑證。';
+
+  @override
+  String get doviWizardCopyReportBtn => '複製 JSON 報告';
+
+  @override
+  String get doviWizardReportCopiedSnack => '診斷 JSON 已複製到剪貼簿';
+
+  @override
+  String get doviWizardDoneBtn => '完成';
+
+  @override
+  String get doviWizardFullscreenPreviewBtn => '全螢幕檢視色卡';
+
+  @override
+  String get doviWizardExitFullscreenBtn => '結束全螢幕';
 }
 
 /// The translations for Chinese, as used in Taiwan (`zh_TW`).
@@ -12072,7 +12718,7 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get enginePlaybackBackendHint =>
-      '自動模式下：Android 端已探測的 HDR10 / HLG 影片走 Media3 SurfaceView 硬體直出，杜比視界保守走 libmpv（ASS 字幕與藍光片亦走 libmpv）；libmpv 對杜比視界 P5 優先嘗試 gpu-next，並可選啟用實驗性靜態著色器回退；PC 端自動走 gpu-next 原生 10-bit HDR 硬體表面。';
+      '自動模式下：Android 端採用 3 級杜比視界路由（Tier 3：螢幕與硬解支援目前 DV Profile 或 HDR10/HLG 且無 ASS/光碟時走 Media3 SurfaceView 直出；Tier 2：HDR10 螢幕走 Android libmpv HDR10 Vulkan SurfaceView；Tier 1：libmpv SDR 色調映射，舊裝置可選靜態 P5 著色器回退）。桌面端：Windows 預設走 libmpv 紋理，HDR 螢幕播放 DV P5 自動切 D3D11 原生 HDR10；macOS EDR 與 Linux Wayland (wp_color_management) 在系統 HDR/EDR 開啟時自動直出真 HDR10。';
 
   @override
   String get engineHdrToneMappingLabel => 'HDR / 杜比視界 色調映射';
@@ -15309,4 +15955,327 @@ class AppLocalizationsZhTw extends AppLocalizationsZh {
 
   @override
   String get crashBlackboxPerfTelemetryEmpty => '本次工作階段尚未採集到延遲樣本。';
+
+  @override
+  String get doviWizardEntryTitle => '杜比視界 P5 + RPU 本機自檢';
+
+  @override
+  String get doviWizardEntrySubtitle => '使用內建 720p24 合成色卡與即時遙測驗證 IPTPQc2 重塑鏈路';
+
+  @override
+  String get doviWizardPageTitle => '杜比視界 P5 自檢精靈';
+
+  @override
+  String get doviWizardStepProbe => '1. 環境探測';
+
+  @override
+  String get doviWizardStepCard => '2. 即時色卡';
+
+  @override
+  String get doviWizardStepVerdict => '3. 診斷結論';
+
+  @override
+  String get doviWizardBackBtn => '返回';
+
+  @override
+  String get doviWizardReprobeBtn => '重新探測';
+
+  @override
+  String get doviWizardStartCardBtn => '開始色卡實測';
+
+  @override
+  String get doviWizardResolvedRouteTitle => '目前解析的杜比視界 P5 路由';
+
+  @override
+  String get doviWizardRouteTier3Media3 => 'Tier 3 · Android Media3 硬體杜比視界';
+
+  @override
+  String get doviWizardRouteTier2AndroidHdr10 =>
+      'Tier 2 · Android libmpv HDR10 (Vulkan)';
+
+  @override
+  String get doviWizardRouteTier2DesktopHdr => 'Tier 2 · 桌面原生 HDR10 / EDR';
+
+  @override
+  String get doviWizardRouteTier1LibmpvSdr => 'Tier 1 · libmpv SDR 色調映射';
+
+  @override
+  String get doviWizardManifestSectionTitle => '內建 libmpv 與 libdovi 建置能力';
+
+  @override
+  String get doviWizardManifestPresentLabel => '能力清單 (Manifest v2)';
+
+  @override
+  String get doviWizardPlHaveDoviLabel => 'libplacebo PL_HAVE_DOVI';
+
+  @override
+  String get doviWizardPlHaveLibdoviLabel => 'libplacebo PL_HAVE_LIBDOVI';
+
+  @override
+  String get doviWizardLibdoviVersionLabel => 'libdovi 版本';
+
+  @override
+  String doviWizardRpuSymbolsLabel(int present, int total) {
+    return 'RPU 關鍵符號 ($present/$total)';
+  }
+
+  @override
+  String get doviWizardPlatformSectionTitle => '顯示與硬體解碼能力';
+
+  @override
+  String get doviWizardAndroidDisplayDvLabel => '螢幕支援杜比視界';
+
+  @override
+  String get doviWizardAndroidDisplayHdr10Label => '螢幕支援 HDR10 / HDR10+';
+
+  @override
+  String get doviWizardAndroidHwDvP5Label => 'MediaCodec 硬體 DV P5';
+
+  @override
+  String get doviWizardMaxLuminanceLabel => '峰值亮度';
+
+  @override
+  String get doviWizardDesktopBackendLabel => '桌面 HDR 後端';
+
+  @override
+  String get doviWizardDesktopRenderModeLabel => '算繪模式';
+
+  @override
+  String get doviWizardDesktopHdrSupportedLabel => '顯示器支援 HDR';
+
+  @override
+  String get doviWizardDesktopHdrActiveLabel => '系統 HDR / EDR 已開啟';
+
+  @override
+  String get doviWizardDesktopAcmLabel => 'Windows ACM 已開啟';
+
+  @override
+  String get doviWizardDesktopSdrWhiteLabel => 'SDR 白點亮度';
+
+  @override
+  String get doviWizardStatusYes => '支援';
+
+  @override
+  String get doviWizardStatusNo => '否';
+
+  @override
+  String get doviWizardStatusUnavailable => '不可用';
+
+  @override
+  String doviWizardNitsValue(int nits) {
+    return '$nits nits';
+  }
+
+  @override
+  String get doviWizardTierOverrideLabel => '測試通道';
+
+  @override
+  String get doviWizardTierAuto => '自動';
+
+  @override
+  String get doviWizardTierMedia3 => 'Tier 3 Media3';
+
+  @override
+  String get doviWizardTierAndroidHdr10 => 'Tier 2 HDR10';
+
+  @override
+  String get doviWizardTierDesktopHdr => '桌面原生 HDR';
+
+  @override
+  String get doviWizardTierLibmpvSdr => 'Tier 1 libmpv';
+
+  @override
+  String get doviWizardUnderlayActiveHint => '原生硬體底層表面已掛載——請對比上方即時畫面與下方基準色塊。';
+
+  @override
+  String get doviWizardPlaybackStarting => '正在啟動杜比視界 Profile 5 色卡…';
+
+  @override
+  String doviWizardPlaybackError(String error) {
+    return '播放失敗：$error';
+  }
+
+  @override
+  String get doviWizardSwatchesTitle => '校準基準色卡（3×2）';
+
+  @override
+  String get doviWizardSwatchesSubtitle =>
+      '將即時畫面與下方 6 塊校準色標比對。若未完成 IPTPQc2 重塑，紅塊會偏紫、藍塊會偏綠、膚色會偏紫。';
+
+  @override
+  String get doviWizardSwatchDiffuseWhite => '漫反射白';
+
+  @override
+  String get doviWizardSwatchNeutralGray => '18% 中性灰';
+
+  @override
+  String get doviWizardSwatchCinemaRed => '影院紅';
+
+  @override
+  String get doviWizardSwatchEmeraldGreen => '祖母綠';
+
+  @override
+  String get doviWizardSwatchCobaltBlue => '鈷藍';
+
+  @override
+  String get doviWizardSwatchWarmSkin => '暖膚色';
+
+  @override
+  String doviWizardUnreshapedCue(String hex) {
+    return '異常發色：$hex';
+  }
+
+  @override
+  String get doviWizardTelemetryTitle => '即時管線遙測';
+
+  @override
+  String get doviWizardBadgeContainerP5 => '已識別 DV P5 容器';
+
+  @override
+  String get doviWizardBadgeRpuActive => 'RPU 重塑生效';
+
+  @override
+  String get doviWizardBadgeRpuInactive => 'RPU 未生效';
+
+  @override
+  String get doviWizardBadgeShaderFallback => '靜態著色器回退';
+
+  @override
+  String get doviWizardMetricVo => '視訊輸出 (VO)';
+
+  @override
+  String get doviWizardMetricHwdec => '解碼器';
+
+  @override
+  String get doviWizardMetricMatrix => '色彩矩陣';
+
+  @override
+  String get doviWizardMetricTransfer => '色域 / 傳遞函式';
+
+  @override
+  String get doviWizardMetricOutTransfer => '輸出 Gamma';
+
+  @override
+  String get doviWizardMetricSigPeak => '訊號峰值';
+
+  @override
+  String get doviWizardMetricPixFmt => '像素格式';
+
+  @override
+  String get doviWizardMetricFrames => '已解碼 / 掉幀';
+
+  @override
+  String get doviWizardVisualCheckPrompt => '上方色卡畫面色彩是否準確？';
+
+  @override
+  String get doviWizardConfirmAccurate => '色彩準確';
+
+  @override
+  String get doviWizardConfirmColorCast => '偏紫 / 偏綠';
+
+  @override
+  String get doviWizardConfirmBlackScreen => '黑畫面無影像';
+
+  @override
+  String get doviWizardVerdictTier3Title => 'Tier 3 原生硬體杜比視界已驗證';
+
+  @override
+  String get doviWizardVerdictTier3Desc =>
+      'Android Media3 硬體杜比視界解碼器與杜比視界螢幕已準確算繪 Profile 5 + RPU 畫面。';
+
+  @override
+  String get doviWizardVerdictTier2Title => 'Tier 2 HDR10 動態 RPU 重塑已驗證';
+
+  @override
+  String get doviWizardVerdictTier2Desc =>
+      'libmpv + libplacebo 已將杜比視界 Profile 5 + RPU 準確重塑並直出至 10-bit PQ HDR10 / EDR 顯示表面。';
+
+  @override
+  String get doviWizardVerdictTier1Title => 'Tier 1 SDR 動態 RPU 重塑已驗證';
+
+  @override
+  String get doviWizardVerdictTier1Desc =>
+      'libmpv + libplacebo 已完成杜比視界 Profile 5 + RPU 重塑並準確色調映射至 SDR 顯示輸出。';
+
+  @override
+  String get doviWizardVerdictShaderTitle => '實驗性靜態著色器回退生效中';
+
+  @override
+  String get doviWizardVerdictShaderDesc =>
+      '目前透過 Fira 靜態 IPT-PQ-c2 GLSL 著色器在 vo=gpu 上轉換色彩，不含逐幀動態 RPU 中繼資料；裝置支援時建議優先使用 gpu-next。';
+
+  @override
+  String get doviWizardVerdictCastTitle => '偵測到偏色（IPTPQc2 未重塑）';
+
+  @override
+  String get doviWizardVerdictCastDesc =>
+      '畫面偏紫或偏綠表示杜比視界 Profile 5 的 IPTPQc2 影格未被 libplacebo 或硬體杜比視界解碼器正確重塑。';
+
+  @override
+  String get doviWizardVerdictBlackTitle => '偵測到黑畫面';
+
+  @override
+  String get doviWizardVerdictBlackDesc =>
+      '目前原生算繪表面或解碼通道未能正常輸出影格。建議切回 libmpv 紋理或軟體解碼後重測。';
+
+  @override
+  String get doviWizardVerdictUnverifiedTitle => '管線組態異常或未通過遙測校驗';
+
+  @override
+  String get doviWizardVerdictUnverifiedDesc =>
+      '即時遙測未同時確認杜比視界 Profile 5 容器解析與 RPU 重塑生效。請先套用下方建議修復後重測。';
+
+  @override
+  String get doviWizardQuickActionsTitle => '一鍵修復與建議操作';
+
+  @override
+  String get doviWizardActionBackendAuto => '將播放核心設為自動';
+
+  @override
+  String get doviWizardActionBackendLibmpv => '將播放核心切換為 libmpv';
+
+  @override
+  String get doviWizardActionAndroidGpuNext => '啟用 Android gpu-next (Vulkan)';
+
+  @override
+  String get doviWizardActionHwdecSoftware => '將解碼切換為純軟解 (CPU)';
+
+  @override
+  String get doviWizardActionEnableShader => '開啟實驗性 P5 靜態著色器';
+
+  @override
+  String get doviWizardActionDisableShader => '關閉實驗性 P5 靜態著色器';
+
+  @override
+  String get doviWizardActionEnableWinHdr => '開啟播放時自動啟用 Windows HDR';
+
+  @override
+  String get doviWizardActionRetest => '重新測試色卡';
+
+  @override
+  String doviWizardActionAppliedSnack(String action) {
+    return '已更新設定：$action';
+  }
+
+  @override
+  String get doviWizardReportTitle => '無隱私診斷報告';
+
+  @override
+  String get doviWizardReportPrivacyNote =>
+      '格式 fira.dovi-p5-self-check.v1 —— 僅包含能力標記與管線遙測，不含主機名稱、本機路徑或憑證。';
+
+  @override
+  String get doviWizardCopyReportBtn => '複製 JSON 報告';
+
+  @override
+  String get doviWizardReportCopiedSnack => '診斷 JSON 已複製到剪貼簿';
+
+  @override
+  String get doviWizardDoneBtn => '完成';
+
+  @override
+  String get doviWizardFullscreenPreviewBtn => '全螢幕檢視色卡';
+
+  @override
+  String get doviWizardExitFullscreenBtn => '結束全螢幕';
 }

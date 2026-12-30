@@ -588,6 +588,12 @@ impl FiraCore {
             Some(rec) => rec,
             None => self.library.get_source(source_id).await?,
         };
+        if !source.config.enabled {
+            return Err(FiraError::not_found(format!(
+                "media source {} is disabled",
+                source_id
+            )));
+        }
 
         let plan = self
             .resolve_bluray_playlist_source(source_id, &rel_path, playlist_id)
@@ -1979,6 +1985,228 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(denied_active.code, ErrorCode::PermissionDenied);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn bluray_title_playback_blocks_private_nsfw_and_blocked_multiversion_source() {
+        use fira_library::CreateProfileInput;
+        use fira_scanner::{NfoKind, ParsedNfo, ScannedVideo};
+        use fira_types::{ErrorCode, SourceConfig, VideoProbeInfo};
+
+        let dir = temp_bdmv_dir("bluray_nsfw_blocked_acl");
+        let nsfw_media = dir.join("nsfw_media");
+        let blocked_bd_media = dir.join("blocked_bd");
+        let allowed_bd_media = dir.join("allowed_bd");
+        let make_bdmv = |root: &Path, clip_byte: u8| {
+            let bdmv = root.join("BDMV");
+            std::fs::create_dir_all(bdmv.join("PLAYLIST")).unwrap();
+            std::fs::create_dir_all(bdmv.join("STREAM")).unwrap();
+            std::fs::write(bdmv.join("index.bdmv"), b"INDX0200").unwrap();
+            std::fs::write(
+                bdmv.join("PLAYLIST/00001.mpls"),
+                build_synthetic_mpls(&[("00001", 0, 600 * 45_000)], &[(0, 0)]),
+            )
+            .unwrap();
+            std::fs::write(bdmv.join("STREAM/00001.m2ts"), vec![clip_byte; 4096]).unwrap();
+        };
+        make_bdmv(&nsfw_media.join("PrivateDisc (2025)"), 0x47);
+        make_bdmv(&blocked_bd_media.join("SharedDisc (2025)"), 0x47);
+        make_bdmv(&allowed_bd_media.join("SharedDisc (2025)"), 0x47);
+
+        let core = FiraCore::open(dir.join("data"), None).await.unwrap();
+        let owner = core.library().resolve_profile("owner").await.unwrap();
+        let kids = core
+            .library()
+            .create_profile(CreateProfileInput {
+                name: "Kids".into(),
+                avatar_color: None,
+                is_kids: true,
+                max_rating: Some("PG".into()),
+                pin: None,
+            })
+            .await
+            .unwrap();
+        let r_user = core
+            .library()
+            .create_profile(CreateProfileInput {
+                name: "MatureR".into(),
+                avatar_color: None,
+                is_kids: false,
+                max_rating: Some("R".into()),
+                pin: None,
+            })
+            .await
+            .unwrap();
+
+        // 1. Private NSFW Blu-ray disc (clean overlay_json, no mature genres) must be denied to Kids & R-limited profiles.
+        let mut nsfw_cfg = SourceConfig {
+            id: None,
+            kind: SourceKind::Local,
+            name: "NSFW BD".into(),
+            addresses: vec![nsfw_media.to_string_lossy().to_string()],
+            root_path: String::new(),
+            credential_ref: None,
+            options: Default::default(),
+            enabled: true,
+            allow_insecure_tls: false,
+        };
+        nsfw_cfg.set_is_nsfw(true);
+        let sid_nsfw = core.add_source(nsfw_cfg).await.unwrap();
+        core.scan_source(sid_nsfw, false).await.unwrap();
+        let nsfw_disc = core
+            .library()
+            .list_nsfw_media(fira_library::NsfwLibraryFilter::default())
+            .await
+            .unwrap()
+            .remove(0);
+
+        for pid in [kids.id, r_user.id] {
+            let err_title = core
+                .resolve_playback_for_bluray_title_for_profile(nsfw_disc.summary.id, Some(1), pid)
+                .await
+                .unwrap_err();
+            assert_eq!(err_title.code, ErrorCode::PermissionDenied);
+            let err_main = core
+                .resolve_playback_for_profile(nsfw_disc.summary.id, pid)
+                .await
+                .unwrap_err();
+            assert_eq!(err_main.code, ErrorCode::PermissionDenied);
+        }
+        assert!(core
+            .resolve_playback_for_bluray_title_for_profile(nsfw_disc.summary.id, Some(1), owner.id)
+            .await
+            .is_ok());
+
+        // 2. Multi-version Blu-ray: higher-scoring Blu-ray on BLOCKED Source 1 + lower-scoring Blu-ray
+        //    on ALLOWED Source 2 -> resolve_playback_for_bluray_title_for_profile MUST play Source 2, NEVER Source 1!
+        let sid_blocked = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Blocked BD".into(),
+                addresses: vec![blocked_bd_media.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: Default::default(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        let sid_allowed = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Allowed BD".into(),
+                addresses: vec![allowed_bd_media.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: Default::default(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.library()
+            .set_profile_blocked_sources(kids.id, vec![sid_blocked.0])
+            .await
+            .unwrap();
+
+        let shared_nfo = || {
+            Some(ParsedNfo {
+                kind: Some(NfoKind::Movie),
+                title: Some("SharedDisc".into()),
+                year: Some(2025),
+                tmdb_id: Some(717_273),
+                ..Default::default()
+            })
+        };
+        core.library()
+            .ingest_scanned_videos(
+                sid_blocked,
+                vec![ScannedVideo {
+                    path: VfsPath::parse("SharedDisc (2025)/BDMV/index.bdmv").unwrap(),
+                    size: 60_000_000_000,
+                    mtime_ms: 100,
+                    parsed: fira_scanner::filename::parse_video_filename(
+                        "SharedDisc.2025.2160p.mkv",
+                        None,
+                    ),
+                    nfo: shared_nfo(),
+                    series_nfo: None,
+                    season_nfo: None,
+                    probe: Some(VideoProbeInfo {
+                        container: "bdmv".into(),
+                        width: Some(3840),
+                        height: Some(2160),
+                        ..Default::default()
+                    }),
+                    external_subtitles: vec![],
+                    sidecar_poster: None,
+                    sidecar_backdrop: None,
+                    sidecar_clearlogo: None,
+                    sidecar_season_poster: None,
+                    sidecar_episode_thumb: None,
+                }],
+            )
+            .await
+            .unwrap();
+        core.library()
+            .ingest_scanned_videos(
+                sid_allowed,
+                vec![ScannedVideo {
+                    path: VfsPath::parse("SharedDisc (2025)/BDMV/index.bdmv").unwrap(),
+                    size: 20_000_000_000,
+                    mtime_ms: 101,
+                    parsed: fira_scanner::filename::parse_video_filename(
+                        "SharedDisc.2025.1080p.mkv",
+                        None,
+                    ),
+                    nfo: shared_nfo(),
+                    series_nfo: None,
+                    season_nfo: None,
+                    probe: Some(VideoProbeInfo {
+                        container: "bdmv".into(),
+                        width: Some(1920),
+                        height: Some(1080),
+                        ..Default::default()
+                    }),
+                    external_subtitles: vec![],
+                    sidecar_poster: None,
+                    sidecar_backdrop: None,
+                    sidecar_clearlogo: None,
+                    sidecar_season_poster: None,
+                    sidecar_episode_thumb: None,
+                }],
+            )
+            .await
+            .unwrap();
+
+        let shared_item = core
+            .library()
+            .list_media(Some(fira_types::MediaKind::Movie), 20, 0)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|m| m.title == "SharedDisc")
+            .expect("shared disc");
+
+        let kids_target = core
+            .resolve_playback_for_bluray_title_for_profile(shared_item.id, Some(1), kids.id)
+            .await
+            .expect("kids plays allowed bluray source");
+        assert!(
+            kids_target.uri.contains("allowed_bd"),
+            "Kids must resolve allowed_bd, got: {}",
+            kids_target.uri
+        );
+        assert!(
+            !kids_target.uri.contains("blocked_bd"),
+            "Kids must NEVER resolve blocked_bd, got: {}",
+            kids_target.uri
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

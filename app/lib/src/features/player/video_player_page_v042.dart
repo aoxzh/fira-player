@@ -757,9 +757,10 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
     _openModalWithOsdHold(
       showPlayerUnifiedDrawer(
         context,
-        player: _player,
-        extraTracksStream: _androidMedia3?.tracksStream,
-        extraActiveTrackStream: _androidMedia3?.activeTrackStream,
+        getPlayer: () => _player,
+        playerGenerationListenable: _hdrSurfaces.playerGenerationVN,
+        getExtraTracksStream: () => _androidMedia3?.tracksStream,
+        getExtraActiveTrackStream: () => _androidMedia3?.activeTrackStream,
         initialTab: initialTab,
         getSpeed: () => _speed,
         speedSteps: _VideoPlayerPageState._speedSteps,
@@ -828,6 +829,9 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
         getIsMedia3Active: () => _isMedia3Active,
         getIsNativeHdrMpvActive: () =>
             _isAndroidMpvHdrActive || _isPcNativeHdrActive,
+        getIsPcNativeHdrActive: () => _isPcNativeHdrActive,
+        getIsAdrenoPcHdrActive: () => _isPcNativeHdrAdreno,
+        wrapNestedModal: _trackModalForWindowsHdr,
         getDeletableSubtitleUris: () => _deletableDownloadedSubtitleUris,
         onDeleteDownloadedSubtitle: _deleteDownloadedSubtitle,
         onBrowseRemoteSubtitles: _openRemoteSubtitleBrowser,

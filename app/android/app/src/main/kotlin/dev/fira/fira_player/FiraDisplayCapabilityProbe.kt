@@ -290,6 +290,20 @@ class FiraDisplayCapabilityProbe(
             !lower.contains(".sw.")
     }
 
+    private fun isSecureOnlyCodec(
+        info: MediaCodecInfo,
+        caps: MediaCodecInfo.CodecCapabilities?,
+    ): Boolean {
+        if (info.name.endsWith(".secure", ignoreCase = true)) {
+            return true
+        }
+        return try {
+            caps?.isFeatureRequired(MediaCodecInfo.CodecCapabilities.FEATURE_SecurePlayback) == true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     private fun probeVideoDecoders(): VideoCodecResult {
         var hasDv = false
         var hasHwDv = false
@@ -304,11 +318,20 @@ class FiraDisplayCapabilityProbe(
             val allCodecs = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos
             for (info in allCodecs) {
                 if (info.isEncoder) continue
+                // Skip DRM secure-only codecs (*.secure); they require a secure
+                // MediaCrypto/Surface and cannot decode clear local/NAS streams.
+                if (info.name.endsWith(".secure", ignoreCase = true)) continue
                 val isHw = isLikelyHardwareDecoder(info)
                 for (type in info.supportedTypes) {
                     val mime = type.lowercase()
                     when (mime) {
                         MIME_DOLBY_VISION -> {
+                            val caps = try {
+                                info.getCapabilitiesForType(type)
+                            } catch (_: Throwable) {
+                                null
+                            }
+                            if (isSecureOnlyCodec(info, caps)) continue
                             hasDv = true
                             if (isHw) hasHwDv = true
                             dvDecoders.add(info.name)
@@ -318,6 +341,7 @@ class FiraDisplayCapabilityProbe(
                                 isHardware = isHw,
                                 allProfiles = dvProfiles,
                                 hwProfiles = hwDvProfiles,
+                                preloadedCaps = caps,
                             )
                         }
                         MediaFormat.MIMETYPE_VIDEO_HEVC -> {
@@ -381,9 +405,12 @@ class FiraDisplayCapabilityProbe(
         isHardware: Boolean,
         allProfiles: MutableSet<Int>,
         hwProfiles: MutableSet<Int>,
+        preloadedCaps: MediaCodecInfo.CodecCapabilities? = null,
     ) {
         try {
-            val caps = info.getCapabilitiesForType(mimeType) ?: return
+            if (info.name.endsWith(".secure", ignoreCase = true)) return
+            val caps = preloadedCaps ?: info.getCapabilitiesForType(mimeType) ?: return
+            if (isSecureOnlyCodec(info, caps)) return
             val levels = caps.profileLevels ?: return
             for (pl in levels) {
                 val mask = pl.profile
@@ -406,7 +433,9 @@ class FiraDisplayCapabilityProbe(
         vararg targetProfiles: Int,
     ): Boolean {
         return try {
+            if (info.name.endsWith(".secure", ignoreCase = true)) return false
             val caps = info.getCapabilitiesForType(mimeType) ?: return false
+            if (isSecureOnlyCodec(info, caps)) return false
             val levels = caps.profileLevels ?: return false
             levels.any { pl -> targetProfiles.any { target -> pl.profile == target } }
         } catch (_: Throwable) {

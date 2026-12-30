@@ -264,6 +264,46 @@ void main() {
       expect(att.sdrWhiteNits, 220.0);
       expect(ctrl.lastSdrWhiteNits, 220.0);
     });
+
+    test('detachFromPlayer restores Windows Auto-HDR even when attach failed', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            calls.add(call);
+            switch (call.method) {
+              case 'setWindowsHdr':
+                return <String, dynamic>{
+                  'ok': true,
+                  'active': true,
+                  'changed': true,
+                  'strategy': 'set_hdr_state_v2',
+                  'sdrWhiteNits': 240.0,
+                };
+              case 'attach':
+                return <String, dynamic>{'supported': false};
+              case 'restoreWindowsHdr':
+                return true;
+              default:
+                return null;
+            }
+          });
+
+      final ctrl = PcNativeHdrSurfaceController(
+        channel: channel,
+        isWindowsOverride: true,
+      );
+      final toggle = await ctrl.setWindowsHdr(true);
+      expect(toggle.changed, isTrue);
+      expect(ctrl.enabledWindowsHdr, isTrue);
+      expect(await ctrl.attach(), isNull);
+      expect(ctrl.isAttached, isFalse);
+
+      await ctrl.detachFromPlayer(null);
+      expect(ctrl.enabledWindowsHdr, isFalse);
+      expect(
+        calls.map((c) => c.method).toList(),
+        equals(['setWindowsHdr', 'attach', 'restoreWindowsHdr']),
+      );
+    });
   });
 
   group('PlayerEngineSettings.autoWindowsHdr persistence', () {

@@ -75,22 +75,26 @@ class PlayerTeardownCoordinator {
     return _silenceAndStop();
   }
 
-  /// 保证停止并销毁底层播放器（幂等、且会在每个步骤隔离异常）。
+  /// 保证停止并销毁底层播放器（幂等、隔离异常）；若提供 [beforeDispose]（如释放
+  /// native `mpv_render_context`），严格在 `_engine.dispose()` 前完成（带超时保护）。
   Future<void> shutdownAndDispose({
     List<void Function()> safeCleanups = const [],
+    Future<void> Function()? beforeDispose,
+    Duration beforeDisposeTimeout = const Duration(seconds: 2),
   }) {
     _isDisposed = true;
     final Future<void> teardown;
     if (!_disposeScheduled) {
       _disposeScheduled = true;
-      teardown = _silenceStopAndDispose();
+      teardown = _silenceStopAndDispose(
+        beforeDispose: beforeDispose,
+        beforeDisposeTimeout: beforeDisposeTimeout,
+      );
     } else {
       teardown = Future<void>.value();
     }
     for (final cleanup in safeCleanups) {
-      try {
-        cleanup();
-      } catch (_) {}
+      try { cleanup(); } catch (_) {}
     }
     return teardown;
   }
@@ -108,15 +112,21 @@ class PlayerTeardownCoordinator {
     try { await _engine.stop(); } catch (_) {}
   }
 
-  Future<void> _silenceStopAndDispose() async {
+  Future<void> _silenceStopAndDispose({
+    Future<void> Function()? beforeDispose,
+    Duration beforeDisposeTimeout = const Duration(seconds: 2),
+  }) async {
     await _silenceAndStop();
+    if (beforeDispose != null) {
+      try { await beforeDispose().timeout(beforeDisposeTimeout); } catch (_) {}
+    }
     try { await _engine.dispose(); } catch (_) {}
   }
 }
 
 /// 应用 libmpv 引擎配置、持久化字幕样式、DVD/蓝光光盘设备（如有）、打开媒体并挂载首选外挂字幕。
 /// 全程检查 [isDisposed] / [isMounted]，若在 `await player.open()` 期间页面退出则立即静音并停播。
-Future<void> openPlayerMediaTarget({
+Future<bool> openPlayerMediaTarget({
   required Player player,
   required FiraPlaybackTarget target,
   required PlayerEngineSettings engineSettings,
@@ -132,9 +142,11 @@ Future<void> openPlayerMediaTarget({
   String? appLocale,
   bool deferExternalSubtitleMount = false,
   bool preserveNativeHdrSurfaceProps = false,
+  bool preservePcNativeHdrSurfaceProps = false,
+  bool preserveAdrenoHdrComputePeak = false,
 }) async {
   bool aborted() => (isDisposed?.call() ?? false) || !isMounted();
-  if (aborted()) return;
+  if (aborted()) return false;
   try {
     await MpvEngineConfigurator.applySettings(
       player,
@@ -142,20 +154,18 @@ Future<void> openPlayerMediaTarget({
       appLocale: appLocale,
       subtitleStyle: subtitleStyle,
       preserveNativeHdrSurfaceProps: preserveNativeHdrSurfaceProps,
+      preservePcNativeHdrSurfaceProps: preservePcNativeHdrSurfaceProps,
+      preserveAdrenoHdrComputePeak: preserveAdrenoHdrComputePeak,
     );
   } catch (_) {}
   if (subtitleStyle != null) {
-    try {
-      await subtitleStyle.applyToPlayer(player);
-    } catch (_) {}
+    try { await subtitleStyle.applyToPlayer(player); } catch (_) {}
   }
   if (aborted()) {
     await teardown?.abortIfDisposed();
-    return;
+    return false;
   }
   if (opticalDisc != null) {
-    // Ensure JAVA_HOME, LIBBLURAY_CP, cache & persistent dirs are active in-process
-    // right before libmpv initializes libbluray / BD-J.
     try {
       await BlurayRuntimeManager.instance.syncWithSettings(
         bluraySettings ?? const BlurayMenuSettings(),
@@ -165,31 +175,25 @@ Future<void> openPlayerMediaTarget({
     unawaited(MpvInteractiveDiscNav.probeLibbluraySupport(player));
     if (aborted()) {
       await teardown?.abortIfDisposed();
-      return;
+      return false;
     }
   }
   try {
-    final openUri =
-        (opticalDisc != null && opticalDisc.interactiveMenu)
-            ? opticalDisc.mpvUri
-            : target.uri;
-    final resumeStart =
-        startFromBeginning
-            ? Duration.zero
-            : ((opticalDisc == null || !opticalDisc.interactiveMenu) &&
-                    target.resumePositionMs > 0
-                ? Duration(milliseconds: target.resumePositionMs)
-                : null);
+    final openUri = (opticalDisc != null && opticalDisc.interactiveMenu)
+        ? opticalDisc.mpvUri
+        : target.uri;
+    final resumeStart = startFromBeginning
+        ? Duration.zero
+        : ((opticalDisc == null || !opticalDisc.interactiveMenu) &&
+                  target.resumePositionMs > 0
+              ? Duration(milliseconds: target.resumePositionMs)
+              : null);
     await player.open(
-      Media(
-        openUri,
-        httpHeaders: httpHeaders,
-        start: resumeStart,
-      ),
+      Media(openUri, httpHeaders: httpHeaders, start: resumeStart),
       play: autoPlay,
     );
   } catch (_) {
-    return;
+    return false;
   }
   if (aborted()) {
     if (teardown != null) {
@@ -199,12 +203,10 @@ Future<void> openPlayerMediaTarget({
       try { await player.pause(); } catch (_) {}
       try { await player.stop(); } catch (_) {}
     }
-    return;
+    return false;
   }
   if (subtitleStyle != null) {
-    try {
-      await subtitleStyle.applyToPlayer(player);
-    } catch (_) {}
+    try { await subtitleStyle.applyToPlayer(player); } catch (_) {}
   }
   if (!deferExternalSubtitleMount && target.externalSubtitles.isNotEmpty) {
     final preferred = selectPreferredExternalSubtitle(
@@ -226,6 +228,7 @@ Future<void> openPlayerMediaTarget({
       } catch (_) {}
     }
   }
+  return true;
 }
 
 /// 恢复单影片/单剧集音轨、字幕轨与音画同步偏移偏好（支持详情页预选轨道 > 在线已下载字幕自动挂载 >
@@ -793,7 +796,7 @@ Future<void> showPlayerDanmakuModal(
 }
 
 /// 弹出投屏设备选择面板（支持已入库条目及直接 URL / 未入库本地文件）。
-void openPlayerCastSheet(
+Future<void> openPlayerCastSheet(
   BuildContext context, {
   required int itemId,
   required int positionMs,
@@ -801,7 +804,7 @@ void openPlayerCastSheet(
   String? directTitle,
   Map<String, String>? directHeaders,
   ValueChanged<int>? onResumeLocally,
-}) {
+}) async {
   final hasDirect = directUri != null && directUri.trim().isNotEmpty;
   if (itemId <= 0 && !hasDirect) {
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
@@ -809,16 +812,14 @@ void openPlayerCastSheet(
     );
     return;
   }
-  unawaited(
-    showCastDeviceSheet(
-      context,
-      itemId: itemId,
-      positionMs: positionMs,
-      directUri: directUri,
-      directTitle: directTitle,
-      directHeaders: directHeaders,
-      onResumeLocally: onResumeLocally,
-    ),
+  await showCastDeviceSheet(
+    context,
+    itemId: itemId,
+    positionMs: positionMs,
+    directUri: directUri,
+    directTitle: directTitle,
+    directHeaders: directHeaders,
+    onResumeLocally: onResumeLocally,
   );
 }
 

@@ -67,11 +67,14 @@ class HdrSurfaceController {
 
  private:
   void ApplyInsetsToWindow(int parent_width, int parent_height);
+  void UpdateWindowVisibility();
   void QueryDisplayAndGpuCaps(HWND ref_hwnd, bool* hdr_active,
                               double* max_nits, bool* is_adreno) const;
 
   HWND parent_view_ = nullptr;
   HWND hwnd_ = nullptr;
+  bool visible_ = true;
+  bool collapsed_by_insets_ = false;
   bool has_custom_rect_ = false;
   bool has_insets_ = false;
   int inset_left_ = 0;

@@ -84,6 +84,7 @@ part 'video_player_page_platform.dart';
 part 'video_player_page_track_restore.dart';
 part 'video_player_page_native_backend.dart';
 part 'video_player_page_hdr_surfaces.dart';
+part 'video_player_page_desktop_hdr.dart';
 part 'video_player_page_recovery.dart';
 part 'video_player_page_backend_sync.dart';
 part 'video_player_page_ergonomics.dart';
@@ -168,6 +169,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   late Player _player;
   VideoController? _controller;
   FiraActivePlaybackKernel _activeKernel = FiraActivePlaybackKernel.libmpvTexture;
+  FiraPlaybackBackendMode? _lastBackendMode;
   PcNativeHdrSurfaceController? _pcNativeHdr;
   AndroidMedia3Engine? _androidMedia3;
   final _HdrSurfaceSessionState _hdrSurfaces = _HdrSurfaceSessionState();
@@ -177,6 +179,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   SubtitleTrack? _pendingPostSwitchSubtitle;
   AudioTrack? _pendingPostSwitchAudio;
   Timer? _trackRestoreDebounce;
+  int _trackRestoreGen = 0;
   String? _lastTrackRestoreSignature;
   int _sameTrackRestoreSignatureCount = 0;
   final TvDoubleBackGuard _tvBackGuard = TvDoubleBackGuard();
@@ -267,6 +270,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   bool _userChangedAudioTrack = false, _userChangedSubtitleTrack = false;
   Media3InitialTrackApplier? _media3InitialTrackApplier;
   late String _activeStreamUri;
+  Map<String, String>? _activeHttpHeaders;
   FiraPlaybackStreamInfo? _playbackStreamInfo;
   Tracks _tracks = const Tracks();
   Track _activeTrack = const Track();
@@ -296,6 +300,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     WidgetsBinding.instance.addObserver(this);
     _desiredPlaying = widget.autoPlay;
     _activeStreamUri = widget.target.uri;
+    _activeHttpHeaders = widget.httpHeaders;
     _queue = widget.queue;
     _core = ref.read(firaCoreProvider);
     _connectNotifier = ref.read(connectRuntimeProvider.notifier);
@@ -336,6 +341,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
       onRemoteSeek: (pos) { if (!_teardown.isDisposed) unawaited(_backendSeek(pos)); },
     );
     final engineSettings = ref.read(playerEngineSettingsProvider);
+    _lastBackendMode = engineSettings.playbackBackendMode;
     _hwdecWatcher = HwdecFallbackWatcher(requestedMode: engineSettings.hwdecMode);
     _hydrateLocalPrefsFromEngine(engineSettings);
     final lowerInitUri = widget.target.uri.toLowerCase();
@@ -410,6 +416,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
           _core,
           loadedSettings,
         );
+    _lastBackendMode = engineSettings.playbackBackendMode;
     _hwdecWatcher.updateRequestedMode(engineSettings.hwdecMode);
     if (!await _ensureCellularStreamingAllowed()) return;
     if (mounted && !_teardown.isDisposed && engineSettings != initialSettings) {
@@ -446,7 +453,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
       isMounted: () => mounted,
       isDisposed: () => _teardown.isDisposed,
       teardown: _teardown,
-      httpHeaders: widget.httpHeaders,
+      httpHeaders: _activeHttpHeaders,
       opticalDisc: widget.opticalDisc,
       bluraySettings: ref.read(blurayMenuSettingsProvider),
       subtitleStyle: subtitleStyle,
@@ -454,10 +461,17 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
       appLocale: appLocale,
       deferExternalSubtitleMount: true,
       preserveNativeHdrSurfaceProps: _isAndroidMpvHdrActive,
+      preservePcNativeHdrSurfaceProps: _isPcNativeHdrActive,
+      preserveAdrenoHdrComputePeak: _isPcNativeHdrAdreno,
     );
     if (mounted && !_teardown.isDisposed) {
       if (_isAndroidMpvHdrActive) unawaited(_verifyAndroidMpvHdr10AfterOpen());
-      if (_isPcNativeHdrActive) _syncWindowsHdrChrome(force: true);
+      if (_isPcNativeHdrActive) {
+        _syncWindowsHdrChrome(force: true);
+        if (_pcNativeHdr?.attachment?.isRenderApi == true) {
+          unawaited(_configureDesktopRenderApiHdrForCurrentVideo());
+        }
+      }
       unawaited(PlayerGesturePrefs.applyToPlayer(_player, gesturePrefs));
       if (isOptical) unawaited(_attachDiscMenuActiveObserver());
       unawaited(_reapplyLibmpvPlaybackStateAfterOpen(engineSettings));
@@ -588,8 +602,10 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     if (desktopSub != null) unawaited(desktopSub.cancel());
     final handoff = _handingOffToReplacement;
     _disposeV042Session(handoff: handoff);
-    unawaited(_disposeNativeBackends());
-    unawaited(_teardown.shutdownAndDispose(safeCleanups: [
+    final nativeDetachFuture = _disposeNativeBackends();
+    unawaited(_teardown.shutdownAndDispose(
+      beforeDispose: () => nativeDetachFuture,
+      safeCleanups: [
       () => unawaited(_liveThumbController.dispose()),
       () => unawaited(_platformSession.dispose(handoffToNextPlayer: handoff)),
       () => unawaited(_desktopPlatform.restoreAll(handoffToNextPlayer: handoff)),
@@ -608,7 +624,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
       _positionVN, _durationVN, _bufferVN, _bufferingVN, _osdVisibleVN,
       _playingVN, _volumeVN, _brightnessVN, _sliderDragMsVN, _scrubPreviewPosVN,
       _transientFeedbackVN, _playbackErrorVN, _playbackEndedVN, _telemetryVN, _startupBadgesVN,
-      _startupBadgesVisibleVN, _timeHudFlashVN, _batteryStatusVN, _focusNode, _sleepTimer, _syncPlay,
+      _startupBadgesVisibleVN, _timeHudFlashVN, _batteryStatusVN, _hdrSurfaces.playerGenerationVN,
+      _focusNode, _sleepTimer, _syncPlay,
     ]) {
       try { n.dispose(); } catch (_) {}
     }
@@ -728,7 +745,13 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                       OsdAnimatedChrome(
                         key: const Key('osd_top_bar_chrome'),
                         visible: osdVisible, hiddenOffset: const Offset(0, -0.22),
-                        child: KeyedSubtree(key: _hdrSurfaces.topOsdKey, child: PlayerOsdHoverGuard(onHoverChanged: _onOsdChromeHoverChanged, child: RepaintBoundary(child: ListenableBuilder(
+                        child: NotificationListener<SizeChangedLayoutNotification>(
+                          onNotification: (_) {
+                            _scheduleWindowsHdrChromePostFrameSync();
+                            return true;
+                          },
+                          child: SizeChangedLayoutNotifier(
+                            child: KeyedSubtree(key: _hdrSurfaces.topOsdKey, child: PlayerOsdHoverGuard(onHoverChanged: _onOsdChromeHoverChanged, child: RepaintBoundary(child: ListenableBuilder(
                           listenable: Listenable.merge([_sleepTimer, _syncPlay, _platformSession.afrStatusVN, _desktopPlatform.isPipActiveVN]),
                           builder: (_, _) => VideoPlayerTopBar(
                             target: widget.target, hasChapters: _chapters.isNotEmpty, showStatsHud: _showStatsHud,
@@ -770,17 +793,23 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                             onOpenDanmaku: _openDanmakuSheet, onCaptureScreenshot: () => unawaited(_captureScreenshot()),
                             onOpenProControls: _openProControlsSheet, onToggleMiniWindow: () => unawaited(_toggleDesktopPip()),
                             onOpenEngineSettings: () => _openUnifiedCinemaDrawer(PlayerDrawerTab.playback),
-                            onOpenCast: () => openPlayerCastSheet(context, itemId: widget.target.itemId, positionMs: _positionVN.value.inMilliseconds, directUri: widget.target.uri, directTitle: widget.target.title, directHeaders: widget.httpHeaders, onResumeLocally: (posMs) { unawaited(_backendSeek(Duration(milliseconds: posMs))); unawaited(_backendPlay()); }),
+                            onOpenCast: () => _openModalWithOsdHold(openPlayerCastSheet(context, itemId: widget.target.itemId, positionMs: _positionVN.value.inMilliseconds, directUri: _activeStreamUri, directTitle: widget.target.title, directHeaders: _activeHttpHeaders, onResumeLocally: (posMs) { unawaited(_backendSeek(Duration(milliseconds: posMs))); unawaited(_backendPlay()); })),
                             onToggleStatsHud: () { _toggleStatsHud(); _scheduleHideOsd(); }, onToggleLock: _toggleScreenLock,
-                            onMenuOpened: () => _hideTimer?.cancel(), onMenuClosed: _scheduleHideOsd,
+                            onMenuOpened: _onOsdPopupMenuOpened, onMenuClosed: _onOsdPopupMenuClosed,
                           ),
-                        )))),
+                        )))))),
                       ),
                       const Spacer(),
                       OsdAnimatedChrome(
                         key: const Key('osd_bottom_bar_chrome'),
                         visible: osdVisible, hiddenOffset: const Offset(0, 0.22),
-                        child: KeyedSubtree(key: _hdrSurfaces.bottomOsdKey, child: PlayerOsdHoverGuard(onHoverChanged: _onOsdChromeHoverChanged, child: RepaintBoundary(child: VideoPlayerBottomBar(
+                        child: NotificationListener<SizeChangedLayoutNotification>(
+                          onNotification: (_) {
+                            _scheduleWindowsHdrChromePostFrameSync();
+                            return true;
+                          },
+                          child: SizeChangedLayoutNotifier(
+                            child: KeyedSubtree(key: _hdrSurfaces.bottomOsdKey, child: PlayerOsdHoverGuard(onHoverChanged: _onOsdChromeHoverChanged, child: RepaintBoundary(child: VideoPlayerBottomBar(
                           timelineListenable: _timelineListenable, positionVN: _positionVN,
                           durationVN: _durationVN, bufferVN: _bufferVN, osdVisibleListenable: _osdVisibleVN,
                           sliderDragMsListenable: _sliderDragMsVN, scrubPreviewPosListenable: _scrubPreviewPosVN,
@@ -824,8 +853,8 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                           onOpenAudioTracks: () => _openUnifiedCinemaDrawer(PlayerDrawerTab.audio),
                           onOpenSubtitleTracks: () => _openUnifiedCinemaDrawer(PlayerDrawerTab.subtitles),
                           onOpenUnifiedTracks: () => _openUnifiedCinemaDrawer(PlayerDrawerTab.subtitles),
-                          onMenuOpened: () => _hideTimer?.cancel(), onMenuClosed: _scheduleHideOsd,
-                        )))),
+                          onMenuOpened: _onOsdPopupMenuOpened, onMenuClosed: _onOsdPopupMenuClosed,
+                        )))))),
                       ),
                     ],
                   );

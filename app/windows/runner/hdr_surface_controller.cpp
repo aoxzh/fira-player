@@ -3,6 +3,8 @@
 #include <dxgi1_6.h>
 
 #include <algorithm>
+#include <atomic>
+#include <cstdlib>
 #include <cwchar>
 #include <vector>
 
@@ -252,6 +254,98 @@ LONG SetTargetHdrState(const ResolvedTarget& target, bool enable,
   return status1;
 }
 
+// Process-global POD/atomic Auto-HDR restore safety net.
+// Never allocates heap memory and never dereferences any HdrSurfaceController
+// instance so it remains safe inside atexit() and SetUnhandledExceptionFilter().
+std::atomic<bool> g_emergency_hdr_armed{false};
+std::atomic<DWORD> g_emergency_adapter_low{0};
+std::atomic<LONG> g_emergency_adapter_high{0};
+std::atomic<UINT32> g_emergency_target_id{0};
+std::atomic<bool> g_emergency_hooks_installed{false};
+std::atomic<LPTOP_LEVEL_EXCEPTION_FILTER> g_previous_exception_filter{nullptr};
+
+bool DisableTargetHdrNoAlloc(LUID adapter_id, UINT32 target_id) noexcept {
+  FiraDisplayConfigSetHdrState set_hdr{};
+  set_hdr.header.type = static_cast<DISPLAYCONFIG_DEVICE_INFO_TYPE>(
+      kFiraDisplayConfigSetHdrState);
+  set_hdr.header.size = sizeof(set_hdr);
+  set_hdr.header.adapterId = adapter_id;
+  set_hdr.header.id = target_id;
+  set_hdr.enableHdr = 0u;
+  const LONG status2 = ::DisplayConfigSetDeviceInfo(&set_hdr.header);
+  if (status2 == ERROR_SUCCESS) {
+    return true;
+  }
+  if (!IsUnsupportedInfoTypeStatus(status2)) {
+    return false;
+  }
+
+  FiraDisplayConfigSetAdvancedColorState set_adv{};
+  set_adv.header.type = static_cast<DISPLAYCONFIG_DEVICE_INFO_TYPE>(
+      kFiraDisplayConfigSetAdvancedColorState);
+  set_adv.header.size = sizeof(set_adv);
+  set_adv.header.adapterId = adapter_id;
+  set_adv.header.id = target_id;
+  set_adv.enableAdvancedColor = 0u;
+  return ::DisplayConfigSetDeviceInfo(&set_adv.header) == ERROR_SUCCESS;
+}
+
+bool RestoreEmergencyWindowsHdrPod() noexcept {
+  if (!g_emergency_hdr_armed.exchange(false, std::memory_order_acq_rel)) {
+    return false;
+  }
+  LUID adapter_id{};
+  adapter_id.LowPart = g_emergency_adapter_low.load(std::memory_order_relaxed);
+  adapter_id.HighPart =
+      g_emergency_adapter_high.load(std::memory_order_relaxed);
+  const UINT32 target_id =
+      g_emergency_target_id.load(std::memory_order_relaxed);
+  return DisableTargetHdrNoAlloc(adapter_id, target_id);
+}
+
+void EmergencyHdrRestoreAtExit() {
+  RestoreEmergencyWindowsHdrPod();
+}
+
+LONG WINAPI EmergencyHdrUnhandledExceptionFilter(
+    EXCEPTION_POINTERS* exception_info) {
+  RestoreEmergencyWindowsHdrPod();
+  LPTOP_LEVEL_EXCEPTION_FILTER prev =
+      g_previous_exception_filter.load(std::memory_order_acquire);
+  if (prev != nullptr && prev != &EmergencyHdrUnhandledExceptionFilter) {
+    return prev(exception_info);
+  }
+  return EXCEPTION_CONTINUE_SEARCH;
+}
+
+void InstallEmergencyHdrRestoreHooksOnce() noexcept {
+  bool expected = false;
+  if (!g_emergency_hooks_installed.compare_exchange_strong(
+          expected, true, std::memory_order_acq_rel)) {
+    return;
+  }
+  std::atexit(&EmergencyHdrRestoreAtExit);
+  LPTOP_LEVEL_EXCEPTION_FILTER prev =
+      ::SetUnhandledExceptionFilter(&EmergencyHdrUnhandledExceptionFilter);
+  g_previous_exception_filter.store(prev, std::memory_order_release);
+}
+
+void ArmEmergencyHdrRestore(const ResolvedTarget& target) noexcept {
+  InstallEmergencyHdrRestoreHooksOnce();
+  // Disarm while publishing POD target coordinates, then release-publish armed.
+  g_emergency_hdr_armed.store(false, std::memory_order_release);
+  g_emergency_adapter_low.store(target.adapter_id.LowPart,
+                                std::memory_order_relaxed);
+  g_emergency_adapter_high.store(target.adapter_id.HighPart,
+                                 std::memory_order_relaxed);
+  g_emergency_target_id.store(target.target_id, std::memory_order_relaxed);
+  g_emergency_hdr_armed.store(true, std::memory_order_release);
+}
+
+void DisarmEmergencyHdrRestore() noexcept {
+  g_emergency_hdr_armed.store(false, std::memory_order_release);
+}
+
 }  // namespace
 
 HdrSurfaceController::~HdrSurfaceController() {
@@ -267,6 +361,8 @@ HdrSurfaceController::AttachResult HdrSurfaceController::Attach(
     HWND to_destroy = hwnd_;
     hwnd_ = nullptr;
     parent_view_ = nullptr;
+    visible_ = true;
+    collapsed_by_insets_ = false;
     has_custom_rect_ = false;
     has_insets_ = false;
     inset_left_ = 0;
@@ -308,6 +404,8 @@ HdrSurfaceController::AttachResult HdrSurfaceController::Attach(
 
   parent_view_ = parent_view;
   hwnd_ = child;
+  visible_ = true;
+  collapsed_by_insets_ = false;
   has_custom_rect_ = false;
   has_insets_ = false;
   inset_left_ = 0;
@@ -341,6 +439,10 @@ void HdrSurfaceController::SetRect(int left, int top, int width, int height) {
   ::SetWindowPos(hwnd_, nullptr, left, top, (std::max)(width, 1),
                  (std::max)(height, 1),
                  SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+  if (collapsed_by_insets_) {
+    collapsed_by_insets_ = false;
+    UpdateWindowVisibility();
+  }
 }
 
 void HdrSurfaceController::SetInsets(int left, int top, int right, int bottom) {
@@ -355,8 +457,11 @@ void HdrSurfaceController::SetInsets(int left, int top, int right, int bottom) {
   }
   RECT parent_rect{};
   if (::GetClientRect(parent_view_, &parent_rect)) {
-    ApplyInsetsToWindow(parent_rect.right - parent_rect.left,
-                        parent_rect.bottom - parent_rect.top);
+    const int pw = parent_rect.right - parent_rect.left;
+    const int ph = parent_rect.bottom - parent_rect.top;
+    if (pw > 0 && ph > 0) {
+      ApplyInsetsToWindow(pw, ph);
+    }
   }
 }
 
@@ -367,42 +472,66 @@ void HdrSurfaceController::ClearInsets() {
   inset_right_ = 0;
   inset_bottom_ = 0;
   has_custom_rect_ = false;
+  const bool was_collapsed = collapsed_by_insets_;
+  collapsed_by_insets_ = false;
   if (hwnd_ == nullptr || parent_view_ == nullptr || !::IsWindow(parent_view_)) {
     return;
   }
   RECT parent_rect{};
   if (::GetClientRect(parent_view_, &parent_rect)) {
-    OnParentResize(parent_rect.right - parent_rect.left,
-                   parent_rect.bottom - parent_rect.top);
+    const int pw = parent_rect.right - parent_rect.left;
+    const int ph = parent_rect.bottom - parent_rect.top;
+    if (pw > 0 && ph > 0) {
+      OnParentResize(pw, ph);
+    }
   }
+  if (was_collapsed) {
+    UpdateWindowVisibility();
+  }
+}
+
+void HdrSurfaceController::UpdateWindowVisibility() {
+  if (hwnd_ == nullptr) return;
+  const bool should_show = visible_ && !collapsed_by_insets_;
+  ::ShowWindow(hwnd_, should_show ? SW_SHOWNA : SW_HIDE);
 }
 
 void HdrSurfaceController::ApplyInsetsToWindow(int parent_width,
                                                int parent_height) {
   if (hwnd_ == nullptr || !has_insets_) return;
-  const int target_w =
-      (std::max)(1, parent_width - inset_left_ - inset_right_);
-  const int target_h =
-      (std::max)(1, parent_height - inset_top_ - inset_bottom_);
+  const int target_w = parent_width - inset_left_ - inset_right_;
+  const int target_h = parent_height - inset_top_ - inset_bottom_;
+  if (target_w <= 0 || target_h <= 0) {
+    if (!collapsed_by_insets_) {
+      collapsed_by_insets_ = true;
+      UpdateWindowVisibility();
+    }
+    return;
+  }
   ::SetWindowPos(hwnd_, nullptr, inset_left_, inset_top_, target_w, target_h,
                  SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+  if (collapsed_by_insets_) {
+    collapsed_by_insets_ = false;
+    UpdateWindowVisibility();
+  }
 }
 
 void HdrSurfaceController::OnParentResize(int width, int height) {
   if (hwnd_ == nullptr) return;
+  if (width <= 0 || height <= 0) return;
   if (has_insets_) {
     ApplyInsetsToWindow(width, height);
     return;
   }
   if (has_custom_rect_) return;
-  ::SetWindowPos(hwnd_, nullptr, 0, 0, (std::max)(width, 1),
-                 (std::max)(height, 1),
+  ::SetWindowPos(hwnd_, nullptr, 0, 0, width, height,
                  SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
 }
 
 void HdrSurfaceController::SetVisible(bool visible) {
+  visible_ = visible;
   if (hwnd_ == nullptr) return;
-  ::ShowWindow(hwnd_, visible ? SW_SHOWNA : SW_HIDE);
+  UpdateWindowVisibility();
 }
 
 void HdrSurfaceController::Detach() {
@@ -410,6 +539,8 @@ void HdrSurfaceController::Detach() {
     HWND to_destroy = hwnd_;
     hwnd_ = nullptr;
     parent_view_ = nullptr;
+    visible_ = true;
+    collapsed_by_insets_ = false;
     has_custom_rect_ = false;
     has_insets_ = false;
     inset_left_ = 0;
@@ -518,8 +649,10 @@ HdrSurfaceController::HdrToggleResult HdrSurfaceController::SetWindowsHdr(
   result.ok = true;
   result.active = true;
   result.changed = true;
-  const double updated_white =
-      QueryTargetSdrWhiteNits(ResolveActiveTargetForDevice(device_name));
+  const ResolvedTarget refreshed_target =
+      ResolveActiveTargetForDevice(device_name);
+  ArmEmergencyHdrRestore(refreshed_target.found ? refreshed_target : target);
+  const double updated_white = QueryTargetSdrWhiteNits(refreshed_target);
   if (updated_white > 0.0) {
     result.sdr_white_nits = updated_white;
   }
@@ -531,9 +664,23 @@ bool HdrSurfaceController::RestoreWindowsHdr() {
   const std::wstring device_name = saved_device_name_;
   we_enabled_hdr_ = false;
   saved_device_name_.clear();
+  DisarmEmergencyHdrRestore();
 
   const ResolvedTarget target = ResolveActiveTargetForDevice(device_name);
-  if (!target.found) return false;
+  if (!target.found) {
+    LUID fallback_adapter{};
+    fallback_adapter.LowPart =
+        g_emergency_adapter_low.load(std::memory_order_relaxed);
+    fallback_adapter.HighPart =
+        g_emergency_adapter_high.load(std::memory_order_relaxed);
+    const UINT32 fallback_target =
+        g_emergency_target_id.load(std::memory_order_relaxed);
+    if (fallback_target != 0 || fallback_adapter.LowPart != 0 ||
+        fallback_adapter.HighPart != 0) {
+      return DisableTargetHdrNoAlloc(fallback_adapter, fallback_target);
+    }
+    return false;
+  }
   std::string strategy;
   return SetTargetHdrState(target, false, &strategy) == ERROR_SUCCESS;
 }

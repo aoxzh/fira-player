@@ -2,6 +2,7 @@ import java.io.File
 import java.util.Base64
 import java.util.Properties
 import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.tasks.InputFile
@@ -195,27 +196,31 @@ val firaDoviManifestPath = providers.gradleProperty("firaDoviManifest").orNull
     ?: providers.environmentVariable("FIRA_DOVI_MANIFEST_PATH").orNull?.trim().orEmpty()
 
 if (firaDoviManifestPath.isNotEmpty()) {
-    val manifestSource = file(firaDoviManifestPath)
-    if (manifestSource.isFile) {
-        androidComponents {
-            onVariants { variant ->
-                val capName = variant.name.replaceFirstChar { it.uppercase() }
-                val copyTask = tasks.register<CopyFiraDoviManifestTask>("copyFiraDoviManifest$capName") {
-                    manifestFile.set(manifestSource)
-                    outputDir.set(layout.buildDirectory.dir("generated/firaDoviAssets/${variant.name}"))
-                }
-                variant.sources.assets?.addGeneratedSourceDirectory(
-                    copyTask,
-                    CopyFiraDoviManifestTask::outputDir,
-                )
-            }
-        }
-        logger.lifecycle("Fira Player: bundling DoVi capability manifest from ${manifestSource.path}.")
+    val rawFile = File(firaDoviManifestPath)
+    val candidates = if (rawFile.isAbsolute) {
+        listOf(rawFile)
     } else {
-        logger.warn(
-            "w: FIRA_DOVI_MANIFEST_PATH / -PfiraDoviManifest does not exist: ${manifestSource.path}; skipping manifest asset.",
-        )
+        listOf(file(firaDoviManifestPath), rootProject.file(firaDoviManifestPath))
     }
+    val manifestSource = candidates.firstOrNull { it.isFile }
+        ?: throw GradleException(
+            "FIRA_DOVI_MANIFEST_PATH / -PfiraDoviManifest was set to '$firaDoviManifestPath', " +
+                "but no file exists at: ${candidates.joinToString(" or ") { it.path }}",
+        )
+    androidComponents {
+        onVariants { variant ->
+            val capName = variant.name.replaceFirstChar { it.uppercase() }
+            val copyTask = tasks.register<CopyFiraDoviManifestTask>("copyFiraDoviManifest$capName") {
+                manifestFile.set(manifestSource)
+                outputDir.set(layout.buildDirectory.dir("generated/firaDoviAssets/${variant.name}"))
+            }
+            variant.sources.assets?.addGeneratedSourceDirectory(
+                copyTask,
+                CopyFiraDoviManifestTask::outputDir,
+            )
+        }
+    }
+    logger.lifecycle("Fira Player: bundling DoVi capability manifest from ${manifestSource.path}.")
 }
 
 dependencies {

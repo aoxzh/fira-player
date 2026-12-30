@@ -33,9 +33,20 @@ class _HdrSurfaceSessionState {
   WindowsHdrChromeSync? windowsChromeSync;
   _SwitchablePlayerControl? switchableControl;
   MpvDoviBuildCapability? doviBuildCapability;
+  final ValueNotifier<int> playerGenerationVN = ValueNotifier<int>(0);
   final GlobalKey topOsdKey = GlobalKey();
   final GlobalKey bottomOsdKey = GlobalKey();
   bool androidMpvHdrFallbackAttempted = false;
+  bool pcNativeHdrFallbackAttempted = false;
+  String? pendingAndroidMpvHdrFallbackReason;
+  bool pendingAndroidMpvHdrVerify = false;
+  int trackedOpenModalCount = 0;
+  bool trackedCinemaDrawerDocked = false;
+  double trackedCinemaDrawerWidth = 0.0;
+  bool trackedPopupMenuOpen = false;
+  bool postFrameChromeSyncScheduled = false;
+  String? lastDesktopHdrConfigSig;
+  Future<void>? nativeBackendsDisposeInFlight;
   VoidCallback? osdChromeListener;
   VoidCallback? endChromeListener;
   VoidCallback? errorChromeListener;
@@ -47,8 +58,36 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
       _activeKernel == FiraActivePlaybackKernel.androidMpvHdr10 &&
       (_hdrSurfaces.androidMpvHdr?.isAttached ?? false);
 
+  bool get _isPcNativeHdrAdreno =>
+      _isPcNativeHdrActive &&
+      (_pcNativeHdr?.attachment?.isQualcommAdreno ?? false);
+
   bool get _usesNativeUnderlay =>
       _isMedia3Active || _isPcNativeHdrActive || _isAndroidMpvHdrActive;
+
+  bool get _hasLiveOrTargetHdrHint {
+    if (_telemetryVN.value.dolbyVisionProfile != null ||
+        widget.target.dolbyVisionProfile != null) {
+      return true;
+    }
+    final gamma =
+        (_telemetryVN.value.videoGamma ?? _videoParams.gamma ?? '').toLowerCase();
+    final matrix =
+        (_telemetryVN.value.colorMatrix ?? _videoParams.colormatrix ?? '')
+            .toLowerCase();
+    if (matrix.contains('dolbyvision') ||
+        gamma.contains('pq') ||
+        gamma.contains('smpte2084') ||
+        gamma.contains('hlg') ||
+        gamma.contains('arib-std-b67')) {
+      return true;
+    }
+    return FiraPlaybackBackendResolver.targetLooksHdrOrDolbyVision(
+      title: widget.target.title,
+      uri: _activeStreamUri,
+      container: widget.target.container,
+    );
+  }
 
   void _initHdrSurfaceSync() {
     _hdrSurfaces.osdChromeListener = () => _syncWindowsHdrChrome();
@@ -93,26 +132,56 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
       surface: surface,
       playerGetter: () => _teardown.isDisposed ? null : _player,
       isActive: () =>
-          !_teardown.isDisposed && mounted && _isPcNativeHdrActive,
+          !_teardown.isDisposed &&
+          mounted &&
+          _isPcNativeHdrActive &&
+          (_pcNativeHdr?.attachment?.requiresOpaqueChromeSync ?? false),
       devicePixelRatioGetter: () {
         if (!mounted) return 1.0;
         return MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
       },
-    );
+    )..seedOverlayState(
+        openModalCount: _hdrSurfaces.trackedOpenModalCount,
+        cinemaDrawerDocked: _hdrSurfaces.trackedCinemaDrawerDocked,
+        cinemaDrawerLogicalWidth: _hdrSurfaces.trackedCinemaDrawerWidth,
+      );
     _hdrSurfaces.windowsChromeSync = created;
     return created;
   }
 
-  void _syncWindowsHdrChrome({bool force = false}) {
-    final sync = _hdrSurfaces.windowsChromeSync;
-    if (sync == null || _teardown.isDisposed || !mounted || !_isPcNativeHdrActive) {
+  void _scheduleWindowsHdrChromePostFrameSync() {
+    if (_hdrSurfaces.postFrameChromeSyncScheduled ||
+        _teardown.isDisposed ||
+        !mounted ||
+        !_isPcNativeHdrActive ||
+        !(_pcNativeHdr?.attachment?.requiresOpaqueChromeSync ?? false)) {
       return;
     }
+    _hdrSurfaces.postFrameChromeSyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _hdrSurfaces.postFrameChromeSyncScheduled = false;
+      if (!_teardown.isDisposed && mounted) {
+        _syncWindowsHdrChrome();
+      }
+    });
+  }
+
+  void _syncWindowsHdrChrome({bool force = false}) {
+    final sync = _hdrSurfaces.windowsChromeSync;
+    if (sync == null ||
+        _teardown.isDisposed ||
+        !mounted ||
+        !_isPcNativeHdrActive ||
+        !(_pcNativeHdr?.attachment?.requiresOpaqueChromeSync ?? false)) {
+      return;
+    }
+    var needsPostFrameRemeasure = false;
     double measureHeight(GlobalKey key, double fallback) {
       final ro = key.currentContext?.findRenderObject();
       if (ro is RenderBox && ro.hasSize && ro.size.height > 0) {
         return ro.size.height;
       }
+      needsPostFrameRemeasure = true;
       return fallback;
     }
 
@@ -122,45 +191,98 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
         !_discMenuInteractive &&
         !_desktopPlatform.isPipActive;
     final fullOverlay =
-        _playbackEndedVN.value || _playbackErrorVN.value != null;
+        _playbackEndedVN.value ||
+        _playbackErrorVN.value != null ||
+        _showStatsHud;
+    final topPx = measureHeight(_hdrSurfaces.topOsdKey, 64.0);
+    final bottomPx = measureHeight(_hdrSurfaces.bottomOsdKey, 156.0);
+    if (osdVisible && needsPostFrameRemeasure) {
+      _scheduleWindowsHdrChromePostFrameSync();
+    }
     unawaited(
       sync.sync(
         osdVisible: osdVisible,
         isPip: _desktopPlatform.isPipActive,
-        topBarLogicalPx: measureHeight(_hdrSurfaces.topOsdKey, 64.0),
-        bottomBarLogicalPx: measureHeight(_hdrSurfaces.bottomOsdKey, 96.0),
+        topBarLogicalPx: topPx,
+        bottomBarLogicalPx: bottomPx,
         fullOverlayActive: fullOverlay,
         force: force,
       ),
     );
   }
 
+  void _onOsdPopupMenuOpened() {
+    _hideTimer?.cancel();
+    if (_hdrSurfaces.trackedPopupMenuOpen) return;
+    _hdrSurfaces.trackedPopupMenuOpen = true;
+    _hdrSurfaces.trackedOpenModalCount++;
+    final sync = _hdrSurfaces.windowsChromeSync;
+    if (sync != null && _isPcNativeHdrActive) {
+      unawaited(sync.onModalOpened());
+    }
+  }
+
+  void _onOsdPopupMenuClosed() {
+    _scheduleHideOsd();
+    if (!_hdrSurfaces.trackedPopupMenuOpen) return;
+    _hdrSurfaces.trackedPopupMenuOpen = false;
+    if (_hdrSurfaces.trackedOpenModalCount > 0) {
+      _hdrSurfaces.trackedOpenModalCount--;
+    }
+    final sync = _hdrSurfaces.windowsChromeSync;
+    if (sync != null && _isPcNativeHdrActive) {
+      unawaited(sync.onModalClosed());
+    }
+  }
+
   Future<T> _trackModalForWindowsHdr<T>(
     Future<T> modal, {
     bool isCinemaDrawer = false,
   }) {
-    final sync = _hdrSurfaces.windowsChromeSync;
-    if (sync == null || !_isPcNativeHdrActive) return modal;
     final width = mounted ? MediaQuery.sizeOf(context).width : 0.0;
     final dockRight = isCinemaDrawer && width >= 840.0;
     if (dockRight) {
       final drawerWidth =
           (FiraSizes.adaptiveSideSheetWidth + FiraSpacing.lg * 2)
               .clamp(352.0, (width - 120.0).clamp(352.0, 520.0));
-      unawaited(sync.onCinemaDrawerOpened(drawerWidth));
+      _hdrSurfaces.trackedCinemaDrawerDocked = true;
+      _hdrSurfaces.trackedCinemaDrawerWidth = drawerWidth;
+      final sync = _hdrSurfaces.windowsChromeSync;
+      if (sync != null && _isPcNativeHdrActive) {
+        unawaited(sync.onCinemaDrawerOpened(drawerWidth));
+      }
       return modal.whenComplete(() {
-        unawaited(sync.onCinemaDrawerClosed());
+        _hdrSurfaces.trackedCinemaDrawerDocked = false;
+        _hdrSurfaces.trackedCinemaDrawerWidth = 0.0;
+        final currentSync = _hdrSurfaces.windowsChromeSync;
+        if (currentSync != null && _isPcNativeHdrActive) {
+          unawaited(currentSync.onCinemaDrawerClosed());
+        }
       });
     }
-    unawaited(sync.onModalOpened());
+    _hdrSurfaces.trackedOpenModalCount++;
+    final sync = _hdrSurfaces.windowsChromeSync;
+    if (sync != null && _isPcNativeHdrActive) {
+      unawaited(sync.onModalOpened());
+    }
     return modal.whenComplete(() {
-      unawaited(sync.onModalClosed());
+      if (_hdrSurfaces.trackedOpenModalCount > 0) {
+        _hdrSurfaces.trackedOpenModalCount--;
+      }
+      final currentSync = _hdrSurfaces.windowsChromeSync;
+      if (currentSync != null && _isPcNativeHdrActive) {
+        unawaited(currentSync.onModalClosed());
+      }
     });
   }
 
   void _maybeMirrorTransientToWindowsHdr(FiraTransientFeedback feedback) {
     final sync = _hdrSurfaces.windowsChromeSync;
-    if (sync == null || !_isPcNativeHdrActive) return;
+    if (sync == null ||
+        !_isPcNativeHdrActive ||
+        !(_pcNativeHdr?.attachment?.requiresOpaqueChromeSync ?? false)) {
+      return;
+    }
     final sub = feedback.subtitle?.trim();
     final text = (sub != null && sub.isNotEmpty)
         ? '${feedback.label} · $sub'
@@ -171,7 +293,12 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
   void _handleHdrLifecycleState(AppLifecycleState state) {
     final androidHdr = _hdrSurfaces.androidMpvHdr;
     if (androidHdr != null && _isAndroidMpvHdrActive) {
-      unawaited(androidHdr.handleAppLifecycleState(state));
+      unawaited(
+        androidHdr.handleAppLifecycleState(
+          state,
+          isInPipMode: _androidPip.isInPipMode.value,
+        ),
+      );
     }
   }
 
@@ -181,6 +308,7 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
     if (kIsWeb || !Platform.isAndroid || _teardown.isDisposed) return false;
     await _disposeAndroidMpvHdrOnly();
     final ctrl = AndroidMpvHdrSurfaceController(
+      isInPipMode: () => _androidPip.isInPipMode.value,
       onSurfaceLostFallback: (reason) {
         if (!_teardown.isDisposed &&
             mounted &&
@@ -222,8 +350,11 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
   }) async {
     if (_hdrSurfaces.androidMpvHdrFallbackAttempted ||
         _teardown.isDisposed ||
-        !mounted ||
-        _switchingKernel) {
+        !mounted) {
+      return;
+    }
+    if (_switchingKernel) {
+      _hdrSurfaces.pendingAndroidMpvHdrFallbackReason ??= reason;
       return;
     }
     _hdrSurfaces.androidMpvHdrFallbackAttempted = true;
@@ -252,15 +383,36 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
   FiraPlaybackTarget _buildActiveResumeTarget(Duration pos) =>
       _buildResumeTargetForUri(_activeStreamUri, pos);
 
-  Future<void> _disposeNativeBackends() async {
-    await _disposeAndroidMedia3Only();
-    await _disposeAndroidMpvHdrOnly();
-    _hdrSurfaces.windowsChromeSync?.reset();
-    final pcHdr = _pcNativeHdr;
-    _pcNativeHdr = null;
-    if (pcHdr != null) {
-      await pcHdr.detachFromPlayer(_player);
+  Future<void> _disposeNativeBackends() {
+    final existing = _hdrSurfaces.nativeBackendsDisposeInFlight;
+    final hasAnyActive =
+        _androidMedia3 != null ||
+        _hdrSurfaces.androidMpvHdr != null ||
+        _pcNativeHdr != null;
+    if (existing != null) {
+      if (!hasAnyActive) return existing;
+      return existing.whenComplete(_disposeNativeBackends);
     }
+    final capturedPlayer = _player;
+    late final Future<void> op;
+    op = () async {
+      try {
+        await _disposeAndroidMedia3Only();
+        await _disposeAndroidMpvHdrOnly();
+        _hdrSurfaces.windowsChromeSync?.reset();
+        final pcHdr = _pcNativeHdr;
+        _pcNativeHdr = null;
+        if (pcHdr != null) {
+          await pcHdr.detachFromPlayer(capturedPlayer);
+        }
+      } finally {
+        if (identical(_hdrSurfaces.nativeBackendsDisposeInFlight, op)) {
+          _hdrSurfaces.nativeBackendsDisposeInFlight = null;
+        }
+      }
+    }();
+    _hdrSurfaces.nativeBackendsDisposeInFlight = op;
+    return op;
   }
 
   Future<void> _disposeAndroidMpvHdrOnly() async {
@@ -387,7 +539,12 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
       _videoHeight = v;
       if (v != null && v > 0) _syncAndroidAutoPip();
     });
-    onUi(_player.stream.videoParams, (v) => _videoParams = v);
+    onUi(_player.stream.videoParams, (v) {
+      _videoParams = v;
+      if (_isPcNativeHdrActive && _pcNativeHdr?.attachment?.isRenderApi == true) {
+        unawaited(_configureDesktopRenderApiHdrForCurrentVideo());
+      }
+    });
     _subs.add(_player.stream.volume.listen((v) {
       if (!_teardown.isDisposed &&
           !_isMedia3Active &&
@@ -409,10 +566,12 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
     String? reason,
   }) async {
     await _disposeNativeBackends();
-    await _recreateLibmpvPlayerForKernelSwitch(
+    if (_teardown.isDisposed || !mounted) return false;
+    final recreated = await _recreateLibmpvPlayerForKernelSwitch(
       engineSettings,
       attachTextureController: false,
     );
+    if (!recreated || _teardown.isDisposed || !mounted) return false;
     final ok = await _startAndroidMpvHdr10Surface(engineSettings);
     if (_teardown.isDisposed || !mounted) return false;
     if (!ok) {
@@ -439,7 +598,7 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
       isMounted: () => mounted,
       isDisposed: () => _teardown.isDisposed,
       teardown: _teardown,
-      httpHeaders: widget.httpHeaders,
+      httpHeaders: _activeHttpHeaders,
       opticalDisc: widget.opticalDisc,
       bluraySettings: ref.read(blurayMenuSettingsProvider),
       subtitleStyle: subtitleStyle,
@@ -456,7 +615,7 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
         restoreDelaysAndVolume: true,
       ),
     );
-    unawaited(_verifyAndroidMpvHdr10AfterOpen());
+    _hdrSurfaces.pendingAndroidMpvHdrVerify = true;
     unawaited(_onV042MediaOpened(isMedia3: false));
     if (effectivePendingSub != null && effectivePendingSub.uri) {
       try {
@@ -487,12 +646,13 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
   }
 
   /// Replaces `_player` cleanly when switching between `libmpvTexture` and
-  /// `androidMpvHdr10` so `VideoController` never attaches to a `Player` whose
-  /// `wid` was previously bound to a native `SurfaceView` (or vice versa).
-  Future<void> _recreateLibmpvPlayerForKernelSwitch(
+  /// `androidMpvHdr10` or macOS/Linux `render_api` so `VideoController` never
+  /// collides with a native `SurfaceView` `wid` or `mpv_render_context`.
+  Future<bool> _recreateLibmpvPlayerForKernelSwitch(
     PlayerEngineSettings engineSettings, {
     required bool attachTextureController,
   }) async {
+    if (_teardown.isDisposed || !mounted) return false;
     final oldPlayer = _player;
     _cancelLibmpvSubsForRecreate();
     _controller = null;
@@ -501,8 +661,15 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
         engineSettings,
       ),
     );
+    if (_teardown.isDisposed || !mounted) {
+      try {
+        await nextPlayer.dispose();
+      } catch (_) {}
+      return false;
+    }
     _player = nextPlayer;
     _hdrSurfaces.switchableControl?.replacePlayer(nextPlayer);
+    _hdrSurfaces.playerGenerationVN.value++;
     _bindLibmpvStreams();
     if (attachTextureController) {
       _ensureTextureVideoController(engineSettings);
@@ -512,5 +679,16 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
       await oldPlayer.stop();
       await oldPlayer.dispose();
     } catch (_) {}
+    if (_teardown.isDisposed || !mounted) {
+      _cancelLibmpvSubsForRecreate();
+      _controller = null;
+      try {
+        await nextPlayer.pause();
+        await nextPlayer.stop();
+        await nextPlayer.dispose();
+      } catch (_) {}
+      return false;
+    }
+    return true;
   }
 }

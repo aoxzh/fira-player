@@ -30,7 +30,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
@@ -40,6 +40,8 @@ use tokio::sync::mpsc;
 const TOKEN_TTL: Duration = Duration::from_secs(12 * 3600);
 /// 代理令牌表最大常驻容量（超过后按 LRU 淘汰最久未访问令牌，避免长时播放/蓝光切轨造成 VFS/字幕句柄泄漏）。
 pub const MAX_PROXY_TOKENS: usize = 64;
+/// 字幕代理令牌表最大常驻容量（独立于视频流 64 槽位池，避免大目录侧车字幕或批量字幕扫描挤掉在播视频令牌）。
+pub const MAX_SUBTITLE_PROXY_TOKENS: usize = 512;
 /// 图片代理令牌表最大常驻容量（与 `DirectModeCache` 4096 项对齐，避免浏览海量海报/剧照挤掉活跃视频与字幕播放令牌）。
 pub const MAX_IMAGE_PROXY_TOKENS: usize = 4096;
 /// 每次从 VFS 拉取的顺序大流分块大小（桌面 2 MiB 解锁 4K REMUX 100+ Mbps 高 BDP 吞吐；移动端 1 MiB 兼顾流畅度与内存峰值）。
@@ -212,19 +214,78 @@ enum StreamBacking {
     },
 }
 
+/// RAII guard pinning a registered token while an HTTP response stream is in-flight,
+/// preventing LRU eviction mid-playback and bumping `last_accessed_seq` on drop so an immediate
+/// seek reconnect stays MRU.
+struct ActiveStreamGuard {
+    active_refs: Arc<AtomicUsize>,
+    last_accessed_seq: Arc<AtomicU64>,
+    table_seq: Arc<AtomicU64>,
+}
+
+impl ActiveStreamGuard {
+    fn acquire(
+        active_refs: Arc<AtomicUsize>,
+        last_accessed_seq: Arc<AtomicU64>,
+        table_seq: Arc<AtomicU64>,
+    ) -> Self {
+        let seq = table_seq.fetch_add(1, Ordering::AcqRel).saturating_add(1);
+        last_accessed_seq.store(seq, Ordering::Release);
+        active_refs.fetch_add(1, Ordering::AcqRel);
+        Self {
+            active_refs,
+            last_accessed_seq,
+            table_seq,
+        }
+    }
+}
+
+impl Drop for ActiveStreamGuard {
+    fn drop(&mut self) {
+        let seq = self
+            .table_seq
+            .fetch_add(1, Ordering::AcqRel)
+            .saturating_add(1);
+        self.last_accessed_seq.store(seq, Ordering::Release);
+        self.active_refs.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 #[derive(Clone)]
 struct RegisteredStream {
     backing: StreamBacking,
     size: u64,
     content_type: &'static str,
     created_at: Instant,
-    last_accessed_seq: u64,
+    last_accessed_seq: Arc<AtomicU64>,
+    active_refs: Arc<AtomicUsize>,
 }
 
-/// Bounded LRU token table for [`LoopbackStreamProxy`].
+impl RegisteredStream {
+    fn new(backing: StreamBacking, size: u64, content_type: &'static str) -> Self {
+        Self {
+            backing,
+            size,
+            content_type,
+            created_at: Instant::now(),
+            last_accessed_seq: Arc::new(AtomicU64::new(0)),
+            active_refs: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    fn is_pinned(&self) -> bool {
+        self.active_refs.load(Ordering::Acquire) > 0
+    }
+
+    fn is_live(&self, now: Instant) -> bool {
+        self.is_pinned() || now.duration_since(self.created_at) < TOKEN_TTL
+    }
+}
+
+/// Bounded LRU token table for [`LoopbackStreamProxy`], skipping actively pinned in-flight streams.
 struct TokenTable {
     map: HashMap<String, RegisteredStream>,
-    access_seq: u64,
+    access_seq: Arc<AtomicU64>,
     max_tokens: usize,
 }
 
@@ -232,7 +293,7 @@ impl TokenTable {
     fn with_capacity(max_tokens: usize) -> Self {
         Self {
             map: HashMap::new(),
-            access_seq: 0,
+            access_seq: Arc::new(AtomicU64::new(0)),
             max_tokens: max_tokens.max(1),
         }
     }
@@ -241,44 +302,49 @@ impl TokenTable {
         self.map.get(token)
     }
 
-    fn touch_and_clone(&mut self, token: &str) -> Option<RegisteredStream> {
-        let valid = self
-            .map
-            .get(token)
-            .is_some_and(|e| e.created_at.elapsed() < TOKEN_TTL);
+    fn touch_and_pin(&mut self, token: &str) -> Option<(RegisteredStream, ActiveStreamGuard)> {
+        let now = Instant::now();
+        let valid = self.map.get(token).is_some_and(|e| e.is_live(now));
         if !valid {
             self.map.remove(token);
             return None;
         }
-        self.access_seq = self.access_seq.saturating_add(1);
-        let seq = self.access_seq;
-        let entry = self.map.get_mut(token)?;
-        entry.last_accessed_seq = seq;
-        Some(entry.clone())
+        let entry = self.map.get(token)?;
+        let guard = ActiveStreamGuard::acquire(
+            Arc::clone(&entry.active_refs),
+            Arc::clone(&entry.last_accessed_seq),
+            Arc::clone(&self.access_seq),
+        );
+        Some((entry.clone(), guard))
     }
 
-    fn insert_bounded(&mut self, token: String, mut entry: RegisteredStream) -> u64 {
+    fn insert_bounded(&mut self, token: String, entry: RegisteredStream) -> u64 {
         let now = Instant::now();
-        self.map
-            .retain(|_, v| now.duration_since(v.created_at) < TOKEN_TTL);
+        self.map.retain(|_, v| v.is_live(now));
         let mut evicted = 0u64;
         if !self.map.contains_key(&token) {
             while self.map.len() >= self.max_tokens {
                 if let Some(lru_key) = self
                     .map
                     .iter()
-                    .min_by_key(|(_, v)| v.last_accessed_seq)
+                    .filter(|(_, v)| !v.is_pinned())
+                    .min_by_key(|(_, v)| v.last_accessed_seq.load(Ordering::Acquire))
                     .map(|(k, _)| k.clone())
                 {
                     self.map.remove(&lru_key);
                     evicted = evicted.saturating_add(1);
                 } else {
+                    // All existing tokens are pinned by active in-flight streams; allow temporary
+                    // capacity overflow rather than aborting live playback.
                     break;
                 }
             }
         }
-        self.access_seq = self.access_seq.saturating_add(1);
-        entry.last_accessed_seq = self.access_seq;
+        let seq = self
+            .access_seq
+            .fetch_add(1, Ordering::AcqRel)
+            .saturating_add(1);
+        entry.last_accessed_seq.store(seq, Ordering::Release);
         self.map.insert(token, entry);
         evicted
     }
@@ -289,10 +355,7 @@ impl TokenTable {
 
     fn active_count(&self) -> usize {
         let now = Instant::now();
-        self.map
-            .values()
-            .filter(|v| now.duration_since(v.created_at) < TOKEN_TTL)
-            .count()
+        self.map.values().filter(|v| v.is_live(now)).count()
     }
 }
 
@@ -338,6 +401,7 @@ pub struct ProxyDiagnosticsSnapshot {
 #[derive(Clone)]
 struct ProxyState {
     tokens: Arc<Mutex<TokenTable>>,
+    sub_tokens: Arc<Mutex<TokenTable>>,
     image_tokens: Arc<Mutex<TokenTable>>,
     block_cache: BlockCache,
     metrics: Arc<ProxyMetrics>,
@@ -442,6 +506,9 @@ impl LoopbackStreamProxy {
         let addr = listener.0.local_addr()?;
         let state = ProxyState {
             tokens: Arc::new(Mutex::new(TokenTable::with_capacity(max_tokens))),
+            sub_tokens: Arc::new(Mutex::new(TokenTable::with_capacity(
+                MAX_SUBTITLE_PROXY_TOKENS,
+            ))),
             image_tokens: Arc::new(Mutex::new(TokenTable::with_capacity(
                 MAX_IMAGE_PROXY_TOKENS,
             ))),
@@ -465,7 +532,7 @@ impl LoopbackStreamProxy {
             )
             .route(
                 "/sub/{token}/{*filename}",
-                get(handle_stream).head(handle_stream),
+                get(handle_subtitle).head(handle_subtitle),
             )
             .route(
                 "/img/{token}/{*filename}",
@@ -499,11 +566,27 @@ impl LoopbackStreamProxy {
         self.addr
     }
 
-    /// 显式释放指定回环代理 URL 或令牌，及时回收底层 VFS/ISO/HLS 或图片句柄。
+    /// 显式释放指定回环代理 URL 或令牌，及时回收底层 VFS/ISO/HLS、字幕或图片句柄。
     pub fn release_stream_url(&self, uri_or_token: &str) -> bool {
         let Some(token) = extract_proxy_token(uri_or_token) else {
             return false;
         };
+        if uri_or_token.contains("/sub/") {
+            return self
+                .state
+                .sub_tokens
+                .lock()
+                .map(|mut table| table.remove(&token))
+                .unwrap_or(false);
+        }
+        if uri_or_token.contains("/img/") {
+            return self
+                .state
+                .image_tokens
+                .lock()
+                .map(|mut table| table.remove(&token))
+                .unwrap_or(false);
+        }
         let removed_media = self
             .state
             .tokens
@@ -511,6 +594,15 @@ impl LoopbackStreamProxy {
             .map(|mut table| table.remove(&token))
             .unwrap_or(false);
         if removed_media {
+            return true;
+        }
+        let removed_sub = self
+            .state
+            .sub_tokens
+            .lock()
+            .map(|mut table| table.remove(&token))
+            .unwrap_or(false);
+        if removed_sub {
             return true;
         }
         self.state
@@ -525,43 +617,24 @@ impl LoopbackStreamProxy {
         let Some(token) = extract_proxy_token(uri_or_token) else {
             return false;
         };
+        let now = Instant::now();
+        let check_table = |lock: &Arc<Mutex<TokenTable>>| {
+            lock.lock()
+                .map(|table| table.get(&token).is_some_and(|e| e.is_live(now)))
+                .unwrap_or(false)
+        };
         if uri_or_token.contains("/img/") {
-            return self
-                .state
-                .image_tokens
-                .lock()
-                .map(|table| {
-                    table
-                        .get(&token)
-                        .is_some_and(|e| e.created_at.elapsed() < TOKEN_TTL)
-                })
-                .unwrap_or(false);
+            return check_table(&self.state.image_tokens);
         }
-        let in_media = self
-            .state
-            .tokens
-            .lock()
-            .map(|table| {
-                table
-                    .get(&token)
-                    .is_some_and(|e| e.created_at.elapsed() < TOKEN_TTL)
-            })
-            .unwrap_or(false);
-        if in_media {
-            return true;
+        if uri_or_token.contains("/sub/") {
+            return check_table(&self.state.sub_tokens);
         }
-        self.state
-            .image_tokens
-            .lock()
-            .map(|table| {
-                table
-                    .get(&token)
-                    .is_some_and(|e| e.created_at.elapsed() < TOKEN_TTL)
-            })
-            .unwrap_or(false)
+        check_table(&self.state.tokens)
+            || check_table(&self.state.sub_tokens)
+            || check_table(&self.state.image_tokens)
     }
 
-    /// 返回当前未过期的活跃媒体/字幕代理令牌数。
+    /// 返回当前未过期的活跃视频流代理令牌数（独立于字幕与图片池）。
     pub fn active_token_count(&self) -> usize {
         self.state
             .tokens
@@ -570,7 +643,16 @@ impl LoopbackStreamProxy {
             .unwrap_or(0)
     }
 
-    /// 返回当前未过期的活跃图片代理令牌数（独立于媒体/字幕 64 槽位池）。
+    /// 返回当前未过期的活跃字幕代理令牌数（独立于视频流 64 槽位池）。
+    pub fn active_subtitle_token_count(&self) -> usize {
+        self.state
+            .sub_tokens
+            .lock()
+            .map(|table| table.active_count())
+            .unwrap_or(0)
+    }
+
+    /// 返回当前未过期的活跃图片代理令牌数（独立于视频/字幕池）。
     pub fn active_image_token_count(&self) -> usize {
         self.state
             .image_tokens
@@ -583,8 +665,20 @@ impl LoopbackStreamProxy {
     pub fn diagnostics_snapshot(&self, uri_or_token: Option<&str>) -> ProxyDiagnosticsSnapshot {
         self.state.block_cache.run_pending_tasks();
         let target_token = uri_or_token.and_then(extract_proxy_token);
+        let now = Instant::now();
+        let describe_entry = |entry: &RegisteredStream| match &entry.backing {
+            StreamBacking::Vfs { vfs, .. } => {
+                (vfs.active_failover_index(), Some("vfs".to_string()))
+            }
+            StreamBacking::Concat { vfs, .. } => {
+                (vfs.active_failover_index(), Some("concat".to_string()))
+            }
+            StreamBacking::Http { .. } => (None, Some("http".to_string())),
+            StreamBacking::Hls { .. } => (None, Some("hls".to_string())),
+            StreamBacking::Memory { .. } => (None, Some("memory".to_string())),
+        };
 
-        let (active_tokens, max_tokens, failover_index, stream_backing) = self
+        let (active_tokens, max_tokens, mut failover_index, mut stream_backing) = self
             .state
             .tokens
             .lock()
@@ -594,22 +688,27 @@ impl LoopbackStreamProxy {
                 let (fo, backing) = target_token
                     .as_deref()
                     .and_then(|tok| table.get(tok))
-                    .filter(|e| e.created_at.elapsed() < TOKEN_TTL)
-                    .map(|entry| match &entry.backing {
-                        StreamBacking::Vfs { vfs, .. } => {
-                            (vfs.active_failover_index(), Some("vfs".to_string()))
-                        }
-                        StreamBacking::Concat { vfs, .. } => {
-                            (vfs.active_failover_index(), Some("concat".to_string()))
-                        }
-                        StreamBacking::Http { .. } => (None, Some("http".to_string())),
-                        StreamBacking::Hls { .. } => (None, Some("hls".to_string())),
-                        StreamBacking::Memory { .. } => (None, Some("memory".to_string())),
-                    })
+                    .filter(|e| e.is_live(now))
+                    .map(describe_entry)
                     .unwrap_or((None, None));
                 (active, max_t, fo, backing)
             })
             .unwrap_or((0, MAX_PROXY_TOKENS, None, None));
+
+        if stream_backing.is_none() {
+            if let Some(tok) = target_token.as_deref() {
+                if let Ok(table) = self.state.sub_tokens.lock() {
+                    if let Some((fo, backing)) = table
+                        .get(tok)
+                        .filter(|e| e.is_live(now))
+                        .map(describe_entry)
+                    {
+                        failover_index = fo;
+                        stream_backing = backing;
+                    }
+                }
+            }
+        }
 
         let cache_hits = self.state.metrics.cache_hits.load(Ordering::Relaxed);
         let cache_misses = self.state.metrics.cache_misses.load(Ordering::Relaxed);
@@ -747,15 +846,12 @@ impl LoopbackStreamProxy {
             (StreamBacking::Vfs { vfs, path }, size)
         };
 
-        self.insert_stream(
-            "sub",
-            &TokenSpec {
-                backing,
-                size: effective_size,
-                content_type,
-                file_name: &file_name,
-            },
-        )
+        self.insert_subtitle_stream(&TokenSpec {
+            backing,
+            size: effective_size,
+            content_type,
+            file_name: &file_name,
+        })
     }
 
     /// 为上游 HTTP 媒体流（Jellyfin / Emby / Plex 等）签发回环播放地址。
@@ -863,15 +959,12 @@ impl LoopbackStreamProxy {
             )
         };
 
-        self.insert_stream(
-            "sub",
-            &TokenSpec {
-                backing,
-                size: effective_size,
-                content_type,
-                file_name: &name,
-            },
-        )
+        self.insert_subtitle_stream(&TokenSpec {
+            backing,
+            size: effective_size,
+            content_type,
+            file_name: &name,
+        })
     }
 
     /// 为远端需要认证头的图片资源（海报、背景图、头像、Trickplay 雪碧图）签发独立图片池回环 URL。
@@ -1055,13 +1148,7 @@ impl LoopbackStreamProxy {
                 .map_err(|_| FiraError::internal("stream proxy token map poisoned"))?;
             let evicted = table.insert_bounded(
                 token.clone(),
-                RegisteredStream {
-                    backing: spec.backing.clone(),
-                    size: spec.size,
-                    content_type: spec.content_type,
-                    created_at: Instant::now(),
-                    last_accessed_seq: 0,
-                },
+                RegisteredStream::new(spec.backing.clone(), spec.size, spec.content_type),
             );
             if evicted > 0 {
                 self.state
@@ -1080,6 +1167,29 @@ impl LoopbackStreamProxy {
         ))
     }
 
+    fn insert_subtitle_stream(&self, spec: &TokenSpec<'_>) -> Result<String> {
+        let token = random_hex_token(&self.state.rng)?;
+        {
+            let mut table = self
+                .state
+                .sub_tokens
+                .lock()
+                .map_err(|_| FiraError::internal("stream proxy subtitle token map poisoned"))?;
+            let _ = table.insert_bounded(
+                token.clone(),
+                RegisteredStream::new(spec.backing.clone(), spec.size, spec.content_type),
+            );
+        }
+        let encoded_name = percent_encoding::utf8_percent_encode(
+            spec.file_name,
+            percent_encoding::NON_ALPHANUMERIC,
+        );
+        Ok(format!(
+            "http://127.0.0.1:{}/sub/{token}/{encoded_name}",
+            self.addr.port()
+        ))
+    }
+
     fn insert_image_stream(&self, spec: &TokenSpec<'_>) -> Result<String> {
         let token = random_hex_token(&self.state.rng)?;
         {
@@ -1090,13 +1200,7 @@ impl LoopbackStreamProxy {
                 .map_err(|_| FiraError::internal("stream proxy image token map poisoned"))?;
             let _ = table.insert_bounded(
                 token.clone(),
-                RegisteredStream {
-                    backing: spec.backing.clone(),
-                    size: spec.size,
-                    content_type: spec.content_type,
-                    created_at: Instant::now(),
-                    last_accessed_seq: 0,
-                },
+                RegisteredStream::new(spec.backing.clone(), spec.size, spec.content_type),
             );
         }
         let encoded_name = percent_encoding::utf8_percent_encode(
@@ -1280,13 +1384,28 @@ async fn handle_stream(
     AxumPath((token, _filename)): AxumPath<(String, String)>,
     headers: HeaderMap,
 ) -> Response {
-    let entry = {
+    let pinned = {
         let Ok(mut table) = state.tokens.lock() else {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         };
-        table.touch_and_clone(&token)
+        table.touch_and_pin(&token)
     };
-    serve_stream_entry(method, state, token, entry, headers).await
+    serve_stream_entry(method, state, token, pinned, headers).await
+}
+
+async fn handle_subtitle(
+    method: Method,
+    State(state): State<ProxyState>,
+    AxumPath((token, _filename)): AxumPath<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let pinned = {
+        let Ok(mut table) = state.sub_tokens.lock() else {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        };
+        table.touch_and_pin(&token)
+    };
+    serve_stream_entry(method, state, token, pinned, headers).await
 }
 
 async fn handle_image(
@@ -1295,23 +1414,23 @@ async fn handle_image(
     AxumPath((token, _filename)): AxumPath<(String, String)>,
     headers: HeaderMap,
 ) -> Response {
-    let entry = {
+    let pinned = {
         let Ok(mut table) = state.image_tokens.lock() else {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         };
-        table.touch_and_clone(&token)
+        table.touch_and_pin(&token)
     };
-    serve_stream_entry(method, state, token, entry, headers).await
+    serve_stream_entry(method, state, token, pinned, headers).await
 }
 
 async fn serve_stream_entry(
     method: Method,
     state: ProxyState,
     token: String,
-    entry: Option<RegisteredStream>,
+    pinned: Option<(RegisteredStream, ActiveStreamGuard)>,
     headers: HeaderMap,
 ) -> Response {
-    let Some(entry) = entry else {
+    let Some((entry, guard)) = pinned else {
         return StatusCode::NOT_FOUND.into_response();
     };
 
@@ -1357,7 +1476,7 @@ async fn serve_stream_entry(
                 .body(Body::empty())
                 .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
         }
-        return passthrough_upstream(&entry, range_header).await;
+        return passthrough_upstream(&entry, range_header, guard).await;
     }
 
     let total_size = entry.size;
@@ -1420,6 +1539,7 @@ async fn serve_stream_entry(
             start,
             end,
             total_size,
+            guard,
         )
         .await;
     }
@@ -1449,6 +1569,7 @@ async fn serve_stream_entry(
             token,
             state.block_cache.clone(),
             Arc::clone(&state.metrics),
+            guard,
         ),
         StreamBacking::Concat { vfs, segments } => concat_vfs_body(
             vfs,
@@ -1459,6 +1580,7 @@ async fn serve_stream_entry(
             token,
             state.block_cache.clone(),
             Arc::clone(&state.metrics),
+            guard,
         ),
         StreamBacking::Memory { bytes } => {
             let s = usize::try_from(start).unwrap_or(0).min(bytes.len());
@@ -1708,6 +1830,7 @@ fn vfs_body(
     token: String,
     block_cache: BlockCache,
     metrics: Arc<ProxyMetrics>,
+    guard: ActiveStreamGuard,
 ) -> Body {
     let plan = plan_vfs_chunks(start, end, total_size);
     // 启动并发流水线预读任务：
@@ -1840,8 +1963,8 @@ fn vfs_body(
         }
     });
 
-    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
-        rx.recv().await.map(|item| (item, rx))
+    let stream = futures_util::stream::unfold((rx, guard), |(mut rx, guard)| async move {
+        rx.recv().await.map(|item| (item, (rx, guard)))
     });
     Body::from_stream(stream)
 }
@@ -1944,6 +2067,7 @@ fn concat_vfs_body(
     token: String,
     block_cache: BlockCache,
     metrics: Arc<ProxyMetrics>,
+    guard: ActiveStreamGuard,
 ) -> Body {
     let plan = plan_vfs_chunks(start, end, total_size);
     let (tx, rx) = mpsc::channel::<std::result::Result<Bytes, std::io::Error>>(PREFETCH_SLOTS);
@@ -2046,8 +2170,8 @@ fn concat_vfs_body(
         }
     });
 
-    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
-        rx.recv().await.map(|item| (item, rx))
+    let stream = futures_util::stream::unfold((rx, guard), |(mut rx, guard)| async move {
+        rx.recv().await.map(|item| (item, (rx, guard)))
     });
     Body::from_stream(stream)
 }
@@ -2079,6 +2203,26 @@ fn parse_content_range(raw: &str) -> Option<(u64, u64, Option<u64>)> {
     Some((start, end, total))
 }
 
+/// Pass through upstream expiry/auth status codes (`401`/`403`/`410`) with stripped headers and
+/// empty body so `DirectLinkExpiryRefreshGuard` can silently refresh expiring URLs without leaking
+/// `WWW-Authenticate` challenges or sensitive error payloads.
+fn sanitized_expiry_passthrough(status: StatusCode) -> Option<Response> {
+    if matches!(
+        status,
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::GONE
+    ) {
+        Some(
+            Response::builder()
+                .status(status)
+                .header(header::CACHE_CONTROL, "no-store")
+                .body(Body::empty())
+                .unwrap_or_else(|_| status.into_response()),
+        )
+    } else {
+        None
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn upstream_range_response(
     client: reqwest::Client,
@@ -2089,6 +2233,7 @@ async fn upstream_range_response(
     start: u64,
     end: u64,
     total_size: u64,
+    guard: ActiveStreamGuard,
 ) -> Response {
     let mut req = client
         .get(&url)
@@ -2201,12 +2346,14 @@ async fn upstream_range_response(
         first_is_full_ok,
         start,
         eff_end,
+        guard,
     );
     builder
         .body(body)
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn http_range_continuation_body(
     client: reqwest::Client,
     url: String,
@@ -2215,6 +2362,7 @@ fn http_range_continuation_body(
     first_is_full_ok: bool,
     start: u64,
     eff_end: u64,
+    guard: ActiveStreamGuard,
 ) -> Body {
     let (tx, rx) = mpsc::channel::<std::result::Result<Bytes, std::io::Error>>(HTTP_PREFETCH_SLOTS);
     tokio::spawn(async move {
@@ -2330,13 +2478,17 @@ fn http_range_continuation_body(
         }
     });
 
-    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
-        rx.recv().await.map(|item| (item, rx))
+    let stream = futures_util::stream::unfold((rx, guard), |(mut rx, guard)| async move {
+        rx.recv().await.map(|item| (item, (rx, guard)))
     });
     Body::from_stream(stream)
 }
 
-async fn passthrough_upstream(entry: &RegisteredStream, range_header: Option<&str>) -> Response {
+async fn passthrough_upstream(
+    entry: &RegisteredStream,
+    range_header: Option<&str>,
+    guard: ActiveStreamGuard,
+) -> Response {
     let StreamBacking::Http {
         client,
         url,
@@ -2360,16 +2512,8 @@ async fn passthrough_upstream(entry: &RegisteredStream, range_header: Option<&st
         }
     };
     let upstream_status = resp.status();
-    if matches!(
-        upstream_status,
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::GONE
-    ) {
-        // Pass through expiry/auth status codes without leaking WWW-Authenticate or upstream body.
-        return Response::builder()
-            .status(upstream_status)
-            .header(header::CACHE_CONTROL, "no-store")
-            .body(Body::empty())
-            .unwrap_or_else(|_| upstream_status.into_response());
+    if let Some(passthrough) = sanitized_expiry_passthrough(upstream_status) {
+        return passthrough;
     }
     let status = if upstream_status == StatusCode::PARTIAL_CONTENT {
         StatusCode::PARTIAL_CONTENT
@@ -2394,7 +2538,7 @@ async fn passthrough_upstream(entry: &RegisteredStream, range_header: Option<&st
         builder = builder.header(header::ACCEPT_RANGES, ar);
     }
     builder
-        .body(http_stream_body(resp))
+        .body(http_stream_body(resp, guard))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
@@ -2404,14 +2548,14 @@ async fn handle_hls_sub(
     AxumPath((token, sub_id)): AxumPath<(String, String)>,
     headers: HeaderMap,
 ) -> Response {
-    let entry = {
+    let pinned = {
         let Ok(mut table) = state.tokens.lock() else {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         };
-        table.touch_and_clone(&token)
+        table.touch_and_pin(&token)
     };
 
-    let Some(entry) = entry else {
+    let Some((entry, guard)) = pinned else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let StreamBacking::Hls {
@@ -2475,6 +2619,9 @@ async fn handle_hls_sub(
         }
     };
     let upstream_status = resp.status();
+    if let Some(passthrough) = sanitized_expiry_passthrough(upstream_status) {
+        return passthrough;
+    }
     if !(upstream_status.is_success() || upstream_status == StatusCode::PARTIAL_CONTENT) {
         return StatusCode::BAD_GATEWAY.into_response();
     }
@@ -2595,7 +2742,7 @@ async fn handle_hls_sub(
                     builder = builder.header(header::ACCEPT_RANGES, ar);
                 }
                 return builder
-                    .body(http_stream_body_from_stream(Some(first), stream))
+                    .body(http_stream_body_from_stream(Some(first), stream, guard))
                     .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
             } else {
                 let mut builder = Response::builder()
@@ -2631,7 +2778,7 @@ async fn handle_hls_sub(
             .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
     }
     builder
-        .body(http_stream_body(resp))
+        .body(http_stream_body(resp, guard))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
@@ -2703,7 +2850,11 @@ async fn fetch_and_rewrite_hls(
             return StatusCode::BAD_GATEWAY.into_response();
         }
     };
-    if !resp.status().is_success() {
+    let upstream_status = resp.status();
+    if let Some(passthrough) = sanitized_expiry_passthrough(upstream_status) {
+        return passthrough;
+    }
+    if !upstream_status.is_success() {
         return StatusCode::BAD_GATEWAY.into_response();
     }
     let final_url = resp.url().clone();
@@ -3217,11 +3368,15 @@ fn infer_remote_filename(url: &reqwest::Url) -> String {
         .unwrap_or_else(|| "stream.mp4".to_string())
 }
 
-fn http_stream_body(resp: reqwest::Response) -> Body {
-    http_stream_body_from_stream(None, resp.bytes_stream())
+fn http_stream_body(resp: reqwest::Response, guard: ActiveStreamGuard) -> Body {
+    http_stream_body_from_stream(None, resp.bytes_stream(), guard)
 }
 
-fn http_stream_body_from_stream<S>(first_chunk: Option<Bytes>, mut upstream: S) -> Body
+fn http_stream_body_from_stream<S>(
+    first_chunk: Option<Bytes>,
+    mut upstream: S,
+    guard: ActiveStreamGuard,
+) -> Body
 where
     S: futures_util::Stream<Item = reqwest::Result<Bytes>> + Unpin + Send + 'static,
 {
@@ -3253,8 +3408,8 @@ where
             }
         }
     });
-    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
-        rx.recv().await.map(|item| (item, rx))
+    let stream = futures_util::stream::unfold((rx, guard), |(mut rx, guard)| async move {
+        rx.recv().await.map(|item| (item, (rx, guard)))
     });
     Body::from_stream(stream)
 }
@@ -4014,6 +4169,11 @@ mod tests {
             "eof_test".to_string(),
             build_block_cache(),
             Arc::new(ProxyMetrics::default()),
+            ActiveStreamGuard::acquire(
+                Arc::new(AtomicUsize::new(0)),
+                Arc::new(AtomicU64::new(0)),
+                Arc::new(AtomicU64::new(0)),
+            ),
         );
         let mut stream = body.into_data_stream();
 
@@ -5434,5 +5594,389 @@ mod tests {
         }
 
         server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn hls_manifest_subplaylist_and_segment_expiry_status_codes_pass_through_sanitized() {
+        async fn serve_status(status: StatusCode) -> Response {
+            Response::builder()
+                .status(status)
+                .header(header::WWW_AUTHENTICATE, "Bearer realm=\"secret-hls\"")
+                .header("x-secret-debug", "hls-leak")
+                .body(Body::from("sensitive hls error payload"))
+                .unwrap()
+        }
+
+        let app = Router::new()
+            .route(
+                "/master_401.m3u8",
+                get(|| async { serve_status(StatusCode::UNAUTHORIZED).await }),
+            )
+            .route(
+                "/master_403.m3u8",
+                get(|| async { serve_status(StatusCode::FORBIDDEN).await }),
+            )
+            .route(
+                "/master_410.m3u8",
+                get(|| async { serve_status(StatusCode::GONE).await }),
+            )
+            .route(
+                "/ok_master.m3u8",
+                get(|| async {
+                    Response::builder()
+                        .status(StatusCode::OK)
+                        .header(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")
+                        .body(Body::from(
+                            "#EXTM3U\n\
+                             #EXT-X-STREAM-INF:BANDWIDTH=4000000\n\
+                             variant_401.m3u8\n\
+                             #EXT-X-STREAM-INF:BANDWIDTH=2000000\n\
+                             variant_403.m3u8\n\
+                             #EXT-X-STREAM-INF:BANDWIDTH=1000000\n\
+                             variant_410.m3u8\n",
+                        ))
+                        .unwrap()
+                }),
+            )
+            .route(
+                "/ok_media.m3u8",
+                get(|| async {
+                    Response::builder()
+                        .status(StatusCode::OK)
+                        .header(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")
+                        .body(Body::from(
+                            "#EXTM3U\n\
+                             #EXT-X-TARGETDURATION:4\n\
+                             #EXTINF:4.0,\n\
+                             seg_401.ts\n\
+                             #EXTINF:4.0,\n\
+                             seg_403.ts\n\
+                             #EXTINF:4.0,\n\
+                             seg_410.ts\n\
+                             #EXT-X-ENDLIST\n",
+                        ))
+                        .unwrap()
+                }),
+            )
+            .route(
+                "/variant_401.m3u8",
+                get(|| async { serve_status(StatusCode::UNAUTHORIZED).await }),
+            )
+            .route(
+                "/variant_403.m3u8",
+                get(|| async { serve_status(StatusCode::FORBIDDEN).await }),
+            )
+            .route(
+                "/variant_410.m3u8",
+                get(|| async { serve_status(StatusCode::GONE).await }),
+            )
+            .route(
+                "/seg_401.ts",
+                get(|| async { serve_status(StatusCode::UNAUTHORIZED).await }),
+            )
+            .route(
+                "/seg_403.ts",
+                get(|| async { serve_status(StatusCode::FORBIDDEN).await }),
+            )
+            .route(
+                "/seg_410.ts",
+                get(|| async { serve_status(StatusCode::GONE).await }),
+            );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let proxy = LoopbackStreamProxy::start().await.unwrap();
+        let client = reqwest::Client::new();
+
+        let assert_sanitized = |resp: &reqwest::Response, expected: StatusCode, ctx: &str| {
+            assert_eq!(resp.status(), expected, "{ctx}");
+            assert_eq!(
+                resp.headers()
+                    .get(header::CACHE_CONTROL)
+                    .and_then(|v| v.to_str().ok()),
+                Some("no-store"),
+                "{ctx} must set Cache-Control: no-store"
+            );
+            assert!(
+                resp.headers().get(header::WWW_AUTHENTICATE).is_none(),
+                "{ctx} must strip WWW-Authenticate"
+            );
+            assert!(
+                resp.headers().get("x-secret-debug").is_none(),
+                "{ctx} must strip arbitrary upstream headers"
+            );
+        };
+
+        // 1. Master HLS playlist fetch (`fetch_and_rewrite_hls`)
+        for (path, expected) in [
+            ("/master_401.m3u8", StatusCode::UNAUTHORIZED),
+            ("/master_403.m3u8", StatusCode::FORBIDDEN),
+            ("/master_410.m3u8", StatusCode::GONE),
+        ] {
+            let uri = proxy
+                .register_upstream_hls_with_tls(format!("http://{addr}{path}"), vec![], false)
+                .await
+                .unwrap();
+            let resp = client.get(&uri).send().await.unwrap();
+            assert_sanitized(&resp, expected, &format!("master {path}"));
+            assert!(resp.bytes().await.unwrap().is_empty());
+        }
+
+        // 2. Sub-playlist (`handle_hls_sub` -> `.m3u8` -> `fetch_and_rewrite_hls`)
+        let ok_master_uri = proxy
+            .register_upstream_hls_with_tls(format!("http://{addr}/ok_master.m3u8"), vec![], false)
+            .await
+            .unwrap();
+        let master_body = client
+            .get(&ok_master_uri)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        let variant_uris: Vec<&str> = master_body
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .collect();
+        assert_eq!(variant_uris.len(), 3);
+        let base_master = reqwest::Url::parse(&ok_master_uri).unwrap();
+        for (rel, expected) in variant_uris.into_iter().zip([
+            StatusCode::UNAUTHORIZED,
+            StatusCode::FORBIDDEN,
+            StatusCode::GONE,
+        ]) {
+            let resp = client
+                .get(base_master.join(rel).unwrap())
+                .send()
+                .await
+                .unwrap();
+            assert_sanitized(&resp, expected, &format!("variant {rel}"));
+            assert!(resp.bytes().await.unwrap().is_empty());
+        }
+
+        // 3. HLS segment (`handle_hls_sub` -> `.ts`)
+        let ok_media_uri = proxy
+            .register_upstream_hls_with_tls(format!("http://{addr}/ok_media.m3u8"), vec![], false)
+            .await
+            .unwrap();
+        let media_body = client
+            .get(&ok_media_uri)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        let seg_uris: Vec<&str> = media_body
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .collect();
+        assert_eq!(seg_uris.len(), 3);
+        let base_media = reqwest::Url::parse(&ok_media_uri).unwrap();
+        for (rel, expected) in seg_uris.into_iter().zip([
+            StatusCode::UNAUTHORIZED,
+            StatusCode::FORBIDDEN,
+            StatusCode::GONE,
+        ]) {
+            let resp = client
+                .get(base_media.join(rel).unwrap())
+                .send()
+                .await
+                .unwrap();
+            assert_sanitized(&resp, expected, &format!("segment {rel}"));
+            assert!(resp.bytes().await.unwrap().is_empty());
+        }
+
+        server_task.abort();
+    }
+
+    #[tokio::test]
+    async fn subtitle_pool_isolation_and_active_stream_pinning_prevent_mid_playback_eviction() {
+        use tokio::sync::Notify;
+
+        struct GatedVfs {
+            inner: LocalVfs,
+            first_read_started: Arc<Notify>,
+            allow_finish: Arc<Notify>,
+            gate_armed: Arc<std::sync::atomic::AtomicBool>,
+        }
+
+        #[async_trait::async_trait]
+        impl Vfs for GatedVfs {
+            fn kind(&self) -> fira_types::SourceKind {
+                self.inner.kind()
+            }
+            fn capabilities(&self) -> fira_vfs::VfsCapabilities {
+                self.inner.capabilities()
+            }
+            async fn list_dir(&self, dir: &VfsPath) -> Result<Vec<fira_vfs::DirEntry>> {
+                self.inner.list_dir(dir).await
+            }
+            async fn stat(&self, path: &VfsPath) -> Result<fira_vfs::FileMeta> {
+                self.inner.stat(path).await
+            }
+            async fn read_range(
+                &self,
+                path: &VfsPath,
+                range: std::ops::Range<u64>,
+            ) -> Result<Bytes> {
+                if self.gate_armed.swap(false, Ordering::AcqRel) {
+                    self.first_read_started.notify_one();
+                    self.allow_finish.notified().await;
+                }
+                self.inner.read_range(path, range).await
+            }
+            async fn write_atomic(&self, path: &VfsPath, data: Bytes) -> Result<()> {
+                self.inner.write_atomic(path, data).await
+            }
+            async fn create_dir_all(&self, path: &VfsPath) -> Result<()> {
+                self.inner.create_dir_all(path).await
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!(
+            "fira_proxy_pin_sub_pool_{}_{}",
+            std::process::id(),
+            fira_types::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let video_payload = vec![0xABu8; 32 * 1024];
+        std::fs::write(dir.join("active.mkv"), &video_payload).unwrap();
+        std::fs::write(dir.join("other.mkv"), b"other-video").unwrap();
+        std::fs::write(
+            dir.join("sub.srt"),
+            b"1\n00:00:00,000 --> 00:00:01,000\nHi\n",
+        )
+        .unwrap();
+
+        let proxy = LoopbackStreamProxy::start_with_max_tokens(2).await.unwrap();
+        let first_read_started = Arc::new(Notify::new());
+        let allow_finish = Arc::new(Notify::new());
+        let gated_vfs: Arc<dyn Vfs> = Arc::new(GatedVfs {
+            inner: LocalVfs::new(&dir).unwrap(),
+            first_read_started: Arc::clone(&first_read_started),
+            allow_finish: Arc::clone(&allow_finish),
+            gate_armed: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        });
+        let plain_vfs: Arc<dyn Vfs> = Arc::new(LocalVfs::new(&dir).unwrap());
+
+        let active_url = proxy
+            .register_video(
+                Arc::clone(&gated_vfs),
+                VfsPath::parse("active.mkv").unwrap(),
+                None,
+            )
+            .await
+            .unwrap();
+
+        // 1. Registering 100 `/sub/` tokens goes into the isolated `sub_tokens` pool and NEVER
+        //    evicts the `/stream/` token (even with max_tokens = 2).
+        let mut last_sub_url = String::new();
+        for _ in 0..100 {
+            last_sub_url = proxy
+                .register_subtitle(Arc::clone(&plain_vfs), VfsPath::parse("sub.srt").unwrap())
+                .await
+                .unwrap();
+            assert!(last_sub_url.contains("/sub/"));
+        }
+        assert_eq!(proxy.active_token_count(), 1);
+        assert_eq!(proxy.active_subtitle_token_count(), 100);
+        assert!(proxy.is_token_live(&active_url));
+        assert!(proxy.is_token_live(&last_sub_url));
+
+        let client = reqwest::Client::new();
+        let sub_resp = client.get(&last_sub_url).send().await.unwrap();
+        assert_eq!(sub_resp.status(), StatusCode::OK);
+        assert!(sub_resp.text().await.unwrap().contains("Hi"));
+        assert!(proxy.release_stream_url(&last_sub_url));
+        assert!(!proxy.is_token_live(&last_sub_url));
+
+        // 2. Start an in-flight GET on `active_url` and wait until the VFS read is actively running.
+        let active_url_bg = active_url.clone();
+        let client_bg = client.clone();
+        let inflight = tokio::spawn(async move {
+            let resp = client_bg.get(&active_url_bg).send().await.unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+            resp.bytes().await.unwrap()
+        });
+        first_read_started.notified().await;
+
+        // While `active_url` is pinned in-flight, flood the 2-slot video token table with 10 batch
+        // registrations (simulating season batch scans / episode prefetch).
+        let mut batch_urls = Vec::new();
+        for _ in 0..10 {
+            let u = proxy
+                .register_video(
+                    Arc::clone(&plain_vfs),
+                    VfsPath::parse("other.mkv").unwrap(),
+                    None,
+                )
+                .await
+                .unwrap();
+            batch_urls.push(u);
+        }
+
+        // `active_url` MUST still be live (pinned tokens are skipped by LRU eviction), while
+        // older unpinned batch tokens were evicted!
+        assert!(
+            proxy.is_token_live(&active_url),
+            "in-flight active video stream token must never be LRU-evicted"
+        );
+        assert!(!proxy.is_token_live(&batch_urls[0]));
+        assert!(proxy.is_token_live(batch_urls.last().unwrap()));
+
+        // Let the in-flight response finish and verify payload integrity.
+        allow_finish.notify_one();
+        let body = inflight.await.unwrap();
+        assert_eq!(body.as_ref(), video_payload.as_slice());
+
+        // Dropping the guard bumps `last_accessed_seq` to MRU, so an immediate seek reconnect
+        // after finishing the open Range stream STILL succeeds even if another token registers.
+        let _extra = proxy
+            .register_video(
+                Arc::clone(&plain_vfs),
+                VfsPath::parse("other.mkv").unwrap(),
+                None,
+            )
+            .await
+            .unwrap();
+        let seek_resp = client
+            .get(&active_url)
+            .header(header::RANGE, "bytes=0-15")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(seek_resp.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(seek_resp.bytes().await.unwrap().len(), 16);
+
+        // Once completely idle and displaced by 2 newer registrations, normal LRU eviction reclaims it.
+        let _n1 = proxy
+            .register_video(
+                Arc::clone(&plain_vfs),
+                VfsPath::parse("other.mkv").unwrap(),
+                None,
+            )
+            .await
+            .unwrap();
+        let _n2 = proxy
+            .register_video(
+                Arc::clone(&plain_vfs),
+                VfsPath::parse("other.mkv").unwrap(),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(proxy.active_token_count(), 2);
+        assert!(!proxy.is_token_live(&active_url));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -294,6 +294,8 @@ void FlutterWindow::SetupNativeHdrSurfaceChannel() {
               flutter::EncodableValue(res.wid);
           out[flutter::EncodableValue("backend")] =
               flutter::EncodableValue(std::string("d3d11"));
+          out[flutter::EncodableValue("renderMode")] =
+              flutter::EncodableValue(std::string("wid"));
           out[flutter::EncodableValue("hdrDisplayActive")] =
               flutter::EncodableValue(res.hdr_display_active);
           out[flutter::EncodableValue("hdrSupported")] =
@@ -326,7 +328,17 @@ void FlutterWindow::SetupNativeHdrSurfaceChannel() {
               flutter::EncodableValue(cap.sdr_white_nits);
           out[flutter::EncodableValue("maxLuminanceNits")] =
               flutter::EncodableValue(cap.max_luminance_nits);
+          out[flutter::EncodableValue("backend")] =
+              flutter::EncodableValue(std::string("d3d11"));
+          out[flutter::EncodableValue("renderMode")] =
+              flutter::EncodableValue(std::string("wid"));
           result->Success(flutter::EncodableValue(std::move(out)));
+          return;
+        }
+        if (method == "configureHdrOutput") {
+          // Windows manages swapchain colorspace directly via mpv's D3D11
+          // backend (`target-colorspace-hint=yes` + `d3d11-output-csp=auto`).
+          result->Success(flutter::EncodableValue(true));
           return;
         }
         if (method == "setWindowsHdr") {
@@ -521,6 +533,9 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_ENDSESSION && wparam != 0) {
+    hdr_surface_controller_.RestoreWindowsHdr();
+  }
   if (message == WM_DROPFILES) {
     HandleDropFiles(reinterpret_cast<HDROP>(wparam));
     return 0;
@@ -554,7 +569,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 
   switch (message) {
     case WM_SIZE:
-      if (hdr_surface_controller_.IsAttached()) {
+      if (wparam != SIZE_MINIMIZED && hdr_surface_controller_.IsAttached()) {
         hdr_surface_controller_.OnParentResize(LOWORD(lparam), HIWORD(lparam));
       }
       break;

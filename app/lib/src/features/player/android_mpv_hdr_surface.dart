@@ -61,6 +61,7 @@ class AndroidMpvHdrSurfaceController {
     this.voVerifyTimeout = const Duration(milliseconds: 1200),
     this.voVerifyPollInterval = const Duration(milliseconds: 60),
     this.onSurfaceLostFallback,
+    this.isInPipMode,
   }) : _methodChannel = methodChannel ?? defaultMethodChannel,
        _eventChannel = eventChannel ?? defaultEventChannel;
 
@@ -80,6 +81,7 @@ class AndroidMpvHdrSurfaceController {
   final Duration voVerifyTimeout;
   final Duration voVerifyPollInterval;
   final void Function(String reason)? onSurfaceLostFallback;
+  final bool Function()? isInPipMode;
 
   AndroidMpvHdrSurfaceState _state = const AndroidMpvHdrSurfaceState();
   Player? _boundPlayer;
@@ -87,15 +89,28 @@ class AndroidMpvHdrSurfaceController {
   Completer<AndroidMpvHdrSurfaceState>? _surfaceReadyCompleter;
   bool _disposed = false;
   bool _lifecycleSuspended = false;
+  int _attachGeneration = 0;
   int _appliedWid = 0;
   int _appliedWidth = 0;
   int _appliedHeight = 0;
-  Future<bool>? _applyInFlight;
+  Future<void> _opQueue = Future<void>.value();
 
   AndroidMpvHdrSurfaceState get state => _state;
   bool get isAttached => _state.attached && !_disposed;
   bool get isDisposed => _disposed;
   bool get _isAndroid => _isAndroidOverride ?? (!kIsWeb && Platform.isAndroid);
+
+  Future<T> _enqueueOp<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _opQueue = _opQueue.then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
 
   /// Exact ordered `(key, value)` sequence required by Android `libmpv` when
   /// binding `vo=gpu-next` + Vulkan onto a native `SurfaceView` `GlobalRef` `wid`.
@@ -188,7 +203,9 @@ class AndroidMpvHdrSurfaceController {
         if (waiter != null && !waiter.isCompleted) {
           waiter.complete(_state);
         } else if (_boundPlayer != null && !_lifecycleSuspended) {
-          await _applyPropertySequence(_boundPlayer!, _state);
+          final player = _boundPlayer!;
+          final gen = _attachGeneration;
+          await _enqueueOp(() => _applyLatestStateLocked(player, gen));
         }
         return;
       case 'surfaceChanged':
@@ -196,7 +213,6 @@ class AndroidMpvHdrSurfaceController {
         final height = (raw['height'] as num?)?.toInt() ?? 0;
         final wid = (raw['wid'] as num?)?.toInt() ?? _state.wid;
         if (width <= 0 || height <= 0) return;
-        final prevWid = _state.wid;
         _state = AndroidMpvHdrSurfaceState(
           attached: true,
           wid: wid,
@@ -206,16 +222,10 @@ class AndroidMpvHdrSurfaceController {
         );
         final player = _boundPlayer;
         if (player == null || _lifecycleSuspended) return;
-        if (prevWid == 0 && wid != 0) {
-          await _applyPropertySequence(player, _state);
-        } else {
-          await _setProp(player, 'android-surface-size', '${width}x$height');
-        }
+        final gen = _attachGeneration;
+        await _enqueueOp(() => _applySurfaceChangedLocked(player, gen));
         return;
       case 'surfaceDestroyed':
-        _appliedWid = 0;
-        _appliedWidth = 0;
-        _appliedHeight = 0;
         _state = AndroidMpvHdrSurfaceState(
           attached: _state.attached,
           wid: 0,
@@ -223,12 +233,13 @@ class AndroidMpvHdrSurfaceController {
           height: _state.height,
           hdrColorModeActive: _state.hdrColorModeActive,
         );
-        await _releaseMpvSurfaceImmediate(_boundPlayer);
+        final player = _boundPlayer;
+        await _enqueueOp(() => _releaseMpvSurfaceLocked(player));
         return;
     }
   }
 
-  Future<void> _releaseMpvSurfaceImmediate(Player? player) async {
+  Future<void> _releaseMpvSurfaceLocked(Player? player) async {
     _appliedWid = 0;
     _appliedWidth = 0;
     _appliedHeight = 0;
@@ -237,17 +248,46 @@ class AndroidMpvHdrSurfaceController {
     await _setProp(player, 'wid', '0');
   }
 
-  Future<bool> _applyPropertySequence(
-    Player player,
-    AndroidMpvHdrSurfaceState target,
-  ) async {
-    while (_applyInFlight != null) {
-      await _applyInFlight;
+  Future<void> _applySurfaceChangedLocked(Player player, int expectedGen) async {
+    if (_disposed ||
+        _lifecycleSuspended ||
+        expectedGen != _attachGeneration ||
+        !identical(_boundPlayer, player)) {
+      return;
     }
+    final latest = _state;
+    if (!latest.hasValidSurface) return;
+    if (latest.wid != 0 && latest.wid != _appliedWid) {
+      await _applyLatestStateLocked(player, expectedGen);
+      return;
+    }
+    if (latest.width != _appliedWidth || latest.height != _appliedHeight) {
+      final ok = await _setProp(
+        player,
+        'android-surface-size',
+        '${latest.width}x${latest.height}',
+      );
+      if (ok &&
+          !_disposed &&
+          !_lifecycleSuspended &&
+          expectedGen == _attachGeneration &&
+          _state.wid == latest.wid) {
+        _appliedWidth = latest.width;
+        _appliedHeight = latest.height;
+      }
+    }
+  }
+
+  Future<bool> _applyLatestStateLocked(
+    Player player,
+    int expectedGen,
+  ) async {
+    final target = _state;
     if (!target.hasValidSurface ||
         _disposed ||
         _lifecycleSuspended ||
-        _state.wid != target.wid) {
+        expectedGen != _attachGeneration ||
+        !identical(_boundPlayer, player)) {
       return false;
     }
     if (_appliedWid == target.wid &&
@@ -255,9 +295,6 @@ class AndroidMpvHdrSurfaceController {
         _appliedHeight == target.height) {
       return true;
     }
-    final completer = Completer<bool>();
-    final flight = completer.future;
-    _applyInFlight = flight;
     try {
       final sequence = buildAndroidHdr10MpvPropertyOrder(
         wid: target.wid,
@@ -266,7 +303,10 @@ class AndroidMpvHdrSurfaceController {
       );
       var ok = true;
       for (final entry in sequence) {
-        if (_disposed || _lifecycleSuspended || _state.wid != target.wid) {
+        if (_disposed ||
+            _lifecycleSuspended ||
+            expectedGen != _attachGeneration ||
+            _state.wid != target.wid) {
           ok = false;
           break;
         }
@@ -275,10 +315,33 @@ class AndroidMpvHdrSurfaceController {
           ok = false;
         }
       }
-      if (ok && !_disposed && !_lifecycleSuspended && _state.wid == target.wid) {
+      if (ok &&
+          !_disposed &&
+          !_lifecycleSuspended &&
+          expectedGen == _attachGeneration &&
+          _state.wid == target.wid) {
         _appliedWid = target.wid;
         _appliedWidth = target.width;
         _appliedHeight = target.height;
+        // If dimensions changed mid-apply for the same wid, sync the latest size.
+        final postState = _state;
+        if (postState.width > 0 &&
+            postState.height > 0 &&
+            (postState.width != target.width ||
+                postState.height != target.height)) {
+          final resized = await _setProp(
+            player,
+            'android-surface-size',
+            '${postState.width}x${postState.height}',
+          );
+          if (resized &&
+              !_disposed &&
+              expectedGen == _attachGeneration &&
+              _state.wid == target.wid) {
+            _appliedWidth = postState.width;
+            _appliedHeight = postState.height;
+          }
+        }
       }
       final platform = player.platform;
       if (ok &&
@@ -286,15 +349,9 @@ class AndroidMpvHdrSurfaceController {
           !platform.videoControllerCompleter.isCompleted) {
         platform.videoControllerCompleter.complete();
       }
-      completer.complete(ok);
       return ok;
     } catch (_) {
-      if (!completer.isCompleted) completer.complete(false);
       return false;
-    } finally {
-      if (identical(_applyInFlight, flight)) {
-        _applyInFlight = null;
-      }
     }
   }
 
@@ -304,49 +361,79 @@ class AndroidMpvHdrSurfaceController {
   /// Does NOT create a `media_kit_video` `VideoController`.
   Future<bool> attachAndConfigureMpv(Player player) async {
     if (_disposed || !_isAndroid) return false;
+    final gen = ++_attachGeneration;
     _boundPlayer = player;
     _lifecycleSuspended = false;
     _ensureEventSubscription();
-    _surfaceReadyCompleter = Completer<AndroidMpvHdrSurfaceState>();
+    final readyCompleter = Completer<AndroidMpvHdrSurfaceState>();
+    _surfaceReadyCompleter = readyCompleter;
 
     try {
       final raw = await _methodChannel.invokeMapMethod<String, dynamic>(
         'attach',
       );
-      if (_disposed || raw == null || raw['attached'] != true) {
-        _surfaceReadyCompleter = null;
+      if (_disposed ||
+          gen != _attachGeneration ||
+          raw == null ||
+          raw['attached'] != true) {
+        if (identical(_surfaceReadyCompleter, readyCompleter)) {
+          _surfaceReadyCompleter = null;
+        }
         return false;
       }
       final immediate = AndroidMpvHdrSurfaceState.fromMap(raw);
-      _state = immediate;
+      // Do not overwrite a valid surfaceReady event that arrived before the
+      // attach MethodChannel reply resolved.
+      if (immediate.hasValidSurface || !readyCompleter.isCompleted) {
+        _state = immediate;
+      } else if (!_state.attached) {
+        _state = AndroidMpvHdrSurfaceState(
+          attached: true,
+          wid: _state.wid,
+          width: _state.width,
+          height: _state.height,
+          hdrColorModeActive: immediate.hdrColorModeActive,
+        );
+      }
       AndroidMpvHdrSurfaceState ready = immediate;
       if (!immediate.hasValidSurface) {
         try {
-          ready = await _surfaceReadyCompleter!.future.timeout(
-            surfaceReadyTimeout,
-          );
+          ready = readyCompleter.isCompleted
+              ? await readyCompleter.future
+              : await readyCompleter.future.timeout(surfaceReadyTimeout);
         } on TimeoutException {
-          _surfaceReadyCompleter = null;
+          if (identical(_surfaceReadyCompleter, readyCompleter)) {
+            _surfaceReadyCompleter = null;
+          }
           await detach();
           return false;
         }
       }
-      _surfaceReadyCompleter = null;
-      if (_disposed || !ready.hasValidSurface) {
+      if (identical(_surfaceReadyCompleter, readyCompleter)) {
+        _surfaceReadyCompleter = null;
+      }
+      if (_disposed || gen != _attachGeneration || !ready.hasValidSurface) {
         await detach();
         return false;
       }
-      final applied = await _applyPropertySequence(player, ready);
-      if (!applied) {
+      if (!_state.hasValidSurface) {
+        _state = ready;
+      }
+      final applied = await _enqueueOp(() => _applyLatestStateLocked(player, gen));
+      if (!applied || _disposed || gen != _attachGeneration) {
         await detach();
         return false;
       }
       return true;
     } on MissingPluginException {
-      _surfaceReadyCompleter = null;
+      if (identical(_surfaceReadyCompleter, readyCompleter)) {
+        _surfaceReadyCompleter = null;
+      }
       return false;
     } catch (_) {
-      _surfaceReadyCompleter = null;
+      if (identical(_surfaceReadyCompleter, readyCompleter)) {
+        _surfaceReadyCompleter = null;
+      }
       await detach();
       return false;
     }
@@ -381,23 +468,39 @@ class AndroidMpvHdrSurfaceController {
   }
 
   /// Handles Android lifecycle transitions so Vulkan surface loss never races
-  /// with `libmpv` rendering.
-  Future<void> handleAppLifecycleState(AppLifecycleState lifecycle) async {
+  /// with `libmpv` rendering, while keeping PiP and multi-window video alive.
+  Future<void> handleAppLifecycleState(
+    AppLifecycleState lifecycle, {
+    bool isInPipMode = false,
+  }) async {
     if (_disposed || !isAttached) return;
-    if (lifecycle == AppLifecycleState.inactive ||
-        lifecycle == AppLifecycleState.paused) {
+    // Never tear down on `inactive` (notification shade / split-screen focus /
+    // PiP transition): SurfaceView remains alive until `surfaceDestroyed`.
+    if (lifecycle == AppLifecycleState.inactive) return;
+    if (lifecycle == AppLifecycleState.paused) {
+      if (isInPipMode || (this.isInPipMode?.call() ?? false)) {
+        return;
+      }
       _lifecycleSuspended = true;
-      await _releaseMpvSurfaceImmediate(_boundPlayer);
+      final player = _boundPlayer;
+      await _enqueueOp(() => _releaseMpvSurfaceLocked(player));
       return;
     }
     if (lifecycle == AppLifecycleState.resumed && _lifecycleSuspended) {
+      final gen = _attachGeneration;
       _lifecycleSuspended = false;
       await setHdrColorMode(true);
+      if (_disposed || !isAttached || gen != _attachGeneration) return;
       final latest = await getState();
+      if (_disposed || !isAttached || gen != _attachGeneration) return;
       if (latest != null) _state = latest;
       final player = _boundPlayer;
-      if (player != null && _state.hasValidSurface && !_disposed) {
-        await _applyPropertySequence(player, _state);
+      if (player != null &&
+          _state.hasValidSurface &&
+          !_disposed &&
+          isAttached &&
+          gen == _attachGeneration) {
+        await _enqueueOp(() => _applyLatestStateLocked(player, gen));
       }
     }
   }
@@ -446,6 +549,8 @@ class AndroidMpvHdrSurfaceController {
   /// Immediately clears `vo=null` and `wid=0`, unsubscribes from events, and
   /// detaches the native HDR `SurfaceView`.
   Future<void> detach() async {
+    _attachGeneration++;
+    _lifecycleSuspended = false;
     final waiter = _surfaceReadyCompleter;
     _surfaceReadyCompleter = null;
     if (waiter != null && !waiter.isCompleted) {
@@ -457,10 +562,11 @@ class AndroidMpvHdrSurfaceController {
       unawaited(sub.cancel());
     }
     final player = _boundPlayer;
+    _boundPlayer = null;
     final hadSurface = _state.attached || _state.wid != 0;
     _state = const AndroidMpvHdrSurfaceState();
     if (hadSurface || setPropertyOverride != null) {
-      await _releaseMpvSurfaceImmediate(player);
+      await _enqueueOp(() => _releaseMpvSurfaceLocked(player));
     }
     if (hadSurface && _isAndroid) {
       try {
@@ -473,6 +579,8 @@ class AndroidMpvHdrSurfaceController {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    _attachGeneration++;
+    _lifecycleSuspended = false;
     final waiter = _surfaceReadyCompleter;
     _surfaceReadyCompleter = null;
     if (waiter != null && !waiter.isCompleted) {
@@ -486,7 +594,7 @@ class AndroidMpvHdrSurfaceController {
     final player = _boundPlayer;
     _boundPlayer = null;
     _state = const AndroidMpvHdrSurfaceState();
-    await _releaseMpvSurfaceImmediate(player);
+    await _enqueueOp(() => _releaseMpvSurfaceLocked(player));
     if (_isAndroid) {
       try {
         await _methodChannel.invokeMethod<void>('dispose');

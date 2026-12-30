@@ -109,6 +109,35 @@ class MpvEngineConfigurator {
     return (demuxerDir, shaderDir);
   }
 
+  /// Keys protected from `applySettings` overwrites when a native HDR surface
+  /// is active. Android Tier 2 also protects `hwdec`/`vd-lavc-threads`/
+  /// `android-surface-size`; PC (`d3d11`/`macos_edr_gl`/`wayland_cm_egl`) leaves
+  /// `hwdec`/`vd-lavc-threads` mutable so hardware decoding and SW fallback work.
+  static Set<String> protectedNativeHdrKeys({
+    required bool isAndroid,
+    bool isQualcommAdreno = false,
+  }) => <String>{
+    'vo',
+    'wid',
+    'gpu-api',
+    'd3d11-output-csp',
+    'target-colorspace-hint',
+    'target-contrast',
+    'target-prim',
+    'target-trc',
+    'target-peak',
+    'icc-profile',
+    'icc-profile-auto',
+    'force-window',
+    'gpu-dumb-mode',
+    if (isQualcommAdreno) 'hdr-compute-peak',
+    if (isAndroid) ...const <String>[
+      'hwdec',
+      'vd-lavc-threads',
+      'android-surface-size',
+    ],
+  };
+
   /// 将整套 4K/HDR/硬解/缓冲参数下发至运行中的 `Player`（对不支持的属性自动容错忽略）。
   /// 若传入 [subtitleStyle]，则在引擎属性后立即重放用户字幕样式，避免 `sub-font-size`/`sub-ass-override` 被覆盖。
   static Future<void> applySettings(
@@ -118,50 +147,58 @@ class MpvEngineConfigurator {
     SubtitleStyleConfig? subtitleStyle,
     FiraDeviceMemoryTier? memoryTier,
     bool preserveNativeHdrSurfaceProps = false,
+    bool preservePcNativeHdrSurfaceProps = false,
+    bool preserveAdrenoHdrComputePeak = false,
+    bool? isAndroidOverride,
+    MpvPropertySetter? setPropertyOverride,
   }) async {
     final platform = player.platform;
-    if (platform is! NativePlayer) return;
+    if (setPropertyOverride == null && platform is! NativePlayer) return;
 
-    final (demuxerCacheDir, gpuShaderCacheDir) = await _resolveCacheDirs();
+    final isAndroid = isAndroidOverride ?? _isAndroid;
+    final (demuxerCacheDir, gpuShaderCacheDir) = setPropertyOverride != null
+        ? (null, null)
+        : await _resolveCacheDirs();
     final effectiveTier =
-        memoryTier ?? (_isAndroid ? FiraDeviceProfileClient.cachedProfile?.memoryTier : null);
+        memoryTier ?? (isAndroid ? FiraDeviceProfileClient.cachedProfile?.memoryTier : null);
     final props = settings.buildMpvProperties(
-      isWindows: _isWindows,
-      isAndroid: _isAndroid,
-      isMacOS: _isMacOS,
-      isIOS: _isIOS,
-      isLinux: _isLinux,
+      isWindows: isAndroid ? false : _isWindows,
+      isAndroid: isAndroid,
+      isMacOS: isAndroid ? false : _isMacOS,
+      isIOS: isAndroid ? false : _isIOS,
+      isLinux: isAndroid ? false : _isLinux,
       demuxerCacheDir: demuxerCacheDir,
       gpuShaderCacheDir: gpuShaderCacheDir,
       appLocale: appLocale,
       memoryTier: effectiveTier,
     );
-    const protectedHdrKeys = <String>{
-      'vo',
-      'wid',
-      'gpu-api',
-      'hwdec',
-      'vd-lavc-threads',
-      'target-colorspace-hint',
-      'android-surface-size',
-      'force-window',
-      'gpu-dumb-mode',
-    };
+    final preserveAnyHdr =
+        preserveNativeHdrSurfaceProps || preservePcNativeHdrSurfaceProps;
+    final protectedKeys = preserveAnyHdr
+        ? protectedNativeHdrKeys(
+            isAndroid: preserveNativeHdrSurfaceProps && isAndroid,
+            isQualcommAdreno: preserveAdrenoHdrComputePeak,
+          )
+        : const <String>{};
     for (final entry in props.entries) {
-      if (preserveNativeHdrSurfaceProps && protectedHdrKeys.contains(entry.key)) {
+      if (preserveAnyHdr && protectedKeys.contains(entry.key)) {
         continue;
       }
       try {
-        await platform.setProperty(entry.key, entry.value);
+        if (setPropertyOverride != null) {
+          await setPropertyOverride(entry.key, entry.value);
+        } else if (platform is NativePlayer) {
+          await platform.setProperty(entry.key, entry.value);
+        }
       } catch (_) {}
     }
-    if (subtitleStyle != null) {
+    if (subtitleStyle != null && setPropertyOverride == null) {
       await subtitleStyle.applyToPlayer(player, ensureVisible: false);
     }
-    if (preserveNativeHdrSurfaceProps) {
+    if (preserveAnyHdr || setPropertyOverride != null) {
       return;
     }
-    if (_isAndroid) {
+    if (isAndroid) {
       await applyDolbyVisionProfile5Fix(player, settings: settings);
     } else {
       await applyPortableDoviP5ShaderFallback(player, settings: settings);
@@ -659,6 +696,7 @@ class MpvEngineConfigurator {
     MpvPropertySetter? setPropertyOverride,
     Future<void> Function(List<String> args)? commandOverride,
     Directory? shaderCacheDirOverride,
+    bool Function()? isCancelled,
   }) => DoviP5MpvApplier.applyFixDetailed(
     player,
     settings: settings,
@@ -670,6 +708,7 @@ class MpvEngineConfigurator {
     setPropertyOverride: setPropertyOverride,
     commandOverride: commandOverride,
     shaderCacheDirOverride: shaderCacheDirOverride,
+    isCancelled: isCancelled,
   );
 
   /// Cross-platform post-open Dolby Vision Profile 5 remediation.

@@ -163,6 +163,7 @@ verify_android_libmpv() {
 
   # 1. Zero GPL markers (aligned with tools/check-lgpl-mpv.ps1)
   python3 - "$libmpv" <<'PY'
+import re
 import sys
 
 path = sys.argv[1]
@@ -174,14 +175,11 @@ forbidden = [
     b"libxvid",
     b"libdvdnav",
     b"libsmbclient",
-    b"gpl=true",
-    b"gpl = true",
 ]
 hits = [tok.decode("ascii") for tok in forbidden if tok in data]
-import re
 for label, pat in (
     ("CONFIG_GPL=1", rb"(?m)\bCONFIG_GPL\s*[= ]\s*1\b"),
-    ("gpl=true", rb"(?i)(?<![a-z_-])gpl\s*=\s*true\b"),
+    ("gpl=true", rb"(?i)(?<![a-z0-9_-])gpl\s*=\s*true\b"),
 ):
     if re.search(pat, data) and label not in hits:
         hits.append(label)
@@ -332,6 +330,7 @@ verify_dovi_companion_manifest() {
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 
 path = Path(sys.argv[1])
@@ -388,14 +387,19 @@ if path.suffix.lower() == ".json" or text.lstrip().startswith("{"):
         )
         sys.exit(1)
 
-    expected_sha = str(data.get("libmpv_sha256") or "").lower()
-    if expected_sha:
-        actual_sha = hashlib.sha256(libmpv_path.read_bytes()).hexdigest().lower()
-        if actual_sha != expected_sha:
-            sys.stderr.write(
-                f"ERROR: libmpv_sha256 mismatch between {path} ({expected_sha}) and {libmpv_path} ({actual_sha})\n"
-            )
-            sys.exit(1)
+    raw_sha = data.get("libmpv_sha256")
+    expected_sha = raw_sha.strip().lower() if isinstance(raw_sha, str) else ""
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_sha):
+        sys.stderr.write(
+            f"ERROR: Manifest v2 {path} has missing or invalid libmpv_sha256: {raw_sha!r}\n"
+        )
+        sys.exit(1)
+    actual_sha = hashlib.sha256(libmpv_path.read_bytes()).hexdigest().lower()
+    if actual_sha != expected_sha:
+        sys.stderr.write(
+            f"ERROR: libmpv_sha256 mismatch between {path} ({expected_sha}) and {libmpv_path} ({actual_sha})\n"
+        )
+        sys.exit(1)
 
     if not data.get("libdovi_version"):
         sys.stderr.write(f"ERROR: Manifest v2 {path} is missing libdovi_version\n")
@@ -429,6 +433,19 @@ else:
             f"ERROR: Companion DoVi capability manifest v1 {path} is unverified for: {', '.join(missing)}\n"
         )
         sys.exit(1)
+    if "libmpv_sha256" in kv:
+        expected_sha = kv["libmpv_sha256"].strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", expected_sha):
+            sys.stderr.write(
+                f"ERROR: Manifest v1 {path} has invalid libmpv_sha256: {kv['libmpv_sha256']!r}\n"
+            )
+            sys.exit(1)
+        actual_sha = hashlib.sha256(libmpv_path.read_bytes()).hexdigest().lower()
+        if actual_sha != expected_sha:
+            sys.stderr.write(
+                f"ERROR: libmpv_sha256 mismatch between {path} ({expected_sha}) and {libmpv_path} ({actual_sha})\n"
+            )
+            sys.exit(1)
     print(f"PASS: Companion DoVi capability manifest v1 verified: {path}")
 PY
   local manifest_rc=$?

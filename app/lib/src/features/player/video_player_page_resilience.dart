@@ -112,6 +112,24 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
         );
       }
     }
+    final directRef = _directMediaRef;
+    if (directRef != null) {
+      try {
+        final session = await _core.directResolvePlayback(
+          directRef.sourceId,
+          directRef.remoteId,
+        );
+        final uri = session.uri.trim();
+        if (uri.isNotEmpty) {
+          return (
+            uri: uri,
+            hasExplicitHeaders: false,
+            httpHeaders: null,
+            externalSubtitles: session.externalSubtitles,
+          );
+        }
+      } catch (_) {}
+    }
     if (widget.onResolveRouteEpisode != null) {
       final resolved = await widget.onResolveRouteEpisode!(
         widget.initialRouteIndex,
@@ -185,7 +203,7 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
     final hasExplicitHeaders = refreshedTarget?.hasExplicitHeaders ?? false;
     final refreshedHeaders = hasExplicitHeaders
         ? refreshedTarget?.httpHeaders
-        : widget.httpHeaders;
+        : _activeHttpHeaders;
     final refreshedExternalSubtitles = _mergeRefreshedExternalSubtitles(
       refreshedTarget?.externalSubtitles,
     );
@@ -216,6 +234,27 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
       return;
     }
     _activeStreamUri = refreshedUrl;
+    _activeHttpHeaders = refreshedHeaders;
+    final extraSubs = refreshedTarget?.externalSubtitles;
+    if (extraSubs != null && extraSubs.isNotEmpty) {
+      final seen = <String>{
+        for (final s in _sidecarSubs)
+          if (s.uri.trim().isNotEmpty) s.uri.trim().toLowerCase(),
+      };
+      _sidecarSubs = [
+        ..._sidecarSubs,
+        for (final s in extraSubs)
+          if (s.uri.trim().isNotEmpty && seen.add(s.uri.trim().toLowerCase())) s,
+      ];
+    }
+    final prevThumb = _liveThumbController;
+    final platform = _player.platform;
+    _liveThumbController = LiveThumbnailPreviewController(
+      uri: refreshedUrl,
+      httpHeaders: _activeHttpHeaders,
+      libmpvPath: platform is NativePlayer ? platform.nativeLibraryPath : null,
+    );
+    unawaited(prevThumb.dispose());
     _resetPlaybackRecoveryState();
     if (mounted && !_teardown.isDisposed) {
       final zh = Localizations.localeOf(context).languageCode.startsWith('zh');

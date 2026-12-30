@@ -277,7 +277,8 @@ class MpvDoviCapabilityProbe {
     bool? isAndroidOverride,
     Future<String?> Function()? manifestOverride,
   }) async {
-    if (!forceRefresh && _cached != null && manifestOverride == null) {
+    final canUseDefaultCache = channel == null && manifestOverride == null;
+    if (!forceRefresh && _cached != null && canUseDefaultCache) {
       return _cached!;
     }
     final isAndroid =
@@ -294,18 +295,14 @@ class MpvDoviCapabilityProbe {
       final parsed =
           MpvDoviBuildCapability.tryParse(raw) ??
           const MpvDoviBuildCapability.unknown();
-      if (manifestOverride == null) {
+      if (canUseDefaultCache && parsed.manifestPresent) {
         _cached = parsed;
       }
       return parsed;
     } on MissingPluginException {
-      const unknown = MpvDoviBuildCapability.unknown();
-      if (manifestOverride == null) _cached = unknown;
-      return unknown;
+      return const MpvDoviBuildCapability.unknown();
     } catch (_) {
-      const unknown = MpvDoviBuildCapability.unknown();
-      if (manifestOverride == null) _cached = unknown;
-      return unknown;
+      return const MpvDoviBuildCapability.unknown();
     }
   }
 }

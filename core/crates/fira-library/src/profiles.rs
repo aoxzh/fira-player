@@ -345,7 +345,7 @@ pub(crate) fn parse_blocked_source_ids(raw: &str) -> Vec<i64> {
         .unwrap_or_default()
 }
 
-/// 判断条目关联的媒体源是否至少存在一个未被屏蔽的源（多版本条目仅当全部文件都属于被屏蔽源时拒绝；无文件条目不因源 ACL 误伤）。
+/// 判断条目关联的媒体源是否至少存在一个已启用且未被屏蔽的源（多版本条目仅当全部文件都属于被屏蔽或已禁用源时拒绝；无文件条目不因源 ACL 误伤）。
 pub(crate) fn item_source_allowed_for_blocked_ids(
     conn: &Connection,
     item_id: i64,
@@ -356,26 +356,30 @@ pub(crate) fn item_source_allowed_for_blocked_ids(
     }
     let mut stmt = conn
         .prepare_cached(
-            "SELECT DISTINCT mf.source_id
+            "SELECT DISTINCT mf.source_id, s.enabled
              FROM media_item_file mif
              INNER JOIN media_file mf ON mf.id = mif.file_id
+             INNER JOIN source s ON s.id = mf.source_id
              WHERE mif.item_id = ?1
              UNION
-             SELECT DISTINCT mf.source_id
+             SELECT DISTINCT mf.source_id, s.enabled
              FROM media_item ep
              INNER JOIN media_item_file mif ON mif.item_id = ep.id
              INNER JOIN media_file mf ON mf.id = mif.file_id
+             INNER JOIN source s ON s.id = mf.source_id
              WHERE ep.parent_id = ?1",
         )
         .db()?;
     let rows = stmt
-        .query_map(params![item_id], |r| r.get::<_, i64>(0))
+        .query_map(params![item_id], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, i32>(1)? != 0))
+        })
         .db()?;
     let mut has_any = false;
     for row in rows {
-        let sid = row.db()?;
+        let (sid, enabled) = row.db()?;
         has_any = true;
-        if !blocked_source_ids.contains(&sid) {
+        if enabled && !blocked_source_ids.contains(&sid) {
             return Ok(true);
         }
     }
@@ -437,7 +441,7 @@ pub(crate) fn load_item_genres(conn: &Connection, item_id: i64) -> Result<Vec<St
     Ok(out)
 }
 
-/// 结合数据库内标签、所属剧集父级分级与档案禁用媒体源 ACL，判断条目是否允许指定家庭档案访问。
+/// 结合数据库内标签、私密 NSFW 标记、所属剧集父级分级与档案禁用媒体源 ACL，判断条目是否允许指定家庭档案访问。
 pub(crate) fn item_allowed_for_profile_in_db(
     conn: &Connection,
     profile: &UserProfile,
@@ -452,6 +456,26 @@ pub(crate) fn item_allowed_for_profile_in_db(
     if !profile.is_kids && profile.max_rating.is_none() {
         return Ok(true);
     }
+    let restricts_nsfw = profile.is_kids
+        || profile
+            .max_rating
+            .as_deref()
+            .and_then(ContentRatingTier::parse)
+            .is_some_and(|t| t < ContentRatingTier::AdultsOnly);
+    if restricts_nsfw {
+        let item_is_nsfw: i64 = conn
+            .query_row(
+                "SELECT COALESCE(is_nsfw, 0) FROM media_item WHERE id = ?1",
+                params![item_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .db()?
+            .unwrap_or(0);
+        if item_is_nsfw != 0 {
+            return Ok(false);
+        }
+    }
     let genres = load_item_genres(conn, item_id)?;
     if !item_allowed_for_profile(
         profile.is_kids,
@@ -462,19 +486,23 @@ pub(crate) fn item_allowed_for_profile_in_db(
         return Ok(false);
     }
     if let Some(pid) = parent_id {
-        let parent_overlay: Option<String> = conn
+        let parent_row: Option<(String, i64)> = conn
             .query_row(
-                "SELECT COALESCE(overlay_json, '') FROM media_item WHERE id = ?1",
+                "SELECT COALESCE(overlay_json, ''), COALESCE(is_nsfw, 0) FROM media_item WHERE id = ?1",
                 params![pid],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()
             .db()?;
+        let (parent_overlay, parent_is_nsfw) = parent_row.unwrap_or_else(|| (String::new(), 0));
+        if restricts_nsfw && parent_is_nsfw != 0 {
+            return Ok(false);
+        }
         let parent_genres = load_item_genres(conn, pid)?;
         if !item_allowed_for_profile(
             profile.is_kids,
             profile.max_rating.as_deref(),
-            parent_overlay.as_deref().unwrap_or(""),
+            &parent_overlay,
             &parent_genres,
         ) {
             return Ok(false);
@@ -2384,6 +2412,345 @@ mod tests {
             .get_media_detail_for_profile(movie_b.id, owner.id)
             .await
             .is_ok());
+
+        let _ = std::fs::remove_file(&db);
+        let _ = std::fs::remove_file(db.with_extension("sqlite-wal"));
+        let _ = std::fs::remove_file(db.with_extension("sqlite-shm"));
+    }
+
+    #[tokio::test]
+    async fn nsfw_items_and_blocked_or_disabled_multiversion_sources_enforce_profile_acl() {
+        use fira_scanner::filename::parse_video_filename;
+        use fira_scanner::{NfoKind, ParsedNfo, ScannedVideo};
+        use fira_types::{ErrorCode, HdrFormat, SourceConfig, SourceKind, VideoProbeInfo};
+        use fira_vfs::VfsPath;
+        use std::collections::BTreeMap;
+
+        let db = std::env::temp_dir().join(format!(
+            "fira_profile_nsfw_multiver_{}_{}.sqlite",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_file(&db);
+        let lib = Library::open(&db).expect("open db");
+
+        let owner = lib
+            .resolve_profile(DEFAULT_OWNER_PROFILE_UID)
+            .await
+            .expect("owner");
+        let kids = lib
+            .create_profile(CreateProfileInput {
+                name: "Kids".into(),
+                avatar_color: None,
+                is_kids: true,
+                max_rating: Some("PG".into()),
+                pin: None,
+            })
+            .await
+            .expect("kids");
+        let teen_r = lib
+            .create_profile(CreateProfileInput {
+                name: "MatureR".into(),
+                avatar_color: None,
+                is_kids: false,
+                max_rating: Some("R".into()),
+                pin: None,
+            })
+            .await
+            .expect("r-limited");
+        let adults_nc17 = lib
+            .create_profile(CreateProfileInput {
+                name: "AdultNC17".into(),
+                avatar_color: None,
+                is_kids: false,
+                max_rating: Some("NC-17".into()),
+                pin: None,
+            })
+            .await
+            .expect("nc17");
+
+        let make_src = |name: &str, enabled: bool, is_nsfw: bool| {
+            let mut cfg = SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: name.into(),
+                addresses: vec![format!("/{name}")],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled,
+                allow_insecure_tls: false,
+            };
+            cfg.set_is_nsfw(is_nsfw);
+            cfg
+        };
+        let src_blocked = lib
+            .add_source(make_src("BlockedHigh", true, false))
+            .await
+            .unwrap();
+        let src_allowed = lib
+            .add_source(make_src("AllowedLow", true, false))
+            .await
+            .unwrap();
+        let src_disabled = lib
+            .add_source(make_src("DisabledHigh", false, false))
+            .await
+            .unwrap();
+        let src_nsfw = lib
+            .add_source(make_src("PrivateNsfw", true, true))
+            .await
+            .unwrap();
+
+        lib.set_profile_blocked_sources(kids.id, vec![src_blocked.0])
+            .await
+            .unwrap();
+        lib.set_profile_blocked_sources(teen_r.id, vec![src_blocked.0])
+            .await
+            .unwrap();
+
+        // 1. Private NSFW movie + NSFW series/episode (clean overlay_json='{}', no mature genres)
+        lib.ingest_scanned_videos(
+            src_nsfw,
+            vec![
+                ScannedVideo {
+                    path: VfsPath::parse("PrivateFilm.2025.mp4").unwrap(),
+                    size: 1_000_000,
+                    mtime_ms: 100,
+                    parsed: parse_video_filename("PrivateFilm.2025.mp4", None),
+                    nfo: None,
+                    series_nfo: None,
+                    season_nfo: None,
+                    probe: None,
+                    external_subtitles: vec![],
+                    sidecar_poster: None,
+                    sidecar_backdrop: None,
+                    sidecar_clearlogo: None,
+                    sidecar_season_poster: None,
+                    sidecar_episode_thumb: None,
+                },
+                ScannedVideo {
+                    path: VfsPath::parse("PrivateShow/S01E01.mp4").unwrap(),
+                    size: 1_000_000,
+                    mtime_ms: 101,
+                    parsed: parse_video_filename("S01E01.mp4", Some("PrivateShow")),
+                    nfo: None,
+                    series_nfo: None,
+                    season_nfo: None,
+                    probe: None,
+                    external_subtitles: vec![],
+                    sidecar_poster: None,
+                    sidecar_backdrop: None,
+                    sidecar_clearlogo: None,
+                    sidecar_season_poster: None,
+                    sidecar_episode_thumb: None,
+                },
+            ],
+        )
+        .await
+        .unwrap();
+
+        let nsfw_items = lib
+            .list_nsfw_media(crate::NsfwLibraryFilter::default())
+            .await
+            .unwrap();
+        let nsfw_movie = nsfw_items
+            .iter()
+            .find(|m| m.summary.kind == MediaKind::Movie)
+            .expect("nsfw movie");
+        let nsfw_series = nsfw_items
+            .iter()
+            .find(|m| m.summary.kind == MediaKind::Series)
+            .expect("nsfw series");
+        let nsfw_series_detail = lib.get_media_detail(nsfw_series.summary.id).await.unwrap();
+        let nsfw_ep = &nsfw_series_detail.episodes[0];
+        // Clear is_nsfw on the episode alone to verify parent series is_nsfw inheritance also blocks Kids!
+        lib.set_item_nsfw(nsfw_ep.id, false).await.unwrap();
+
+        for blocked_prof in [kids.id, teen_r.id] {
+            for target_id in [nsfw_movie.summary.id, nsfw_series.summary.id, nsfw_ep.id] {
+                let err = lib
+                    .get_media_detail_for_profile(target_id, blocked_prof)
+                    .await
+                    .unwrap_err();
+                assert_eq!(err.code, ErrorCode::PermissionDenied);
+                let bundle_err = lib
+                    .load_playback_resolution_bundle(
+                        target_id,
+                        Some(blocked_prof),
+                        "active_profile",
+                        false,
+                    )
+                    .await
+                    .unwrap_err();
+                assert_eq!(bundle_err.code, ErrorCode::PermissionDenied);
+            }
+        }
+        // Owner and NC-17 (AdultsOnly) profiles can still access NSFW items.
+        assert!(lib
+            .get_media_detail_for_profile(nsfw_movie.summary.id, owner.id)
+            .await
+            .is_ok());
+        assert!(lib
+            .get_media_detail_for_profile(nsfw_movie.summary.id, adults_nc17.id)
+            .await
+            .is_ok());
+
+        // 2. Multi-version Movie with higher-scoring DV P5 on BLOCKED source, higher-scoring on DISABLED source,
+        //    and lower-scoring DV P8.1 on ALLOWED enabled source.
+        let shared_nfo = || {
+            Some(ParsedNfo {
+                kind: Some(NfoKind::Movie),
+                title: Some("MultiVerACL".into()),
+                year: Some(2025),
+                tmdb_id: Some(919_293),
+                ..Default::default()
+            })
+        };
+        lib.ingest_scanned_videos(
+            src_blocked,
+            vec![ScannedVideo {
+                path: VfsPath::parse("MultiVerACL/BDMV/index.bdmv").unwrap(),
+                size: 50_000_000_000,
+                mtime_ms: 200,
+                parsed: parse_video_filename("MultiVerACL.2025.2160p.DV.mkv", None),
+                nfo: shared_nfo(),
+                series_nfo: None,
+                season_nfo: None,
+                probe: Some(VideoProbeInfo {
+                    container: "bdmv".into(),
+                    duration_ms: 7_200_000,
+                    video_codec: Some("hevc".into()),
+                    width: Some(3840),
+                    height: Some(2160),
+                    hdr: HdrFormat::DolbyVision,
+                    dv_profile: Some(5),
+                    dv_compat_id: Some(0),
+                    ..Default::default()
+                }),
+                external_subtitles: vec![],
+                sidecar_poster: None,
+                sidecar_backdrop: None,
+                sidecar_clearlogo: None,
+                sidecar_season_poster: None,
+                sidecar_episode_thumb: None,
+            }],
+        )
+        .await
+        .unwrap();
+        lib.ingest_scanned_videos(
+            src_disabled,
+            vec![ScannedVideo {
+                path: VfsPath::parse("MultiVerACL.2025.2160p.Disabled.mkv").unwrap(),
+                size: 40_000_000_000,
+                mtime_ms: 201,
+                parsed: parse_video_filename("MultiVerACL.2025.2160p.mkv", None),
+                nfo: shared_nfo(),
+                series_nfo: None,
+                season_nfo: None,
+                probe: Some(VideoProbeInfo {
+                    container: "mkv".into(),
+                    duration_ms: 7_200_000,
+                    video_codec: Some("hevc".into()),
+                    width: Some(3840),
+                    height: Some(2160),
+                    hdr: HdrFormat::DolbyVision,
+                    dv_profile: Some(7),
+                    dv_compat_id: Some(6),
+                    ..Default::default()
+                }),
+                external_subtitles: vec![],
+                sidecar_poster: None,
+                sidecar_backdrop: None,
+                sidecar_clearlogo: None,
+                sidecar_season_poster: None,
+                sidecar_episode_thumb: None,
+            }],
+        )
+        .await
+        .unwrap();
+        lib.ingest_scanned_videos(
+            src_allowed,
+            vec![ScannedVideo {
+                path: VfsPath::parse("MultiVerACL.2025.1080p.Allowed.mkv").unwrap(),
+                size: 8_000_000_000,
+                mtime_ms: 202,
+                parsed: parse_video_filename("MultiVerACL.2025.1080p.mkv", None),
+                nfo: shared_nfo(),
+                series_nfo: None,
+                season_nfo: None,
+                probe: Some(VideoProbeInfo {
+                    container: "mkv".into(),
+                    duration_ms: 7_200_000,
+                    video_codec: Some("hevc".into()),
+                    width: Some(1920),
+                    height: Some(1080),
+                    hdr: HdrFormat::DolbyVision,
+                    dv_profile: Some(8),
+                    dv_compat_id: Some(1),
+                    ..Default::default()
+                }),
+                external_subtitles: vec![],
+                sidecar_poster: None,
+                sidecar_backdrop: None,
+                sidecar_clearlogo: None,
+                sidecar_season_poster: None,
+                sidecar_episode_thumb: None,
+            }],
+        )
+        .await
+        .unwrap();
+
+        let mv = lib
+            .list_media(Some(MediaKind::Movie), 20, 0)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|m| m.title == "MultiVerACL")
+            .expect("multi-version movie");
+
+        // Kids has src_blocked blocked -> get_media_detail_for_profile & playback bundle MUST
+        // skip BOTH src_blocked AND src_disabled, selecting src_allowed with P8.1 (8, 1)!
+        let kids_detail = lib
+            .get_media_detail_for_profile(mv.id, kids.id)
+            .await
+            .expect("kids allowed version");
+        assert_eq!(kids_detail.source_id, Some(src_allowed));
+        assert_eq!(
+            kids_detail.file_path.as_deref(),
+            Some("MultiVerACL.2025.1080p.Allowed.mkv")
+        );
+        assert_eq!(kids_detail.dv_profile, Some(8));
+        assert_eq!(kids_detail.dv_compat_id, Some(1));
+
+        let kids_bundle = lib
+            .load_playback_resolution_bundle(mv.id, Some(kids.id), "active_profile", false)
+            .await
+            .expect("kids bundle");
+        assert_eq!(kids_bundle.detail.source_id, Some(src_allowed));
+        assert_eq!(kids_bundle.detail.dv_profile, Some(8));
+        assert_eq!(kids_bundle.detail.dv_compat_id, Some(1));
+
+        // Blocking src_allowed as well leaves only blocked + disabled sources -> PermissionDenied!
+        lib.set_profile_blocked_sources(kids.id, vec![src_blocked.0, src_allowed.0])
+            .await
+            .unwrap();
+        let err_all_blocked = lib
+            .get_media_detail_for_profile(mv.id, kids.id)
+            .await
+            .unwrap_err();
+        assert_eq!(err_all_blocked.code, ErrorCode::PermissionDenied);
+
+        // Owner sees enabled src_blocked (P5), NOT disabled src_disabled.
+        let mut cfg_blocked = lib.get_source(src_blocked).await.unwrap().config;
+        cfg_blocked.enabled = false;
+        lib.update_source(cfg_blocked).await.unwrap();
+        let owner_detail = lib
+            .get_media_detail_for_profile(mv.id, owner.id)
+            .await
+            .expect("owner detail skips disabled sources");
+        assert_eq!(owner_detail.source_id, Some(src_allowed));
+        assert_eq!(owner_detail.dv_profile, Some(8));
+        assert_eq!(owner_detail.dv_compat_id, Some(1));
 
         let _ = std::fs::remove_file(&db);
         let _ = std::fs::remove_file(db.with_extension("sqlite-wal"));

@@ -23,7 +23,7 @@ extension _VideoPlayerRecovery on _VideoPlayerPageState {
       );
       await _androidMedia3!.open(
         uri: _activeStreamUri,
-        httpHeaders: widget.httpHeaders,
+        httpHeaders: _activeHttpHeaders,
         start: resumePos,
         autoPlay: _desiredPlaying,
         externalSubtitles: _mergedExternalSubtitles,
@@ -50,13 +50,15 @@ extension _VideoPlayerRecovery on _VideoPlayerPageState {
       isMounted: () => mounted,
       isDisposed: () => _teardown.isDisposed,
       teardown: _teardown,
-      httpHeaders: widget.httpHeaders,
+      httpHeaders: _activeHttpHeaders,
       opticalDisc: widget.opticalDisc,
       bluraySettings: ref.read(blurayMenuSettingsProvider),
       subtitleStyle: ref.read(subtitleStyleConfigProvider),
       startFromBeginning: false,
       deferExternalSubtitleMount: true,
       preserveNativeHdrSurfaceProps: _isAndroidMpvHdrActive,
+      preservePcNativeHdrSurfaceProps: _isPcNativeHdrActive,
+      preserveAdrenoHdrComputePeak: _isPcNativeHdrAdreno,
     );
   }
 
@@ -93,12 +95,15 @@ extension _VideoPlayerRecovery on _VideoPlayerPageState {
       isMounted: () => mounted,
       isDisposed: () => _teardown.isDisposed,
       teardown: _teardown,
-      httpHeaders: widget.httpHeaders,
+      httpHeaders: _activeHttpHeaders,
       opticalDisc: widget.opticalDisc,
       bluraySettings: ref.read(blurayMenuSettingsProvider),
       subtitleStyle: ref.read(subtitleStyleConfigProvider),
       startFromBeginning: false,
       deferExternalSubtitleMount: true,
+      preserveNativeHdrSurfaceProps: _isAndroidMpvHdrActive,
+      preservePcNativeHdrSurfaceProps: _isPcNativeHdrActive,
+      preserveAdrenoHdrComputePeak: _isPcNativeHdrAdreno,
     );
     if (mounted && !_teardown.isDisposed) {
       _showTransient(

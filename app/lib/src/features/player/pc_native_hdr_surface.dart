@@ -1,154 +1,43 @@
-// PC (Windows / macOS / Linux) native `vo=gpu-next` True 10-bit HDR & Dolby Vision surface bridge.
+// PC (Windows / macOS / Linux) native HDR10/EDR & Dolby Vision surface bridge.
 //
 // Communicates with the host runner's `dev.fira.player/native_hdr_surface` MethodChannel to attach
-// a native child rendering surface beneath Flutter's composited UI overlay:
-// - Windows: `WS_CHILD | WS_CLIPSIBLINGS | WS_DISABLED` HWND inside FlutterView (DComp + D3D11 PQ HDR)
-// - macOS:   `NSView` backed by `CAMetalLayer` (`wantsExtendedDynamicRangeContent = true`)
-// - Linux:   X11 native child window when running under X11 (safely returns unsupported on Wayland)
-//
-// Once attached, the returned native handle (`wid`) is bound directly to the existing `media_kit`
-// `NativePlayer` (`vo=gpu-next`, `target-colorspace-hint=yes`, `target-contrast=inf`), preserving
-// 100% of libmpv's libass subtitles, Anime4K shaders, Blu-ray menus, audio filters & telemetry.
+// a native rendering surface beneath Flutter's composited UI overlay:
+// - Windows (`wid` mode, `d3d11`): `WS_CHILD | WS_CLIPSIBLINGS | WS_DISABLED` HWND inside FlutterView
+//   driven by `vo=gpu-next` + `target-colorspace-hint=yes` (DComp + D3D11 PQ HDR10)
+// - macOS (`render_api` mode, `macos_edr_gl`): 16-bit float `CAOpenGLLayer` (`wantsExtendedDynamicRangeContent`)
+//   beneath a transparent `FlutterView` driven by `vo=libmpv` + `mpv_render_context` (`videotoolbox-gl`)
+// - Linux Wayland (`render_api` mode, `wayland_cm_egl`): 10-bit/FP16 `wl_subsurface` (`place_below`) +
+//   `wp_color_management_v1` (PQ BT.2020) driven by `vo=libmpv` + `mpv_render_context` (`libmpv_gpu_next`)
 
 import 'dart:async' show unawaited;
 import 'dart:io' show Platform;
 
-import 'package:flutter/foundation.dart' show immutable, kIsWeb;
-import 'package:flutter/services.dart' show MethodChannel, MissingPluginException;
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/services.dart'
+    show MethodCall, MethodChannel, MissingPluginException;
 import 'package:media_kit/media_kit.dart';
 
+import 'pc_native_hdr_types.dart';
 import 'player_engine.dart';
+import 'player_video_dsp.dart';
 
-/// Native desktop HDR surface capabilities reported by the host platform runner.
-@immutable
-class PcNativeHdrSurfaceAttachment {
-  const PcNativeHdrSurfaceAttachment({
-    required this.wid,
-    required this.backend,
-    this.hdrDisplayActive = false,
-    this.hdrSupported = false,
-    this.acmActive = false,
-    this.sdrWhiteNits = 0.0,
-    this.maxLuminanceNits = 0.0,
-    this.isQualcommAdreno = false,
-  });
+export 'pc_native_hdr_types.dart';
 
-  /// Native window / view handle passed to libmpv `--wid`.
-  final int wid;
-
-  /// Host graphics backend hint (`d3d11`, `metal`, `x11`).
-  final String backend;
-
-  /// Whether the active desktop monitor currently has OS HDR / EDR enabled.
-  final bool hdrDisplayActive;
-
-  /// Whether the active monitor supports OS HDR activation.
-  final bool hdrSupported;
-
-  /// Whether Windows 11 24H2 ACM / WCG is active without HDR.
-  final bool acmActive;
-
-  /// Windows SDR white level in nits when HDR is active (0 if unavailable).
-  final double sdrWhiteNits;
-
-  /// Reported peak display luminance in nits (0 if unavailable).
-  final double maxLuminanceNits;
-
-  /// True on Qualcomm Adreno Windows-on-ARM GPUs where per-frame dynamic LUT churn stalls.
-  final bool isQualcommAdreno;
-}
-
-/// Per-monitor Windows CCD (`DisplayConfig`) HDR capability & luminance state.
-@immutable
-class WindowsHdrCapability {
-  const WindowsHdrCapability({
-    this.supported = false,
-    this.active = false,
-    this.acmActive = false,
-    this.sdrWhiteNits = 0.0,
-    this.maxLuminanceNits = 0.0,
-  });
-
-  factory WindowsHdrCapability.fromMap(Map<dynamic, dynamic> raw) {
-    final sdrRaw = (raw['sdrWhiteNits'] as num?)?.toDouble() ?? 0.0;
-    final maxRaw = (raw['maxLuminanceNits'] as num?)?.toDouble() ?? 0.0;
-    return WindowsHdrCapability(
-      supported: raw['supported'] == true,
-      active: raw['active'] == true,
-      acmActive: raw['acmActive'] == true,
-      sdrWhiteNits: (sdrRaw.isFinite && sdrRaw > 0.0) ? sdrRaw : 0.0,
-      maxLuminanceNits: (maxRaw.isFinite && maxRaw > 0.0) ? maxRaw : 0.0,
-    );
-  }
-
-  final bool supported;
-  final bool active;
-  final bool acmActive;
-  final double sdrWhiteNits;
-  final double maxLuminanceNits;
-
-  @override
-  bool operator ==(Object other) =>
-      other is WindowsHdrCapability &&
-      other.supported == supported &&
-      other.active == active &&
-      other.acmActive == acmActive &&
-      other.sdrWhiteNits == sdrWhiteNits &&
-      other.maxLuminanceNits == maxLuminanceNits;
-
-  @override
-  int get hashCode =>
-      Object.hash(supported, active, acmActive, sdrWhiteNits, maxLuminanceNits);
-}
-
-/// Result returned when toggling Windows system HDR on the active monitor.
-@immutable
-class WindowsHdrToggleResult {
-  const WindowsHdrToggleResult({
-    this.ok = false,
-    this.active = false,
-    this.changed = false,
-    this.strategy = 'unknown',
-    this.sdrWhiteNits = 0.0,
-  });
-
-  factory WindowsHdrToggleResult.fromMap(Map<dynamic, dynamic> raw) {
-    final sdrRaw = (raw['sdrWhiteNits'] as num?)?.toDouble() ?? 0.0;
-    return WindowsHdrToggleResult(
-      ok: raw['ok'] == true,
-      active: raw['active'] == true,
-      changed: raw['changed'] == true,
-      strategy: (raw['strategy'] as String?) ?? 'unknown',
-      sdrWhiteNits: (sdrRaw.isFinite && sdrRaw > 0.0) ? sdrRaw : 0.0,
-    );
-  }
-
-  final bool ok;
-  final bool active;
-  final bool changed;
-  final String strategy;
-  final double sdrWhiteNits;
-
-  @override
-  bool operator ==(Object other) =>
-      other is WindowsHdrToggleResult &&
-      other.ok == ok &&
-      other.active == active &&
-      other.changed == changed &&
-      other.strategy == strategy &&
-      other.sdrWhiteNits == sdrWhiteNits;
-
-  @override
-  int get hashCode => Object.hash(ok, active, changed, strategy, sdrWhiteNits);
-}
-
-/// Controller for the PC native `vo=gpu-next` HDR child surface and Windows
-/// automatic per-monitor HDR activation/restore.
+/// Controller for the PC native HDR surface and Windows automatic per-monitor
+/// HDR activation/restore.
 class PcNativeHdrSurfaceController {
   PcNativeHdrSurfaceController({
     MethodChannel? channel,
     this._isWindowsOverride,
-  }) : _channel = channel ?? _defaultChannel;
+    this._isDesktopOverride,
+    this.onHdrCapabilityChanged,
+    this.setPropertyOverride,
+  }) : _channel = channel ?? _defaultChannel {
+    if (onHdrCapabilityChanged != null) {
+      _channel.setMethodCallHandler(_handleIncomingCall);
+      _registeredCallbackHandler = true;
+    }
+  }
 
   static const MethodChannel _defaultChannel = MethodChannel(
     'dev.fira.player/native_hdr_surface',
@@ -156,20 +45,74 @@ class PcNativeHdrSurfaceController {
 
   final MethodChannel _channel;
   final bool? _isWindowsOverride;
+  final bool? _isDesktopOverride;
+  final void Function(DesktopHdrCapability cap)? onHdrCapabilityChanged;
+  final MpvPropertySetter? setPropertyOverride;
   PcNativeHdrSurfaceAttachment? _attachment;
   bool _disposed = false;
   bool _enabledWindowsHdr = false;
+  bool _hdrOutputVerified = false;
+  bool _registeredCallbackHandler = false;
   double _lastSdrWhiteNits = 0.0;
 
   PcNativeHdrSurfaceAttachment? get attachment => _attachment;
   bool get isAttached => _attachment != null && !_disposed;
   bool get enabledWindowsHdr => _enabledWindowsHdr;
+  bool get hdrOutputVerified => _hdrOutputVerified && isAttached;
   double get lastSdrWhiteNits => _lastSdrWhiteNits;
 
   bool get _isWindows => _isWindowsOverride ?? (!kIsWeb && Platform.isWindows);
+  bool get _isDesktop =>
+      _isDesktopOverride ?? (_isWindowsOverride == true || isDesktopPlatform);
 
   static bool get isDesktopPlatform =>
       !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+
+  Future<dynamic> _handleIncomingCall(MethodCall call) async {
+    if (_disposed) return null;
+    if (call.method == 'onHdrCapabilityChanged' && call.arguments is Map) {
+      final cap = DesktopHdrCapability.fromMap(call.arguments as Map);
+      if (cap.sdrWhiteNits > 0.0) {
+        _lastSdrWhiteNits = cap.sdrWhiteNits;
+      }
+      final prev = _attachment;
+      if (prev != null) {
+        _attachment = PcNativeHdrSurfaceAttachment(
+          wid: prev.wid,
+          backend: cap.backend.isNotEmpty ? cap.backend : prev.backend,
+          renderMode: cap.renderMode.isNotEmpty ? cap.renderMode : prev.renderMode,
+          bitDepth: prev.bitDepth,
+          protocol: cap.protocol ?? prev.protocol,
+          hdrDisplayActive: cap.active,
+          hdrSupported: cap.supported,
+          acmActive: cap.acmActive,
+          sdrWhiteNits: cap.sdrWhiteNits > 0.0 ? cap.sdrWhiteNits : prev.sdrWhiteNits,
+          maxLuminanceNits:
+              cap.maxLuminanceNits > 0.0 ? cap.maxLuminanceNits : prev.maxLuminanceNits,
+          isQualcommAdreno: prev.isQualcommAdreno,
+        );
+      }
+      onHdrCapabilityChanged?.call(cap);
+    }
+    return null;
+  }
+
+  /// Extracts `(mpvHandle, libmpvPath)` from a live `media_kit` `NativePlayer`
+  /// for macOS EDR and Linux Wayland `mpv_render_context` (`render_api`) attach.
+  static Future<({int handle, String libmpvPath})?> resolvePlayerRenderApiParams(
+    Player player,
+  ) async {
+    final platform = player.platform;
+    if (platform is! NativePlayer) return null;
+    try {
+      final handle = await player.handle;
+      final path = platform.nativeLibraryPath.trim();
+      if (handle == 0 || path.isEmpty) return null;
+      return (handle: handle, libmpvPath: path);
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// Computes a comfortable live HDR subtitle luminance multiplier (`0.5..1.0`)
   /// using the Windows SDR white level relative to ITU-R BT.2408 (203 nits).
@@ -293,23 +236,71 @@ class PcNativeHdrSurfaceController {
     return props;
   }
 
-  /// Queries per-monitor Windows HDR capability, ACM state, and SDR white level.
-  Future<WindowsHdrCapability> queryHdrCapability() async {
-    if (!_isWindows) return const WindowsHdrCapability();
+  /// Pure property builder configuring libmpv's `vo=libmpv` (`mpv_render_context`)
+  /// for macOS 16-bit float EDR (`macos_edr_gl`) and Linux Wayland
+  /// `wp_color_management_v1` (`wayland_cm_egl`) native PQ HDR10 output.
+  ///
+  /// Preserves user `mpv.conf` overrides except `wid` and `vo` (which must
+  /// remain `libmpv` for `mpv_render_context`).
+  static Map<String, String> buildRenderApiHdrMpvProperties({
+    required PcNativeHdrSurfaceAttachment attachment,
+    required PlayerEngineSettings settings,
+    bool hdrOutputEnabled = true,
+    String primaries = 'bt.2020',
+    String transfer = 'pq',
+    double? maxLuminanceNits,
+  }) {
+    final hdrActive = hdrOutputEnabled && attachment.hdrDisplayActive;
+    final rawPeak = maxLuminanceNits ?? attachment.maxLuminanceNits;
+    final peakProp = (rawPeak.isFinite && rawPeak >= 100.0)
+        ? rawPeak.round().clamp(100, 10000).toString()
+        : 'auto';
+    final props = <String, String>{
+      'vo': 'libmpv',
+      'target-contrast': 'inf',
+      'vid': 'auto',
+      'osc': 'no',
+      'input-vo-keyboard': 'no',
+      'input-default-bindings': 'no',
+      'input-cursor': 'no',
+      if (hdrActive) ...<String, String>{
+        'target-prim': primaries,
+        'target-trc': transfer,
+        'target-peak': peakProp,
+        'icc-profile-auto': 'no',
+        'icc-profile': '',
+      } else ...<String, String>{
+        'target-prim': 'auto',
+        'target-trc': 'auto',
+        'target-peak': 'auto',
+      },
+    };
+    final custom = parseCustomMpvConf(settings.customMpvConf);
+    for (final entry in custom.entries) {
+      if (entry.key == 'wid' || entry.key == 'vo') continue;
+      props[entry.key] = entry.value;
+    }
+    return props;
+  }
+
+  /// Queries per-monitor desktop HDR capability across Windows (CCD), macOS (EDR),
+  /// and Linux Wayland (`wp_color_management_v1`).
+  Future<DesktopHdrCapability> queryHdrCapability() async {
+    if (!_isDesktop) return const DesktopHdrCapability();
     try {
       final raw = await _channel.invokeMapMethod<String, dynamic>(
         'queryHdrCapability',
       );
-      if (raw == null) return const WindowsHdrCapability();
-      final cap = WindowsHdrCapability.fromMap(raw);
+      if (raw == null) return const DesktopHdrCapability();
+      final cap = DesktopHdrCapability.fromMap(raw);
       if (cap.sdrWhiteNits > 0.0) {
         _lastSdrWhiteNits = cap.sdrWhiteNits;
       }
       return cap;
     } on MissingPluginException {
-      return const WindowsHdrCapability();
+      return const DesktopHdrCapability();
     } catch (_) {
-      return const WindowsHdrCapability();
+      return const DesktopHdrCapability();
     }
   }
 
@@ -511,39 +502,58 @@ class PcNativeHdrSurfaceController {
     );
   }
 
-  /// Requests the desktop host runner to create and mount the native HDR child surface.
-  /// Returns `null` when the platform/session does not support native embedding (e.g. Wayland or tests).
+  /// Requests the desktop host runner to create and mount the native HDR surface.
+  ///
+  /// On Windows (`wid` mode), requires a non-zero `wid`. On macOS/Linux
+  /// (`render_api` mode), passes [mpvHandle] & [libmpvPath] and accepts `wid == 0`.
+  /// Returns `null` when the platform/session does not support native HDR.
   Future<PcNativeHdrSurfaceAttachment?> attach({
     int width = 1280,
     int height = 720,
     bool hdrEnabled = true,
+    int? mpvHandle,
+    String? libmpvPath,
   }) async {
-    if (_disposed || !isDesktopPlatform) return null;
+    if (_disposed || !_isDesktop) return null;
     try {
-      final raw = await _channel.invokeMapMethod<String, dynamic>('attach', {
+      final args = <String, dynamic>{
         'width': width.clamp(1, 16384),
         'height': height.clamp(1, 16384),
         'hdrEnabled': hdrEnabled,
-      });
+        if (mpvHandle != null && mpvHandle != 0) 'mpvHandle': mpvHandle,
+        if (libmpvPath != null && libmpvPath.isNotEmpty)
+          'libmpvPath': libmpvPath,
+      };
+      final raw = await _channel.invokeMapMethod<String, dynamic>(
+        'attach',
+        args,
+      );
       if (raw == null || raw['supported'] != true) return null;
+      final renderMode = (raw['renderMode'] as String?)?.trim() ?? 'wid';
       final wid = (raw['wid'] as num?)?.toInt() ?? 0;
-      if (wid == 0) return null;
+      if (renderMode != 'render_api' && wid == 0) return null;
       final sdrRaw = (raw['sdrWhiteNits'] as num?)?.toDouble() ?? 0.0;
       final sdrWhiteNits = (sdrRaw.isFinite && sdrRaw > 0.0) ? sdrRaw : 0.0;
       if (sdrWhiteNits > 0.0) {
         _lastSdrWhiteNits = sdrWhiteNits;
       }
+      final maxRaw = (raw['maxLuminanceNits'] as num?)?.toDouble() ?? 0.0;
+      final protoRaw = raw['protocol']?.toString().trim();
       final att = PcNativeHdrSurfaceAttachment(
         wid: wid,
         backend: (raw['backend'] as String?) ?? 'auto',
+        renderMode: renderMode,
+        bitDepth: (raw['bitDepth'] as num?)?.toInt() ?? 0,
+        protocol: (protoRaw != null && protoRaw.isNotEmpty) ? protoRaw : null,
         hdrDisplayActive: raw['hdrDisplayActive'] == true,
         hdrSupported: raw['hdrSupported'] == true,
         acmActive: raw['acmActive'] == true,
         sdrWhiteNits: sdrWhiteNits,
-        maxLuminanceNits: (raw['maxLuminanceNits'] as num?)?.toDouble() ?? 0.0,
+        maxLuminanceNits: (maxRaw.isFinite && maxRaw > 0.0) ? maxRaw : 0.0,
         isQualcommAdreno: raw['isQualcommAdreno'] == true,
       );
       _attachment = att;
+      _hdrOutputVerified = att.hdrDisplayActive && hdrEnabled;
       return att;
     } on MissingPluginException {
       return null;
@@ -552,29 +562,65 @@ class PcNativeHdrSurfaceController {
     }
   }
 
-  /// Binds an attached native surface (`wid`) directly to the live `media_kit` `NativePlayer`.
+  Future<bool> _setMpvProp(Player player, String key, String value) async {
+    final override = setPropertyOverride;
+    if (override != null) {
+      try {
+        await override(key, value);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+    final platform = player.platform;
+    if (platform is! NativePlayer) return false;
+    try {
+      await platform.setProperty(key, value);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Binds an attached native surface directly to the live `media_kit` `NativePlayer`.
+  ///
+  /// - In `'wid'` mode (Windows D3D11): sets `vo=null`, configures `wid`/`gpu-api`,
+  ///   then activates `vo=gpu-next`.
+  /// - In `'render_api'` mode (macOS EDR / Linux Wayland): configures `vo=libmpv`
+  ///   color-space properties without resetting `vo=null` (which would detach the
+  ///   active `mpv_render_context`).
   Future<bool> bindToPlayer(
     Player player, {
     required PlayerEngineSettings settings,
+    bool hdrOutputEnabled = true,
   }) async {
     final att = _attachment;
     if (att == null || _disposed) return false;
-    final platform = player.platform;
-    if (platform is! NativePlayer) return false;
-    final props = buildNativeHdrMpvProperties(
-      attachment: att,
-      settings: settings,
-    );
+    final hasOverride = setPropertyOverride != null;
+    if (!hasOverride && player.platform is! NativePlayer) return false;
     try {
-      // Order matters: set wid & gpu-api before activating vo=gpu-next.
-      await platform.setProperty('vo', 'null');
-      for (final entry in props.entries) {
-        if (entry.key == 'vo') continue;
-        try {
-          await platform.setProperty(entry.key, entry.value);
-        } catch (_) {}
+      if (att.isRenderApi) {
+        final props = buildRenderApiHdrMpvProperties(
+          attachment: att,
+          settings: settings,
+          hdrOutputEnabled: hdrOutputEnabled,
+        );
+        for (final entry in props.entries) {
+          await _setMpvProp(player, entry.key, entry.value);
+        }
+      } else {
+        final props = buildNativeHdrMpvProperties(
+          attachment: att,
+          settings: settings,
+        );
+        // Order matters: set wid & gpu-api before activating vo=gpu-next.
+        await _setMpvProp(player, 'vo', 'null');
+        for (final entry in props.entries) {
+          if (entry.key == 'vo') continue;
+          await _setMpvProp(player, entry.key, entry.value);
+        }
+        await _setMpvProp(player, 'vo', props['vo'] ?? 'gpu-next');
       }
-      await platform.setProperty('vo', props['vo'] ?? 'gpu-next');
       if (player.platform != null &&
           !(player.platform!.videoControllerCompleter.isCompleted)) {
         player.platform!.videoControllerCompleter.complete();
@@ -583,6 +629,69 @@ class PcNativeHdrSurfaceController {
     } catch (_) {
       return false;
     }
+  }
+
+  /// Dynamically configures native HDR/SDR color description on macOS EDR /
+  /// Linux Wayland `wp_color_management_v1` (safe no-op returning `true` on Windows),
+  /// and updates `render_api` libmpv target properties when [player] is provided.
+  Future<bool> configureHdrOutput({
+    required bool enabled,
+    String? primaries,
+    String? transfer,
+    double? maxLuminanceNits,
+    double? maxCll,
+    double? maxFall,
+    Player? player,
+    PlayerEngineSettings? settings,
+  }) async {
+    final att = _attachment;
+    if (!isAttached || att == null) return false;
+    bool ok = false;
+    try {
+      final args = <String, dynamic>{
+        'enabled': enabled,
+        if (primaries != null && primaries.isNotEmpty) 'primaries': primaries,
+        if (transfer != null && transfer.isNotEmpty) 'transfer': transfer,
+        if (maxLuminanceNits != null &&
+            maxLuminanceNits.isFinite &&
+            maxLuminanceNits > 0)
+          'maxLuminanceNits': maxLuminanceNits,
+        if (maxCll != null && maxCll.isFinite && maxCll > 0) 'maxCll': maxCll,
+        if (maxFall != null && maxFall.isFinite && maxFall > 0)
+          'maxFall': maxFall,
+      };
+      ok = (await _channel.invokeMethod<bool>('configureHdrOutput', args)) ==
+          true;
+    } on MissingPluginException {
+      ok = false;
+    } catch (_) {
+      ok = false;
+    }
+    _hdrOutputVerified = ok && enabled && att.hdrDisplayActive;
+    if (player != null && att.isRenderApi && !_disposed) {
+      final effectiveEnabled = ok && enabled;
+      final props = buildRenderApiHdrMpvProperties(
+        attachment: att,
+        settings: settings ?? const PlayerEngineSettings(),
+        hdrOutputEnabled: effectiveEnabled,
+        primaries: primaries ?? 'bt.2020',
+        transfer: transfer ?? 'pq',
+        maxLuminanceNits: maxLuminanceNits,
+      );
+      for (final key in const [
+        'target-prim',
+        'target-trc',
+        'target-peak',
+        'icc-profile-auto',
+        'icc-profile',
+      ]) {
+        final v = props[key];
+        if (v != null) {
+          await _setMpvProp(player, key, v);
+        }
+      }
+    }
+    return ok;
   }
 
   /// Updates the native child surface rect (physical pixels inside the Flutter view).
@@ -661,26 +770,38 @@ class PcNativeHdrSurfaceController {
     } catch (_) {}
   }
 
-  /// Safely detaches libmpv from `--wid` before destroying the native child surface
+  /// Safely detaches libmpv from the native surface (`wid` or `mpv_render_context`)
   /// and restores Windows system HDR when this controller enabled it.
   Future<void> detachFromPlayer(Player? player) async {
     if (_disposed) return;
     _disposed = true;
-    final hadAttachment = _attachment != null;
-    if (hadAttachment) {
-      final platform = player?.platform;
-      if (platform is NativePlayer) {
+    _hdrOutputVerified = false;
+    if (_registeredCallbackHandler) {
+      _registeredCallbackHandler = false;
+      try {
+        _channel.setMethodCallHandler(null);
+      } catch (_) {}
+    }
+    final att = _attachment;
+    _attachment = null;
+    if (att != null) {
+      if (att.isRenderApi) {
+        // Free native mpv_render_context FIRST while the mpv handle is alive.
         try {
-          await platform.setProperty('vo', 'null');
+          await _channel.invokeMethod<void>('detach');
         } catch (_) {}
+        if (player != null) {
+          await _setMpvProp(player, 'vo', 'null');
+        }
+      } else {
+        if (player != null) {
+          await _setMpvProp(player, 'vo', 'null');
+          await _setMpvProp(player, 'wid', '0');
+        }
         try {
-          await platform.setProperty('wid', '0');
+          await _channel.invokeMethod<void>('detach');
         } catch (_) {}
       }
-      _attachment = null;
-      try {
-        await _channel.invokeMethod<void>('detach');
-      } catch (_) {}
     }
     if (_enabledWindowsHdr) {
       await restoreWindowsHdr();

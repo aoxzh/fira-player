@@ -44,3 +44,7 @@ All Rust workspace and `fira-node` dependencies are audited via `core/deny.toml`
 - **media_kit / media_kit_video** — MIT
 - **window_manager** (desktop mini-window & always-on-top controls) — MIT
 - **Anime4K** (GLSL real-time upscaling shaders) — MIT
+
+## Vendored Platform Protocols
+
+- **wayland-protocols (`color-management-v1` / `wp_color_management_v1`)** — MIT (Freedesktop `wayland-protocols`, `staging/color-management/color-management-v1.xml`; pre-generated C client protocol bindings vendored at `app/linux/runner/protocols/color-management-v1-client-protocol.h` and `app/linux/runner/protocols/color-management-v1-client-protocol.c` for Linux Wayland native HDR10 output, retaining the verbatim upstream copyright and MIT permission notice).

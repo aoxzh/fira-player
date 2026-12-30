@@ -762,7 +762,10 @@ Future<bool> dispatchFiraDeepLinkInContainer(
       final activeProfileId =
           (activeProfile != null && activeProfile.id > 0) ? activeProfile.id : 1;
       try {
-        final resolved = await core.resolvePlayback(matched.id);
+        final resolved = await core.resolvePlayback(
+          matched.id,
+          profileId: activeProfileId,
+        );
         if (resolved != null) {
           target = resolved.copyWith(
             profileId: resolved.profileId ?? activeProfileId,

@@ -1,0 +1,525 @@
+// SPDX-License-Identifier: MPL-2.0
+// Desktop native HDR (`d3d11` / `macos_edr_gl` / `wayland_cm_egl`), Windows
+// Auto-HDR activation, live telemetry decoration, and post-open HDR/DV
+// auto-escalation helpers split out of `video_player_page_*.dart`.
+
+part of 'video_player_page.dart';
+
+extension _VideoPlayerDesktopHdr on _VideoPlayerPageState {
+  /// Attempts to attach the PC native HDR surface (`d3d11` `--wid` on Windows,
+  /// `macos_edr_gl` / `wayland_cm_egl` `mpv_render_context` on macOS/Linux).
+  /// Returns `true` when successfully bound to `_player`; `false` falls back
+  /// cleanly to `media_kit`'s standard texture `VideoController`.
+  Future<bool> _tryStartPcNativeHdrSurface(PlayerEngineSettings settings) async {
+    if (!PcNativeHdrSurfaceController.isDesktopPlatform || _teardown.isDisposed) {
+      return false;
+    }
+    final isRenderApiPlatform = !kIsWeb && !Platform.isWindows;
+    int? mpvHandle;
+    String? libmpvPath;
+    if (isRenderApiPlatform) {
+      final platform = _player.platform;
+      if (platform is NativePlayer) {
+        try {
+          await platform.setProperty('vo', 'libmpv');
+          await platform.setProperty('vid', 'auto');
+        } catch (_) {}
+      }
+      final params =
+          await PcNativeHdrSurfaceController.resolvePlayerRenderApiParams(
+            _player,
+          );
+      if (params == null || _teardown.isDisposed || !mounted) return false;
+      mpvHandle = params.handle;
+      libmpvPath = params.libmpvPath;
+    }
+    final ctrl = _pcNativeHdr ??
+        PcNativeHdrSurfaceController(
+          onHdrCapabilityChanged: _onDesktopHdrCapabilityChanged,
+        );
+    _pcNativeHdr = ctrl;
+    final att = await ctrl.attach(
+      hdrEnabled: settings.hdrToneMapping != FiraHdrToneMapping.reinhard,
+      mpvHandle: mpvHandle,
+      libmpvPath: libmpvPath,
+    );
+    if (att == null || _teardown.isDisposed || !mounted) {
+      if (att != null || ctrl.enabledWindowsHdr) {
+        await ctrl.detachFromPlayer(_player);
+      }
+      _pcNativeHdr = null;
+      return false;
+    }
+    final bound = await ctrl.bindToPlayer(
+      _player,
+      settings: settings,
+      hdrOutputEnabled: settings.hdrToneMapping != FiraHdrToneMapping.reinhard,
+    );
+    if (!bound || _teardown.isDisposed || !mounted) {
+      await ctrl.detachFromPlayer(_player);
+      _pcNativeHdr = null;
+      return false;
+    }
+    _hdrSurfaces.lastDesktopHdrConfigSig = null;
+    _update(() => _activeKernel = FiraActivePlaybackKernel.pcNativeHdrMpv);
+    if (att.requiresOpaqueChromeSync) {
+      _ensureWindowsChromeSync(ctrl);
+      _syncWindowsHdrChrome(force: true);
+    } else if (att.isRenderApi) {
+      unawaited(_configureDesktopRenderApiHdrForCurrentVideo());
+    }
+    if (!kIsWeb &&
+        Platform.isWindows &&
+        settings.autoWindowsHdr &&
+        att.hdrDisplayActive &&
+        att.sdrWhiteNits > 0) {
+      unawaited(
+        PcNativeHdrSurfaceController.applySubtitleLuminanceToPlayer(
+          player: _player,
+          sdrWhiteNits: att.sdrWhiteNits,
+          baseLuminance: ref.read(subtitleStyleConfigProvider).luminance,
+          formatMpvSubColor: (l) => formatMpvColor(
+            ref.read(subtitleStyleConfigProvider).colorPreset.color,
+            luminance: l,
+          ),
+        ),
+      );
+    }
+    unawaited(
+      AppDiagnosticLog.instance.info(
+        'Player',
+        'PC Native HDR attached (${att.backend}, mode=${att.renderMode}, bitDepth=${att.bitDepth}, hdrActive=${att.hdrDisplayActive}, maxNits=${att.maxLuminanceNits.toStringAsFixed(0)}, sdrWhite=${att.sdrWhiteNits.toStringAsFixed(0)})',
+      ),
+    );
+    return true;
+  }
+
+  Future<bool> _triggerWinAutoHdr(
+    PlayerEngineSettings s, {
+    required String trigger,
+    bool probe = false,
+  }) =>
+      (_pcNativeHdr ??= PcNativeHdrSurfaceController()).runWindowsAutoHdr(
+        trigger: trigger,
+        probe: probe,
+        autoWindowsHdr: s.autoWindowsHdr,
+        player: _player,
+        isActive: () => !_teardown.isDisposed && mounted,
+        updateColorspaceHint: () => _isPcNativeHdrActive,
+        gammaHint: () => _videoParams.gamma,
+        colorMatrixHint: () => _videoParams.colormatrix,
+        baseSubtitleLuminance: () =>
+            ref.read(subtitleStyleConfigProvider).luminance,
+        formatMpvSubColor: (l) => formatMpvColor(
+          ref.read(subtitleStyleConfigProvider).colorPreset.color,
+          luminance: l,
+        ),
+        onLog: (lv, m) => unawaited(
+          lv == 'warn'
+              ? AppDiagnosticLog.instance.warn('Player', m)
+              : AppDiagnosticLog.instance.info('Player', m),
+        ),
+        onChanged: () => _showTransient(
+          const FiraTransientFeedback(
+            icon: Icons.hdr_on_rounded,
+            label: 'Windows HDR · Auto',
+            accentColor: FiraPalette.darkFlameGold,
+          ),
+        ),
+      );
+
+  FiraLivePlaybackTelemetry _decorateLibmpvTelemetry(
+    FiraLivePlaybackTelemetry snap,
+  ) {
+    final kernel = _activeKernel == FiraActivePlaybackKernel.libmpvTexture
+        ? null
+        : _activeKernel.shortTag;
+    final att = _pcNativeHdr?.attachment;
+    final pcHdrVerified =
+        _isPcNativeHdrActive &&
+        att != null &&
+        ((_pcNativeHdr?.hdrOutputVerified ?? false) ||
+            (!att.isRenderApi && att.hdrDisplayActive));
+    final androidHdrVerified =
+        _isAndroidMpvHdrActive &&
+        (_hdrSurfaces.androidMpvHdr?.state.hdrColorModeActive ?? false) &&
+        (snap.voCurrent?.toLowerCase() == 'gpu-next');
+    final nativeHdrOut =
+        snap.isNativeHdrOutput || pcHdrVerified || androidHdrVerified;
+    if (kernel == snap.playbackKernel &&
+        nativeHdrOut == snap.isNativeHdrOutput) {
+      return snap;
+    }
+    return FiraLivePlaybackTelemetry(
+      hwdecCurrent: snap.hwdecCurrent,
+      voCurrent: snap.voCurrent,
+      videoCodec: snap.videoCodec,
+      videoCodecDesc: snap.videoCodecDesc,
+      audioCodec: snap.audioCodec,
+      audioCodecDesc: snap.audioCodecDesc,
+      audioChannels: snap.audioChannels,
+      videoWidth: snap.videoWidth,
+      videoHeight: snap.videoHeight,
+      actualFps: snap.actualFps,
+      droppedFrames: snap.droppedFrames,
+      videoBitrateBps: snap.videoBitrateBps,
+      cacheSpeedBps: snap.cacheSpeedBps,
+      cacheDurationSec: snap.cacheDurationSec,
+      colorMatrix: snap.colorMatrix,
+      videoPrimaries: snap.videoPrimaries,
+      videoGamma: snap.videoGamma,
+      videoOutGamma: snap.videoOutGamma,
+      hdrPeak: snap.hdrPeak,
+      dolbyVisionProfile: snap.dolbyVisionProfile,
+      playbackKernel: kernel ?? snap.playbackKernel,
+      isNativeHdrOutput: nativeHdrOut,
+    );
+  }
+
+  Future<void> _configureDesktopRenderApiHdrForCurrentVideo() async {
+    final ctrl = _pcNativeHdr;
+    final att = ctrl?.attachment;
+    if (_teardown.isDisposed ||
+        !mounted ||
+        !_isPcNativeHdrActive ||
+        ctrl == null ||
+        att == null ||
+        !att.isRenderApi) {
+      return;
+    }
+    final gamma =
+        (_telemetryVN.value.videoGamma ?? _videoParams.gamma ?? '').toLowerCase();
+    final primaries =
+        (_telemetryVN.value.videoPrimaries ?? _videoParams.primaries ?? '')
+            .toLowerCase();
+    final matrix =
+        (_telemetryVN.value.colorMatrix ?? _videoParams.colormatrix ?? '')
+            .toLowerCase();
+    final dvProfile =
+        _telemetryVN.value.dolbyVisionProfile ?? widget.target.dolbyVisionProfile;
+    final isHlg = gamma.contains('hlg') || gamma.contains('arib-std-b67');
+    final isHdr =
+        dvProfile != null ||
+        matrix.contains('dolbyvision') ||
+        gamma.contains('pq') ||
+        gamma.contains('smpte2084') ||
+        isHlg ||
+        (primaries.contains('2020') && (_telemetryVN.value.hdrPeak ?? 1.0) > 1.2) ||
+        FiraPlaybackBackendResolver.targetLooksHdrOrDolbyVision(
+          title: widget.target.title,
+          uri: _activeStreamUri,
+          container: widget.target.container,
+        );
+    final enableHdr = isHdr && att.hdrDisplayActive;
+    final outPrimaries = primaries.contains('p3') ? 'display-p3' : 'bt.2020';
+    final outTransfer = isHlg ? 'hlg' : 'pq';
+    final sig =
+        '$enableHdr:$outPrimaries:$outTransfer:${att.maxLuminanceNits.round()}';
+    if (_hdrSurfaces.lastDesktopHdrConfigSig == sig) return;
+    _hdrSurfaces.lastDesktopHdrConfigSig = sig;
+    final ok = await ctrl.configureHdrOutput(
+      enabled: enableHdr,
+      primaries: outPrimaries,
+      transfer: outTransfer,
+      maxLuminanceNits: att.maxLuminanceNits > 0 ? att.maxLuminanceNits : null,
+      player: _player,
+      settings: ref.read(playerEngineSettingsProvider),
+    );
+    if (!mounted || _teardown.isDisposed) return;
+    if (ok && enableHdr) {
+      _telemetryVN.value = _decorateLibmpvTelemetry(_telemetryVN.value);
+    }
+  }
+
+  void _onDesktopHdrCapabilityChanged(DesktopHdrCapability cap) {
+    if (_teardown.isDisposed || !mounted || !_isPcNativeHdrActive) return;
+    _hdrSurfaces.lastDesktopHdrConfigSig = null;
+    final att = _pcNativeHdr?.attachment;
+    if (att != null && att.isRenderApi && !cap.supported) {
+      if (!_hdrSurfaces.pcNativeHdrFallbackAttempted && !_switchingKernel) {
+        _hdrSurfaces.pcNativeHdrFallbackAttempted = true;
+        unawaited(
+          _switchPlaybackKernelLive(
+            FiraActivePlaybackKernel.libmpvTexture,
+            reason: 'libmpv SDR',
+          ),
+        );
+      }
+      return;
+    }
+    unawaited(_configureDesktopRenderApiHdrForCurrentVideo());
+  }
+
+  /// Switches live from `libmpvTexture` to macOS EDR / Linux Wayland `render_api`
+  /// native HDR by recreating `_player` without a `VideoController` so
+  /// `mpv_render_context` never collides with Flutter's texture controller.
+  Future<bool> _switchToPcNativeHdrRenderApiLive({
+    required Duration resumePos,
+    required bool shouldResumePlayback,
+    required PlayerEngineSettings engineSettings,
+    required SubtitleStyleConfig subtitleStyle,
+    required FiraKernelHandoffPlan handoffPlan,
+    required String? appLocale,
+    String? reason,
+  }) async {
+    await _disposeNativeBackends();
+    if (_teardown.isDisposed || !mounted) return false;
+    final recreated = await _recreateLibmpvPlayerForKernelSwitch(
+      engineSettings,
+      attachTextureController: false,
+    );
+    if (!recreated || _teardown.isDisposed || !mounted) return false;
+    final ok = await _tryStartPcNativeHdrSurface(engineSettings);
+    if (_teardown.isDisposed || !mounted) return false;
+    if (!ok) {
+      _hdrSurfaces.pcNativeHdrFallbackAttempted = true;
+      await _recreateLibmpvPlayerForKernelSwitch(
+        engineSettings,
+        attachTextureController: true,
+      );
+      return false;
+    }
+    final effectivePendingSub = handoffPlan.preservedSubtitleTrack;
+    if (handoffPlan.overridesAutoTrackPreferences) {
+      _trackPrefApplied = true;
+      _pendingPostSwitchSubtitle =
+          (effectivePendingSub != null && effectivePendingSub.uri)
+              ? null
+              : effectivePendingSub;
+      _pendingPostSwitchAudio = handoffPlan.preservedAudioTrack;
+    }
+    await openPlayerMediaTarget(
+      player: _player,
+      target: _buildActiveResumeTarget(resumePos),
+      engineSettings: engineSettings,
+      autoPlay: shouldResumePlayback,
+      isMounted: () => mounted,
+      isDisposed: () => _teardown.isDisposed,
+      teardown: _teardown,
+      httpHeaders: _activeHttpHeaders,
+      opticalDisc: widget.opticalDisc,
+      bluraySettings: ref.read(blurayMenuSettingsProvider),
+      subtitleStyle: subtitleStyle,
+      startFromBeginning: false,
+      appLocale: appLocale,
+      deferExternalSubtitleMount:
+          handoffPlan.overridesAutoTrackPreferences || !_trackPrefApplied,
+      preservePcNativeHdrSurfaceProps: true,
+      preserveAdrenoHdrComputePeak: _isPcNativeHdrAdreno,
+    );
+    if (_teardown.isDisposed || !mounted) return true;
+    unawaited(
+      _reapplyLibmpvPlaybackStateAfterOpen(
+        engineSettings,
+        restoreDelaysAndVolume: true,
+      ),
+    );
+    unawaited(_configureDesktopRenderApiHdrForCurrentVideo());
+    unawaited(_onV042MediaOpened(isMedia3: false));
+    if (effectivePendingSub != null && effectivePendingSub.uri) {
+      try {
+        final decision = await _evaluateSubtitleRenderDecision(
+          effectivePendingSub,
+        );
+        final mountedTrack = await mountSubtitleTrackOnPlayer(
+          player: _player,
+          track: effectivePendingSub,
+          subtitleStyle: subtitleStyle,
+          renderDecision: decision,
+        );
+        if (mounted && !_teardown.isDisposed) {
+          _update(
+            () => _activeTrack = _activeTrack.copyWith(subtitle: mountedTrack),
+          );
+        }
+      } catch (_) {}
+    }
+    _showTransient(
+      FiraTransientFeedback(
+        icon: Icons.hd_rounded,
+        label: reason ?? 'Native HDR10 · EDR',
+        accentColor: FiraPalette.darkFlameGold,
+      ),
+    );
+    return true;
+  }
+
+  Future<void> _handleBackendModeChangedInPlayer(
+    PlayerEngineSettings settings,
+  ) async {
+    if (_teardown.isDisposed || !mounted) return;
+    final desired = await FiraPlaybackBackendResolver.resolveInitialKernelAsync(
+      mode: settings.playbackBackendMode,
+      isAndroid: !kIsWeb && Platform.isAndroid,
+      isDesktop: PcNativeHdrSurfaceController.isDesktopPlatform,
+      title: widget.target.title,
+      uri: _activeStreamUri,
+      container: widget.target.container,
+      opticalDisc: widget.opticalDisc,
+      externalSubtitles: _mergedExternalSubtitles,
+      dolbyVisionProfile:
+          _telemetryVN.value.dolbyVisionProfile ??
+          widget.target.dolbyVisionProfile,
+      dolbyVisionCompatId: widget.target.dolbyVisionCompatId,
+      autoWindowsHdr: settings.autoWindowsHdr,
+      windowsNativeHdrAvailable:
+          (!kIsWeb && Platform.isWindows && _isPcNativeHdrActive) ? true : null,
+      hasHdrOrDvHint: _hasLiveOrTargetHdrHint,
+    );
+    if (_teardown.isDisposed || !mounted) return;
+    if (desired != _activeKernel) {
+      await _switchPlaybackKernelLive(desired, reason: desired.shortTag);
+    }
+  }
+
+  Future<void> _maybeApplyAndroidDolbyVisionProfile5Fix({
+    bool forceRecheck = false,
+  }) async {
+    if (_teardown.isDisposed ||
+        !mounted ||
+        _isMedia3Active ||
+        _switchingKernel ||
+        _checkingDv5Fix) {
+      return;
+    }
+    _checkingDv5Fix = true;
+    try {
+      final settings = ref.read(playerEngineSettingsProvider);
+      if (!kIsWeb &&
+          Platform.isAndroid &&
+          !_androidKernelHandedOff &&
+          settings.playbackBackendMode == FiraPlaybackBackendMode.auto) {
+        final snap = await MpvEngineConfigurator.queryTelemetry(_player);
+        if (_teardown.isDisposed || !mounted || _isMedia3Active || _switchingKernel) {
+          return;
+        }
+        final activeSub = _activeTrack.subtitle;
+        final activeSubStr =
+            '${activeSub.codec ?? ''} ${activeSub.title ?? ''}'.toLowerCase();
+        final activeSubIsAss =
+            activeSub.id != 'no' &&
+            (activeSubStr.contains('ass') || activeSubStr.contains('ssa'));
+        final isOptical = FiraPlaybackBackendResolver.isOpticalDiscTarget(
+          uri: _activeStreamUri,
+          container: widget.target.container,
+          opticalDisc: widget.opticalDisc,
+        );
+        final hasExternalAss = FiraPlaybackBackendResolver.hasStyledAssSubtitle(
+          _mergedExternalSubtitles,
+        );
+        final media3Blocked = isOptical || activeSubIsAss || hasExternalAss;
+        if (!_isAndroidMpvHdrActive &&
+            !hasExternalAss &&
+            await FiraPlaybackBackendResolver
+                .shouldAutoEscalateAndroidToMedia3Async(
+          mode: settings.playbackBackendMode,
+          isAndroid: true,
+          isOpticalDisc: isOptical,
+          alreadyHandedOff: _androidKernelHandedOff,
+          dolbyVisionProfile: snap.dolbyVisionProfile,
+          targetDolbyVisionProfile: widget.target.dolbyVisionProfile,
+          dolbyVisionCompatId: widget.target.dolbyVisionCompatId,
+          videoGamma: snap.videoGamma,
+          colorMatrix: snap.colorMatrix,
+          activeSubtitleIsAss: activeSubIsAss,
+        )) {
+          if (_teardown.isDisposed ||
+              !mounted ||
+              _isMedia3Active ||
+              _switchingKernel) {
+            return;
+          }
+          await _switchPlaybackKernelLive(
+            FiraActivePlaybackKernel.androidMedia3,
+            reason: (snap.dolbyVisionProfile ??
+                        widget.target.dolbyVisionProfile) !=
+                    null
+                ? 'Media3 · Hardware Dolby Vision'
+                : 'Media3 · True 10-bit HDR',
+          );
+          return;
+        }
+        if (!_isAndroidMpvHdrActive &&
+            !_hdrSurfaces.androidMpvHdrFallbackAttempted &&
+            await FiraPlaybackBackendResolver
+                .shouldAutoEscalateAndroidToMpvHdr10Async(
+              mode: settings.playbackBackendMode,
+              isAndroid: true,
+              alreadyHandedOff: _androidKernelHandedOff,
+              dolbyVisionProfile: snap.dolbyVisionProfile,
+              targetDolbyVisionProfile: widget.target.dolbyVisionProfile,
+              media3BlockedByOpticalOrAss: media3Blocked,
+            )) {
+          await _switchPlaybackKernelLive(
+            FiraActivePlaybackKernel.androidMpvHdr10,
+            reason: 'libmpv · HDR10',
+          );
+          return;
+        }
+      }
+
+      if (!kIsWeb &&
+          (Platform.isMacOS || Platform.isLinux) &&
+          !_isPcNativeHdrActive &&
+          !_androidKernelHandedOff &&
+          !_hdrSurfaces.pcNativeHdrFallbackAttempted &&
+          settings.playbackBackendMode == FiraPlaybackBackendMode.auto) {
+        final snap = await MpvEngineConfigurator.queryTelemetry(_player);
+        if (_teardown.isDisposed || !mounted || _switchingKernel) return;
+        if (await FiraPlaybackBackendResolver
+            .shouldAutoEscalateDesktopToNativeHdrAsync(
+          mode: settings.playbackBackendMode,
+          isDesktop: true,
+          isWindows: false,
+          alreadyHandedOff: _androidKernelHandedOff,
+          dolbyVisionProfile: snap.dolbyVisionProfile,
+          targetDolbyVisionProfile: widget.target.dolbyVisionProfile,
+          videoGamma: snap.videoGamma ?? _videoParams.gamma,
+          colorMatrix: snap.colorMatrix ?? _videoParams.colormatrix,
+        )) {
+          await _switchPlaybackKernelLive(
+            FiraActivePlaybackKernel.pcNativeHdrMpv,
+            reason: 'Native HDR10 · EDR',
+          );
+          return;
+        }
+      }
+
+      if (!forceRecheck && _androidDv5FixApplied) return;
+      final wasSuppressed = _hwdecWatcher.suppressed;
+      _hwdecWatcher.setSuppressed(true);
+      var outcomeHandled = false;
+      try {
+        final outcome =
+            await MpvEngineConfigurator.applyDolbyVisionProfile5FixDetailed(
+              _player,
+              settings: settings,
+              preOpenDolbyVisionProfile: widget.target.dolbyVisionProfile,
+              preferHdr10Output: _isAndroidMpvHdrActive,
+              buildCapabilityOverride: _hdrSurfaces.doviBuildCapability,
+              isCancelled: () =>
+                  _teardown.isDisposed ||
+                  !mounted ||
+                  _isMedia3Active ||
+                  _switchingKernel,
+            );
+        _hdrSurfaces.doviBuildCapability =
+            outcome.buildCapability ?? _hdrSurfaces.doviBuildCapability;
+        outcomeHandled = true;
+        _handleDoviP5FixOutcome(
+          outcome.result,
+          settings: settings,
+          buildCapability: outcome.buildCapability,
+        );
+      } finally {
+        if (!outcomeHandled &&
+            !_androidDv5FixApplied &&
+            settings.hwdecMode != FiraHwdecMode.software) {
+          _hwdecWatcher.setSuppressed(wasSuppressed);
+        }
+      }
+    } finally {
+      _checkingDv5Fix = false;
+    }
+  }
+}

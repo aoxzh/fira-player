@@ -12,13 +12,37 @@
 // - Mirrors transient seek/volume/play-pause pills via `libmpv` `show-text`
 //   while in full-screen HDR10 mode.
 
-import 'dart:async' show unawaited;
+import 'dart:async' show Completer, unawaited;
 import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show immutable, kIsWeb;
+import 'package:flutter/widgets.dart' show BuildContext, InheritedWidget;
 import 'package:media_kit/media_kit.dart';
 
 import 'pc_native_hdr_surface.dart';
+
+/// Inherited hook allowing nested dialogs inside docked drawers (such as the
+/// subtitle delete confirmation dialog) to hide the opaque Windows HDR10 child
+/// `HWND` for their lifetime without prop-drilling through intermediate tabs.
+class WindowsHdrOverlayScope extends InheritedWidget {
+  const WindowsHdrOverlayScope({
+    super.key,
+    required this.trackModal,
+    required super.child,
+  });
+
+  final Future<T> Function<T>(Future<T> modal) trackModal;
+
+  static Future<T> maybeTrack<T>(BuildContext context, Future<T> modal) {
+    final scope =
+        context.getInheritedWidgetOfExactType<WindowsHdrOverlayScope>();
+    return scope != null ? scope.trackModal<T>(modal) : modal;
+  }
+
+  @override
+  bool updateShouldNotify(WindowsHdrOverlayScope oldWidget) =>
+      trackModal != oldWidget.trackModal;
+}
 
 /// Physical-pixel inset rectangle sent to Windows `HdrSurfaceController::SetInsets`.
 @immutable
@@ -105,19 +129,43 @@ class WindowsHdrChromeSync {
   double _cinemaDrawerLogicalWidth = 0.0;
   int _openModalCount = 0;
   bool _fullOverlayActive = false;
+  double? _overrideDevicePixelRatio;
+  bool _pendingForce = false;
+  Future<void> _syncQueue = Future<void>.value();
 
   WindowsHdrPhysicalInsets? _lastInsets;
   bool? _lastVisible;
 
   bool get _isWindows => _isWindowsOverride ?? (!kIsWeb && Platform.isWindows);
-  bool get _canSync => _isWindows && isActive() && surface.isAttached;
+  bool get _canSync =>
+      _isWindows &&
+      isActive() &&
+      surface.isAttached &&
+      (surface.attachment?.requiresOpaqueChromeSync ?? true);
   bool get isHiddenByOverlay => _openModalCount > 0 || _fullOverlayActive;
   int get openModalCount => _openModalCount;
   WindowsHdrPhysicalInsets? get lastAppliedInsets => _lastInsets;
   bool? get lastAppliedVisible => _lastVisible;
 
-  /// Updates chrome state and applies only changed `setVisible` / `setInsets` /
-  /// `clearInsets` commands to the Windows native child `HWND`.
+  /// Seeds active modal/drawer state captured prior to attaching the opaque
+  /// Windows child `HWND` (e.g. live kernel switch triggered inside an open sheet).
+  void seedOverlayState({
+    int openModalCount = 0,
+    bool cinemaDrawerDocked = false,
+    double cinemaDrawerLogicalWidth = 0.0,
+  }) {
+    _openModalCount = openModalCount < 0 ? 0 : openModalCount;
+    _cinemaDrawerDocked = cinemaDrawerDocked;
+    _cinemaDrawerLogicalWidth =
+        cinemaDrawerDocked ? cinemaDrawerLogicalWidth : 0.0;
+  }
+
+  /// Updates chrome state and applies only changed `setInsets` / `clearInsets` /
+  /// `setVisible` commands to the Windows native child `HWND`.
+  ///
+  /// Operations are serialized in FIFO order, insets are applied *before*
+  /// `setVisible(true)` to prevent 1-frame stale-inset flashes, and overlay/active
+  /// state is re-checked across every `await`.
   Future<void> sync({
     bool? osdVisible,
     bool? isPip,
@@ -128,7 +176,7 @@ class WindowsHdrChromeSync {
     bool? fullOverlayActive,
     double? devicePixelRatio,
     bool force = false,
-  }) async {
+  }) {
     if (osdVisible != null) _osdVisible = osdVisible;
     if (isPip != null) _isPip = isPip;
     if (topBarLogicalPx != null) _topBarLogicalPx = topBarLogicalPx;
@@ -138,40 +186,70 @@ class WindowsHdrChromeSync {
       _cinemaDrawerLogicalWidth = cinemaDrawerLogicalWidth;
     }
     if (fullOverlayActive != null) _fullOverlayActive = fullOverlayActive;
+    if (devicePixelRatio != null) _overrideDevicePixelRatio = devicePixelRatio;
+    if (force) _pendingForce = true;
 
-    if (!_canSync) return;
+    final completer = Completer<void>();
+    _syncQueue = _syncQueue.then((_) async {
+      try {
+        await _flushSyncLocked();
+      } finally {
+        if (!completer.isCompleted) completer.complete();
+      }
+    });
+    return completer.future;
+  }
 
-    final shouldBeVisible = !isHiddenByOverlay;
-    if (force || _lastVisible != shouldBeVisible) {
-      _lastVisible = shouldBeVisible;
-      await surface.setVisible(shouldBeVisible);
-    }
-
-    if (!shouldBeVisible) {
+  Future<void> _flushSyncLocked() async {
+    if (!_canSync) {
+      _pendingForce = false;
       return;
     }
 
+    final forceNow = _pendingForce;
+    _pendingForce = false;
+
+    if (isHiddenByOverlay) {
+      if (forceNow || _lastVisible != false) {
+        _lastVisible = false;
+        await surface.setVisible(false);
+      }
+      return;
+    }
+
+    final dpr = _overrideDevicePixelRatio ?? devicePixelRatioGetter();
+    _overrideDevicePixelRatio = null;
     final insets = computeWindowsHdrPhysicalInsets(
       osdVisible: _osdVisible,
       isPip: _isPip,
-      devicePixelRatio: devicePixelRatio ?? devicePixelRatioGetter(),
+      devicePixelRatio: dpr,
       topBarLogicalPx: _topBarLogicalPx,
       bottomBarLogicalPx: _bottomBarLogicalPx,
       cinemaDrawerDocked: _cinemaDrawerDocked,
       cinemaDrawerLogicalWidth: _cinemaDrawerLogicalWidth,
     );
 
-    if (!force && _lastInsets == insets) return;
-    _lastInsets = insets;
-    if (insets.isZero) {
-      await surface.clearInsets();
-    } else {
-      await surface.setInsets(
-        left: insets.left,
-        top: insets.top,
-        right: insets.right,
-        bottom: insets.bottom,
-      );
+    if (forceNow || _lastInsets != insets) {
+      _lastInsets = insets;
+      if (insets.isZero) {
+        await surface.clearInsets();
+      } else {
+        await surface.setInsets(
+          left: insets.left,
+          top: insets.top,
+          right: insets.right,
+          bottom: insets.bottom,
+        );
+      }
+    }
+
+    // Re-check overlay/surface state after awaiting inset updates so a modal
+    // opened mid-await cannot be uncovered by a stale `setVisible(true)`.
+    if (!_canSync || isHiddenByOverlay) return;
+
+    if (forceNow || _lastVisible != true) {
+      _lastVisible = true;
+      await surface.setVisible(true);
     }
   }
 

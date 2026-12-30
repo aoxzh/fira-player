@@ -294,10 +294,6 @@ jobs:
       FIRA_KEYSTORE_PASSWORD: ${{ secrets.FIRA_KEYSTORE_PASSWORD }}
       FIRA_KEY_ALIAS: ${{ secrets.FIRA_KEY_ALIAS }}
       FIRA_KEY_PASSWORD: ${{ secrets.FIRA_KEY_PASSWORD }}
-      ANDROID_LIBMPV_URL: ${{ inputs.android_libmpv_url || vars.ANDROID_LGPL_MPV_URL || '' }}
-      ANDROID_LIBMPV_SHA256: ${{ inputs.android_libmpv_sha256 || vars.ANDROID_LGPL_MPV_SHA256 || '' }}
-      ANDROID_LIBMPV_MANIFEST_URL: ${{ inputs.android_libmpv_manifest_url || vars.ANDROID_LGPL_MPV_MANIFEST_URL || '' }}
-      ANDROID_LIBMPV_MANIFEST_SHA256: ${{ inputs.android_libmpv_manifest_sha256 || vars.ANDROID_LGPL_MPV_MANIFEST_SHA256 || '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -354,15 +350,35 @@ jobs:
         uses: gradle/actions/setup-gradle@v5
 
       - name: Download built Android LGPL libmpv artifact
-        if: env.ANDROID_LIBMPV_URL == ''
+        if: (inputs.android_libmpv_url || vars.ANDROID_LGPL_MPV_URL || '') == ''
         uses: actions/download-artifact@v8
         with:
           name: internal-android-libmpv-arm64-v8a
           path: ${{ runner.temp }}/fira-android-libmpv-artifact
 
       - name: Stage & verify Android LGPL Blu-ray + libdovi libmpv override
+        env:
+          INPUT_ANDROID_LIBMPV_URL: ${{ inputs.android_libmpv_url || '' }}
+          INPUT_ANDROID_LIBMPV_SHA256: ${{ inputs.android_libmpv_sha256 || '' }}
+          INPUT_ANDROID_LIBMPV_MANIFEST_URL: ${{ inputs.android_libmpv_manifest_url || '' }}
+          INPUT_ANDROID_LIBMPV_MANIFEST_SHA256: ${{ inputs.android_libmpv_manifest_sha256 || '' }}
+          VAR_ANDROID_LGPL_MPV_URL: ${{ vars.ANDROID_LGPL_MPV_URL || '' }}
+          VAR_ANDROID_LGPL_MPV_SHA256: ${{ vars.ANDROID_LGPL_MPV_SHA256 || '' }}
+          VAR_ANDROID_LGPL_MPV_MANIFEST_URL: ${{ vars.ANDROID_LGPL_MPV_MANIFEST_URL || '' }}
+          VAR_ANDROID_LGPL_MPV_MANIFEST_SHA256: ${{ vars.ANDROID_LGPL_MPV_MANIFEST_SHA256 || '' }}
         run: |
           set -euo pipefail
+          if [ -n "$INPUT_ANDROID_LIBMPV_URL" ]; then
+            ANDROID_LIBMPV_URL="$INPUT_ANDROID_LIBMPV_URL"
+            ANDROID_LIBMPV_SHA256="$INPUT_ANDROID_LIBMPV_SHA256"
+            ANDROID_LIBMPV_MANIFEST_URL="$INPUT_ANDROID_LIBMPV_MANIFEST_URL"
+            ANDROID_LIBMPV_MANIFEST_SHA256="$INPUT_ANDROID_LIBMPV_MANIFEST_SHA256"
+          else
+            ANDROID_LIBMPV_URL="$VAR_ANDROID_LGPL_MPV_URL"
+            ANDROID_LIBMPV_SHA256="$VAR_ANDROID_LGPL_MPV_SHA256"
+            ANDROID_LIBMPV_MANIFEST_URL="$VAR_ANDROID_LGPL_MPV_MANIFEST_URL"
+            ANDROID_LIBMPV_MANIFEST_SHA256="$VAR_ANDROID_LGPL_MPV_MANIFEST_SHA256"
+          fi
           override_dir="$RUNNER_TEMP/fira-android-libmpv-override"
           rm -rf "$override_dir"
           mkdir -p "$override_dir/lib"
@@ -409,8 +425,8 @@ jobs:
             exit 1
           fi
           lib_root="$(dirname "$mpv_so")"
-          if [ "$(dirname "$helper_so")" != "$lib_root" ]; then
-            cp -f "$helper_so" "$lib_root/libmediakitandroidhelper.so"
+          if [ "$helper_so" != "$lib_root/libmediakitandroidhelper.so" ]; then
+            mv -f "$helper_so" "$lib_root/libmediakitandroidhelper.so"
           fi
           pwsh -NoProfile -File tools/check-lgpl-mpv.ps1 -BinaryPath "$lib_root/libmpv.so" -RequireBluray
           bash tools/build-android-lgpl-mpv.sh --verify-only "$lib_root/libmpv.so" --require-dovi-rpu --manifest "$manifest_json"
@@ -1040,16 +1056,32 @@ jobs:
             pwsh -NoProfile -File tools/check-lgpl-mpv.ps1 -BinaryPath "$mpv_bin"
           else
             python3 - "$mpv_bin" <<'PY'
+          import re
           import sys
+
           data = open(sys.argv[1], "rb").read()
-          bad = [t for t in (b"--enable-gpl", b"libx264", b"libx265", b"libxvid", b"libdvdnav", b"gpl=true") if t in data]
+          forbidden = (
+              b"--enable-gpl",
+              b"libx264",
+              b"libx265",
+              b"libxvid",
+              b"libdvdnav",
+              b"libsmbclient",
+          )
+          bad = [t.decode("ascii") for t in forbidden if t in data]
+          for label, pat in (
+              ("CONFIG_GPL=1", rb"(?m)\bCONFIG_GPL\s*[= ]\s*1\b"),
+              ("gpl=true", rb"(?i)(?<![a-z0-9_-])gpl\s*=\s*true\b"),
+          ):
+              if re.search(pat, data) and label not in bad:
+                  bad.append(label)
           if bad:
-              sys.exit(f"LGPL COMPLIANCE FAILURE in {sys.argv[1]}: {bad}")
+              sys.exit(f"LGPL COMPLIANCE FAILURE in {sys.argv[1]}: {', '.join(bad)}")
           print(f"PASS: No GPL build markers detected in {sys.argv[1]}")
           PY
           fi
           probe_json="$RUNNER_TEMP/macos-libmpv-dovi-probe.json"
-          python3 tools/probe-libmpv-dovi.py --binary "$mpv_bin" --json "$probe_json"
+          python3 tools/probe-libmpv-dovi.py --binary "$mpv_bin" --require-lgpl --json "$probe_json"
           {
             echo "### macOS libmpv DoVi Probe Telemetry"
             echo '```json'

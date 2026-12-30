@@ -654,6 +654,13 @@ void main() {
       );
       expect(
         parseDolbyVisionProfileLabel(videoCodec: 'dvh1.08.04'),
+        'P8.1',
+      );
+      expect(
+        parseDolbyVisionProfileLabel(
+          videoCodec: 'dvh1.08.04',
+          dolbyVisionCompatId: 4,
+        ),
         'P8.4',
       );
       expect(

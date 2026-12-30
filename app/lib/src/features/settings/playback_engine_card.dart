@@ -12,6 +12,7 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../player/device_memory_profile.dart';
 import '../player/player_engine.dart';
+import 'dovi_p5_self_check_wizard_page.dart';
 import 'settings_card_primitives.dart';
 
 /// Shared setting key for mobile cellular (non-Wi-Fi) streaming data warning
@@ -405,6 +406,8 @@ class _PlaybackEngineSettingsCardState
               onChanged: (v) =>
                   notifier.update(settings.copyWith(autoWindowsHdr: v)),
             ),
+          const SizedBox(height: FiraSpacing.xs),
+          const DoviP5SelfCheckSettingsRow(),
           const SizedBox(height: FiraSpacing.md),
 
           LayoutBuilder(

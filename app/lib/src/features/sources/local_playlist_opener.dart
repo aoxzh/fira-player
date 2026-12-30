@@ -336,7 +336,7 @@ Future<FiraPlaybackTarget?> resolveDirectOrLibraryQueueItem(
   int? profileId,
 }) async {
   if (item.id > 0) {
-    final resolved = await core.resolvePlayback(item.id);
+    final resolved = await core.resolvePlayback(item.id, profileId: profileId);
     if (resolved == null) return null;
     if (resolved.profileId == null && profileId != null) {
       return resolved.copyWith(profileId: profileId);

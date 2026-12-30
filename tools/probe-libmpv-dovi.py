@@ -31,13 +31,11 @@ GPL_FORBIDDEN_LITERALS = (
     b"libxvid",
     b"libdvdnav",
     b"libsmbclient",
-    b"gpl=true",
-    b"gpl = true",
 )
 
 GPL_FORBIDDEN_REGEXES = (
     ("CONFIG_GPL=1", re.compile(rb"(?m)\bCONFIG_GPL\s*[= ]\s*1\b")),
-    ("gpl=true", re.compile(rb"(?i)(?<![a-z_-])gpl\s*=\s*true\b")),
+    ("gpl=true", re.compile(rb"(?i)(?<![a-z0-9_-])gpl\s*=\s*true\b")),
 )
 
 BLURAY_MARKERS = ("libbluray", "LIBBLURAY_CP")
@@ -112,18 +110,28 @@ def detect_binary_format(data: bytes) -> str:
     return "unknown"
 
 
-def _token_in_bytes(data: bytes, token: str) -> bool:
+def _token_in_bytes(
+    data: bytes, token: str, *, allow_leading_underscore: bool = False
+) -> bool:
     raw = token.encode("ascii")
     if raw not in data:
         return False
-    pattern = re.compile(rb"(?<![A-Za-z0-9_])" + re.escape(raw) + rb"(?![A-Za-z0-9_])")
+    prefix = rb"_?" if allow_leading_underscore else rb""
+    pattern = re.compile(
+        rb"(?<![A-Za-z0-9_])" + prefix + re.escape(raw) + rb"(?![A-Za-z0-9_])"
+    )
     return pattern.search(data) is not None
 
 
-def _token_in_text(text: str, token: str) -> bool:
+def _token_in_text(
+    text: str, token: str, *, allow_leading_underscore: bool = False
+) -> bool:
     if token not in text:
         return False
-    pattern = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(token) + r"(?![A-Za-z0-9_])")
+    prefix = r"_?" if allow_leading_underscore else r""
+    pattern = re.compile(
+        r"(?<![A-Za-z0-9_])" + prefix + re.escape(token) + r"(?![A-Za-z0-9_])"
+    )
     return pattern.search(text) is not None
 
 
@@ -190,10 +198,23 @@ def collect_symbol_text(path: Path, fmt: str) -> tuple[str, list[str]]:
     return "\n".join(chunks), tools_used
 
 
-def _find_markers(tokens: tuple[str, ...], sym_text: str, data: bytes) -> list[str]:
+def _find_markers(
+    tokens: tuple[str, ...],
+    sym_text: str,
+    data: bytes,
+    *,
+    allow_leading_underscore: bool = False,
+) -> list[str]:
     found: list[str] = []
     for tok in tokens:
-        if (sym_text and _token_in_text(sym_text, tok)) or _token_in_bytes(data, tok):
+        if (
+            sym_text
+            and _token_in_text(
+                sym_text, tok, allow_leading_underscore=allow_leading_underscore
+            )
+        ) or _token_in_bytes(
+            data, tok, allow_leading_underscore=allow_leading_underscore
+        ):
             found.append(tok)
     return found
 
@@ -226,7 +247,13 @@ def probe_archive(path: Path) -> dict[str, Any]:
     data = path.read_bytes()
     fmt = detect_binary_format(data)
     sym_text, tools_used = collect_symbol_text(path, fmt)
-    found = _find_markers(LIBDOVI_ARCHIVE_REQUIRED_SYMBOLS, sym_text, data)
+    allow_leading_underscore = fmt in ("mach-o", "ar")
+    found = _find_markers(
+        LIBDOVI_ARCHIVE_REQUIRED_SYMBOLS,
+        sym_text,
+        data,
+        allow_leading_underscore=allow_leading_underscore,
+    )
     missing = [s for s in LIBDOVI_ARCHIVE_REQUIRED_SYMBOLS if s not in found]
     return {
         "path": str(path),
@@ -244,15 +271,31 @@ def probe_binary(path: Path, archive_path: Path | None = None) -> dict[str, Any]
     data = path.read_bytes()
     fmt = detect_binary_format(data)
     sym_text, tools_used = collect_symbol_text(path, fmt)
+    allow_leading_underscore = fmt in ("mach-o", "ar")
 
     gpl_markers = find_gpl_markers(data)
     bluray_markers = _find_markers(BLURAY_MARKERS, sym_text, data)
-    pl_dovi_markers = _find_markers(PL_DOVI_MARKERS, sym_text, data)
-    pl_libdovi_symbols = _find_markers(PL_LIBDOVI_REQUIRED_SYMBOLS, sym_text, data)
+    pl_dovi_markers = _find_markers(
+        PL_DOVI_MARKERS,
+        sym_text,
+        data,
+        allow_leading_underscore=allow_leading_underscore,
+    )
+    pl_libdovi_symbols = _find_markers(
+        PL_LIBDOVI_REQUIRED_SYMBOLS,
+        sym_text,
+        data,
+        allow_leading_underscore=allow_leading_underscore,
+    )
     pl_libdovi_missing = [
         s for s in PL_LIBDOVI_REQUIRED_SYMBOLS if s not in pl_libdovi_symbols
     ]
-    ffmpeg_dovi_markers = _find_markers(FFMPEG_DOVI_MARKERS, sym_text, data)
+    ffmpeg_dovi_markers = _find_markers(
+        FFMPEG_DOVI_MARKERS,
+        sym_text,
+        data,
+        allow_leading_underscore=allow_leading_underscore,
+    )
 
     archive_info = probe_archive(archive_path) if archive_path is not None else None
 
@@ -364,6 +407,63 @@ def run_self_test() -> int:
         res4 = probe_binary(elf_boundary)
         assert res4["has_pl_libdovi"] is False
         assert "dovi_parse_unspec62_nalu" in res4["pl_libdovi_missing_symbols"]
+
+        # 6. Mach-O & AR single leading '_' symbol prefix support (Darwin C ABI).
+        macho_full = root / "libmpv.dylib"
+        macho_full.write_bytes(
+            macho64_le
+            + b"\x00_pl_shader_dovi_reshape\x00_pl_map_avdovi_metadata\x00"
+            + b"_dovi_parse_unspec62_nalu\x00_dovi_rpu_get_header\x00"
+            + b"_dovi_rpu_get_vdr_dm_data\x00_pl_hdr_metadata_from_dovi_rpu\x00"
+            + b"_ff_dovi_rpu_parse\x00"
+        )
+        macho_ar = root / "libdovi_darwin.a"
+        macho_ar.write_bytes(
+            b"!<arch>\n\x00_dovi_parse_rpu\x00_dovi_parse_unspec62_nalu\x00"
+        )
+        res5 = probe_binary(macho_full, macho_ar)
+        assert res5["binary_format"] == "mach-o"
+        assert res5["lgpl_clean"] is True
+        assert res5["has_pl_dovi"] is True
+        assert res5["has_pl_libdovi"] is True
+        assert res5["pl_libdovi_missing_symbols"] == []
+        assert res5["has_ffmpeg_dovi"] is True
+        assert res5["archive"] is not None and res5["archive"]["ok"] is True
+
+        # Ensure double-underscore, prefix-polluted, and suffix-polluted symbols fail on Mach-O,
+        # and leading '_' still fails on ELF.
+        macho_bad_prefix = root / "bad_prefix.dylib"
+        macho_bad_prefix.write_bytes(
+            macho64_le
+            + b"\x00__dovi_parse_unspec62_nalu\x00foo_dovi_rpu_get_header\x00"
+            + b"_dovi_rpu_get_vdr_dm_data_stub\x00_pl_hdr_metadata_from_dovi_rpu\x00"
+        )
+        res5b = probe_binary(macho_bad_prefix)
+        assert res5b["has_pl_libdovi"] is False
+        assert res5b["pl_libdovi_symbols"] == ["pl_hdr_metadata_from_dovi_rpu"]
+
+        elf_leading_underscore = root / "elf_underscore.so"
+        elf_leading_underscore.write_bytes(
+            elf_bytes + b"\x00_dovi_parse_unspec62_nalu\x00"
+        )
+        assert probe_binary(elf_leading_underscore)["pl_libdovi_symbols"] == []
+
+        # 7. Boundary guard on gpl=true regex: negative cases must stay clean,
+        #    and spaced/uppercase variants must report a single 'gpl=true' hit.
+        elf_no_gpl = root / "no_gpl.so"
+        elf_no_gpl.write_bytes(
+            elf_bytes
+            + b"\x00no_gpl=true\x00lgpl=true\x00non-gpl=true\x002gpl=true\x00gpl=true_flag\x00"
+        )
+        res6 = probe_binary(elf_no_gpl)
+        assert res6["lgpl_clean"] is True
+        assert res6["gpl_markers"] == []
+
+        elf_spaced_gpl = root / "spaced_gpl.so"
+        elf_spaced_gpl.write_bytes(elf_bytes + b"\x00gpl = true\x00")
+        res7 = probe_binary(elf_spaced_gpl)
+        assert res7["lgpl_clean"] is False
+        assert res7["gpl_markers"] == ["gpl=true"]
 
     print("PASS: probe-libmpv-dovi.py self-test succeeded (ELF/PE/Mach-O/AR/boundary/GPL checks).")
     return 0

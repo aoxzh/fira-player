@@ -1034,6 +1034,97 @@ void main() {
         expect(secondRes, DoviP5FixResult.none);
         expect(firstRes, DoviP5FixResult.none);
         expect(firstWrites, isEmpty);
+
+        // 8. Failed vo=gpu-next switch with shader fallback disabled rolls back mutated props
+        final rollbackPlayer = _DummyPlayer();
+        final rollbackProps = <String, String>{
+          'current-tracks/video/dolby-vision-profile': '5',
+          'current-vo': 'mediacodec_embed',
+          'vo': 'mediacodec_embed',
+          'gpu-api': 'opengl',
+          'hwdec-current': 'mediacodec',
+          'hwdec': 'mediacodec,mediacodec-copy',
+          'vd-lavc-threads': '4',
+          'target-colorspace-hint': 'auto',
+          'glsl-shaders': '',
+        };
+        final rollbackLog = <String>[];
+        final failedOutcome = await DoviP5MpvApplier.applyFixDetailed(
+          rollbackPlayer,
+          settings: const PlayerEngineSettings(
+            androidVideoRenderer: FiraAndroidVideoRenderer.auto,
+            enableDoviP5ShaderFallback: false,
+          ),
+          isAndroidOverride: true,
+          getPropertyOverride: (k) async => rollbackProps[k],
+          setPropertyOverride: (k, v) async {
+            rollbackLog.add('$k=$v');
+            rollbackProps[k] = v;
+          },
+          commandOverride: (_) async {},
+          shaderCacheDirOverride: tmp,
+        );
+        expect(failedOutcome.result, DoviP5FixResult.none);
+        expect(failedOutcome.resolvedProfile, 5);
+        expect(rollbackProps['vo'], 'mediacodec_embed');
+        expect(rollbackProps['gpu-api'], 'opengl');
+        expect(rollbackProps['hwdec'], 'mediacodec,mediacodec-copy');
+        expect(rollbackProps['vd-lavc-threads'], '4');
+        expect(rollbackProps['target-colorspace-hint'], 'auto');
+        expect(rollbackLog, contains('vo=gpu-next'));
+        expect(rollbackLog.last, 'vo=mediacodec_embed');
+
+        // 9. Successful P5 gpu-next switch restores prior VO/hwdec when transitioning to non-P5
+        final editionPlayer = _DummyPlayer();
+        final editionProps = <String, String>{
+          'current-tracks/video/dolby-vision-profile': '5',
+          'current-vo': 'mediacodec_embed',
+          'vo': 'mediacodec_embed',
+          'gpu-api': 'opengl',
+          'hwdec-current': 'mediacodec',
+          'hwdec': 'mediacodec',
+          'vd-lavc-threads': '4',
+          'target-colorspace-hint': 'auto',
+          'glsl-shaders': '',
+        };
+        final p5Active = await DoviP5MpvApplier.applyFixDetailed(
+          editionPlayer,
+          settings: const PlayerEngineSettings(
+            androidVideoRenderer: FiraAndroidVideoRenderer.auto,
+          ),
+          isAndroidOverride: true,
+          getPropertyOverride: (k) async => editionProps[k],
+          setPropertyOverride: (k, v) async {
+            editionProps[k] = v;
+            if (k == 'vo') editionProps['current-vo'] = v;
+            if (k == 'hwdec') editionProps['hwdec-current'] = v;
+          },
+          commandOverride: (_) async {},
+          shaderCacheDirOverride: tmp,
+        );
+        expect(p5Active.result, DoviP5FixResult.libplaceboGpuNext);
+        expect(p5Active.resolvedProfile, 5);
+        expect(editionProps['vo'], 'gpu-next');
+        expect(editionProps['hwdec'], 'no');
+
+        // Now switch edition to DV Profile 8 -> restores prior vo/gpu-api/hwdec
+        editionProps['current-tracks/video/dolby-vision-profile'] = '8';
+        final nonP5Res = await DoviP5MpvApplier.applyFixDetailed(
+          editionPlayer,
+          settings: const PlayerEngineSettings(
+            androidVideoRenderer: FiraAndroidVideoRenderer.auto,
+          ),
+          isAndroidOverride: true,
+          getPropertyOverride: (k) async => editionProps[k],
+          setPropertyOverride: (k, v) async => editionProps[k] = v,
+          commandOverride: (_) async {},
+          shaderCacheDirOverride: tmp,
+        );
+        expect(nonP5Res.result, DoviP5FixResult.cleanedUp);
+        expect(nonP5Res.resolvedProfile, 8);
+        expect(editionProps['vo'], 'mediacodec_embed');
+        expect(editionProps['gpu-api'], 'opengl');
+        expect(editionProps['hwdec'], 'mediacodec');
       } finally {
         await tmp.delete(recursive: true);
       }

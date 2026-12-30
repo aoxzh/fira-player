@@ -8,12 +8,14 @@ import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
+import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.util.TypedValue
+import android.view.Display
 import android.view.Gravity
 import android.view.PixelCopy
 import android.view.SurfaceHolder
@@ -308,7 +310,8 @@ class FiraMedia3Controller(
         val isDolbyVision = mime == MimeTypes.VIDEO_DOLBY_VISION ||
             codecs.startsWith("dvh1") ||
             codecs.startsWith("dvhe") ||
-            codecs.startsWith("dav1")
+            codecs.startsWith("dav1") ||
+            codecs.startsWith("dvav")
         windowHdrContentActive = isDolbyVision || ColorInfo.isTransferHdr(format?.colorInfo)
         applyWindowColorModeForCurrentContent()
     }
@@ -2373,6 +2376,7 @@ class FiraMedia3Controller(
             codecs.startsWith("dvh1") ||
             codecs.startsWith("dvhe") ||
             codecs.startsWith("dav1") ||
+            codecs.startsWith("dvav") ||
             decoderIndicatesDv
         val dvProfile = parseDolbyVisionProfile(codecs)
         val transfer = when (colorInfo?.colorTransfer) {
@@ -2433,23 +2437,31 @@ class FiraMedia3Controller(
         val expectedTypes = when (colorTransfer) {
             C.COLOR_TRANSFER_ST2084 -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 intArrayOf(
-                    android.view.Display.HdrCapabilities.HDR_TYPE_HDR10,
-                    android.view.Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS,
+                    Display.HdrCapabilities.HDR_TYPE_HDR10,
+                    Display.HdrCapabilities.HDR_TYPE_HDR10_PLUS,
                 )
             } else {
-                intArrayOf(android.view.Display.HdrCapabilities.HDR_TYPE_HDR10)
+                intArrayOf(Display.HdrCapabilities.HDR_TYPE_HDR10)
             }
             C.COLOR_TRANSFER_HLG -> intArrayOf(
-                android.view.Display.HdrCapabilities.HDR_TYPE_HLG,
+                Display.HdrCapabilities.HDR_TYPE_HLG,
             )
             else -> return false
         }
         return try {
+            val dm = activity.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
             val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                activity.display
+                try {
+                    activity.display
+                } catch (_: Throwable) {
+                    null
+                } ?: dm?.getDisplay(Display.DEFAULT_DISPLAY)
             } else {
-                @Suppress("DEPRECATION")
-                activity.windowManager?.defaultDisplay
+                dm?.getDisplay(Display.DEFAULT_DISPLAY)
+                    ?: run {
+                        @Suppress("DEPRECATION")
+                        activity.windowManager?.defaultDisplay
+                    }
             } ?: return false
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 val modeTypes = display.mode?.supportedHdrTypes

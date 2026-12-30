@@ -165,7 +165,7 @@ void main() {
       );
     });
 
-    test('PC routing: Windows Auto uses libmpvTexture (avoiding HWND occlusion), NativeHDR opts in, macOS/Linux Auto uses pcNativeHdrMpv', () {
+    test('PC routing: Windows Auto uses libmpvTexture, NativeHDR opts in, macOS/Linux Auto requires active HDR display + HDR/DV signal', () {
       // Windows Auto safely defaults to libmpvTexture so Flutter OSD/drawers stay visible.
       expect(
         FiraPlaybackBackendResolver.resolveInitialKernel(
@@ -190,7 +190,7 @@ void main() {
         ),
         FiraActivePlaybackKernel.pcNativeHdrMpv,
       );
-      // macOS / Linux Auto selects pcNativeHdrMpv.
+      // macOS / Linux Auto keeps SDR / untagged content on libmpvTexture until HDR is active.
       expect(
         FiraPlaybackBackendResolver.resolveInitialKernel(
           mode: FiraPlaybackBackendMode.auto,
@@ -199,6 +199,24 @@ void main() {
           isWindows: false,
           title: 'Pachinko - S02E07',
           uri: '/Movies/Pachinko - S02E07.mp4',
+        ),
+        FiraActivePlaybackKernel.libmpvTexture,
+      );
+      // macOS / Linux Auto selects pcNativeHdrMpv when display HDR/EDR is active + HDR/DV target.
+      expect(
+        FiraPlaybackBackendResolver.resolveInitialKernel(
+          mode: FiraPlaybackBackendMode.auto,
+          isAndroid: false,
+          isDesktop: true,
+          isWindows: false,
+          title: 'Dune.2160p.HDR10.mkv',
+          uri: '/Movies/Dune.HDR10.mkv',
+          desktopCapabilities: const DesktopHdrCapability(
+            supported: true,
+            active: true,
+            backend: 'macos_edr_gl',
+            renderMode: 'render_api',
+          ),
         ),
         FiraActivePlaybackKernel.pcNativeHdrMpv,
       );
@@ -360,11 +378,12 @@ void main() {
       expect(winHdr, contains('DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020'));
 
       final macWin = File('macos/Runner/MainFlutterWindow.swift').readAsStringSync();
-      expect(macWin, contains('wantsExtendedDynamicRangeContent = true'));
+      final macHdr = File('macos/Runner/MacosHdrSurfaceController.swift').readAsStringSync();
+      expect(macHdr, contains('wantsExtendedDynamicRangeContent = true'));
       expect(macWin, contains('dev.fira.player/native_hdr_surface'));
 
-      final linuxApp = File('linux/runner/my_application.cc').readAsStringSync();
-      expect(linuxApp, contains('dev.fira.player/native_hdr_surface'));
+      final linuxHdr = File('linux/runner/wayland_hdr_surface_controller.cc').readAsStringSync();
+      expect(linuxHdr, contains('dev.fira.player/native_hdr_surface'));
     });
 
     testWidgets('PlaybackEngineSettingsCard & PlayerSettingsSheet expose Playback Kernel selector in zh/en/ja', (tester) async {

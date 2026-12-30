@@ -1,0 +1,11 @@
+[package]
+name = "dovi-p5-card-gen"
+version = "0.1.0"
+edition = "2021"
+license = "MPL-2.0"
+publish = false
+description = "Standalone OSS-backed Dolby Vision Profile 5 + RPU synthetic color card generator and verifier"
+
+[dependencies]
+anyhow = "1.0"
+dolby_vision = "3.5.0"

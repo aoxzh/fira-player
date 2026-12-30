@@ -28,66 +28,63 @@ String? parseDolbyVisionProfileLabel({
   ].join(' ');
   final lower = combined.toLowerCase();
   final gamma = (videoGamma ?? '').trim().toLowerCase();
+  final isHlg = gamma.contains('hlg') || gamma.contains('arib-std-b67');
 
-  // 1. Explicit codec FourCC strings: dvhe.PP.LL / dvh1.PP.LL / dav1.PP.LL / dvav.PP.LL
+  final dottedP8 = RegExp(
+    r'(?:dolby[\s._-]*vision|dovi|dv|profile)[\s._-]*p?(8\.(?:1|4))\b|\bp(8\.(?:1|4))\b',
+    caseSensitive: false,
+  ).firstMatch(lower);
+
+  String resolveProfile8() {
+    if (dolbyVisionCompatId == 4) return 'P8.4';
+    if (dolbyVisionCompatId == 1) return 'P8.1';
+    if (isHlg) return 'P8.4';
+    final explicitP8 = dottedP8?.group(1) ?? dottedP8?.group(2);
+    if (explicitP8 != null) return 'P$explicitP8';
+    return 'P8.1';
+  }
+
+  // 1. Authoritative integer profile (+ optional compat ID) from container/live telemetry
+  if (dolbyVisionProfile != null && dolbyVisionProfile > 0) {
+    if (dolbyVisionProfile == 8) {
+      return resolveProfile8();
+    }
+    return 'P$dolbyVisionProfile';
+  }
+
+  // 2. Explicit codec FourCC strings: dvhe.PP.LL / dvh1.PP.LL / dav1.PP.LL / dvav.PP.LL
+  // Note: LL is the Dolby Vision Level (e.g. 04 = 1080p30), NOT cross-compatibility ID.
   final fourCc = RegExp(
     r'\b(?:dvhe|dvh1|dav1|dvav|dva1)[\.\-_](\d{2})[\.\-_](\d{2})\b',
     caseSensitive: false,
   ).firstMatch(lower);
   if (fourCc != null) {
     final profile = int.tryParse(fourCc.group(1) ?? '');
-    final sub = int.tryParse(fourCc.group(2) ?? '');
     if (profile == 8) {
-      if (dolbyVisionCompatId == 4 ||
-          sub == 4 ||
-          (dolbyVisionCompatId == null &&
-              (gamma.contains('hlg') || gamma.contains('arib-std-b67')))) {
-        return 'P8.4';
-      }
-      return 'P8.1';
+      return resolveProfile8();
     }
     if (profile != null && profile > 0) {
       return 'P$profile';
     }
   }
 
-  // 2. Explicit textual profile hints: "Profile 8.4", "P8.1", "DV P7", "DoVi.P5", "DV10"
-  final dottedP8 = RegExp(
-    r'(?:dolby[\s._-]*vision|dovi|dv|profile)[\s._-]*p?(8\.(?:1|4))\b|\bp(8\.(?:1|4))\b',
-    caseSensitive: false,
-  ).firstMatch(lower);
+  // 3. Explicit textual profile hints: "Profile 8.4", "P8.1", "DV P7", "DoVi.P5", "DV10"
+  // Exclude color bit-depth tokens like "DV.10-bit" / "DV 10bit" from matching P10.
   if (dottedP8 != null) {
     final matched = dottedP8.group(1) ?? dottedP8.group(2);
     if (matched != null) return 'P$matched';
   }
 
   final namedProfile = RegExp(
-    r'(?:dolby[\s._-]*vision|dovi|dv)[\s._-]*(?:profile[\s._-]*)?p?(5|7|8|10)\b|\bprofile[\s._-]*(5|7|8|10)\b',
+    r'(?:dolby[\s._-]*vision|dovi|dv)[\s._-]*(?:profile[\s._-]*)?p?(5|7|8|10)(?!\s*[._-]?\s*bit\b)\b|\bprofile[\s._-]*(5|7|8|10)(?!\s*[._-]?\s*bit\b)\b',
     caseSensitive: false,
   ).firstMatch(lower);
   if (namedProfile != null) {
     final matched = namedProfile.group(1) ?? namedProfile.group(2);
     if (matched == '8') {
-      if (dolbyVisionCompatId == 4) return 'P8.4';
-      if (dolbyVisionCompatId == 1) return 'P8.1';
-      return (gamma.contains('hlg') || gamma.contains('arib-std-b67'))
-          ? 'P8.4'
-          : 'P8.1';
+      return resolveProfile8();
     }
     if (matched != null) return 'P$matched';
-  }
-
-  // 3. Authoritative integer profile (+ optional compat ID) from container/live telemetry
-  if (dolbyVisionProfile != null && dolbyVisionProfile > 0) {
-    if (dolbyVisionProfile == 8) {
-      if (dolbyVisionCompatId == 4) return 'P8.4';
-      if (dolbyVisionCompatId == 1) return 'P8.1';
-      if (gamma.contains('hlg') || gamma.contains('arib-std-b67')) {
-        return 'P8.4';
-      }
-      return 'P8.1';
-    }
-    return 'P$dolbyVisionProfile';
   }
 
   return null;

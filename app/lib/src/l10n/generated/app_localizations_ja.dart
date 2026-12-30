@@ -1884,7 +1884,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get enginePlaybackBackendHint =>
-      '自動モードでは Android の検証済み HDR10 / HLG を Media3 SurfaceView で再生し、Dolby Vision は保守的に libmpv で処理します（ASS 字幕や Blu-ray も libmpv）。libmpv の Dolby Vision P5 は gpu-next を試行し、任意で実験的な静的シェーダーにフォールバックできます。PC は gpu-next ネイティブ 10-bit HDR 出力を使用します。';
+      '自動モードでは Android で 3 段階の Dolby Vision ルーティングを使用します（Tier 3：ディスプレイと HW デコーダーが DV プロファイルまたは HDR10/HLG に対応し ASS・ディスク以外なら Media3 SurfaceView 直接出力、Tier 2：HDR10 画面向け Android libmpv HDR10 Vulkan SurfaceView、Tier 1：libmpv SDR トーンマッピング＋任意の実験的 P5 静的シェーダー）。デスクトップでは Windows は既定で libmpv テクスチャを使用し HDR 有効時の DV P5 で D3D11 ネイティブ HDR10 に切替、macOS EDR と Linux Wayland (wp_color_management) は画面の HDR/EDR 有効時にネイティブ HDR10 で出力します。';
 
   @override
   String get engineHdrToneMappingLabel => 'HDR / Dolby Vision トーンマッピング';
@@ -5170,4 +5170,331 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get crashBlackboxPerfTelemetryEmpty => 'このセッションではまだ遅延サンプルが記録されていません。';
+
+  @override
+  String get doviWizardEntryTitle => 'Dolby Vision P5 + RPU セルフチェック';
+
+  @override
+  String get doviWizardEntrySubtitle =>
+      '内蔵 720p24 テストカードとリアルタイム計測で IPTPQc2 再構成を検証';
+
+  @override
+  String get doviWizardPageTitle => 'Dolby Vision P5 セルフチェック';
+
+  @override
+  String get doviWizardStepProbe => '1. 環境診断';
+
+  @override
+  String get doviWizardStepCard => '2. カラーカード';
+
+  @override
+  String get doviWizardStepVerdict => '3. 判定結果';
+
+  @override
+  String get doviWizardBackBtn => '戻る';
+
+  @override
+  String get doviWizardReprobeBtn => '再診断';
+
+  @override
+  String get doviWizardStartCardBtn => 'カラーカードを再生';
+
+  @override
+  String get doviWizardResolvedRouteTitle => 'Dolby Vision P5 推奨ルート';
+
+  @override
+  String get doviWizardRouteTier3Media3 => 'Tier 3 · Android Media3 ハードウェア DV';
+
+  @override
+  String get doviWizardRouteTier2AndroidHdr10 =>
+      'Tier 2 · Android libmpv HDR10 (Vulkan)';
+
+  @override
+  String get doviWizardRouteTier2DesktopHdr =>
+      'Tier 2 · デスクトップ ネイティブ HDR10 / EDR';
+
+  @override
+  String get doviWizardRouteTier1LibmpvSdr => 'Tier 1 · libmpv SDR トーンマッピング';
+
+  @override
+  String get doviWizardManifestSectionTitle => '内蔵 libmpv / libdovi ビルド機能';
+
+  @override
+  String get doviWizardManifestPresentLabel => '機能マニフェスト (v2)';
+
+  @override
+  String get doviWizardPlHaveDoviLabel => 'libplacebo PL_HAVE_DOVI';
+
+  @override
+  String get doviWizardPlHaveLibdoviLabel => 'libplacebo PL_HAVE_LIBDOVI';
+
+  @override
+  String get doviWizardLibdoviVersionLabel => 'libdovi バージョン';
+
+  @override
+  String doviWizardRpuSymbolsLabel(int present, int total) {
+    return 'RPU シンボル ($present/$total)';
+  }
+
+  @override
+  String get doviWizardPlatformSectionTitle => 'ディスプレイ・デコーダー機能';
+
+  @override
+  String get doviWizardAndroidDisplayDvLabel => 'ディスプレイ Dolby Vision';
+
+  @override
+  String get doviWizardAndroidDisplayHdr10Label => 'ディスプレイ HDR10 / HDR10+';
+
+  @override
+  String get doviWizardAndroidHwDvP5Label => 'MediaCodec HW DV Profile 5';
+
+  @override
+  String get doviWizardMaxLuminanceLabel => '最大輝度';
+
+  @override
+  String get doviWizardDesktopBackendLabel => 'デスクトップ HDR バックエンド';
+
+  @override
+  String get doviWizardDesktopRenderModeLabel => 'レンダリングモード';
+
+  @override
+  String get doviWizardDesktopHdrSupportedLabel => 'ディスプレイ HDR 対応';
+
+  @override
+  String get doviWizardDesktopHdrActiveLabel => 'OS HDR / EDR 有効';
+
+  @override
+  String get doviWizardDesktopAcmLabel => 'Windows ACM 有効';
+
+  @override
+  String get doviWizardDesktopSdrWhiteLabel => 'SDR ホワイトレベル';
+
+  @override
+  String get doviWizardStatusYes => '対応';
+
+  @override
+  String get doviWizardStatusNo => 'なし';
+
+  @override
+  String get doviWizardStatusUnavailable => '利用不可';
+
+  @override
+  String doviWizardNitsValue(int nits) {
+    return '$nits nits';
+  }
+
+  @override
+  String get doviWizardTierOverrideLabel => 'テストルート';
+
+  @override
+  String get doviWizardTierAuto => '自動';
+
+  @override
+  String get doviWizardTierMedia3 => 'Tier 3 Media3';
+
+  @override
+  String get doviWizardTierAndroidHdr10 => 'Tier 2 HDR10';
+
+  @override
+  String get doviWizardTierDesktopHdr => 'デスクトップ HDR';
+
+  @override
+  String get doviWizardTierLibmpvSdr => 'Tier 1 libmpv';
+
+  @override
+  String get doviWizardUnderlayActiveHint =>
+      'ネイティブハードウェアサーフェスが有効です。上の映像と下の基準色見本を比較してください。';
+
+  @override
+  String get doviWizardPlaybackStarting =>
+      'Dolby Vision Profile 5 カラーカードを起動しています…';
+
+  @override
+  String doviWizardPlaybackError(String error) {
+    return '再生に失敗しました：$error';
+  }
+
+  @override
+  String get doviWizardSwatchesTitle => '基準カラー見本（3×2）';
+
+  @override
+  String get doviWizardSwatchesSubtitle =>
+      '上の映像と下の 6 色を比較します。IPTPQc2 が未変換の場合、赤が紫、青が緑、肌色が青紫に偏ります。';
+
+  @override
+  String get doviWizardSwatchDiffuseWhite => '拡散白';
+
+  @override
+  String get doviWizardSwatchNeutralGray => '18% ニュートラルグレー';
+
+  @override
+  String get doviWizardSwatchCinemaRed => 'シネマレッド';
+
+  @override
+  String get doviWizardSwatchEmeraldGreen => 'エメラルドグリーン';
+
+  @override
+  String get doviWizardSwatchCobaltBlue => 'コバルトブルー';
+
+  @override
+  String get doviWizardSwatchWarmSkin => 'ウォームスキン';
+
+  @override
+  String doviWizardUnreshapedCue(String hex) {
+    return '未変換時：$hex';
+  }
+
+  @override
+  String get doviWizardTelemetryTitle => 'リアルタイム計測';
+
+  @override
+  String get doviWizardBadgeContainerP5 => 'DV P5 コンテナ検出';
+
+  @override
+  String get doviWizardBadgeRpuActive => 'RPU 再構成有効';
+
+  @override
+  String get doviWizardBadgeRpuInactive => 'RPU 未適用';
+
+  @override
+  String get doviWizardBadgeShaderFallback => '静的シェーダー';
+
+  @override
+  String get doviWizardMetricVo => '映像出力 (VO)';
+
+  @override
+  String get doviWizardMetricHwdec => 'デコーダー';
+
+  @override
+  String get doviWizardMetricMatrix => 'カラーマトリクス';
+
+  @override
+  String get doviWizardMetricTransfer => '色域 / 伝達特性';
+
+  @override
+  String get doviWizardMetricOutTransfer => '出力ガンマ';
+
+  @override
+  String get doviWizardMetricSigPeak => '信号ピーク';
+
+  @override
+  String get doviWizardMetricPixFmt => 'ピクセル形式';
+
+  @override
+  String get doviWizardMetricFrames => 'フレーム / ドロップ';
+
+  @override
+  String get doviWizardVisualCheckPrompt => 'カラーカードの色は正しく表示されていますか？';
+
+  @override
+  String get doviWizardConfirmAccurate => '正確';
+
+  @override
+  String get doviWizardConfirmColorCast => '紫 / 緑かぶり';
+
+  @override
+  String get doviWizardConfirmBlackScreen => '黒画面';
+
+  @override
+  String get doviWizardVerdictTier3Title => 'Tier 3 ネイティブ Dolby Vision 検証済み';
+
+  @override
+  String get doviWizardVerdictTier3Desc =>
+      'Android Media3 ハードウェア Dolby Vision デコーダーと対応ディスプレイで Profile 5 + RPU を正確に表示しました。';
+
+  @override
+  String get doviWizardVerdictTier2Title => 'Tier 2 HDR10 RPU 再構成を検証済み';
+
+  @override
+  String get doviWizardVerdictTier2Desc =>
+      'libmpv + libplacebo が Dolby Vision Profile 5 + RPU をネイティブ 10-bit PQ HDR10 / EDR 出力へ正確に再構成しました。';
+
+  @override
+  String get doviWizardVerdictTier1Title => 'Tier 1 SDR RPU 再構成を検証済み';
+
+  @override
+  String get doviWizardVerdictTier1Desc =>
+      'libmpv + libplacebo が Dolby Vision Profile 5 + RPU を再構成し、SDR 画面向けに正確にトーンマッピングしました。';
+
+  @override
+  String get doviWizardVerdictShaderTitle => '実験的静的シェーダーが有効';
+
+  @override
+  String get doviWizardVerdictShaderDesc =>
+      'vo=gpu 上で Fira の静的 IPT-PQ-c2 GLSL シェーダーにより色変換しています（フレーム単位の動的 RPU 非適用）。対応端末では gpu-next を推奨します。';
+
+  @override
+  String get doviWizardVerdictCastTitle => '色かぶり検出（IPTPQc2 未変換）';
+
+  @override
+  String get doviWizardVerdictCastDesc =>
+      '紫・マゼンタや緑への色偏りは、Dolby Vision Profile 5 の IPTPQc2 フレームが libplacebo または HW DV デコーダーで再構成されていないことを示します。';
+
+  @override
+  String get doviWizardVerdictBlackTitle => '黒画面を検出';
+
+  @override
+  String get doviWizardVerdictBlackDesc =>
+      '選択されたネイティブサーフェスまたはレンダラーで映像フレームが表示されませんでした。libmpv テクスチャまたはソフトウェアデコードへ切り替えて再テストしてください。';
+
+  @override
+  String get doviWizardVerdictUnverifiedTitle => 'パイプライン設定不備または未検証';
+
+  @override
+  String get doviWizardVerdictUnverifiedDesc =>
+      'リアルタイム計測で Dolby Vision Profile 5 解析と RPU 再構成の両方を確認できませんでした。推奨アクションを適用して再テストしてください。';
+
+  @override
+  String get doviWizardQuickActionsTitle => '推奨クイックアクション';
+
+  @override
+  String get doviWizardActionBackendAuto => '再生エンジンを自動に設定';
+
+  @override
+  String get doviWizardActionBackendLibmpv => '再生エンジンを libmpv に切替';
+
+  @override
+  String get doviWizardActionAndroidGpuNext => 'Android gpu-next (Vulkan) を使用';
+
+  @override
+  String get doviWizardActionHwdecSoftware => 'ソフトウェアデコード (CPU) に切替';
+
+  @override
+  String get doviWizardActionEnableShader => '実験的 P5 静的シェーダーを有効化';
+
+  @override
+  String get doviWizardActionDisableShader => '実験的 P5 静的シェーダーを無効化';
+
+  @override
+  String get doviWizardActionEnableWinHdr => 'Windows システム HDR 自動有効化をオン';
+
+  @override
+  String get doviWizardActionRetest => 'カラーカードを再テスト';
+
+  @override
+  String doviWizardActionAppliedSnack(String action) {
+    return '設定を更新しました：$action';
+  }
+
+  @override
+  String get doviWizardReportTitle => 'プライバシー保護診断レポート';
+
+  @override
+  String get doviWizardReportPrivacyNote =>
+      'スキーマ fira.dovi-p5-self-check.v1 — 機能フラグと計測値のみを含み、ホスト名・パス・認証情報は含みません。';
+
+  @override
+  String get doviWizardCopyReportBtn => 'JSON レポートをコピー';
+
+  @override
+  String get doviWizardReportCopiedSnack => '診断 JSON をクリップボードにコピーしました';
+
+  @override
+  String get doviWizardDoneBtn => '完了';
+
+  @override
+  String get doviWizardFullscreenPreviewBtn => '全画面プレビュー';
+
+  @override
+  String get doviWizardExitFullscreenBtn => 'プレビューを閉じる';
 }

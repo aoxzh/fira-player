@@ -3,11 +3,15 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fira_player/src/bridge/fira_core_service.dart';
+import 'package:fira_player/src/features/library/media_detail_playback_helper.dart';
 import 'package:fira_player/src/features/player/android_media3_engine.dart';
 import 'package:fira_player/src/features/player/player_cinema_drawers.dart';
-import 'package:fira_player/src/features/player/player_engine_types.dart';
+import 'package:fira_player/src/features/player/player_engine.dart';
+import 'package:fira_player/src/features/player/player_features.dart';
+import 'package:fira_player/src/features/player/player_session_helpers.dart';
 import 'package:fira_player/src/features/player/stream_resilience_guard.dart';
 import 'package:fira_player/src/features/player/video_player_hud.dart';
+import 'package:fira_player/src/features/sources/local_playlist_opener.dart';
 import 'package:fira_player/src/l10n/generated/app_localizations.dart';
 import 'package:fira_player/src/theme/theme.dart';
 import 'package:flutter/services.dart';
@@ -868,4 +872,182 @@ void main() {
       );
     });
   });
+
+  group('v0.5.9 Regression — profileId, DV propagation & openPlayerMediaTarget error', () {
+    test('resolveConnectQueueTarget preserves dolbyVisionProfile, dolbyVisionCompatId, profileId & fileId', () {
+      const target = FiraPlaybackTarget(
+        itemId: 9,
+        itemUid: 'movie:9',
+        title: 'Dune',
+        uri: 'http://127.0.0.1:8080/stream/1',
+        viaProxy: true,
+        container: 'mkv',
+        sizeBytes: 1234,
+        resumePositionMs: 1000,
+        durationMs: 9000,
+        profileId: 7,
+        fileId: 42,
+        dolbyVisionProfile: 8,
+        dolbyVisionCompatId: 1,
+      );
+      final resolved = resolveConnectQueueTarget(
+        const FiraLocalCommand(
+          kind: 'play_queue',
+          start: 0,
+          positionMs: 5500,
+          targets: [target],
+        ),
+      );
+      expect(resolved, isNotNull);
+      expect(resolved!.resumePositionMs, 5500);
+      expect(resolved.profileId, 7);
+      expect(resolved.fileId, 42);
+      expect(resolved.dolbyVisionProfile, 8);
+      expect(resolved.dolbyVisionCompatId, 1);
+    });
+
+    test('resolveMediaDetailPlaybackTarget & resolveDirectOrLibraryQueueItem forward profileId & preserve DV fields', () async {
+      final capturedProfileIds = <int?>[];
+      final fakeCore = _ProfileTrackingCore(
+        onResolvePlayback: (itemId, profileId) async {
+          capturedProfileIds.add(profileId);
+          return FiraPlaybackTarget(
+            itemId: itemId,
+            itemUid: 'm:$itemId',
+            title: 'Movie',
+            uri: 'http://127.0.0.1/s/$itemId',
+            viaProxy: true,
+            container: 'mkv',
+            sizeBytes: 100,
+            resumePositionMs: 0,
+            durationMs: 60000,
+            profileId: profileId,
+            dolbyVisionProfile: 8,
+            dolbyVisionCompatId: 1,
+          );
+        },
+        onResolveForFile: (_, _, _) async => null,
+        onResolveRemote: (_, _) async => const FiraPlaybackTarget(
+          itemId: 0,
+          itemUid: 'remote:1',
+          title: 'Remote',
+          uri: 'http://127.0.0.1/remote/1',
+          viaProxy: true,
+          container: 'mkv',
+          sizeBytes: 200,
+          resumePositionMs: 0,
+          durationMs: 60000,
+        ),
+      );
+
+      const item = FiraMediaItem(
+        id: 11,
+        uid: 'm:11',
+        kind: 'movie',
+        title: 'Movie',
+        durationMs: 60000,
+        positionMs: 0,
+        isWatched: false,
+        isFavorite: false,
+        childCount: 0,
+      );
+      const version = FiraMediaVersion(
+        itemId: 11,
+        fileId: 99,
+        sourceId: 3,
+        sourceName: 'NAS',
+        sourceKind: 'webdav',
+        isLocal: false,
+        isLanDirect: false,
+        path: '/movies/dv5.mp4',
+        versionLabel: '4K DV',
+        qualityScore: 100,
+        container: 'mp4',
+        hdrType: 'dolby_vision',
+        sizeBytes: 5000,
+        durationMs: 60000,
+        dvProfile: 5,
+        dvCompatId: 0,
+      );
+
+      final fallbackRes = await resolveMediaDetailPlaybackTarget(
+        core: fakeCore,
+        item: item,
+        version: version,
+        activeProfileId: 4,
+      );
+      expect(fallbackRes, isNotNull);
+      expect(fallbackRes!.profileId, 4);
+      expect(fallbackRes.dolbyVisionProfile, 5);
+      expect(fallbackRes.dolbyVisionCompatId, 0);
+      expect(capturedProfileIds, [4]);
+
+      final directRes = await resolveDirectOrLibraryQueueItem(
+        fakeCore,
+        item,
+        profileId: 6,
+      );
+      expect(directRes?.profileId, 6);
+      expect(capturedProfileIds, [4, 6]);
+    });
+
+    test('openPlayerMediaTarget returns false when player.open throws', () async {
+      final opened = await openPlayerMediaTarget(
+        player: _ThrowingOpenPlayer(),
+        target: FiraPlaybackTarget.directFile('/tmp/broken.mkv'),
+        engineSettings: const PlayerEngineSettings(),
+        autoPlay: true,
+        isMounted: () => true,
+      );
+      expect(opened, isFalse);
+    });
+  });
+}
+
+class _ProfileTrackingCore extends FiraCoreService {
+  _ProfileTrackingCore({
+    required this.onResolvePlayback,
+    required this.onResolveForFile,
+    required this.onResolveRemote,
+  });
+
+  final Future<FiraPlaybackTarget?> Function(int itemId, int? profileId)
+  onResolvePlayback;
+  final Future<FiraPlaybackTarget?> Function(
+    int itemId,
+    int fileId,
+    int? profileId,
+  )
+  onResolveForFile;
+  final Future<FiraPlaybackTarget?> Function(int sourceId, String path)
+  onResolveRemote;
+
+  @override
+  Future<FiraPlaybackTarget?> resolvePlayback(
+    int itemId, {
+    int? profileId,
+  }) => onResolvePlayback(itemId, profileId);
+
+  @override
+  Future<FiraPlaybackTarget?> resolvePlaybackForFile(
+    int itemId,
+    int fileId, {
+    int? profileId,
+  }) => onResolveForFile(itemId, fileId, profileId);
+
+  @override
+  Future<FiraPlaybackTarget?> resolveRemoteFilePlayback(
+    int sourceId,
+    String path,
+  ) => onResolveRemote(sourceId, path);
+}
+
+class _ThrowingOpenPlayer extends Fake implements Player {
+  @override
+  PlatformPlayer? get platform => null;
+
+  @override
+  Future<void> open(Playable playable, {bool play = true}) async {
+    throw StateError('simulated mpv open failure');
+  }
 }

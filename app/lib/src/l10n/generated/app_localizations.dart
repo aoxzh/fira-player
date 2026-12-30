@@ -3657,7 +3657,7 @@ abstract class AppLocalizations {
   /// No description provided for @enginePlaybackBackendHint.
   ///
   /// In en, this message translates to:
-  /// **'Auto uses Android Media3 SurfaceView for probed HDR10/HLG (keeping Dolby Vision on libmpv conservatively) or PC gpu-next native HDR surface, and falls back to libmpv for ASS subtitles, Blu-ray menus & exotic codecs. Dolby Vision P5 on libmpv attempts gpu-next with an opt-in experimental static shader fallback.'**
+  /// **'Auto uses 3-tier Dolby Vision routing on Android (Tier 3: Media3 SurfaceView when display + HW decoder support the DV profile or HDR10/HLG without ASS/disc; Tier 2: Android libmpv HDR10 Vulkan SurfaceView; Tier 1: libmpv SDR tone-mapping with opt-in static P5 shader fallback). On Desktop, Windows defaults to libmpv texture and engages native D3D11 HDR10 for DV P5 on HDR-active displays, while macOS EDR and Linux Wayland (wp_color_management) engage native HDR10 when display HDR/EDR is active.'**
   String get enginePlaybackBackendHint;
 
   /// No description provided for @engineHdrToneMappingLabel.
@@ -9507,6 +9507,612 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No latency samples recorded in this session yet.'**
   String get crashBlackboxPerfTelemetryEmpty;
+
+  /// No description provided for @doviWizardEntryTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Dolby Vision P5 + RPU Self-Check'**
+  String get doviWizardEntryTitle;
+
+  /// No description provided for @doviWizardEntrySubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Verify IPTPQc2 color reshaping with the built-in 720p24 test card & live telemetry'**
+  String get doviWizardEntrySubtitle;
+
+  /// No description provided for @doviWizardPageTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Dolby Vision P5 Self-Check'**
+  String get doviWizardPageTitle;
+
+  /// No description provided for @doviWizardStepProbe.
+  ///
+  /// In en, this message translates to:
+  /// **'1. Probe'**
+  String get doviWizardStepProbe;
+
+  /// No description provided for @doviWizardStepCard.
+  ///
+  /// In en, this message translates to:
+  /// **'2. Color Card'**
+  String get doviWizardStepCard;
+
+  /// No description provided for @doviWizardStepVerdict.
+  ///
+  /// In en, this message translates to:
+  /// **'3. Verdict'**
+  String get doviWizardStepVerdict;
+
+  /// No description provided for @doviWizardBackBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Back'**
+  String get doviWizardBackBtn;
+
+  /// No description provided for @doviWizardReprobeBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Re-probe'**
+  String get doviWizardReprobeBtn;
+
+  /// No description provided for @doviWizardStartCardBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Run Live Color Card'**
+  String get doviWizardStartCardBtn;
+
+  /// No description provided for @doviWizardResolvedRouteTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Resolved Dolby Vision P5 Route'**
+  String get doviWizardResolvedRouteTitle;
+
+  /// No description provided for @doviWizardRouteTier3Media3.
+  ///
+  /// In en, this message translates to:
+  /// **'Tier 3 · Android Media3 Hardware DV'**
+  String get doviWizardRouteTier3Media3;
+
+  /// No description provided for @doviWizardRouteTier2AndroidHdr10.
+  ///
+  /// In en, this message translates to:
+  /// **'Tier 2 · Android libmpv HDR10 (Vulkan)'**
+  String get doviWizardRouteTier2AndroidHdr10;
+
+  /// No description provided for @doviWizardRouteTier2DesktopHdr.
+  ///
+  /// In en, this message translates to:
+  /// **'Tier 2 · Desktop Native HDR10 / EDR'**
+  String get doviWizardRouteTier2DesktopHdr;
+
+  /// No description provided for @doviWizardRouteTier1LibmpvSdr.
+  ///
+  /// In en, this message translates to:
+  /// **'Tier 1 · libmpv SDR Tone-Mapped'**
+  String get doviWizardRouteTier1LibmpvSdr;
+
+  /// No description provided for @doviWizardManifestSectionTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Bundled libmpv & libdovi Capability'**
+  String get doviWizardManifestSectionTitle;
+
+  /// No description provided for @doviWizardManifestPresentLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Capability Manifest'**
+  String get doviWizardManifestPresentLabel;
+
+  /// No description provided for @doviWizardPlHaveDoviLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'libplacebo PL_HAVE_DOVI'**
+  String get doviWizardPlHaveDoviLabel;
+
+  /// No description provided for @doviWizardPlHaveLibdoviLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'libplacebo PL_HAVE_LIBDOVI'**
+  String get doviWizardPlHaveLibdoviLabel;
+
+  /// No description provided for @doviWizardLibdoviVersionLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'libdovi Version'**
+  String get doviWizardLibdoviVersionLabel;
+
+  /// No description provided for @doviWizardRpuSymbolsLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'RPU Symbols ({present}/{total})'**
+  String doviWizardRpuSymbolsLabel(int present, int total);
+
+  /// No description provided for @doviWizardPlatformSectionTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Display & Decoder Capabilities'**
+  String get doviWizardPlatformSectionTitle;
+
+  /// No description provided for @doviWizardAndroidDisplayDvLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Display Dolby Vision'**
+  String get doviWizardAndroidDisplayDvLabel;
+
+  /// No description provided for @doviWizardAndroidDisplayHdr10Label.
+  ///
+  /// In en, this message translates to:
+  /// **'Display HDR10 / HDR10+'**
+  String get doviWizardAndroidDisplayHdr10Label;
+
+  /// No description provided for @doviWizardAndroidHwDvP5Label.
+  ///
+  /// In en, this message translates to:
+  /// **'MediaCodec HW DV Profile 5'**
+  String get doviWizardAndroidHwDvP5Label;
+
+  /// No description provided for @doviWizardMaxLuminanceLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Peak Luminance'**
+  String get doviWizardMaxLuminanceLabel;
+
+  /// No description provided for @doviWizardDesktopBackendLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Desktop HDR Backend'**
+  String get doviWizardDesktopBackendLabel;
+
+  /// No description provided for @doviWizardDesktopRenderModeLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Render Mode'**
+  String get doviWizardDesktopRenderModeLabel;
+
+  /// No description provided for @doviWizardDesktopHdrSupportedLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Display HDR Supported'**
+  String get doviWizardDesktopHdrSupportedLabel;
+
+  /// No description provided for @doviWizardDesktopHdrActiveLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'OS HDR / EDR Active'**
+  String get doviWizardDesktopHdrActiveLabel;
+
+  /// No description provided for @doviWizardDesktopAcmLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Windows ACM Active'**
+  String get doviWizardDesktopAcmLabel;
+
+  /// No description provided for @doviWizardDesktopSdrWhiteLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'SDR White Level'**
+  String get doviWizardDesktopSdrWhiteLabel;
+
+  /// No description provided for @doviWizardStatusYes.
+  ///
+  /// In en, this message translates to:
+  /// **'Yes'**
+  String get doviWizardStatusYes;
+
+  /// No description provided for @doviWizardStatusNo.
+  ///
+  /// In en, this message translates to:
+  /// **'No'**
+  String get doviWizardStatusNo;
+
+  /// No description provided for @doviWizardStatusUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Unavailable'**
+  String get doviWizardStatusUnavailable;
+
+  /// No description provided for @doviWizardNitsValue.
+  ///
+  /// In en, this message translates to:
+  /// **'{nits} nits'**
+  String doviWizardNitsValue(int nits);
+
+  /// No description provided for @doviWizardTierOverrideLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Test Route'**
+  String get doviWizardTierOverrideLabel;
+
+  /// No description provided for @doviWizardTierAuto.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto'**
+  String get doviWizardTierAuto;
+
+  /// No description provided for @doviWizardTierMedia3.
+  ///
+  /// In en, this message translates to:
+  /// **'Tier 3 Media3'**
+  String get doviWizardTierMedia3;
+
+  /// No description provided for @doviWizardTierAndroidHdr10.
+  ///
+  /// In en, this message translates to:
+  /// **'Tier 2 HDR10'**
+  String get doviWizardTierAndroidHdr10;
+
+  /// No description provided for @doviWizardTierDesktopHdr.
+  ///
+  /// In en, this message translates to:
+  /// **'Desktop HDR'**
+  String get doviWizardTierDesktopHdr;
+
+  /// No description provided for @doviWizardTierLibmpvSdr.
+  ///
+  /// In en, this message translates to:
+  /// **'Tier 1 libmpv'**
+  String get doviWizardTierLibmpvSdr;
+
+  /// No description provided for @doviWizardUnderlayActiveHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Native hardware surface active — compare the video above with the calibrated swatches below.'**
+  String get doviWizardUnderlayActiveHint;
+
+  /// No description provided for @doviWizardPlaybackStarting.
+  ///
+  /// In en, this message translates to:
+  /// **'Starting Dolby Vision Profile 5 color card…'**
+  String get doviWizardPlaybackStarting;
+
+  /// No description provided for @doviWizardPlaybackError.
+  ///
+  /// In en, this message translates to:
+  /// **'Playback failed: {error}'**
+  String doviWizardPlaybackError(String error);
+
+  /// No description provided for @doviWizardSwatchesTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Calibrated Reference Swatches (3×2)'**
+  String get doviWizardSwatchesTitle;
+
+  /// No description provided for @doviWizardSwatchesSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Compare the live card against these 6 calibrated targets. Unreshaped IPTPQc2 shifts Red to magenta, Blue to green, and Skin to violet.'**
+  String get doviWizardSwatchesSubtitle;
+
+  /// No description provided for @doviWizardSwatchDiffuseWhite.
+  ///
+  /// In en, this message translates to:
+  /// **'Diffuse White'**
+  String get doviWizardSwatchDiffuseWhite;
+
+  /// No description provided for @doviWizardSwatchNeutralGray.
+  ///
+  /// In en, this message translates to:
+  /// **'Neutral Gray 18%'**
+  String get doviWizardSwatchNeutralGray;
+
+  /// No description provided for @doviWizardSwatchCinemaRed.
+  ///
+  /// In en, this message translates to:
+  /// **'Cinema Red'**
+  String get doviWizardSwatchCinemaRed;
+
+  /// No description provided for @doviWizardSwatchEmeraldGreen.
+  ///
+  /// In en, this message translates to:
+  /// **'Emerald Green'**
+  String get doviWizardSwatchEmeraldGreen;
+
+  /// No description provided for @doviWizardSwatchCobaltBlue.
+  ///
+  /// In en, this message translates to:
+  /// **'Cobalt Blue'**
+  String get doviWizardSwatchCobaltBlue;
+
+  /// No description provided for @doviWizardSwatchWarmSkin.
+  ///
+  /// In en, this message translates to:
+  /// **'Warm Skin'**
+  String get doviWizardSwatchWarmSkin;
+
+  /// No description provided for @doviWizardUnreshapedCue.
+  ///
+  /// In en, this message translates to:
+  /// **'Unreshaped: {hex}'**
+  String doviWizardUnreshapedCue(String hex);
+
+  /// No description provided for @doviWizardTelemetryTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Live Pipeline Telemetry'**
+  String get doviWizardTelemetryTitle;
+
+  /// No description provided for @doviWizardBadgeContainerP5.
+  ///
+  /// In en, this message translates to:
+  /// **'DV P5 Container'**
+  String get doviWizardBadgeContainerP5;
+
+  /// No description provided for @doviWizardBadgeRpuActive.
+  ///
+  /// In en, this message translates to:
+  /// **'RPU Active'**
+  String get doviWizardBadgeRpuActive;
+
+  /// No description provided for @doviWizardBadgeRpuInactive.
+  ///
+  /// In en, this message translates to:
+  /// **'RPU Inactive'**
+  String get doviWizardBadgeRpuInactive;
+
+  /// No description provided for @doviWizardBadgeShaderFallback.
+  ///
+  /// In en, this message translates to:
+  /// **'Static Shader'**
+  String get doviWizardBadgeShaderFallback;
+
+  /// No description provided for @doviWizardMetricVo.
+  ///
+  /// In en, this message translates to:
+  /// **'Video Out'**
+  String get doviWizardMetricVo;
+
+  /// No description provided for @doviWizardMetricHwdec.
+  ///
+  /// In en, this message translates to:
+  /// **'Decoder'**
+  String get doviWizardMetricHwdec;
+
+  /// No description provided for @doviWizardMetricMatrix.
+  ///
+  /// In en, this message translates to:
+  /// **'Color Matrix'**
+  String get doviWizardMetricMatrix;
+
+  /// No description provided for @doviWizardMetricTransfer.
+  ///
+  /// In en, this message translates to:
+  /// **'Primaries / Transfer'**
+  String get doviWizardMetricTransfer;
+
+  /// No description provided for @doviWizardMetricOutTransfer.
+  ///
+  /// In en, this message translates to:
+  /// **'Output Gamma'**
+  String get doviWizardMetricOutTransfer;
+
+  /// No description provided for @doviWizardMetricSigPeak.
+  ///
+  /// In en, this message translates to:
+  /// **'Signal Peak'**
+  String get doviWizardMetricSigPeak;
+
+  /// No description provided for @doviWizardMetricPixFmt.
+  ///
+  /// In en, this message translates to:
+  /// **'Pixel Format'**
+  String get doviWizardMetricPixFmt;
+
+  /// No description provided for @doviWizardMetricFrames.
+  ///
+  /// In en, this message translates to:
+  /// **'Frames / Dropped'**
+  String get doviWizardMetricFrames;
+
+  /// No description provided for @doviWizardVisualCheckPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'How does the live color card look?'**
+  String get doviWizardVisualCheckPrompt;
+
+  /// No description provided for @doviWizardConfirmAccurate.
+  ///
+  /// In en, this message translates to:
+  /// **'Accurate'**
+  String get doviWizardConfirmAccurate;
+
+  /// No description provided for @doviWizardConfirmColorCast.
+  ///
+  /// In en, this message translates to:
+  /// **'Purple / Green Cast'**
+  String get doviWizardConfirmColorCast;
+
+  /// No description provided for @doviWizardConfirmBlackScreen.
+  ///
+  /// In en, this message translates to:
+  /// **'Black Screen'**
+  String get doviWizardConfirmBlackScreen;
+
+  /// No description provided for @doviWizardVerdictTier3Title.
+  ///
+  /// In en, this message translates to:
+  /// **'Tier 3 Native Dolby Vision Verified'**
+  String get doviWizardVerdictTier3Title;
+
+  /// No description provided for @doviWizardVerdictTier3Desc.
+  ///
+  /// In en, this message translates to:
+  /// **'Android Media3 hardware Dolby Vision decoder and DV-capable display rendered Profile 5 + RPU accurately.'**
+  String get doviWizardVerdictTier3Desc;
+
+  /// No description provided for @doviWizardVerdictTier2Title.
+  ///
+  /// In en, this message translates to:
+  /// **'Tier 2 HDR10 RPU Reshaping Verified'**
+  String get doviWizardVerdictTier2Title;
+
+  /// No description provided for @doviWizardVerdictTier2Desc.
+  ///
+  /// In en, this message translates to:
+  /// **'libmpv + libplacebo reshaped Dolby Vision Profile 5 + RPU into native 10-bit PQ HDR10 / EDR output with accurate colors.'**
+  String get doviWizardVerdictTier2Desc;
+
+  /// No description provided for @doviWizardVerdictTier1Title.
+  ///
+  /// In en, this message translates to:
+  /// **'Tier 1 SDR RPU Reshaping Verified'**
+  String get doviWizardVerdictTier1Title;
+
+  /// No description provided for @doviWizardVerdictTier1Desc.
+  ///
+  /// In en, this message translates to:
+  /// **'libmpv + libplacebo reshaped Dolby Vision Profile 5 + RPU and tone-mapped accurately for SDR display output.'**
+  String get doviWizardVerdictTier1Desc;
+
+  /// No description provided for @doviWizardVerdictShaderTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Experimental Static Shader Active'**
+  String get doviWizardVerdictShaderTitle;
+
+  /// No description provided for @doviWizardVerdictShaderDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Colors are converted via Fira\'s static IPT-PQ-c2 GLSL fallback shader on vo=gpu without dynamic per-frame RPU metadata. Prefer gpu-next when supported.'**
+  String get doviWizardVerdictShaderDesc;
+
+  /// No description provided for @doviWizardVerdictCastTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Color Cast Detected (Unreshaped IPTPQc2)'**
+  String get doviWizardVerdictCastTitle;
+
+  /// No description provided for @doviWizardVerdictCastDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Purple/magenta or green color cast indicates Dolby Vision Profile 5 IPTPQc2 frames were not reshaped by libplacebo or a hardware DV decoder.'**
+  String get doviWizardVerdictCastDesc;
+
+  /// No description provided for @doviWizardVerdictBlackTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Black Screen Detected'**
+  String get doviWizardVerdictBlackTitle;
+
+  /// No description provided for @doviWizardVerdictBlackDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'The selected native surface or renderer did not present visible frames. Switch back to libmpv texture or software decode and re-test.'**
+  String get doviWizardVerdictBlackDesc;
+
+  /// No description provided for @doviWizardVerdictUnverifiedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Pipeline Misconfigured or Unverified'**
+  String get doviWizardVerdictUnverifiedTitle;
+
+  /// No description provided for @doviWizardVerdictUnverifiedDesc.
+  ///
+  /// In en, this message translates to:
+  /// **'Live telemetry did not confirm Dolby Vision Profile 5 container parsing and active RPU reshaping. Apply a recommended fix and re-test.'**
+  String get doviWizardVerdictUnverifiedDesc;
+
+  /// No description provided for @doviWizardQuickActionsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Recommended Quick Actions'**
+  String get doviWizardQuickActionsTitle;
+
+  /// No description provided for @doviWizardActionBackendAuto.
+  ///
+  /// In en, this message translates to:
+  /// **'Set Playback Kernel to Auto'**
+  String get doviWizardActionBackendAuto;
+
+  /// No description provided for @doviWizardActionBackendLibmpv.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch Playback Kernel to libmpv'**
+  String get doviWizardActionBackendLibmpv;
+
+  /// No description provided for @doviWizardActionAndroidGpuNext.
+  ///
+  /// In en, this message translates to:
+  /// **'Use Android gpu-next (Vulkan)'**
+  String get doviWizardActionAndroidGpuNext;
+
+  /// No description provided for @doviWizardActionHwdecSoftware.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch Decoder to Software (CPU)'**
+  String get doviWizardActionHwdecSoftware;
+
+  /// No description provided for @doviWizardActionEnableShader.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable Experimental P5 Static Shader'**
+  String get doviWizardActionEnableShader;
+
+  /// No description provided for @doviWizardActionDisableShader.
+  ///
+  /// In en, this message translates to:
+  /// **'Disable Experimental P5 Static Shader'**
+  String get doviWizardActionDisableShader;
+
+  /// No description provided for @doviWizardActionEnableWinHdr.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable Auto Windows System HDR'**
+  String get doviWizardActionEnableWinHdr;
+
+  /// No description provided for @doviWizardActionRetest.
+  ///
+  /// In en, this message translates to:
+  /// **'Re-test Color Card'**
+  String get doviWizardActionRetest;
+
+  /// No description provided for @doviWizardActionAppliedSnack.
+  ///
+  /// In en, this message translates to:
+  /// **'Setting updated: {action}'**
+  String doviWizardActionAppliedSnack(String action);
+
+  /// No description provided for @doviWizardReportTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Privacy-Clean Diagnostic Report'**
+  String get doviWizardReportTitle;
+
+  /// No description provided for @doviWizardReportPrivacyNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Schema fira.dovi-p5-self-check.v1 — contains capability flags and telemetry only (no hostnames, paths, or secrets).'**
+  String get doviWizardReportPrivacyNote;
+
+  /// No description provided for @doviWizardCopyReportBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy JSON Report'**
+  String get doviWizardCopyReportBtn;
+
+  /// No description provided for @doviWizardReportCopiedSnack.
+  ///
+  /// In en, this message translates to:
+  /// **'Diagnostic JSON copied to clipboard'**
+  String get doviWizardReportCopiedSnack;
+
+  /// No description provided for @doviWizardDoneBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Done'**
+  String get doviWizardDoneBtn;
+
+  /// No description provided for @doviWizardFullscreenPreviewBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Full-Screen Preview'**
+  String get doviWizardFullscreenPreviewBtn;
+
+  /// No description provided for @doviWizardExitFullscreenBtn.
+  ///
+  /// In en, this message translates to:
+  /// **'Exit Preview'**
+  String get doviWizardExitFullscreenBtn;
 }
 
 class _AppLocalizationsDelegate

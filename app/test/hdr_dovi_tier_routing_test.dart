@@ -153,6 +153,36 @@ void main() {
       );
       expect(overrideCap.hasVerifiedLibdoviRpu, isFalse);
       expect(calls, 1);
+
+      // Transient MissingPluginException / custom channel must NOT pollute static cache
+      MpvDoviCapabilityProbe.resetCacheForTest();
+      const customChannel = MethodChannel('dev.fira.player/custom_dovi_test');
+      messenger.setMockMethodCallHandler(customChannel, (_) async {
+        return '{"schema":"fira.dovi-capability.v2","libplacebo_dovi_enabled":true,"libplacebo_libdovi_enabled":true}';
+      });
+      final fromCustom = await MpvDoviCapabilityProbe.query(
+        channel: customChannel,
+        isAndroidOverride: true,
+      );
+      expect(fromCustom.hasVerifiedLibdoviRpu, isTrue);
+      expect(MpvDoviCapabilityProbe.cached, isNull);
+      messenger.setMockMethodCallHandler(customChannel, null);
+
+      var attempt = 0;
+      messenger.setMockMethodCallHandler(
+        MpvDoviCapabilityProbe.displayCapabilitiesChannel,
+        (call) async {
+          attempt++;
+          if (attempt == 1) throw MissingPluginException('transient');
+          return '{"schema":"fira.dovi-capability.v2","libplacebo_dovi_enabled":true,"libplacebo_libdovi_enabled":true}';
+        },
+      );
+      final firstErr = await MpvDoviCapabilityProbe.query(isAndroidOverride: true);
+      expect(firstErr.manifestPresent, isFalse);
+      expect(MpvDoviCapabilityProbe.cached, isNull);
+      final retryOk = await MpvDoviCapabilityProbe.query(isAndroidOverride: true);
+      expect(retryOk.hasVerifiedLibdoviRpu, isTrue);
+      expect(MpvDoviCapabilityProbe.cached?.hasVerifiedLibdoviRpu, isTrue);
     });
   });
 
@@ -376,6 +406,86 @@ void main() {
       await ctrl.dispose();
       await events.close();
     });
+
+    test('preserves video on inactive/PiP paused, guards resumed against detach, handles early surfaceReady & direct wid swap', () async {
+      final events = StreamController<dynamic>.broadcast();
+      final propWrites = <String>[];
+      final player = _FakePlayer();
+      var inPip = true;
+      final attachReply = Completer<Map<String, dynamic>>();
+      final getStateReply = Completer<Map<String, dynamic>>();
+
+      messenger.setMockMethodCallHandler(
+        AndroidMpvHdrSurfaceController.defaultMethodChannel,
+        (call) async {
+          if (call.method == 'attach') return attachReply.future;
+          if (call.method == 'getState') return getStateReply.future;
+          return true;
+        },
+      );
+
+      final ctrl = AndroidMpvHdrSurfaceController(
+        eventChannel: _FakeEventChannel(
+          'dev.fira.player/mpv_hdr_surface_events',
+          events,
+        ),
+        isAndroidOverride: true,
+        isInPipMode: () => inPip,
+        setPropertyOverride: (k, v) async => propWrites.add('$k=$v'),
+      );
+
+      // surfaceReady arrives BEFORE attach reply resolves with wid=0 -> must NOT clobber
+      final attachFuture = ctrl.attachAndConfigureMpv(player);
+      await Future<void>.delayed(Duration.zero);
+      events.add({'type': 'surfaceReady', 'wid': 777, 'width': 1920, 'height': 1080});
+      await Future<void>.delayed(Duration.zero);
+      attachReply.complete({
+        'attached': true,
+        'wid': 0,
+        'width': 0,
+        'height': 0,
+        'hdrColorModeActive': true,
+      });
+      expect(await attachFuture, isTrue);
+      expect(propWrites, contains('wid=777'));
+      expect(propWrites.last, 'vo=gpu-next');
+
+      // inactive and paused-in-PiP must NOT clear vo/wid
+      propWrites.clear();
+      await ctrl.handleAppLifecycleState(AppLifecycleState.inactive);
+      await ctrl.handleAppLifecycleState(AppLifecycleState.paused);
+      expect(propWrites, isEmpty);
+
+      // Direct wid replacement in surfaceChanged re-applies full property sequence
+      events.add({'type': 'surfaceChanged', 'wid': 888, 'width': 1920, 'height': 1080});
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(propWrites, contains('wid=888'));
+      expect(propWrites.last, 'vo=gpu-next');
+
+      // Non-PiP pause suspends; detach during resumed getState must NOT resurrect wid
+      inPip = false;
+      propWrites.clear();
+      await ctrl.handleAppLifecycleState(AppLifecycleState.paused);
+      expect(propWrites, ['vo=null', 'wid=0']);
+      propWrites.clear();
+      final resumeFuture = ctrl.handleAppLifecycleState(AppLifecycleState.resumed);
+      await Future<void>.delayed(Duration.zero);
+      await ctrl.detach();
+      propWrites.clear();
+      getStateReply.complete({
+        'attached': true,
+        'wid': 888,
+        'width': 1920,
+        'height': 1080,
+        'hdrColorModeActive': true,
+      });
+      await resumeFuture;
+      expect(propWrites, isEmpty);
+      expect(ctrl.isAttached, isFalse);
+
+      await ctrl.dispose();
+      await events.close();
+    });
   });
 
   group('WindowsHdrChromeSync', () {
@@ -417,14 +527,14 @@ void main() {
         },
       );
 
-      // OSD visible -> top/bottom physical insets (64*1.5=96, 100*1.5=150)
+      // OSD visible -> top/bottom physical insets applied BEFORE setVisible(true)
       await sync.sync(
         osdVisible: true,
         topBarLogicalPx: 64,
         bottomBarLogicalPx: 100,
       );
-      expect(calls.map((c) => c.method).toList(), ['setVisible', 'setInsets']);
-      expect(calls.last.arguments, {
+      expect(calls.map((c) => c.method).toList(), ['setInsets', 'setVisible']);
+      expect(calls.first.arguments, {
         'left': 0,
         'top': 96,
         'right': 0,
@@ -479,16 +589,56 @@ void main() {
       expect(calls.single.arguments, {'visible': true});
 
       // DPI/resize force sync recalculates physical pixels
-      calls.clear();
       await sync.sync(osdVisible: true);
+      calls.clear();
       await sync.onMetricsChanged(devicePixelRatio: 2.0);
-      expect(calls.last.method, 'setInsets');
-      expect(calls.last.arguments, {
+      expect(calls.map((c) => c.method).toList(), ['setInsets', 'setVisible']);
+      expect(calls.first.arguments, {
         'left': 0,
         'top': 128,
         'right': 0,
         'bottom': 200,
       });
+
+      // Re-checking overlay state across async setInsets prevents stale setVisible(true)
+      final insetGate = Completer<void>();
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        if (call.method == 'setInsets') {
+          await insetGate.future;
+        }
+        return true;
+      });
+      await sync.onModalOpened();
+      calls.clear();
+      final closeFuture = sync.onModalClosed();
+      await Future<void>.delayed(Duration.zero);
+      // Another modal opens while setInsets is in flight!
+      final reopenFuture = sync.onModalOpened();
+      insetGate.complete();
+      await Future.wait([closeFuture, reopenFuture]);
+      expect(
+        calls.any(
+          (c) =>
+              c.method == 'setVisible' &&
+              (c.arguments as Map)['visible'] == true,
+        ),
+        isFalse,
+      );
+
+      // seedOverlayState preserves already-open sheet on live kernel switch
+      final seeded = WindowsHdrChromeSync(
+        surface: surface,
+        playerGetter: () => player,
+        isActive: () => true,
+        devicePixelRatioGetter: () => 1.0,
+        isWindowsOverride: true,
+      )..seedOverlayState(openModalCount: 1);
+      expect(seeded.isHiddenByOverlay, isTrue);
+      calls.clear();
+      await seeded.sync(osdVisible: true, force: true);
+      expect(calls.single.method, 'setVisible');
+      expect(calls.single.arguments, {'visible': false});
     });
   });
 
@@ -756,6 +906,30 @@ void main() {
         ),
         isTrue,
       );
+
+      // DV + ASS/optical on DV-capable HDR10 device escalates to Tier 2 when Media3 is blocked
+      expect(
+        FiraPlaybackBackendResolver.shouldAutoEscalateAndroidToMpvHdr10(
+          mode: FiraPlaybackBackendMode.auto,
+          isAndroid: true,
+          alreadyHandedOff: false,
+          dolbyVisionProfile: 8,
+          media3BlockedByOpticalOrAss: false,
+          androidCapabilities: dvP5HwCaps,
+        ),
+        isFalse,
+      );
+      expect(
+        FiraPlaybackBackendResolver.shouldAutoEscalateAndroidToMpvHdr10(
+          mode: FiraPlaybackBackendMode.auto,
+          isAndroid: true,
+          alreadyHandedOff: false,
+          dolbyVisionProfile: 8,
+          media3BlockedByOpticalOrAss: true,
+          androidCapabilities: dvP5HwCaps,
+        ),
+        isTrue,
+      );
     });
   });
 
@@ -836,6 +1010,40 @@ void main() {
           dolbyVisionCompatId: 0,
         ),
         'P5',
+      );
+      // Authoritative profile beats misleading "DV.10-bit" title tokens
+      expect(
+        parseDolbyVisionProfileLabel(
+          mediaTitle: 'Movie.2160p.DV.10-bit.HDR.mkv',
+        ),
+        isNull,
+      );
+      expect(
+        parseDolbyVisionProfileLabel(
+          dolbyVisionProfile: 8,
+          dolbyVisionCompatId: 1,
+          mediaTitle: 'Movie.2160p.DV.10-bit.HDR.mkv',
+        ),
+        'P8.1',
+      );
+      // FourCC LL=04 is Level 4 (1080p30), NOT P8.4!
+      expect(
+        parseDolbyVisionProfileLabel(
+          videoCodec: 'dvhe.08.04',
+          dolbyVisionCompatId: 1,
+        ),
+        'P8.1',
+      );
+      expect(
+        parseDolbyVisionProfileLabel(videoCodec: 'dvhe.08.04'),
+        'P8.1',
+      );
+      expect(
+        parseDolbyVisionProfileLabel(
+          videoCodec: 'dvhe.08.04',
+          videoGamma: 'hlg',
+        ),
+        'P8.4',
       );
     });
   });

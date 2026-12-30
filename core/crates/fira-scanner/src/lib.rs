@@ -207,6 +207,12 @@ pub struct ScanStreamReport {
     pub nfo_fingerprints: HashMap<String, u64>,
 }
 
+/// 判断历史探测结果是否为缺失 `dv_profile` 的存量杜比视界条目（如 v0.5.8/v18 升级前缓存），
+/// 在开启 `probe_headers` 时应视为缓存未命中以懒回填 `dv_profile`/`dv_compat_id`。
+fn probe_needs_dv_backfill(probe: &VideoProbeInfo) -> bool {
+    probe.hdr == HdrFormat::DolbyVision && probe.dv_profile.is_none()
+}
+
 /// 采样/预告片类垃圾视频体积阈值（150 MiB）。
 const SAMPLE_JUNK_MAX_BYTES: u64 = 150 * 1024 * 1024;
 
@@ -1107,25 +1113,33 @@ where
                     0
                 };
                 let mut video_unchanged = false;
-                if let Some(&(known_size, known_mtime)) =
-                    options.known_files.get(video.path.as_str())
-                {
-                    if known_size == video.meta.size && known_mtime == video.meta.mtime_ms {
-                        video_unchanged = true;
-                        let nfo_changed = if !options.read_nfo {
-                            false
-                        } else if let Some(&known_fp) =
-                            options.known_nfo_fingerprints.get(video.path.as_str())
-                        {
-                            known_fp != video_nfo_fp
-                        } else {
-                            options.track_nfo_changes && video_nfo_fp != 0
-                        };
-                        if !nfo_changed {
-                            skipped_paths.push(video.path.as_str().to_string());
-                            nfo_fingerprints.insert(video.path.as_str().to_string(), video_nfo_fp);
-                            skipped_in_dir += 1;
-                            continue;
+                let known_probe_needs_dv_backfill = options.probe_headers
+                    && options
+                        .known_probes
+                        .get(video.path.as_str())
+                        .is_some_and(probe_needs_dv_backfill);
+                if !known_probe_needs_dv_backfill {
+                    if let Some(&(known_size, known_mtime)) =
+                        options.known_files.get(video.path.as_str())
+                    {
+                        if known_size == video.meta.size && known_mtime == video.meta.mtime_ms {
+                            video_unchanged = true;
+                            let nfo_changed = if !options.read_nfo {
+                                false
+                            } else if let Some(&known_fp) =
+                                options.known_nfo_fingerprints.get(video.path.as_str())
+                            {
+                                known_fp != video_nfo_fp
+                            } else {
+                                options.track_nfo_changes && video_nfo_fp != 0
+                            };
+                            if !nfo_changed {
+                                skipped_paths.push(video.path.as_str().to_string());
+                                nfo_fingerprints
+                                    .insert(video.path.as_str().to_string(), video_nfo_fp);
+                                skipped_in_dir += 1;
+                                continue;
+                            }
                         }
                     }
                 }
@@ -1216,7 +1230,10 @@ where
                     .filter(|e| {
                         e.size == video.meta.size
                             && e.mtime_ms == video.meta.mtime_ms
-                            && (!options.probe_headers || e.probe.is_some())
+                            && (!options.probe_headers
+                                || e.probe
+                                    .as_ref()
+                                    .is_some_and(|p| !probe_needs_dv_backfill(p)))
                     })
                     .is_none()
             });
@@ -1297,7 +1314,10 @@ where
                     let cache_hit = cached_map_ref.get(&file_name).filter(|e| {
                         e.size == video.meta.size
                             && e.mtime_ms == video.meta.mtime_ms
-                            && (!options.probe_headers || e.probe.is_some())
+                            && (!options.probe_headers
+                                || e.probe
+                                    .as_ref()
+                                    .is_some_and(|p| !probe_needs_dv_backfill(p)))
                     });
 
                     let (mut parsed, item_nfo, series_nfo, season_nfo, probe, entry_dirty) =
@@ -1336,26 +1356,28 @@ where
                                 }
                             }
 
+                            let reusable_shard_probe = || {
+                                shard_probe_map_ref
+                                    .get(&file_name)
+                                    .filter(|(sz, mt, p)| {
+                                        *sz == video.meta.size
+                                            && *mt == video.meta.mtime_ms
+                                            && (!options.probe_headers
+                                                || !probe_needs_dv_backfill(p))
+                                    })
+                                    .map(|(_, _, p)| p.clone())
+                            };
                             let reused_probe = if video_unchanged {
                                 options
                                     .known_probes
                                     .get(video.path.as_str())
+                                    .filter(|p| {
+                                        !options.probe_headers || !probe_needs_dv_backfill(p)
+                                    })
                                     .cloned()
-                                    .or_else(|| {
-                                        shard_probe_map_ref
-                                            .get(&file_name)
-                                            .filter(|(sz, mt, _)| {
-                                                *sz == video.meta.size && *mt == video.meta.mtime_ms
-                                            })
-                                            .map(|(_, _, p)| p.clone())
-                                    })
+                                    .or_else(reusable_shard_probe)
                             } else {
-                                shard_probe_map_ref
-                                    .get(&file_name)
-                                    .filter(|(sz, mt, _)| {
-                                        *sz == video.meta.size && *mt == video.meta.mtime_ms
-                                    })
-                                    .map(|(_, _, p)| p.clone())
+                                reusable_shard_probe()
                             };
 
                             let probe = if options.is_cancelled() {
@@ -5188,6 +5210,149 @@ mod tests {
             .collect();
         single_names.sort();
         assert_eq!(single_names, subs_for("Movie.mkv"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn dv_probe_without_profile_triggers_shard_and_known_cache_miss_when_probing() {
+        fn mkbox(fourcc: &[u8; 4], body: &[u8]) -> Vec<u8> {
+            let mut out = Vec::with_capacity(8 + body.len());
+            out.extend_from_slice(&((8 + body.len()) as u32).to_be_bytes());
+            out.extend_from_slice(fourcc);
+            out.extend_from_slice(body);
+            out
+        }
+        let build_p81_mp4 = || {
+            let mut dv_rec = [0u8; 24];
+            dv_rec[0] = 1;
+            dv_rec[2] = 8 << 1; // profile 8
+            dv_rec[3] = (6 << 3) | 0x05; // level 6, rpu=1, bl=1
+            dv_rec[4] = 1 << 4; // compat 1 (P8.1)
+            let mut mvhd_body = vec![0u8; 20];
+            mvhd_body[12..16].copy_from_slice(&1000u32.to_be_bytes());
+            mvhd_body[16..20].copy_from_slice(&60_000u32.to_be_bytes());
+            let mut tkhd_body = vec![0u8; 84];
+            tkhd_body[12..16].copy_from_slice(&1u32.to_be_bytes());
+            tkhd_body[76..80].copy_from_slice(&(3840u32 << 16).to_be_bytes());
+            tkhd_body[80..84].copy_from_slice(&(2160u32 << 16).to_be_bytes());
+            let mut hdlr_v = vec![0u8; 12];
+            hdlr_v[8..12].copy_from_slice(b"vide");
+            let mut entry_body = vec![0u8; 78];
+            entry_body[24..26].copy_from_slice(&3840u16.to_be_bytes());
+            entry_body[26..28].copy_from_slice(&2160u16.to_be_bytes());
+            entry_body.extend(mkbox(b"dvcC", &dv_rec));
+            let mut stsd_body = vec![0u8; 8];
+            stsd_body[7] = 1;
+            stsd_body.extend(mkbox(b"hev1", &entry_body));
+            let minf = mkbox(b"minf", &mkbox(b"stbl", &mkbox(b"stsd", &stsd_body)));
+            let mut mdia = mkbox(b"hdlr", &hdlr_v);
+            mdia.extend(minf);
+            let mut trak = mkbox(b"tkhd", &tkhd_body);
+            trak.extend(mkbox(b"mdia", &mdia));
+            let mut moov = mkbox(b"mvhd", &mvhd_body);
+            moov.extend(mkbox(b"trak", &trak));
+            let mut out = mkbox(b"ftyp", b"isom\0\0\x02\0isom");
+            out.extend(mkbox(b"moov", &moov));
+            out
+        };
+
+        let dir = std::env::temp_dir().join(format!(
+            "fira-scanner-dv-backfill-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file_name = "Legacy.2024.2160p.DV.mp4";
+        let bytes = build_p81_mp4();
+        std::fs::write(dir.join(file_name), &bytes).unwrap();
+
+        let vfs = fira_vfs::LocalVfs::new(&dir).unwrap();
+        let vpath = VfsPath::parse(file_name).unwrap();
+        let meta = vfs.stat(&vpath).await.unwrap();
+        let stale_probe = VideoProbeInfo {
+            container: "mp4".into(),
+            duration_ms: 60_000,
+            video_codec: Some("hevc".into()),
+            width: Some(3840),
+            height: Some(2160),
+            hdr: HdrFormat::DolbyVision,
+            dv_profile: None,
+            dv_compat_id: None,
+            ..Default::default()
+        };
+
+        // 1. Seed a stale `.fira/index` shard with `hdr: DolbyVision, dv_profile: None`.
+        let stale_shard_entry = ShardEntry {
+            name: file_name.to_string(),
+            size: meta.size,
+            mtime_ms: meta.mtime_ms,
+            parsed: parse_video_filename(file_name, None),
+            nfo: None,
+            series_nfo: None,
+            season_nfo: None,
+            probe: Some(stale_probe.clone()),
+        };
+        shared_index::write_shard_with_nfo_fingerprint(
+            &vfs,
+            &VfsPath::root(),
+            0,
+            Some(0),
+            "dev-old",
+            &[stale_shard_entry],
+        )
+        .await
+        .unwrap();
+
+        // 2. Scan with both stale shard AND stale known_files/known_probes and `probe_headers: true`:
+        //    must treat as cache miss and re-probe real P8.1 metadata!
+        let mut known_files = HashMap::new();
+        known_files.insert(vpath.as_str().to_string(), (meta.size, meta.mtime_ms));
+        let mut known_probes = HashMap::new();
+        known_probes.insert(vpath.as_str().to_string(), stale_probe);
+
+        let report = scan_directory_with_report(
+            &vfs,
+            &VfsPath::root(),
+            &ScanOptions {
+                probe_headers: true,
+                read_nfo: false,
+                use_shared_index: true,
+                write_shared_index: true,
+                device_id: "dev-new".into(),
+                known_files: known_files.clone(),
+                known_probes: known_probes.clone(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(report.skipped_paths.is_empty());
+        assert_eq!(report.videos.len(), 1);
+        let refreshed_probe = report.videos[0].probe.as_ref().expect("re-probed");
+        assert_eq!(refreshed_probe.hdr, HdrFormat::DolbyVision);
+        assert_eq!(refreshed_probe.dv_profile, Some(8));
+        assert_eq!(refreshed_probe.dv_compat_id, Some(1));
+
+        // 3. When `probe_headers: false`, stale known_files still skips cleanly (no re-probe).
+        let report_no_probe = scan_directory_with_report(
+            &vfs,
+            &VfsPath::root(),
+            &ScanOptions {
+                probe_headers: false,
+                read_nfo: false,
+                use_shared_index: true,
+                known_files,
+                known_probes,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(report_no_probe.skipped_paths.len(), 1);
+        assert!(report_no_probe.videos.is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

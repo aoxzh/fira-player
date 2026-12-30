@@ -1085,25 +1085,8 @@ impl FiraCore {
         let insecure_tls = source.config.allow_insecure_tls();
         let device_id = self.library.local_device_id().await.unwrap_or_default();
 
-        // 若旧流是服务端 HLS 转码会话，切换画质前主动结束旧转码会话，避免服务端滞留孤儿 ffmpeg 进程。
-        if record.info.delivery_mode == "hls_transcode" || record.info.play_session_id.is_some() {
-            let _ = media_server::jellyfin_stop_transcode_session_with_tls(
-                source.config.kind,
-                &base_url,
-                &token,
-                &device_id,
-                Some(&origin.remote_id),
-                record.info.media_source_id.as_deref(),
-                record.info.play_session_id.as_deref(),
-                None,
-                insecure_tls,
-            )
-            .await;
-            let _ = self.proxy.release_stream_url(&req.uri);
-            if let Ok(mut map) = self.playback_streams.write() {
-                map.remove(&key);
-            }
-        }
+        let old_was_transcode =
+            record.info.delivery_mode == "hls_transcode" || record.info.play_session_id.is_some();
 
         let requested_bitrate = req.max_bitrate_bps.filter(|&b| b > 0);
         let requested_height = req.max_height.filter(|&h| h > 0);
@@ -1181,6 +1164,36 @@ impl FiraCore {
             play_session_id: negotiated.play_session_id.clone(),
             media_source_id: negotiated.media_source_id.clone(),
         };
+        let new_key = normalize_playback_stream_key(&info.uri);
+        self.record_playback_stream(info.clone(), Some(origin.clone()));
+
+        // Only release the old proxy token, stop the old server transcode session, and remove
+        // the old `playback_streams` entry AFTER replacement negotiation & registration succeeded.
+        if old_was_transcode {
+            let same_session = record.info.play_session_id.is_some()
+                && record.info.play_session_id == info.play_session_id;
+            if !same_session {
+                let _ = media_server::jellyfin_stop_transcode_session_with_tls(
+                    source.config.kind,
+                    &base_url,
+                    &token,
+                    &device_id,
+                    Some(&origin.remote_id),
+                    record.info.media_source_id.as_deref(),
+                    record.info.play_session_id.as_deref(),
+                    None,
+                    insecure_tls,
+                )
+                .await;
+            }
+            if new_key != key {
+                let _ = self.proxy.release_stream_url(&req.uri);
+                if let Ok(mut map) = self.playback_streams.write() {
+                    map.remove(&key);
+                }
+            }
+        }
+
         if is_hls || info.play_session_id.is_some() {
             let kind = source.config.kind;
             let bg_base = base_url.clone();
@@ -1205,7 +1218,6 @@ impl FiraCore {
                 .await;
             });
         }
-        self.record_playback_stream(info.clone(), Some(origin));
         Ok(info)
     }
 
@@ -3175,12 +3187,12 @@ impl FiraCore {
         } else {
             let kf = self
                 .library
-                .list_known_source_files(source_id)
+                .list_known_source_files_for_scan(source_id, probe_headers)
                 .await
                 .unwrap_or_default();
             let kp = self
                 .library
-                .list_known_source_probes(source_id)
+                .list_known_source_probes_for_scan(source_id, probe_headers)
                 .await
                 .unwrap_or_default();
             (kf, stored_nfo_fingerprints.clone(), kp)
@@ -11112,6 +11124,624 @@ mod tests {
             .unwrap();
         assert_eq!(p5_target.dolby_vision_profile, Some(5));
         assert_eq!(p5_target.dolby_vision_compat_id, Some(0));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn incremental_rescan_lazily_backfills_v18_dv_profile_and_compat_id() {
+        fn mkbox(fourcc: &[u8; 4], body: &[u8]) -> Vec<u8> {
+            let mut out = Vec::with_capacity(8 + body.len());
+            out.extend_from_slice(&((8 + body.len()) as u32).to_be_bytes());
+            out.extend_from_slice(fourcc);
+            out.extend_from_slice(body);
+            out
+        }
+        let build_p81_mp4 = || {
+            let mut dv_rec = [0u8; 24];
+            dv_rec[0] = 1;
+            dv_rec[2] = 8 << 1;
+            dv_rec[3] = (6 << 3) | 0x05;
+            dv_rec[4] = 1 << 4;
+            let mut mvhd_body = vec![0u8; 20];
+            mvhd_body[12..16].copy_from_slice(&1000u32.to_be_bytes());
+            mvhd_body[16..20].copy_from_slice(&90_000u32.to_be_bytes());
+            let mut tkhd_body = vec![0u8; 84];
+            tkhd_body[12..16].copy_from_slice(&1u32.to_be_bytes());
+            tkhd_body[76..80].copy_from_slice(&(3840u32 << 16).to_be_bytes());
+            tkhd_body[80..84].copy_from_slice(&(2160u32 << 16).to_be_bytes());
+            let mut hdlr_v = vec![0u8; 12];
+            hdlr_v[8..12].copy_from_slice(b"vide");
+            let mut entry_body = vec![0u8; 78];
+            entry_body[24..26].copy_from_slice(&3840u16.to_be_bytes());
+            entry_body[26..28].copy_from_slice(&2160u16.to_be_bytes());
+            entry_body.extend(mkbox(b"dvcC", &dv_rec));
+            let mut stsd_body = vec![0u8; 8];
+            stsd_body[7] = 1;
+            stsd_body.extend(mkbox(b"hev1", &entry_body));
+            let minf = mkbox(b"minf", &mkbox(b"stbl", &mkbox(b"stsd", &stsd_body)));
+            let mut mdia = mkbox(b"hdlr", &hdlr_v);
+            mdia.extend(minf);
+            let mut trak = mkbox(b"tkhd", &tkhd_body);
+            trak.extend(mkbox(b"mdia", &mdia));
+            let mut moov = mkbox(b"mvhd", &mvhd_body);
+            moov.extend(mkbox(b"trak", &trak));
+            let mut out = mkbox(b"ftyp", b"isom\0\0\x02\0isom");
+            out.extend(mkbox(b"moov", &moov));
+            out
+        };
+
+        let base = std::env::temp_dir().join(format!(
+            "fira_core_v18_dv_backfill_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let media_dir = base.join("media");
+        let data_dir = base.join("data");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        std::fs::create_dir_all(&data_dir).unwrap();
+
+        let dv_bytes = build_p81_mp4();
+        std::fs::write(media_dir.join("Dune.2024.2160p.DV.mp4"), &dv_bytes).unwrap();
+        std::fs::write(media_dir.join("Plain.2024.1080p.mkv"), b"not-dv-payload").unwrap();
+
+        let core = FiraCore::open(&data_dir, None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "BackfillLocal".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+
+        let first = core.scan_source(sid, true).await.unwrap();
+        assert_eq!(first.added, 2);
+
+        // Simulate a v0.5.8 (v18) DB upgraded by Migration 19: hdr_type='dolby_vision' with
+        // dv_profile = NULL and dv_compat_id = NULL, while file (size, mtime_ms) is unchanged!
+        let known_before = core.library().list_known_source_files(sid).await.unwrap();
+        let (dv_size, dv_mtime) = known_before["Dune.2024.2160p.DV.mp4"];
+        core.library()
+            .ingest_scanned_videos(
+                sid,
+                vec![fira_scanner::ScannedVideo {
+                    path: VfsPath::parse("Dune.2024.2160p.DV.mp4").unwrap(),
+                    size: dv_size,
+                    mtime_ms: dv_mtime,
+                    parsed: fira_scanner::filename::parse_video_filename(
+                        "Dune.2024.2160p.DV.mp4",
+                        None,
+                    ),
+                    nfo: None,
+                    series_nfo: None,
+                    season_nfo: None,
+                    probe: Some(VideoProbeInfo {
+                        container: "mp4".into(),
+                        duration_ms: 90_000,
+                        video_codec: Some("hevc".into()),
+                        width: Some(3840),
+                        height: Some(2160),
+                        hdr: HdrFormat::DolbyVision,
+                        dv_profile: None,
+                        dv_compat_id: None,
+                        ..Default::default()
+                    }),
+                    external_subtitles: vec![],
+                    sidecar_poster: None,
+                    sidecar_backdrop: None,
+                    sidecar_clearlogo: None,
+                    sidecar_season_poster: None,
+                    sidecar_episode_thumb: None,
+                }],
+            )
+            .await
+            .unwrap();
+
+        let movies = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 10, 0)
+            .await
+            .unwrap();
+        let dune = movies.iter().find(|m| m.title == "Dune").expect("dune");
+        let before_detail = core.library().get_media_detail(dune.id).await.unwrap();
+        assert_eq!(before_detail.dv_profile, None);
+        assert_eq!(before_detail.dv_compat_id, None);
+
+        // One normal incremental scan with probe_headers=true must backfill ONLY the DV file!
+        let backfill = core.scan_source(sid, true).await.unwrap();
+        assert_eq!(backfill.added, 0);
+        assert_eq!(backfill.updated, 1);
+        let after_detail = core.library().get_media_detail(dune.id).await.unwrap();
+        assert_eq!(after_detail.dv_profile, Some(8));
+        assert_eq!(after_detail.dv_compat_id, Some(1));
+
+        // Subsequent incremental scan must skip both files cleanly (0 updates).
+        let steady = core.scan_source(sid, true).await.unwrap();
+        assert_eq!(steady.added, 0);
+        assert_eq!(steady.updated, 0);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn renegotiate_playback_quality_preserves_active_hls_token_and_origin_on_failure() {
+        use axum::extract::{Path as AxumPath, RawQuery};
+        use axum::http::{HeaderMap, StatusCode};
+        use axum::response::IntoResponse;
+        use axum::routing::{delete, get, post};
+        use axum::Router;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Mutex;
+
+        struct MemCreds(Mutex<HashMap<String, String>>);
+        impl CredentialStore for MemCreds {
+            fn get(&self, key: &str) -> Option<String> {
+                self.0.lock().ok()?.get(key).cloned()
+            }
+            fn set(&self, key: &str, secret: &str) -> Result<()> {
+                if let Ok(mut m) = self.0.lock() {
+                    m.insert(key.to_string(), secret.to_string());
+                }
+                Ok(())
+            }
+            fn delete(&self, key: &str) -> Result<()> {
+                if let Ok(mut m) = self.0.lock() {
+                    m.remove(key);
+                }
+                Ok(())
+            }
+        }
+
+        // Mode: 0 = HLS ok, 1 = HTTP 500 error, 2 = direct-play-only (fails want_transcode && !is_hls)
+        let mode = Arc::new(AtomicUsize::new(0));
+        let stop_calls = Arc::new(AtomicUsize::new(0));
+        let session_counter = Arc::new(AtomicUsize::new(1));
+
+        let mode_pb = Arc::clone(&mode);
+        let sc_pb = Arc::clone(&session_counter);
+        let stops_del = Arc::clone(&stop_calls);
+
+        let app = Router::new()
+            .route(
+                "/Items/{id}/PlaybackInfo",
+                post(
+                    move |AxumPath(id): AxumPath<String>,
+                          axum::Json(payload): axum::Json<serde_json::Value>| {
+                        let mode = Arc::clone(&mode_pb);
+                        let sc = Arc::clone(&sc_pb);
+                        async move {
+                            match mode.load(Ordering::SeqCst) {
+                                1 => (StatusCode::INTERNAL_SERVER_ERROR, "upstream boom")
+                                    .into_response(),
+                                2 => {
+                                    // Returns direct-play only without TranscodingUrl when transcode was requested
+                                    let resp = serde_json::json!({
+                                        "PlaySessionId": "ps-direct-only",
+                                        "MediaSources": [{
+                                            "Id": format!("ms-{id}"),
+                                            "Container": "mkv",
+                                            "Bitrate": 24_000_000u64,
+                                            "SupportsDirectPlay": true
+                                        }]
+                                    });
+                                    (StatusCode::OK, axum::Json(resp)).into_response()
+                                }
+                                _ => {
+                                    let sid = sc.fetch_add(1, Ordering::SeqCst);
+                                    let max_br = payload
+                                        .get("MaxStreamingBitrate")
+                                        .and_then(|v| v.as_u64())
+                                        .unwrap_or(120_000_000);
+                                    let transcoding_url = format!(
+                                        "/videos/{id}/master.m3u8?PlaySessionId=ps-{sid}&VideoBitRate={max_br}"
+                                    );
+                                    let resp = serde_json::json!({
+                                        "PlaySessionId": format!("ps-{sid}"),
+                                        "MediaSources": [{
+                                            "Id": format!("ms-{id}"),
+                                            "Container": "mkv",
+                                            "Bitrate": 24_000_000u64,
+                                            "SupportsDirectPlay": true,
+                                            "TranscodingUrl": transcoding_url
+                                        }]
+                                    });
+                                    (StatusCode::OK, axum::Json(resp)).into_response()
+                                }
+                            }
+                        }
+                    },
+                ),
+            )
+            .route(
+                "/videos/{id}/master.m3u8",
+                get(|_q: RawQuery| async {
+                    let m3u8 = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4.0,\nseg0.ts\n#EXT-X-ENDLIST\n";
+                    (
+                        StatusCode::OK,
+                        [(axum::http::header::CONTENT_TYPE, "application/vnd.apple.mpegurl")],
+                        m3u8,
+                    )
+                }),
+            )
+            .route(
+                "/videos/{id}/seg0.ts",
+                get(|| async { (StatusCode::OK, b"LIVE_HLS_SEGMENT".as_slice()) }),
+            )
+            .route(
+                "/Videos/{id}/stream",
+                get(|| async { (StatusCode::OK, b"DIRECT_PLAY".as_slice()) }),
+            )
+            .route(
+                "/Videos/ActiveEncodings",
+                delete(move |_headers: HeaderMap| {
+                    let stops = Arc::clone(&stops_del);
+                    async move {
+                        stops.fetch_add(1, Ordering::SeqCst);
+                        StatusCode::NO_CONTENT
+                    }
+                }),
+            )
+            .route("/Sessions/Playing", post(|| async { StatusCode::NO_CONTENT }))
+            .route(
+                "/Sessions/Playing/Stopped",
+                post(|| async { StatusCode::NO_CONTENT }),
+            );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let data_dir = std::env::temp_dir().join(format!(
+            "fira_reneg_preserve_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&data_dir);
+        let creds = Arc::new(MemCreds(Mutex::new(HashMap::new())));
+        creds.set("cred-jf-reneg", "tok-reneg").unwrap();
+        let core = FiraCore::open(&data_dir, Some(creds)).await.unwrap();
+
+        let src_id = core
+            .add_source(SourceConfig {
+                id: None,
+                name: "Mock JF Reneg".into(),
+                kind: SourceKind::Jellyfin,
+                addresses: vec![format!("http://{addr}")],
+                root_path: "/".into(),
+                credential_ref: Some("cred-jf-reneg".into()),
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+
+        core.library()
+            .ingest_server_entries(
+                src_id,
+                vec![fira_library::ServerMediaEntry {
+                    uid: "tmdb:movie:9099".into(),
+                    kind: MediaKind::Movie,
+                    parent_uid: None,
+                    parent_title: None,
+                    parent_year: None,
+                    season_no: None,
+                    episode_no: None,
+                    title: "Reneg Test".into(),
+                    original_title: None,
+                    year: Some(2025),
+                    overview: None,
+                    rating: None,
+                    duration_ms: 100_000,
+                    poster_path: None,
+                    backdrop_path: None,
+                    resolution_badge: Some("4K".into()),
+                    hdr_badge: None,
+                    video_codec: Some("HEVC".into()),
+                    external_id: "item-reneg".into(),
+                    container: "mkv".into(),
+                    size_bytes: 100_000_000,
+                    streams: Vec::new(),
+                    played: None,
+                    playback_position_ms: None,
+                    last_played_at_ms: None,
+                    is_favorite: None,
+                }],
+            )
+            .await
+            .unwrap();
+
+        let movie = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 10, 0)
+            .await
+            .unwrap()
+            .remove(0);
+        let initial = core.resolve_playback(movie.id).await.unwrap();
+
+        // 1. Establish active HLS transcode session (720p)
+        let hls_720 = core
+            .renegotiate_playback_quality(PlaybackQualityRequest {
+                uri: initial.uri.clone(),
+                max_bitrate_bps: Some(4_000_000),
+                max_height: Some(720),
+            })
+            .await
+            .unwrap();
+        assert_eq!(hls_720.delivery_mode, "hls_transcode");
+        assert!(core.proxy().is_token_live(&hls_720.uri));
+
+        // 2. Fail next renegotiation with upstream HTTP 500 -> old HLS token, server session,
+        //    and playback_streams TranscodeOrigin MUST remain intact!
+        mode.store(1, Ordering::SeqCst);
+        assert!(core
+            .renegotiate_playback_quality(PlaybackQualityRequest {
+                uri: hls_720.uri.clone(),
+                max_bitrate_bps: Some(8_000_000),
+                max_height: Some(1080),
+            })
+            .await
+            .is_err());
+        assert_eq!(stop_calls.load(Ordering::SeqCst), 0);
+        assert!(core.proxy().is_token_live(&hls_720.uri));
+        assert_eq!(
+            reqwest::get(&hls_720.uri).await.unwrap().status(),
+            StatusCode::OK
+        );
+        assert!(core.get_playback_stream_info(&hls_720.uri).transcodable);
+
+        // 3. Fail next renegotiation via `want_transcode && !is_hls` -> old HLS token & origin STILL intact!
+        mode.store(2, Ordering::SeqCst);
+        let err = core
+            .renegotiate_playback_quality(PlaybackQualityRequest {
+                uri: hls_720.uri.clone(),
+                max_bitrate_bps: Some(8_000_000),
+                max_height: Some(1080),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Unsupported);
+        assert_eq!(stop_calls.load(Ordering::SeqCst), 0);
+        assert!(core.proxy().is_token_live(&hls_720.uri));
+        assert!(core.get_playback_stream_info(&hls_720.uri).transcodable);
+
+        // 4. Restore server to succeed -> retry on the STILL-preserved old URI succeeds AND THEN
+        //    stops the old transcode session and releases the old proxy token!
+        mode.store(0, Ordering::SeqCst);
+        let hls_1080 = core
+            .renegotiate_playback_quality(PlaybackQualityRequest {
+                uri: hls_720.uri.clone(),
+                max_bitrate_bps: Some(8_000_000),
+                max_height: Some(1080),
+            })
+            .await
+            .unwrap();
+        assert_ne!(hls_1080.uri, hls_720.uri);
+        assert!(core.proxy().is_token_live(&hls_1080.uri));
+        assert!(!core.proxy().is_token_live(&hls_720.uri));
+        assert_eq!(stop_calls.load(Ordering::SeqCst), 1);
+
+        server_task.abort();
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[tokio::test]
+    async fn resolve_playback_for_profile_blocks_private_nsfw_and_preserves_allowed_dv_on_offline_fallback(
+    ) {
+        let base = std::env::temp_dir().join(format!(
+            "fira_core_nsfw_offline_dv_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let nsfw_dir = base.join("nsfw");
+        let blocked_dir = base.join("blocked");
+        let allowed_dir = base.join("allowed");
+        let data_dir = base.join("data");
+        std::fs::create_dir_all(&nsfw_dir).unwrap();
+        std::fs::create_dir_all(&blocked_dir).unwrap();
+        std::fs::create_dir_all(&allowed_dir).unwrap();
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::write(nsfw_dir.join("Secret.2025.mp4"), b"nsfw").unwrap();
+        std::fs::write(blocked_dir.join("Movie.2025.2160p.P5.mp4"), b"p5").unwrap();
+        std::fs::write(allowed_dir.join("Movie.2025.1080p.P81.mkv"), b"p81").unwrap();
+
+        let core = FiraCore::open(&data_dir, None).await.unwrap();
+        let owner = core.get_active_profile().await.unwrap();
+        let kids = core
+            .library()
+            .create_profile(fira_library::CreateProfileInput {
+                name: "Kids".into(),
+                avatar_color: None,
+                is_kids: true,
+                max_rating: Some("PG".into()),
+                pin: None,
+            })
+            .await
+            .unwrap();
+        let r_profile = core
+            .library()
+            .create_profile(fira_library::CreateProfileInput {
+                name: "RProfile".into(),
+                avatar_color: None,
+                is_kids: false,
+                max_rating: Some("R".into()),
+                pin: None,
+            })
+            .await
+            .unwrap();
+
+        let mut nsfw_cfg = SourceConfig {
+            id: None,
+            kind: SourceKind::Local,
+            name: "NSFW".into(),
+            addresses: vec![nsfw_dir.to_string_lossy().to_string()],
+            root_path: String::new(),
+            credential_ref: None,
+            options: BTreeMap::new(),
+            enabled: true,
+            allow_insecure_tls: false,
+        };
+        nsfw_cfg.set_is_nsfw(true);
+        let sid_nsfw = core.add_source(nsfw_cfg).await.unwrap();
+        core.scan_source(sid_nsfw, false).await.unwrap();
+        let nsfw_item = core
+            .library()
+            .list_nsfw_media(fira_library::NsfwLibraryFilter::default())
+            .await
+            .unwrap()
+            .remove(0);
+
+        // Kids & R-limited profiles MUST receive PermissionDenied from resolve_playback_for_profile!
+        for pid in [kids.id, r_profile.id] {
+            let err = core
+                .resolve_playback_for_profile(nsfw_item.summary.id, pid)
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, ErrorCode::PermissionDenied);
+        }
+        assert!(core
+            .resolve_playback_for_profile(nsfw_item.summary.id, owner.id)
+            .await
+            .is_ok());
+
+        // Multi-version blocked source (P5) + allowed source (P8.1) + offline cache without file_id
+        let sid_blocked = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Blocked".into(),
+                addresses: vec![blocked_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        let sid_allowed = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Allowed".into(),
+                addresses: vec![allowed_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+        core.library()
+            .set_profile_blocked_sources(kids.id, vec![sid_blocked.0])
+            .await
+            .unwrap();
+
+        let shared_nfo = || {
+            Some(fira_scanner::ParsedNfo {
+                kind: Some(fira_scanner::NfoKind::Movie),
+                title: Some("OfflineDvFallback".into()),
+                year: Some(2025),
+                tmdb_id: Some(888_456),
+                ..Default::default()
+            })
+        };
+        core.library()
+            .ingest_scanned_videos(
+                sid_blocked,
+                vec![fira_scanner::ScannedVideo {
+                    path: VfsPath::parse("Movie.2025.2160p.P5.mp4").unwrap(),
+                    size: 30_000_000_000,
+                    mtime_ms: 100,
+                    parsed: fira_scanner::filename::parse_video_filename(
+                        "Movie.2025.2160p.P5.mp4",
+                        None,
+                    ),
+                    nfo: shared_nfo(),
+                    series_nfo: None,
+                    season_nfo: None,
+                    probe: Some(VideoProbeInfo {
+                        container: "mp4".into(),
+                        duration_ms: 7_200_000,
+                        video_codec: Some("hevc".into()),
+                        width: Some(3840),
+                        height: Some(2160),
+                        hdr: HdrFormat::DolbyVision,
+                        dv_profile: Some(5),
+                        dv_compat_id: Some(0),
+                        ..Default::default()
+                    }),
+                    external_subtitles: vec![],
+                    sidecar_poster: None,
+                    sidecar_backdrop: None,
+                    sidecar_clearlogo: None,
+                    sidecar_season_poster: None,
+                    sidecar_episode_thumb: None,
+                }],
+            )
+            .await
+            .unwrap();
+        core.library()
+            .ingest_scanned_videos(
+                sid_allowed,
+                vec![fira_scanner::ScannedVideo {
+                    path: VfsPath::parse("Movie.2025.1080p.P81.mkv").unwrap(),
+                    size: 8_000_000_000,
+                    mtime_ms: 101,
+                    parsed: fira_scanner::filename::parse_video_filename(
+                        "Movie.2025.1080p.P81.mkv",
+                        None,
+                    ),
+                    nfo: shared_nfo(),
+                    series_nfo: None,
+                    season_nfo: None,
+                    probe: Some(VideoProbeInfo {
+                        container: "mkv".into(),
+                        duration_ms: 7_200_000,
+                        video_codec: Some("hevc".into()),
+                        width: Some(1920),
+                        height: Some(1080),
+                        hdr: HdrFormat::DolbyVision,
+                        dv_profile: Some(8),
+                        dv_compat_id: Some(1),
+                        ..Default::default()
+                    }),
+                    external_subtitles: vec![],
+                    sidecar_poster: None,
+                    sidecar_backdrop: None,
+                    sidecar_clearlogo: None,
+                    sidecar_season_poster: None,
+                    sidecar_episode_thumb: None,
+                }],
+            )
+            .await
+            .unwrap();
+
+        let mv = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 10, 0)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|m| m.title == "OfflineDvFallback")
+            .expect("mv");
+        let kids_target = core
+            .resolve_playback_for_profile(mv.id, kids.id)
+            .await
+            .unwrap();
+        assert_eq!(kids_target.dolby_vision_profile, Some(8));
+        assert_eq!(kids_target.dolby_vision_compat_id, Some(1));
+        assert!(kids_target.uri.contains("P81.mkv"));
 
         let _ = std::fs::remove_dir_all(&base);
     }

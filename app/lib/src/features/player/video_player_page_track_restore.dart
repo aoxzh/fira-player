@@ -20,7 +20,18 @@ extension _VideoPlayerTrackRestore on _VideoPlayerPageState {
   }
 
   Future<bool> _restoreTrackPreferences(Tracks tracks) async {
-    if (_teardown.isDisposed) return false;
+    final gen = _trackRestoreGen;
+    final capturedPlayer = _player;
+    bool isStale() =>
+        _teardown.isDisposed ||
+        !mounted ||
+        _isMedia3Active ||
+        _switchingKernel ||
+        _switchingEpisode ||
+        gen != _trackRestoreGen ||
+        !identical(capturedPlayer, _player);
+
+    if (isStale()) return true;
     try {
       final appLocale = mounted
           ? Localizations.maybeLocaleOf(context)?.toLanguageTag()
@@ -31,36 +42,54 @@ extension _VideoPlayerTrackRestore on _VideoPlayerPageState {
       );
       final subtitleStyle =
           await ref.read(subtitleStyleConfigProvider.notifier).ensureLoaded();
+      if (isStale()) return true;
       if (_downloadedSubs.isEmpty && _sidecarSubs.isEmpty) {
         final discovered = await DownloadedSubtitleStore.discoverAllForTarget(
           core: _core,
           target: widget.target,
         );
+        if (isStale()) return true;
         _downloadedSubs = discovered.downloaded;
         _sidecarSubs = discovered.sidecarsAndTarget;
       }
+      // If the user manually picked both tracks while disk/DB I/O was in flight,
+      // do not clobber their choices.
+      if (_userChangedAudioTrack && _userChangedSubtitleTrack) {
+        unawaited(_preRegisterExternalSubtitlesOnMpv());
+        return true;
+      }
+      final effectiveTracks = Tracks(
+        video: tracks.video,
+        audio: _userChangedAudioTrack ? const [] : tracks.audio,
+        subtitle: _userChangedSubtitleTrack ? const [] : tracks.subtitle,
+      );
       final delays = await restorePlayerTrackPref(
         core: _core,
-        player: _player,
+        player: capturedPlayer,
         itemUid: widget.target.itemUid,
         seriesOrItemKey: memKey,
-        tracks: tracks,
-        initialAudioIndex: widget.initialAudioIndex,
-        initialSubtitleIndex: widget.initialSubtitleIndex,
+        tracks: effectiveTracks,
+        initialAudioIndex: _userChangedAudioTrack ? null : widget.initialAudioIndex,
+        initialSubtitleIndex:
+            _userChangedSubtitleTrack ? null : widget.initialSubtitleIndex,
         engineSettings: ref.read(playerEngineSettingsProvider),
         appLocale: appLocale,
-        downloadedSubtitles: _downloadedSubs,
-        sidecarsAndTargetSubtitles: _sidecarSubs,
+        downloadedSubtitles: _userChangedSubtitleTrack ? const [] : _downloadedSubs,
+        sidecarsAndTargetSubtitles:
+            _userChangedSubtitleTrack ? const [] : _sidecarSubs,
         subtitleStyle: subtitleStyle,
         pgsDecoderAvailable: _v042.pgsDecoderSupported,
-        onPgsUnsupported: (sub) => unawaited(_evaluateSubtitleRenderDecision(sub)),
+        onPgsUnsupported: (sub) {
+          if (!isStale()) unawaited(_evaluateSubtitleRenderDecision(sub));
+        },
         onSubtitleApplied: (applied) {
-          if (mounted && !_teardown.isDisposed) {
+          if (!isStale() && !_userChangedSubtitleTrack) {
             _update(() => _activeTrack = _activeTrack.copyWith(subtitle: applied));
           }
         },
       );
-      if (delays != null && mounted && !_teardown.isDisposed && (delays.$1 != 0 || delays.$2 != 0)) {
+      if (isStale()) return true;
+      if (delays != null && (delays.$1 != 0 || delays.$2 != 0)) {
         _update(() {
           _audioDelaySec = delays.$1;
           _subDelaySec = delays.$2;
@@ -69,7 +98,7 @@ extension _VideoPlayerTrackRestore on _VideoPlayerPageState {
       unawaited(_preRegisterExternalSubtitlesOnMpv());
       return true;
     } catch (_) {
-      return false;
+      return isStale();
     }
   }
 

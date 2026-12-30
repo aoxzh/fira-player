@@ -1920,7 +1920,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get enginePlaybackBackendHint =>
-      'Auto uses Android Media3 SurfaceView for probed HDR10/HLG (keeping Dolby Vision on libmpv conservatively) or PC gpu-next native HDR surface, and falls back to libmpv for ASS subtitles, Blu-ray menus & exotic codecs. Dolby Vision P5 on libmpv attempts gpu-next with an opt-in experimental static shader fallback.';
+      'Auto uses 3-tier Dolby Vision routing on Android (Tier 3: Media3 SurfaceView when display + HW decoder support the DV profile or HDR10/HLG without ASS/disc; Tier 2: Android libmpv HDR10 Vulkan SurfaceView; Tier 1: libmpv SDR tone-mapping with opt-in static P5 shader fallback). On Desktop, Windows defaults to libmpv texture and engages native D3D11 HDR10 for DV P5 on HDR-active displays, while macOS EDR and Linux Wayland (wp_color_management) engage native HDR10 when display HDR/EDR is active.';
 
   @override
   String get engineHdrToneMappingLabel => 'HDR Tone Mapping';
@@ -5288,4 +5288,344 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get crashBlackboxPerfTelemetryEmpty =>
       'No latency samples recorded in this session yet.';
+
+  @override
+  String get doviWizardEntryTitle => 'Dolby Vision P5 + RPU Self-Check';
+
+  @override
+  String get doviWizardEntrySubtitle =>
+      'Verify IPTPQc2 color reshaping with the built-in 720p24 test card & live telemetry';
+
+  @override
+  String get doviWizardPageTitle => 'Dolby Vision P5 Self-Check';
+
+  @override
+  String get doviWizardStepProbe => '1. Probe';
+
+  @override
+  String get doviWizardStepCard => '2. Color Card';
+
+  @override
+  String get doviWizardStepVerdict => '3. Verdict';
+
+  @override
+  String get doviWizardBackBtn => 'Back';
+
+  @override
+  String get doviWizardReprobeBtn => 'Re-probe';
+
+  @override
+  String get doviWizardStartCardBtn => 'Run Live Color Card';
+
+  @override
+  String get doviWizardResolvedRouteTitle => 'Resolved Dolby Vision P5 Route';
+
+  @override
+  String get doviWizardRouteTier3Media3 =>
+      'Tier 3 · Android Media3 Hardware DV';
+
+  @override
+  String get doviWizardRouteTier2AndroidHdr10 =>
+      'Tier 2 · Android libmpv HDR10 (Vulkan)';
+
+  @override
+  String get doviWizardRouteTier2DesktopHdr =>
+      'Tier 2 · Desktop Native HDR10 / EDR';
+
+  @override
+  String get doviWizardRouteTier1LibmpvSdr => 'Tier 1 · libmpv SDR Tone-Mapped';
+
+  @override
+  String get doviWizardManifestSectionTitle =>
+      'Bundled libmpv & libdovi Capability';
+
+  @override
+  String get doviWizardManifestPresentLabel => 'Capability Manifest';
+
+  @override
+  String get doviWizardPlHaveDoviLabel => 'libplacebo PL_HAVE_DOVI';
+
+  @override
+  String get doviWizardPlHaveLibdoviLabel => 'libplacebo PL_HAVE_LIBDOVI';
+
+  @override
+  String get doviWizardLibdoviVersionLabel => 'libdovi Version';
+
+  @override
+  String doviWizardRpuSymbolsLabel(int present, int total) {
+    return 'RPU Symbols ($present/$total)';
+  }
+
+  @override
+  String get doviWizardPlatformSectionTitle => 'Display & Decoder Capabilities';
+
+  @override
+  String get doviWizardAndroidDisplayDvLabel => 'Display Dolby Vision';
+
+  @override
+  String get doviWizardAndroidDisplayHdr10Label => 'Display HDR10 / HDR10+';
+
+  @override
+  String get doviWizardAndroidHwDvP5Label => 'MediaCodec HW DV Profile 5';
+
+  @override
+  String get doviWizardMaxLuminanceLabel => 'Peak Luminance';
+
+  @override
+  String get doviWizardDesktopBackendLabel => 'Desktop HDR Backend';
+
+  @override
+  String get doviWizardDesktopRenderModeLabel => 'Render Mode';
+
+  @override
+  String get doviWizardDesktopHdrSupportedLabel => 'Display HDR Supported';
+
+  @override
+  String get doviWizardDesktopHdrActiveLabel => 'OS HDR / EDR Active';
+
+  @override
+  String get doviWizardDesktopAcmLabel => 'Windows ACM Active';
+
+  @override
+  String get doviWizardDesktopSdrWhiteLabel => 'SDR White Level';
+
+  @override
+  String get doviWizardStatusYes => 'Yes';
+
+  @override
+  String get doviWizardStatusNo => 'No';
+
+  @override
+  String get doviWizardStatusUnavailable => 'Unavailable';
+
+  @override
+  String doviWizardNitsValue(int nits) {
+    return '$nits nits';
+  }
+
+  @override
+  String get doviWizardTierOverrideLabel => 'Test Route';
+
+  @override
+  String get doviWizardTierAuto => 'Auto';
+
+  @override
+  String get doviWizardTierMedia3 => 'Tier 3 Media3';
+
+  @override
+  String get doviWizardTierAndroidHdr10 => 'Tier 2 HDR10';
+
+  @override
+  String get doviWizardTierDesktopHdr => 'Desktop HDR';
+
+  @override
+  String get doviWizardTierLibmpvSdr => 'Tier 1 libmpv';
+
+  @override
+  String get doviWizardUnderlayActiveHint =>
+      'Native hardware surface active — compare the video above with the calibrated swatches below.';
+
+  @override
+  String get doviWizardPlaybackStarting =>
+      'Starting Dolby Vision Profile 5 color card…';
+
+  @override
+  String doviWizardPlaybackError(String error) {
+    return 'Playback failed: $error';
+  }
+
+  @override
+  String get doviWizardSwatchesTitle => 'Calibrated Reference Swatches (3×2)';
+
+  @override
+  String get doviWizardSwatchesSubtitle =>
+      'Compare the live card against these 6 calibrated targets. Unreshaped IPTPQc2 shifts Red to magenta, Blue to green, and Skin to violet.';
+
+  @override
+  String get doviWizardSwatchDiffuseWhite => 'Diffuse White';
+
+  @override
+  String get doviWizardSwatchNeutralGray => 'Neutral Gray 18%';
+
+  @override
+  String get doviWizardSwatchCinemaRed => 'Cinema Red';
+
+  @override
+  String get doviWizardSwatchEmeraldGreen => 'Emerald Green';
+
+  @override
+  String get doviWizardSwatchCobaltBlue => 'Cobalt Blue';
+
+  @override
+  String get doviWizardSwatchWarmSkin => 'Warm Skin';
+
+  @override
+  String doviWizardUnreshapedCue(String hex) {
+    return 'Unreshaped: $hex';
+  }
+
+  @override
+  String get doviWizardTelemetryTitle => 'Live Pipeline Telemetry';
+
+  @override
+  String get doviWizardBadgeContainerP5 => 'DV P5 Container';
+
+  @override
+  String get doviWizardBadgeRpuActive => 'RPU Active';
+
+  @override
+  String get doviWizardBadgeRpuInactive => 'RPU Inactive';
+
+  @override
+  String get doviWizardBadgeShaderFallback => 'Static Shader';
+
+  @override
+  String get doviWizardMetricVo => 'Video Out';
+
+  @override
+  String get doviWizardMetricHwdec => 'Decoder';
+
+  @override
+  String get doviWizardMetricMatrix => 'Color Matrix';
+
+  @override
+  String get doviWizardMetricTransfer => 'Primaries / Transfer';
+
+  @override
+  String get doviWizardMetricOutTransfer => 'Output Gamma';
+
+  @override
+  String get doviWizardMetricSigPeak => 'Signal Peak';
+
+  @override
+  String get doviWizardMetricPixFmt => 'Pixel Format';
+
+  @override
+  String get doviWizardMetricFrames => 'Frames / Dropped';
+
+  @override
+  String get doviWizardVisualCheckPrompt =>
+      'How does the live color card look?';
+
+  @override
+  String get doviWizardConfirmAccurate => 'Accurate';
+
+  @override
+  String get doviWizardConfirmColorCast => 'Purple / Green Cast';
+
+  @override
+  String get doviWizardConfirmBlackScreen => 'Black Screen';
+
+  @override
+  String get doviWizardVerdictTier3Title =>
+      'Tier 3 Native Dolby Vision Verified';
+
+  @override
+  String get doviWizardVerdictTier3Desc =>
+      'Android Media3 hardware Dolby Vision decoder and DV-capable display rendered Profile 5 + RPU accurately.';
+
+  @override
+  String get doviWizardVerdictTier2Title =>
+      'Tier 2 HDR10 RPU Reshaping Verified';
+
+  @override
+  String get doviWizardVerdictTier2Desc =>
+      'libmpv + libplacebo reshaped Dolby Vision Profile 5 + RPU into native 10-bit PQ HDR10 / EDR output with accurate colors.';
+
+  @override
+  String get doviWizardVerdictTier1Title => 'Tier 1 SDR RPU Reshaping Verified';
+
+  @override
+  String get doviWizardVerdictTier1Desc =>
+      'libmpv + libplacebo reshaped Dolby Vision Profile 5 + RPU and tone-mapped accurately for SDR display output.';
+
+  @override
+  String get doviWizardVerdictShaderTitle =>
+      'Experimental Static Shader Active';
+
+  @override
+  String get doviWizardVerdictShaderDesc =>
+      'Colors are converted via Fira\'s static IPT-PQ-c2 GLSL fallback shader on vo=gpu without dynamic per-frame RPU metadata. Prefer gpu-next when supported.';
+
+  @override
+  String get doviWizardVerdictCastTitle =>
+      'Color Cast Detected (Unreshaped IPTPQc2)';
+
+  @override
+  String get doviWizardVerdictCastDesc =>
+      'Purple/magenta or green color cast indicates Dolby Vision Profile 5 IPTPQc2 frames were not reshaped by libplacebo or a hardware DV decoder.';
+
+  @override
+  String get doviWizardVerdictBlackTitle => 'Black Screen Detected';
+
+  @override
+  String get doviWizardVerdictBlackDesc =>
+      'The selected native surface or renderer did not present visible frames. Switch back to libmpv texture or software decode and re-test.';
+
+  @override
+  String get doviWizardVerdictUnverifiedTitle =>
+      'Pipeline Misconfigured or Unverified';
+
+  @override
+  String get doviWizardVerdictUnverifiedDesc =>
+      'Live telemetry did not confirm Dolby Vision Profile 5 container parsing and active RPU reshaping. Apply a recommended fix and re-test.';
+
+  @override
+  String get doviWizardQuickActionsTitle => 'Recommended Quick Actions';
+
+  @override
+  String get doviWizardActionBackendAuto => 'Set Playback Kernel to Auto';
+
+  @override
+  String get doviWizardActionBackendLibmpv =>
+      'Switch Playback Kernel to libmpv';
+
+  @override
+  String get doviWizardActionAndroidGpuNext => 'Use Android gpu-next (Vulkan)';
+
+  @override
+  String get doviWizardActionHwdecSoftware =>
+      'Switch Decoder to Software (CPU)';
+
+  @override
+  String get doviWizardActionEnableShader =>
+      'Enable Experimental P5 Static Shader';
+
+  @override
+  String get doviWizardActionDisableShader =>
+      'Disable Experimental P5 Static Shader';
+
+  @override
+  String get doviWizardActionEnableWinHdr => 'Enable Auto Windows System HDR';
+
+  @override
+  String get doviWizardActionRetest => 'Re-test Color Card';
+
+  @override
+  String doviWizardActionAppliedSnack(String action) {
+    return 'Setting updated: $action';
+  }
+
+  @override
+  String get doviWizardReportTitle => 'Privacy-Clean Diagnostic Report';
+
+  @override
+  String get doviWizardReportPrivacyNote =>
+      'Schema fira.dovi-p5-self-check.v1 — contains capability flags and telemetry only (no hostnames, paths, or secrets).';
+
+  @override
+  String get doviWizardCopyReportBtn => 'Copy JSON Report';
+
+  @override
+  String get doviWizardReportCopiedSnack =>
+      'Diagnostic JSON copied to clipboard';
+
+  @override
+  String get doviWizardDoneBtn => 'Done';
+
+  @override
+  String get doviWizardFullscreenPreviewBtn => 'Full-Screen Preview';
+
+  @override
+  String get doviWizardExitFullscreenBtn => 'Exit Preview';
 }

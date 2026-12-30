@@ -143,8 +143,11 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       resolver: () async {
         if (_teardown.isDisposed || !mounted) return null;
         if (widget.onResolveQueueEpisode != null) return widget.onResolveQueueEpisode!(nextIdx);
-        final t = await _core.resolvePlayback(nextItem.id);
-        return t == null ? null : (t, widget.httpHeaders);
+        final t = await _core.resolvePlayback(
+          nextItem.id,
+          profileId: widget.target.profileId ?? _v042.resolvedProfileId,
+        );
+        return t == null ? null : (t, _activeHttpHeaders);
       },
     );
   }
@@ -160,7 +163,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       await _persistProgress();
       if (_teardown.isDisposed || !mounted) { _nextEpisodePrefetch.cancelAndClear(); return false; }
       FiraPlaybackTarget? target;
-      Map<String, String>? nextHeaders = widget.httpHeaders;
+      Map<String, String>? nextHeaders = _activeHttpHeaders;
       final prefetched = await prefetchedFuture;
       if (prefetched != null) {
         target = prefetched.$1; nextHeaders = prefetched.$2;
@@ -168,7 +171,10 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
         final resolved = await widget.onResolveQueueEpisode!(nextIndex);
         target = resolved?.$1; nextHeaders = resolved?.$2;
       } else if (nextMediaId > 0) {
-        target = await _core.resolvePlayback(nextMediaId);
+        target = await _core.resolvePlayback(
+          nextMediaId,
+          profileId: widget.target.profileId ?? _v042.resolvedProfileId,
+        );
       }
       if (target == null && nextItem.uid.startsWith('direct:')) {
         final rawUri = nextItem.uid.substring('direct:'.length).trim();
@@ -298,6 +304,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   void _toggleStatsHud() {
     final next = !_showStatsHud;
     _update(() => _showStatsHud = next);
+    _syncWindowsHdrChrome();
     _telemetryTimer?.cancel();
     if (next) {
       unawaited(_refreshTelemetry());
@@ -309,7 +316,9 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     if (!mounted || !_showStatsHud) return;
     unawaited(_refreshProxyDiagnosticsV042());
     if (_isMedia3Active) return;
-    final snapshot = await MpvEngineConfigurator.queryTelemetry(_player);
+    final snapshot = _decorateLibmpvTelemetry(
+      await MpvEngineConfigurator.queryTelemetry(_player),
+    );
     if (mounted && _showStatsHud && !_isMedia3Active) _telemetryVN.value = snapshot;
   }
 
@@ -491,14 +500,21 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   ));
 
   Future<void> _openAiBilingualTranslateDialog() async {
-    final feedback = await runAiBilingualSubtitleAction(
-      context: context,
-      player: _player,
-      core: _core,
-      externalSubtitles: widget.target.externalSubtitles,
-      focusPosition: _positionVN.value,
-    );
-    if (feedback != null && mounted) _showTransient(feedback);
+    _hideTimer?.cancel();
+    try {
+      final feedback = await _trackModalForWindowsHdr(
+        runAiBilingualSubtitleAction(
+          context: context,
+          player: _player,
+          core: _core,
+          externalSubtitles: _mergedExternalSubtitles,
+          focusPosition: _positionVN.value,
+        ),
+      );
+      if (feedback != null && mounted) _showTransient(feedback);
+    } finally {
+      _scheduleHideOsd();
+    }
   }
 
   void _initAndroidPip() {
@@ -711,7 +727,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   ]) => _openUnifiedCinemaDrawerV042(initialTab);
 
   void _openEngineSettingsSheet() => _openModalWithOsdHold(showPlayerEngineSettingsModal(
-    context, player: _player,
+    context, getPlayer: () => _player,
     getVideoFit: () => _videoFit, getAudioDelaySec: () => _audioDelaySec,
     getSubDelaySec: () => _subDelaySec, getShaderPreset: () => _shaderPreset,
     getShaderOnlySub4k: () => _shaderOnlySub4k, getVideoEq: () => _videoEq, getVideoZoom: () => _videoZoom,
@@ -746,9 +762,10 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
         unawaited(_applyShaderPreset(customPath: _customShaderPath));
       }
       final engine = ref.read(playerEngineSettingsProvider);
-      if (_audioEnhance.hasFilters ||
-          _audioEnhance.clampedGain > 100.5 ||
-          !engine.audioEq.isFlat) {
+      if (!_isMedia3Active &&
+          (_audioEnhance.hasFilters ||
+              _audioEnhance.clampedGain > 100.5 ||
+              !engine.audioEq.isFlat)) {
         unawaited(MpvProControls.applyAudioEnhance(
           _player,
           _audioEnhance,
@@ -766,8 +783,11 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     onStepFrame: (fwd) => unawaited(_isMedia3Active
         ? _androidMedia3!.stepFrame(forward: fwd)
         : MpvEngineConfigurator.stepFrame(_player, forward: fwd)),
+    getIsMedia3Active: () => _isMedia3Active,
     getIsNativeHdrMpvActive: () =>
         _isAndroidMpvHdrActive || _isPcNativeHdrActive,
+    getIsPcNativeHdrActive: () => _isPcNativeHdrActive,
+    getIsAdrenoPcHdrActive: () => _isPcNativeHdrAdreno,
   ));
 
   Future<void> _switchBlurayPlaylist(BlurayPlaylistItem playlist) async {
@@ -806,7 +826,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
             fallbackPlayableUri: nextTarget.uri,
           ),
           onResolveBlurayPlaylist: widget.onResolveBlurayPlaylist,
-          httpHeaders: widget.httpHeaders,
+          httpHeaders: _activeHttpHeaders,
           fullscreenController: _fullscreen,
           alwaysOnTopController: _v042.alwaysOnTop,
         ),
@@ -907,7 +927,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     _playbackErrorVN.value = null;
     try {
       await _player.open(
-        Media(fallbackUri, httpHeaders: widget.httpHeaders),
+        Media(fallbackUri, httpHeaders: _activeHttpHeaders),
         play: true,
       );
       if (!mounted || _teardown.isDisposed) return;

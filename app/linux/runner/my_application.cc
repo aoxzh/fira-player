@@ -4,13 +4,15 @@
 
 #include "desktop_platform_linux.h"
 #include "flutter/generated_plugin_registrant.h"
+#include "wayland_hdr_surface_controller.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
   gchar* initial_deep_link;
   DesktopPlatformLinux* desktop_platform;
-  FlMethodChannel* hdr_channel;
+  WaylandHdrSurfaceController* wayland_hdr;
+  GtkCssProvider* hdr_css_provider;
   FlMethodChannel* file_drop_channel;
   FlMethodChannel* deep_link_channel;
 };
@@ -59,30 +61,6 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
 }
 
-// Handle "dev.fira.player/native_hdr_surface": GTK3 FlView renders into an opaque
-// GtkGLArea, so Linux safely reports supported=false and keeps libmpv texture mode
-// with full libplacebo HDR tone-mapping without obscuring Flutter OSD overlays.
-static void hdr_surface_method_call_cb(FlMethodChannel* channel,
-                                       FlMethodCall* method_call,
-                                       gpointer user_data) {
-  const gchar* method = fl_method_call_get_name(method_call);
-  g_autoptr(FlMethodResponse) response = nullptr;
-  if (strcmp(method, "attach") == 0) {
-    g_autoptr(FlValue) result = fl_value_new_map();
-    fl_value_set_string_take(result, "supported", fl_value_new_bool(FALSE));
-    fl_value_set_string_take(result, "backend", fl_value_new_string("libmpv"));
-    response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
-  } else if (strcmp(method, "detach") == 0 ||
-             strcmp(method, "setRect") == 0 ||
-             strcmp(method, "setVisible") == 0) {
-    g_autoptr(FlValue) result = fl_value_new_bool(TRUE);
-    response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
-  } else {
-    response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
-  }
-  fl_method_call_respond(method_call, response, nullptr);
-}
-
 static void deep_link_method_call_cb(FlMethodChannel* channel,
                                      FlMethodCall* method_call,
                                      gpointer user_data) {
@@ -126,6 +104,27 @@ static void my_application_activate(GApplication* application) {
 
   gtk_window_set_title(window, "Fira Player");
 
+  // Enable RGBA visual before realization so the window can become transparent
+  // when Wayland HDR10 subsurface playback is active beneath Flutter's UI.
+  GdkScreen* screen = gtk_widget_get_screen(GTK_WIDGET(window));
+  if (screen != nullptr) {
+    GdkVisual* rgba_visual = gdk_screen_get_rgba_visual(screen);
+    if (rgba_visual != nullptr && gdk_screen_is_composited(screen)) {
+      gtk_widget_set_visual(GTK_WIDGET(window), rgba_visual);
+    }
+    if (self->hdr_css_provider == nullptr) {
+      self->hdr_css_provider = gtk_css_provider_new();
+      gtk_css_provider_load_from_data(
+          self->hdr_css_provider,
+          "window.fira-hdr-transparent, .fira-hdr-transparent {"
+          " background-color: transparent; }",
+          -1, nullptr);
+      gtk_style_context_add_provider_for_screen(
+          screen, GTK_STYLE_PROVIDER(self->hdr_css_provider),
+          GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+  }
+
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);
@@ -147,17 +146,13 @@ static void my_application_activate(GApplication* application) {
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
 
-  if (self->hdr_channel != nullptr) {
-    fl_method_channel_set_method_call_handler(self->hdr_channel, nullptr,
-                                              nullptr, nullptr);
-    g_clear_object(&self->hdr_channel);
+  if (self->wayland_hdr != nullptr) {
+    self->wayland_hdr->Shutdown();
+    delete self->wayland_hdr;
+    self->wayland_hdr = nullptr;
   }
-  g_autoptr(FlStandardMethodCodec) hdr_codec = fl_standard_method_codec_new();
-  self->hdr_channel = fl_method_channel_new(
-      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
-      "dev.fira.player/native_hdr_surface", FL_METHOD_CODEC(hdr_codec));
-  fl_method_channel_set_method_call_handler(
-      self->hdr_channel, hdr_surface_method_call_cb, nullptr, nullptr);
+  self->wayland_hdr = new WaylandHdrSurfaceController(
+      window, view, fl_engine_get_binary_messenger(fl_view_get_engine(view)));
 
   g_clear_object(&self->file_drop_channel);
   g_autoptr(FlStandardMethodCodec) drop_codec = fl_standard_method_codec_new();
@@ -255,11 +250,12 @@ static void my_application_startup(GApplication* application) {
 // Implements GApplication::shutdown.
 static void my_application_shutdown(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
-  if (self->hdr_channel != nullptr) {
-    fl_method_channel_set_method_call_handler(self->hdr_channel, nullptr,
-                                              nullptr, nullptr);
-    g_clear_object(&self->hdr_channel);
+  if (self->wayland_hdr != nullptr) {
+    self->wayland_hdr->Shutdown();
+    delete self->wayland_hdr;
+    self->wayland_hdr = nullptr;
   }
+  g_clear_object(&self->hdr_css_provider);
   if (self->deep_link_channel != nullptr) {
     fl_method_channel_set_method_call_handler(self->deep_link_channel, nullptr,
                                               nullptr, nullptr);
@@ -279,11 +275,12 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
-  if (self->hdr_channel != nullptr) {
-    fl_method_channel_set_method_call_handler(self->hdr_channel, nullptr,
-                                              nullptr, nullptr);
-    g_clear_object(&self->hdr_channel);
+  if (self->wayland_hdr != nullptr) {
+    self->wayland_hdr->Shutdown();
+    delete self->wayland_hdr;
+    self->wayland_hdr = nullptr;
   }
+  g_clear_object(&self->hdr_css_provider);
   if (self->deep_link_channel != nullptr) {
     fl_method_channel_set_method_call_handler(self->deep_link_channel, nullptr,
                                               nullptr, nullptr);

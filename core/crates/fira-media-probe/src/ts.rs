@@ -261,7 +261,7 @@ fn classify_stream(
 ) -> (Option<StreamKind>, String, bool, Option<DolbyVisionConfig>) {
     let mut is_dv = false;
     let mut dv_cfg: Option<DolbyVisionConfig> = None;
-    let mut reg_fid: Option<FormatIdentifier> = None;
+    let mut reg_fids: Vec<FormatIdentifier> = Vec::new();
 
     for desc in st.descriptors::<CoreDescriptors<'_>>().flatten() {
         if let CoreDescriptors::Registration(reg) = desc {
@@ -270,8 +270,9 @@ fn classify_stream(
                 || fid == FormatIdentifier::from(&b"dovi"[..])
             {
                 is_dv = true;
+            } else {
+                reg_fids.push(fid);
             }
-            reg_fid = Some(fid);
         }
     }
     for raw_desc in st.descriptors::<RawDescriptor<'_>>().flatten() {
@@ -310,18 +311,16 @@ fn classify_stream(
             0x84 | 0x87 => (Some(StreamKind::Audio), "eac3".to_string(), false, None),
             0x90 => (Some(StreamKind::Subtitle), "pgs".to_string(), false, None),
             0x06 => {
-                if reg_fid == Some(FormatIdentifier::from(&b"AC-3"[..])) {
+                let has_fid = |tag: &[u8; 4]| reg_fids.contains(&FormatIdentifier::from(&tag[..]));
+                if has_fid(b"AC-3") {
                     (Some(StreamKind::Audio), "ac3".to_string(), false, None)
-                } else if reg_fid == Some(FormatIdentifier::from(&b"EAC3"[..])) {
+                } else if has_fid(b"EAC3") {
                     (Some(StreamKind::Audio), "eac3".to_string(), false, None)
-                } else if reg_fid == Some(FormatIdentifier::from(&b"DTS1"[..]))
-                    || reg_fid == Some(FormatIdentifier::from(&b"DTS2"[..]))
-                    || reg_fid == Some(FormatIdentifier::from(&b"DTS3"[..]))
-                {
+                } else if has_fid(b"DTS1") || has_fid(b"DTS2") || has_fid(b"DTS3") {
                     (Some(StreamKind::Audio), "dts".to_string(), false, None)
-                } else if reg_fid == Some(FormatIdentifier::from(&b"HEVC"[..])) {
+                } else if has_fid(b"HEVC") {
                     (Some(StreamKind::Video), "hevc".to_string(), is_dv, dv_cfg)
-                } else if reg_fid == Some(FormatIdentifier::from(&b"AV01"[..])) {
+                } else if has_fid(b"AV01") {
                     (Some(StreamKind::Video), "av1".to_string(), is_dv, dv_cfg)
                 } else {
                     (None, String::new(), false, None)
@@ -478,5 +477,22 @@ pub(crate) mod tests {
         let mut desc = vec![0xB0, dv_payload.len() as u8];
         desc.extend_from_slice(dv_payload);
         build_single_stream_pmt_ts(0x24, &desc)
+    }
+
+    pub(crate) fn build_ts_0x06_with_codec_then_dovi(
+        codec_fid: &[u8; 4],
+        dv_payload: &[u8],
+    ) -> (Vec<u8>, Vec<u8>) {
+        let mut desc = Vec::new();
+        // Registration descriptor for HEVC/AV01 first
+        desc.extend_from_slice(&[0x05, 0x04]);
+        desc.extend_from_slice(codec_fid);
+        // Followed by DOVI registration descriptor (previously clobbered reg_fid)
+        desc.extend_from_slice(&[0x05, 0x04, b'D', b'O', b'V', b'I']);
+        // Followed by 0xB0 Dolby Vision video stream descriptor
+        desc.push(0xB0);
+        desc.push(dv_payload.len() as u8);
+        desc.extend_from_slice(dv_payload);
+        build_single_stream_pmt_ts(0x06, &desc)
     }
 }

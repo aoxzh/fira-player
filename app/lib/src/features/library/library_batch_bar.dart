@@ -72,7 +72,10 @@ Future<bool> playSelectedLibraryQueue(
   var startIndex = 0;
   for (var i = 0; i < playable.length; i++) {
     try {
-      final t = await core.resolvePlayback(playable[i].id);
+      final t = await core.resolvePlayback(
+        playable[i].id,
+        profileId: activeProfileId,
+      );
       if (t != null) {
         resolvedTarget = t.profileId != null
             ? t

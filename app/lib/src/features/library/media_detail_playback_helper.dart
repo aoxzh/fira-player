@@ -44,7 +44,7 @@ Future<FiraPlaybackTarget?> resolveMediaDetailPlaybackTarget({
         version.path,
       );
       if (remote != null) {
-        final base = await core.resolvePlayback(item.id);
+        final base = await core.resolvePlayback(item.id, profileId: profileId);
         return FiraPlaybackTarget(
           itemId: item.id,
           itemUid: item.uid,
@@ -67,12 +67,20 @@ Future<FiraPlaybackTarget?> resolveMediaDetailPlaybackTarget({
               : (base?.externalSubtitles ?? const []),
           profileId: profileId,
           fileId: version.fileId,
+          dolbyVisionProfile:
+              version.dvProfile ??
+              remote.dolbyVisionProfile ??
+              base?.dolbyVisionProfile,
+          dolbyVisionCompatId:
+              version.dvCompatId ??
+              remote.dolbyVisionCompatId ??
+              base?.dolbyVisionCompatId,
         );
       }
     }
   }
 
-  final base = await core.resolvePlayback(item.id);
+  final base = await core.resolvePlayback(item.id, profileId: profileId);
   if (base == null) return null;
   return base.copyWith(profileId: base.profileId ?? profileId);
 }

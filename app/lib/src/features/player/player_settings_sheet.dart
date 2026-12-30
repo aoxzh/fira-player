@@ -876,7 +876,8 @@ String aspectRatioLabel(FiraAspectRatioPreset ratio, AppLocalizations l10n) =>
 /// 弹出画质 / 解码 / Anime4K / 延迟微调抽屉。
 Future<void> showPlayerEngineSettingsModal(
   BuildContext context, {
-  required Player player,
+  Player? player,
+  Player Function()? getPlayer,
   required FiraVideoFit Function() getVideoFit,
   required double Function() getAudioDelaySec,
   required double Function() getSubDelaySec,
@@ -895,8 +896,12 @@ Future<void> showPlayerEngineSettingsModal(
   required VoidCallback onEngineApplied,
   VoidCallback? onOpenSubtitleStyle,
   ValueChanged<bool>? onStepFrame,
+  bool Function()? getIsMedia3Active,
   bool Function()? getIsNativeHdrMpvActive,
+  bool Function()? getIsPcNativeHdrActive,
+  bool Function()? getIsAdrenoPcHdrActive,
 }) {
+  assert(player != null || getPlayer != null);
   return showFiraAdaptiveSheet<void>(
     context: context,
     preferSideSheetOnWide: true,
@@ -919,19 +924,24 @@ Future<void> showPlayerEngineSettingsModal(
             videoZoom: getVideoZoom?.call() ?? 1.0,
             onSettingsChanged: (next) {
               unawaited(
-                sheetRef
-                    .read(playerEngineSettingsProvider.notifier)
-                    .update(next),
+                sheetRef.read(playerEngineSettingsProvider.notifier).update(next),
               );
-              unawaited(
-                MpvEngineConfigurator.applySettings(
-                  player,
-                  next,
-                  subtitleStyle: subStyle,
-                  preserveNativeHdrSurfaceProps:
-                      getIsNativeHdrMpvActive?.call() ?? false,
-                ),
-              );
+              final activePlayer = getPlayer?.call() ?? player;
+              if (!(getIsMedia3Active?.call() ?? false) && activePlayer != null) {
+                final isPcHdr = getIsPcNativeHdrActive?.call() ?? false;
+                final isAnyNativeHdr = getIsNativeHdrMpvActive?.call() ?? false;
+                unawaited(
+                  MpvEngineConfigurator.applySettings(
+                    activePlayer,
+                    next,
+                    subtitleStyle: subStyle,
+                    preserveNativeHdrSurfaceProps: isAnyNativeHdr && !isPcHdr,
+                    preservePcNativeHdrSurfaceProps: isPcHdr,
+                    preserveAdrenoHdrComputePeak:
+                        getIsAdrenoPcHdrActive?.call() ?? false,
+                  ),
+                );
+              }
               onEngineApplied();
             },
             onVideoFitChanged: (fit) {
