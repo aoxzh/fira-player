@@ -245,6 +245,12 @@ jobs:
       - name: Run privacy audit (PowerShell)
         run: pwsh -NoProfile -File tools/check-privacy.ps1 -Tree
 
+      - name: Validate Android libmpv build scripts & DoVi probe self-test
+        run: |
+          set -euo pipefail
+          bash -n tools/build-android-lgpl-mpv.sh tools/android-mpv/*.sh
+          python3 tools/probe-libmpv-dovi.py --self-test
+
       - name: Verify LGPL dynamic-linking redline
         shell: pwsh
         run: |

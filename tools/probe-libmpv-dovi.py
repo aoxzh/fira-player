@@ -298,9 +298,14 @@ def probe_binary(path: Path, archive_path: Path | None = None) -> dict[str, Any]
     )
 
     archive_info = probe_archive(archive_path) if archive_path is not None else None
+    has_pl_dovi = len(pl_dovi_markers) > 0
+    has_pl_libdovi = len(pl_libdovi_missing) == 0
+    has_ffmpeg_dovi = len(ffmpeg_dovi_markers) > 0
+    archive_ok = archive_info["ok"] if archive_info is not None else True
 
     return {
         "schema": SCHEMA_VERSION,
+        "verification_scope": "build_time_only",
         "binary": str(path),
         "binary_format": fmt,
         "binary_size": len(data),
@@ -310,13 +315,22 @@ def probe_binary(path: Path, archive_path: Path | None = None) -> dict[str, Any]
         "gpl_markers": gpl_markers,
         "has_libbluray": all(m in bluray_markers for m in BLURAY_MARKERS),
         "bluray_markers": bluray_markers,
-        "has_pl_dovi": len(pl_dovi_markers) > 0,
+        "has_pl_dovi": has_pl_dovi,
         "pl_dovi_markers": pl_dovi_markers,
-        "has_pl_libdovi": len(pl_libdovi_missing) == 0,
+        "has_pl_libdovi": has_pl_libdovi,
         "pl_libdovi_symbols": pl_libdovi_symbols,
         "pl_libdovi_missing_symbols": pl_libdovi_missing,
-        "has_ffmpeg_dovi": len(ffmpeg_dovi_markers) > 0,
+        "has_ffmpeg_dovi": has_ffmpeg_dovi,
         "ffmpeg_dovi_markers": ffmpeg_dovi_markers,
+        # Granular build-time vs runtime-verified capability fields (aligned with fira.dovi-capability.v2)
+        "build_supports_dovi": has_pl_dovi,
+        "build_has_libdovi_symbols": has_pl_libdovi,
+        "rpu_parser_available": has_pl_libdovi and has_ffmpeg_dovi and archive_ok,
+        "rpu_runtime_parsed": False,
+        "rpu_applied": False,
+        "reshaping_verified": False,
+        "pixel_output_verified": False,
+        "hdr_output_verified": False,
         "archive": archive_info,
         "detected_versions": detect_versions(data),
     }
@@ -358,12 +372,21 @@ def run_self_test() -> int:
         )
         res1 = probe_binary(pe_dovi_only)
         assert res1["schema"] == SCHEMA_VERSION
+        assert res1["verification_scope"] == "build_time_only"
         assert res1["binary_format"] == "pe"
         assert res1["lgpl_clean"] is True
         assert res1["has_libbluray"] is True
         assert res1["has_pl_dovi"] is True
         assert res1["has_pl_libdovi"] is False
         assert res1["has_ffmpeg_dovi"] is True
+        assert res1["build_supports_dovi"] is True
+        assert res1["build_has_libdovi_symbols"] is False
+        assert res1["rpu_parser_available"] is False
+        assert res1["rpu_runtime_parsed"] is False
+        assert res1["rpu_applied"] is False
+        assert res1["reshaping_verified"] is False
+        assert res1["pixel_output_verified"] is False
+        assert res1["hdr_output_verified"] is False
         assert res1["detected_versions"]["mpv"] == "0.42.0-test"
 
         # 3. Full ELF binary with all 4 libdovi symbols + matching AR archive.
@@ -381,8 +404,24 @@ def run_self_test() -> int:
         assert res2["binary_format"] == "elf"
         assert res2["has_pl_libdovi"] is True
         assert res2["pl_libdovi_missing_symbols"] == []
+        assert res2["build_supports_dovi"] is True
+        assert res2["build_has_libdovi_symbols"] is True
+        assert res2["rpu_parser_available"] is True
+        assert res2["rpu_runtime_parsed"] is False
+        assert res2["rpu_applied"] is False
+        assert res2["reshaping_verified"] is False
+        assert res2["pixel_output_verified"] is False
+        assert res2["hdr_output_verified"] is False
         assert res2["archive"] is not None and res2["archive"]["ok"] is True
         assert res2["detected_versions"]["libdovi"] == "3.5.0"
+
+        # 3b. Missing libdovi.a parser symbols must mark rpu_parser_available=False.
+        bad_ar = root / "libdovi_bad.a"
+        bad_ar.write_bytes(b"!<arch>\n\x00dovi_parse_unspec62_nalu\x00")
+        res2b = probe_binary(elf_full, bad_ar)
+        assert res2b["archive"] is not None and res2b["archive"]["ok"] is False
+        assert res2b["build_has_libdovi_symbols"] is True
+        assert res2b["rpu_parser_available"] is False
 
         # 4. GPL contamination + partial libdovi must fail gates.
         elf_gpl = root / "bad.so"
