@@ -2,6 +2,18 @@
 
 All notable changes to **Fira Player (焰狮影院)** are documented in this file.
 
+## [0.5.10] - 2026-12-30
+
+### Seamless Windows Auto-HDR Switching
+- **Windows `auto` Kernel Routing for HDR10 / HLG / All Dolby Vision Profiles**: Extended `FiraPlaybackBackendResolver` and `playback_backend_escalation.dart` so Windows `auto` mode automatically routes any HDR10, HLG, or Dolby Vision stream (not only Profile 5) to the native D3D11 `vo=gpu-next` HDR surface (`pcNativeHdrMpv`) whenever Windows HDR is active or `autoWindowsHdr` is enabled on an HDR-capable monitor, while keeping SDR streams on `libmpvTexture`; enabled post-open Windows HDR/DV auto-escalation for untagged streams with stream-scoped liveness guards that prevent rollback during live kernel escalation.
+- **Post-Open Attachment & D3D11 Swapchain Synchronization**: Updated `PcNativeHdrSurfaceController.ensureEnabledForHdrPlayback()` to keep `_attachment` (`hdrDisplayActive`, `sdrWhiteNits`, `maxLuminanceNits`), `_hdrOutputVerified`, telemetry badges, HDR subtitle luminance, and D3D11 swapchain properties (`d3d11-output-csp=auto`, `target-colorspace-hint=yes`, respecting Reinhard `hdrEnabled: false`) synchronized when Windows HDR activates after initial surface attach.
+- **Same-Session HDR ↔ SDR Switching & Re-Toggle Reliability**: Added ownership-safe `restoreForSdrPlayback()` so switching from HDR to SDR episodes, routes, Blu-ray playlists, or transcoded SDR quality presets within the same session automatically restores Windows HDR back to OFF (only when enabled by FirePlayer), serializes native surface teardown ahead of `pushReplacement`, and cleanly re-enables/re-escalates when switching back to HDR or toggling `autoWindowsHdr` OFF → ON in Settings.
+
+### 4K HDR Playback Memory Optimization
+- **Bounded Demuxer Cache, Low-Disk Guard, D3D11 Zero-Copy & Thread Caps**: Tightened desktop RAM demuxer defaults (`128 MiB` forward / `42 MiB` back / `30s` readahead, aligned Max Hardware Quality thresholds across Settings and player drawers, and capped `PlayerConfiguration.bufferSize` startup allocation at `128 MiB`); capped disk-cache demuxer ceilings (`384/128 MiB`, `60s` desktop; `256/64 MiB`, `60s` Android; disabled on low-RAM tiers) with Win32 `GetDiskFreeSpaceExW` / POSIX `df` free-space (`>= 2 GiB`) and writability guards so full disks cleanly fall back to bounded RAM caching; enabled `d3d11va-zero-copy=yes` on Windows D3D11 (`auto`/`gpuDirect`) and bounded `vd-lavc-threads` (`8` desktop / `6` Android / `4` low-RAM) to prevent software-fallback 4K DPB spikes.
+- **Idle Teardown for Live Seekbar Thumbnail Worker**: Updated `LiveThumbnailPreviewController` and `MpvLiveThumbnailExtractor` to automatically tear down the isolated background software-decoding `libmpv` worker Isolate after `20s` of scrub inactivity while preserving its lightweight BMP LRU cache (default `32` entries) and transparently reopening on the next uncached hover, paired with `vd-lavc-threads=1`, `demuxer-max-back-bytes=0`, and exception/non-releasable extractor guards.
+- **Desktop `ImageCache` Cap Fix & Playback-Entry Eviction**: Prevented `FiraDeviceProfileClient.applyImageCacheBudget()` from overwriting desktop `FiraMemoryBudget` (`44 MiB / 180 entries`) back up to `150 MiB / 500 entries` on startup, and invoked `FiraMemoryBudget.trimForVideoPlayback()` when entering `VideoPlayerPage` to evict background poster wall bitmaps during 4K playback.
+
 ## [0.5.9] - 2026-12-30
 
 ### Playback Architecture Convergence, Media3 Lifecycle & Surface Coordination
