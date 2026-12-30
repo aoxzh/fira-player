@@ -567,7 +567,16 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     unawaited(_scrobbleGuard.maybeScrobble(core: _core, itemId: widget.target.itemId, position: pos, duration: dur));
   }
 
-  void _openModalWithOsdHold(Future<void> modal) { _hideTimer?.cancel(); modal.whenComplete(_scheduleHideOsd); }
+  void _openModalWithOsdHold(
+    Future<void> modal, {
+    bool isCinemaDrawer = false,
+  }) {
+    _hideTimer?.cancel();
+    _trackModalForWindowsHdr(
+      modal,
+      isCinemaDrawer: isCinemaDrawer,
+    ).whenComplete(_scheduleHideOsd);
+  }
 
   void _openChaptersSheet() => _openModalWithOsdHold(showPlayerChaptersModal(
     context, chapters: _chapters, currentPosition: _positionVN.value,
@@ -757,6 +766,8 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     onStepFrame: (fwd) => unawaited(_isMedia3Active
         ? _androidMedia3!.stepFrame(forward: fwd)
         : MpvEngineConfigurator.stepFrame(_player, forward: fwd)),
+    getIsNativeHdrMpvActive: () =>
+        _isAndroidMpvHdrActive || _isPcNativeHdrActive,
   ));
 
   Future<void> _switchBlurayPlaylist(BlurayPlaylistItem playlist) async {

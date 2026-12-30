@@ -160,6 +160,8 @@ internal object FiraMedia3CacheHolder {
 @OptIn(UnstableApi::class)
 class FiraMedia3Controller(
     private val activity: Activity,
+    private val onBeforeAttach: (() -> Unit)? = null,
+    private val shouldRestoreFlutterZOrder: (() -> Boolean)? = null,
     private val onVideoSurfaceRecreated: (() -> Unit)? = null,
 ) : MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
 
@@ -212,6 +214,9 @@ class FiraMedia3Controller(
 
     val activeVideoSurfaceView: SurfaceView?
         get() = surfaceView
+
+    val hasActiveUnderlay: Boolean
+        get() = isInitialized || surfaceContainer != null
 
     fun pauseIfPlaying(): Boolean {
         val exo = player ?: return false
@@ -815,6 +820,7 @@ class FiraMedia3Controller(
     private fun initializeInternal(): Boolean {
         if (isInitialized && player != null) return true
         try {
+            onBeforeAttach?.invoke()
             val contentView = activity.findViewById<ViewGroup>(android.R.id.content) ?: return false
 
             // Request wide-color / HDR window color mode on Android 8+ so SurfaceFlinger
@@ -2561,7 +2567,9 @@ class FiraMedia3Controller(
                 } catch (_: Throwable) {
                 }
             }
-            FiraFlutterOverlayHelper.restoreFlutterZOrder(contentView)
+            if (shouldRestoreFlutterZOrder?.invoke() != false) {
+                FiraFlutterOverlayHelper.restoreFlutterZOrder(contentView)
+            }
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

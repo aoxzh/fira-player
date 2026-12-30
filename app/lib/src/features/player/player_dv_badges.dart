@@ -12,6 +12,7 @@ import 'player_engine.dart';
 /// track metadata, or media title.
 String? parseDolbyVisionProfileLabel({
   int? dolbyVisionProfile,
+  int? dolbyVisionCompatId,
   String? videoCodec,
   String? videoCodecDesc,
   String? videoTitle,
@@ -37,7 +38,10 @@ String? parseDolbyVisionProfileLabel({
     final profile = int.tryParse(fourCc.group(1) ?? '');
     final sub = int.tryParse(fourCc.group(2) ?? '');
     if (profile == 8) {
-      if (sub == 4 || gamma.contains('hlg') || gamma.contains('arib-std-b67')) {
+      if (dolbyVisionCompatId == 4 ||
+          sub == 4 ||
+          (dolbyVisionCompatId == null &&
+              (gamma.contains('hlg') || gamma.contains('arib-std-b67')))) {
         return 'P8.4';
       }
       return 'P8.1';
@@ -64,6 +68,8 @@ String? parseDolbyVisionProfileLabel({
   if (namedProfile != null) {
     final matched = namedProfile.group(1) ?? namedProfile.group(2);
     if (matched == '8') {
+      if (dolbyVisionCompatId == 4) return 'P8.4';
+      if (dolbyVisionCompatId == 1) return 'P8.1';
       return (gamma.contains('hlg') || gamma.contains('arib-std-b67'))
           ? 'P8.4'
           : 'P8.1';
@@ -71,9 +77,11 @@ String? parseDolbyVisionProfileLabel({
     if (matched != null) return 'P$matched';
   }
 
-  // 3. Authoritative integer profile from libmpv / Media3 telemetry
+  // 3. Authoritative integer profile (+ optional compat ID) from container/live telemetry
   if (dolbyVisionProfile != null && dolbyVisionProfile > 0) {
     if (dolbyVisionProfile == 8) {
+      if (dolbyVisionCompatId == 4) return 'P8.4';
+      if (dolbyVisionCompatId == 1) return 'P8.1';
       if (gamma.contains('hlg') || gamma.contains('arib-std-b67')) {
         return 'P8.4';
       }

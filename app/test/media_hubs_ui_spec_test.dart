@@ -78,7 +78,10 @@ class _FakePlaybackCore extends FiraCoreService {
   final List<int> playedItemIds = [];
 
   @override
-  Future<FiraPlaybackTarget?> resolvePlayback(int itemId) async {
+  Future<FiraPlaybackTarget?> resolvePlayback(
+    int itemId, {
+    int? profileId,
+  }) async {
     playedItemIds.add(itemId);
     return null;
   }

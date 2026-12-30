@@ -372,6 +372,8 @@ pub struct PlaybackTargetDto {
     pub size_bytes: u64,
     pub resume_position_ms: u64,
     pub duration_ms: u64,
+    pub dolby_vision_profile: Option<u8>,
+    pub dolby_vision_compat_id: Option<u8>,
     pub external_subtitles: Vec<ExternalSubtitleDto>,
 }
 
@@ -2102,6 +2104,23 @@ pub fn resolve_playback(item_id: i64) -> std::result::Result<PlaybackTargetDto, 
     Ok(to_playback_target_dto(t))
 }
 
+/// 按指定家庭档案解析播放目标（遵守内容分级门禁，并读取该档案的独立续播位置）。
+#[frb]
+pub fn resolve_playback_for_profile(
+    item_id: i64,
+    profile_id: i64,
+) -> std::result::Result<PlaybackTargetDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let t = st
+        .runtime
+        .block_on(
+            st.core
+                .resolve_playback_for_profile(MediaItemId(item_id), profile_id),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(to_playback_target_dto(t))
+}
+
 /// 为指定影视条目的特定文件版本（`file_id`）解析完整播放目标（含完整路径/代理 URL 与外挂字幕）。
 #[frb]
 pub fn resolve_playback_for_file(
@@ -2115,6 +2134,25 @@ pub fn resolve_playback_for_file(
             st.core
                 .resolve_playback_for_file(MediaItemId(item_id), file_id),
         )
+        .map_err(|e| e.to_string())?;
+    Ok(to_playback_target_dto(t))
+}
+
+/// 按指定家庭档案为特定文件版本（`file_id`）解析完整播放目标。
+#[frb]
+pub fn resolve_playback_for_file_and_profile(
+    item_id: i64,
+    file_id: i64,
+    profile_id: i64,
+) -> std::result::Result<PlaybackTargetDto, String> {
+    let st = state().map_err(|e| e.to_string())?;
+    let t = st
+        .runtime
+        .block_on(st.core.resolve_playback_for_file_and_profile(
+            MediaItemId(item_id),
+            file_id,
+            profile_id,
+        ))
         .map_err(|e| e.to_string())?;
     Ok(to_playback_target_dto(t))
 }
@@ -3480,6 +3518,8 @@ fn to_playback_target_dto(t: PlaybackTarget) -> PlaybackTargetDto {
         size_bytes: t.size_bytes,
         resume_position_ms: t.resume_position_ms,
         duration_ms: t.duration_ms,
+        dolby_vision_profile: t.dolby_vision_profile,
+        dolby_vision_compat_id: t.dolby_vision_compat_id,
         external_subtitles: t
             .external_subtitles
             .into_iter()
@@ -3707,6 +3747,8 @@ pub struct MediaVersionDto {
     pub size_bytes: u64,
     pub duration_ms: u64,
     pub bitrate_bps: Option<u64>,
+    pub dv_profile: Option<u8>,
+    pub dv_compat_id: Option<u8>,
 }
 
 /// DLNA MediaServer 设备信息 DTO（SRC-07）。
@@ -4620,6 +4662,8 @@ fn to_media_version_dto(v: fira_core::MediaVersionEntry) -> MediaVersionDto {
         size_bytes: v.size_bytes,
         duration_ms: v.duration_ms,
         bitrate_bps: v.bitrate_bps,
+        dv_profile: v.dv_profile,
+        dv_compat_id: v.dv_compat_id,
     }
 }
 
@@ -4932,6 +4976,25 @@ pub fn resolve_playback_for_bluray_title(
             s.core
                 .resolve_playback_for_bluray_title(MediaItemId(item_id), playlist_id),
         )
+        .map_err(|e| e.to_string())?;
+    Ok(to_playback_target_dto(target))
+}
+
+/// 按指定家庭档案为片库中的蓝光原盘条目切换并解析指定播放列表。
+#[frb]
+pub fn resolve_playback_for_bluray_title_for_profile(
+    item_id: i64,
+    playlist_id: Option<u32>,
+    profile_id: i64,
+) -> std::result::Result<PlaybackTargetDto, String> {
+    let s = state().map_err(|e| e.to_string())?;
+    let target = s
+        .runtime
+        .block_on(s.core.resolve_playback_for_bluray_title_for_profile(
+            MediaItemId(item_id),
+            playlist_id,
+            profile_id,
+        ))
         .map_err(|e| e.to_string())?;
     Ok(to_playback_target_dto(target))
 }

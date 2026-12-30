@@ -390,6 +390,13 @@ ALTER TABLE user_profile
     ADD COLUMN blocked_source_ids_json TEXT NOT NULL DEFAULT '[]';
 "#;
 
+const MIGRATION_0019_MEDIA_FILE_DV_METADATA: &str = r#"
+-- Fira Player（焰狮影院）容器探测杜比视界 Profile / Compatibility ID 持久化（Migration 0019）
+
+ALTER TABLE media_file ADD COLUMN dv_profile INTEGER;
+ALTER TABLE media_file ADD COLUMN dv_compat_id INTEGER;
+"#;
+
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_initial.sql")),
     (2, include_str!("../migrations/0002_enrich.sql")),
@@ -409,6 +416,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (16, MIGRATION_0016_VIDEO_BOOKMARKS),
     (17, MIGRATION_0017_HOT_SORT_INDEXES),
     (18, MIGRATION_0018_PROFILE_BLOCKED_SOURCES),
+    (19, MIGRATION_0019_MEDIA_FILE_DV_METADATA),
 ];
 
 /// 执行所有未应用的 SQL 迁移，返回是否发生了结构变更。
@@ -809,5 +817,65 @@ mod tests {
             )
             .expect("query owner blocked_source_ids_json");
         assert_eq!(owner_acl, "[]");
+
+        // 验证 Migration 19 的 media_file 杜比视界列已创建且默认为 NULL
+        for col in ["dv_profile", "dv_compat_id"] {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info('media_file') WHERE name = ?1",
+                    rusqlite::params![col],
+                    |r| r.get(0),
+                )
+                .expect("check migration 19 media_file column");
+            assert_eq!(exists, 1, "missing media_file column {col}");
+        }
+    }
+
+    #[test]
+    fn migration_v19_keeps_existing_media_file_rows_with_null_dv_fields() {
+        let mut conn = Connection::open_in_memory().expect("open memory db");
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS _schema_migrations (
+                version INTEGER PRIMARY KEY,
+                applied_at INTEGER NOT NULL
+            );",
+        )
+        .expect("meta table");
+        for &(version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v <= 18) {
+            let tx = conn.transaction().expect("tx");
+            tx.execute_batch(sql).expect("apply v1..v18");
+            tx.execute(
+                "INSERT INTO _schema_migrations(version, applied_at) VALUES (?1, 100)",
+                rusqlite::params![version],
+            )
+            .expect("record version");
+            tx.commit().expect("commit");
+        }
+        conn.execute(
+            "INSERT INTO source(kind, name, addresses_json, root_path, options_json, enabled, created_at)
+             VALUES ('local', 'src', '[\"/media\"]', '', '{}', 1, 100)",
+            [],
+        )
+        .expect("seed source");
+        let src_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO media_file(source_id, path, size, mtime_ms, container, duration_ms, hdr_type, last_seen_at)
+             VALUES (?1, 'legacy.mkv', 1024, 1000, 'mkv', 60000, 'dolby_vision', 100)",
+            rusqlite::params![src_id],
+        )
+        .expect("seed legacy media_file");
+
+        assert!(run(&mut conn).expect("run v19"));
+        assert!(!run(&mut conn).expect("idempotent rerun"));
+
+        let (dv_profile, dv_compat_id): (Option<i64>, Option<i64>) = conn
+            .query_row(
+                "SELECT dv_profile, dv_compat_id FROM media_file WHERE path = 'legacy.mkv'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .expect("query migrated row");
+        assert_eq!(dv_profile, None);
+        assert_eq!(dv_compat_id, None);
     }
 }

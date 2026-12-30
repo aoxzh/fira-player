@@ -517,6 +517,9 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
       container: widget.target.container,
       opticalDisc: widget.opticalDisc,
       externalSubtitles: _mergedExternalSubtitles,
+      dolbyVisionProfile: widget.target.dolbyVisionProfile,
+      dolbyVisionCompatId: widget.target.dolbyVisionCompatId,
+      windowsNativeHdrAvailable: _isPcNativeHdrActive,
       hasHdrOrDvHint:
           _telemetryVN.value.dolbyVisionProfile != null ||
           (_telemetryVN.value.videoGamma?.toLowerCase() == 'pq') ||
@@ -566,7 +569,11 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
         final activeSubIsAss =
             activeSub.id != 'no' &&
             (activeSubStr.contains('ass') || activeSubStr.contains('ssa'));
-        if (await FiraPlaybackBackendResolver
+        if (!_isAndroidMpvHdrActive &&
+            !FiraPlaybackBackendResolver.hasStyledAssSubtitle(
+              _mergedExternalSubtitles,
+            ) &&
+            await FiraPlaybackBackendResolver
             .shouldAutoEscalateAndroidToMedia3Async(
           mode: settings.playbackBackendMode,
           isAndroid: true,
@@ -577,6 +584,8 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
           ),
           alreadyHandedOff: _androidKernelHandedOff,
           dolbyVisionProfile: snap.dolbyVisionProfile,
+          targetDolbyVisionProfile: widget.target.dolbyVisionProfile,
+          dolbyVisionCompatId: widget.target.dolbyVisionCompatId,
           videoGamma: snap.videoGamma,
           colorMatrix: snap.colorMatrix,
           activeSubtitleIsAss: activeSubIsAss,
@@ -589,9 +598,25 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
           }
           await _switchPlaybackKernelLive(
             FiraActivePlaybackKernel.androidMedia3,
-            reason: snap.dolbyVisionProfile != null
+            reason: (snap.dolbyVisionProfile ?? widget.target.dolbyVisionProfile) != null
                 ? 'Media3 · Hardware Dolby Vision'
                 : 'Media3 · True 10-bit HDR',
+          );
+          return;
+        }
+        if (!_isAndroidMpvHdrActive &&
+            !_hdrSurfaces.androidMpvHdrFallbackAttempted &&
+            await FiraPlaybackBackendResolver
+                .shouldAutoEscalateAndroidToMpvHdr10Async(
+              mode: settings.playbackBackendMode,
+              isAndroid: true,
+              alreadyHandedOff: _androidKernelHandedOff,
+              dolbyVisionProfile: snap.dolbyVisionProfile,
+              targetDolbyVisionProfile: widget.target.dolbyVisionProfile,
+            )) {
+          await _switchPlaybackKernelLive(
+            FiraActivePlaybackKernel.androidMpvHdr10,
+            reason: 'libmpv · HDR10',
           );
           return;
         }
@@ -602,13 +627,22 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
       _hwdecWatcher.setSuppressed(true);
       var outcomeHandled = false;
       try {
-        final result =
-            await MpvEngineConfigurator.applyDolbyVisionProfile5Fix(
+        final outcome =
+            await MpvEngineConfigurator.applyDolbyVisionProfile5FixDetailed(
               _player,
               settings: settings,
+              preOpenDolbyVisionProfile: widget.target.dolbyVisionProfile,
+              preferHdr10Output: _isAndroidMpvHdrActive,
+              buildCapabilityOverride: _hdrSurfaces.doviBuildCapability,
             );
+        _hdrSurfaces.doviBuildCapability =
+            outcome.buildCapability ?? _hdrSurfaces.doviBuildCapability;
         outcomeHandled = true;
-        _handleDoviP5FixOutcome(result, settings: settings);
+        _handleDoviP5FixOutcome(
+          outcome.result,
+          settings: settings,
+          buildCapability: outcome.buildCapability,
+        );
       } finally {
         if (!outcomeHandled &&
             !_androidDv5FixApplied &&
@@ -858,6 +892,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
       videoWidth: _videoWidth,
       videoHeight: _videoHeight,
       mediaTitle: widget.target.title,
+      dolbyVisionCompatId: widget.target.dolbyVisionCompatId,
     );
     if (badges.isEmpty) return;
     _startupBadgesVN.value = badges;

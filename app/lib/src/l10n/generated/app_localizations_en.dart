@@ -4737,7 +4737,8 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get playerDoviShaderFallback => 'Experimental Dolby Vision P5 Static Shader';
+  String get playerDoviShaderFallback =>
+      'Experimental Dolby Vision P5 Static Shader';
 
   @override
   String get playerDoviShaderFallbackDesc =>

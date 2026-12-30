@@ -16,8 +16,34 @@ import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'dovi_p5_fallback_shader.dart';
+import 'mpv_dovi_build_capability.dart';
 import 'player_engine.dart';
 import 'player_video_dsp.dart';
+
+/// Detailed result of Dolby Vision Profile 5 remediation including build-level
+/// `libdovi` RPU verification telemetry from the capability manifest.
+@immutable
+class DoviP5FixOutcome {
+  const DoviP5FixOutcome({
+    required this.result,
+    this.buildCapability,
+    this.resolvedProfile,
+  });
+
+  static const DoviP5FixOutcome none = DoviP5FixOutcome(
+    result: DoviP5FixResult.none,
+  );
+
+  final DoviP5FixResult result;
+  final MpvDoviBuildCapability? buildCapability;
+  final int? resolvedProfile;
+
+  bool get hasVerifiedLibdoviRpu =>
+      buildCapability?.hasVerifiedLibdoviRpu ?? false;
+
+  String get capabilitySummary =>
+      buildCapability?.statusSummary ?? 'unverified build (no capability manifest)';
+}
 
 /// Internal cross-platform DoVi P5 applier backing [MpvEngineConfigurator].
 abstract final class DoviP5MpvApplier {
@@ -127,11 +153,51 @@ abstract final class DoviP5MpvApplier {
     return null;
   }
 
+  /// Cross-platform post-open Dolby Vision Profile 5 remediation with build-level
+  /// `libdovi` capability telemetry.
+  static Future<DoviP5FixOutcome> applyFixDetailed(
+    Player player, {
+    required PlayerEngineSettings settings,
+    bool? isAndroidOverride,
+    int? preOpenDolbyVisionProfile,
+    bool preferHdr10Output = false,
+    MpvDoviBuildCapability? buildCapabilityOverride,
+    MpvPropertyGetter? getPropertyOverride,
+    MpvPropertySetter? setPropertyOverride,
+    Future<void> Function(List<String> args)? commandOverride,
+    Directory? shaderCacheDirOverride,
+    bool Function()? isCancelled,
+  }) async {
+    final isAndroid = isAndroidOverride ?? _isAndroid;
+    final cap =
+        buildCapabilityOverride ??
+        (isAndroid ? await MpvDoviCapabilityProbe.query() : null);
+    final result = await applyFix(
+      player,
+      settings: settings,
+      isAndroidOverride: isAndroidOverride,
+      preOpenDolbyVisionProfile: preOpenDolbyVisionProfile,
+      preferHdr10Output: preferHdr10Output,
+      getPropertyOverride: getPropertyOverride,
+      setPropertyOverride: setPropertyOverride,
+      commandOverride: commandOverride,
+      shaderCacheDirOverride: shaderCacheDirOverride,
+      isCancelled: isCancelled,
+    );
+    return DoviP5FixOutcome(
+      result: result,
+      buildCapability: cap,
+      resolvedProfile: preOpenDolbyVisionProfile,
+    );
+  }
+
   /// Cross-platform post-open Dolby Vision Profile 5 remediation.
   static Future<DoviP5FixResult> applyFix(
     Player player, {
     required PlayerEngineSettings settings,
     bool? isAndroidOverride,
+    int? preOpenDolbyVisionProfile,
+    bool preferHdr10Output = false,
     MpvPropertyGetter? getPropertyOverride,
     MpvPropertySetter? setPropertyOverride,
     Future<void> Function(List<String> args)? commandOverride,
@@ -157,6 +223,7 @@ abstract final class DoviP5MpvApplier {
         player,
         settings: settings,
         isAndroidOverride: false,
+        preOpenDolbyVisionProfile: preOpenDolbyVisionProfile,
         getPropertyOverride: getPropertyOverride,
         setPropertyOverride: setPropertyOverride,
         commandOverride: commandOverride,
@@ -171,9 +238,14 @@ abstract final class DoviP5MpvApplier {
       getPropertyOverride: getPropertyOverride,
     );
 
-    final dvProfile = int.tryParse(
+    final liveDvProfile = int.tryParse(
       await prop('current-tracks/video/dolby-vision-profile') ?? '',
     );
+    final dvProfile = (liveDvProfile != null && liveDvProfile > 0)
+        ? liveDvProfile
+        : ((preOpenDolbyVisionProfile != null && preOpenDolbyVisionProfile > 0)
+              ? preOpenDolbyVisionProfile
+              : liveDvProfile);
     final hwCurrent = await prop('hwdec-current');
     final voCurrent = await prop('current-vo');
     if (cancelled()) return DoviP5FixResult.none;
@@ -325,7 +397,16 @@ abstract final class DoviP5MpvApplier {
         }
         requestedGpuNextSwitch = voChanged;
       }
-      if (settings.hdrToneMapping != FiraHdrToneMapping.passthrough &&
+      if (preferHdr10Output &&
+          !customProps.containsKey('target-colorspace-hint')) {
+        await _setProp(
+          player,
+          'target-colorspace-hint',
+          'yes',
+          setPropertyOverride: setPropertyOverride,
+        );
+        if (cancelled()) return DoviP5FixResult.none;
+      } else if (settings.hdrToneMapping != FiraHdrToneMapping.passthrough &&
           !customProps.containsKey('target-colorspace-hint')) {
         await _setProp(
           player,
@@ -562,6 +643,7 @@ abstract final class DoviP5MpvApplier {
     required PlayerEngineSettings settings,
     bool? isAndroidOverride,
     int? dolbyVisionProfileOverride,
+    int? preOpenDolbyVisionProfile,
     String? voCurrentOverride,
     String? hwCurrentOverride,
     MpvPropertyGetter? getPropertyOverride,
@@ -588,6 +670,7 @@ abstract final class DoviP5MpvApplier {
       settings: settings,
       isAndroidOverride: isAndroidOverride,
       dolbyVisionProfileOverride: dolbyVisionProfileOverride,
+      preOpenDolbyVisionProfile: preOpenDolbyVisionProfile,
       voCurrentOverride: voCurrentOverride,
       hwCurrentOverride: hwCurrentOverride,
       getPropertyOverride: getPropertyOverride,
@@ -603,6 +686,7 @@ abstract final class DoviP5MpvApplier {
     required PlayerEngineSettings settings,
     bool? isAndroidOverride,
     int? dolbyVisionProfileOverride,
+    int? preOpenDolbyVisionProfile,
     String? voCurrentOverride,
     String? hwCurrentOverride,
     MpvPropertyGetter? getPropertyOverride,
@@ -646,11 +730,30 @@ abstract final class DoviP5MpvApplier {
       return cleaned ? DoviP5FixResult.cleanedUp : DoviP5FixResult.none;
     }
 
-    final dvProfile =
+    final liveProfile =
         dolbyVisionProfileOverride ??
         int.tryParse(
           await prop('current-tracks/video/dolby-vision-profile') ?? '',
         );
+    final dvProfile = (liveProfile != null && liveProfile > 0)
+        ? liveProfile
+        : ((preOpenDolbyVisionProfile != null && preOpenDolbyVisionProfile > 0)
+              ? preOpenDolbyVisionProfile
+              : liveProfile);
+    if (dvProfile == 7 || dvProfile == 8) {
+      final cleaned = await removeStaleShadersAndRestoreGpuDumbMode(
+        player,
+        settings: settings,
+        isAndroid: isAndroid,
+        voCurrent: voCurrent,
+        hwCurrent: hwCurrent,
+        customProps: customProps,
+        getPropertyOverride: getPropertyOverride,
+        setPropertyOverride: setPropertyOverride,
+        commandOverride: commandOverride,
+      );
+      return cleaned ? DoviP5FixResult.cleanedUp : DoviP5FixResult.none;
+    }
     final colorMatrix = await prop('video-params/colormatrix');
     final videoPrimaries = await prop('video-params/primaries');
     final videoGamma = await prop('video-params/gamma');

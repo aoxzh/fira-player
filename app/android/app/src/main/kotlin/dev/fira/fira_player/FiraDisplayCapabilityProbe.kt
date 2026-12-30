@@ -14,6 +14,9 @@ import android.util.Log
 import android.view.Display
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.util.TreeSet
 
 /**
  * Probes real Android hardware capabilities for playback backend selection & audio setup:
@@ -65,9 +68,26 @@ class FiraDisplayCapabilityProbe(
 
         private const val DEVICE_TYPE_HDMI_EARC = 29 // API 31+
 
-        private const val MIME_DOLBY_VISION = "video/dolby-vision"
+        private const val MIME_DOLBY_VISION = MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION
         private const val MIME_AV1 = "video/av01"
         private const val MIME_VP9 = "video/x-vnd.on2.vp9"
+        private const val MPV_DOVI_MANIFEST_ASSET = "fira-dovi-capability-manifest.json"
+
+        // Explicit MediaCodecInfo.CodecProfileLevel.DolbyVisionProfile* bitmask constants
+        // for API 24-36+ safety (e.g. Dvav110 was added in API 33).
+        private val DOLBY_VISION_PROFILE_BITS: List<Pair<Int, Int>> = listOf(
+            0x0001 to 0, // DolbyVisionProfileDvavPer
+            0x0002 to 1, // DolbyVisionProfileDvavPen
+            0x0004 to 2, // DolbyVisionProfileDvheDer
+            0x0008 to 3, // DolbyVisionProfileDvheDen
+            0x0010 to 4, // DolbyVisionProfileDvheDtr
+            0x0020 to 5, // DolbyVisionProfileDvheStn
+            0x0040 to 6, // DolbyVisionProfileDvheDth
+            0x0080 to 7, // DolbyVisionProfileDvheDtb
+            0x0100 to 8, // DolbyVisionProfileDvheSt
+            0x0200 to 9, // DolbyVisionProfileDvavSe
+            0x0400 to 10, // DolbyVisionProfileDvav110
+        )
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -80,7 +100,26 @@ class FiraDisplayCapabilityProbe(
                     result.success(emptyFallbackPayload())
                 }
             }
+            "getMpvDoviCapabilityManifest" -> {
+                result.success(readMpvDoviCapabilityManifest())
+            }
             else -> result.notImplemented()
+        }
+    }
+
+    fun readMpvDoviCapabilityManifest(): String? {
+        return try {
+            activity.assets.open(MPV_DOVI_MANIFEST_ASSET)
+                .bufferedReader(Charsets.UTF_8)
+                .use { it.readText() }
+        } catch (_: FileNotFoundException) {
+            null
+        } catch (e: IOException) {
+            Log.w(TAG, "Failed to read $MPV_DOVI_MANIFEST_ASSET", e)
+            null
+        } catch (t: Throwable) {
+            Log.w(TAG, "Unexpected error reading $MPV_DOVI_MANIFEST_ASSET", t)
+            null
         }
     }
 
@@ -100,11 +139,10 @@ class FiraDisplayCapabilityProbe(
             "maxLuminanceNits" to displayProbe.maxLuminanceNits,
             "hasDolbyVisionDecoder" to codecProbe.hasDolbyVisionDecoder,
             "hasHardwareDolbyVisionDecoder" to codecProbe.hasHardwareDolbyVisionDecoder,
-            // Android's generic video/dolby-vision MIME capability does not
-            // identify RFC 6381 profiles or prove RPU reshaping. Keep these
-            // sets empty until a device-specific profile probe is verified.
-            "dolbyVisionProfiles" to emptyList<Int>(),
-            "hardwareDolbyVisionProfiles" to emptyList<Int>(),
+            // Sorted distinct RFC 6381 Dolby Vision profiles mapped from
+            // MediaCodecInfo.CodecProfileLevel.DolbyVisionProfile* constants.
+            "dolbyVisionProfiles" to codecProbe.dolbyVisionProfiles,
+            "hardwareDolbyVisionProfiles" to codecProbe.hardwareDolbyVisionProfiles,
             "hasHevc10BitDecoder" to codecProbe.hasHevc10BitDecoder,
             "hasAv110BitDecoder" to codecProbe.hasAv110BitDecoder,
             "hasVp910BitDecoder" to codecProbe.hasVp910BitDecoder,
@@ -233,6 +271,8 @@ class FiraDisplayCapabilityProbe(
     private data class VideoCodecResult(
         val hasDolbyVisionDecoder: Boolean,
         val hasHardwareDolbyVisionDecoder: Boolean,
+        val dolbyVisionProfiles: List<Int>,
+        val hardwareDolbyVisionProfiles: List<Int>,
         val hasHevc10BitDecoder: Boolean,
         val hasAv110BitDecoder: Boolean,
         val hasVp910BitDecoder: Boolean,
@@ -253,14 +293,16 @@ class FiraDisplayCapabilityProbe(
     private fun probeVideoDecoders(): VideoCodecResult {
         var hasDv = false
         var hasHwDv = false
+        val dvProfiles = TreeSet<Int>()
+        val hwDvProfiles = TreeSet<Int>()
         var hasHevc10 = false
         var hasAv110 = false
         var hasVp910 = false
         val dvDecoders = LinkedHashSet<String>()
 
         try {
-            val codecInfos = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
-            for (info in codecInfos) {
+            val allCodecs = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos
+            for (info in allCodecs) {
                 if (info.isEncoder) continue
                 val isHw = isLikelyHardwareDecoder(info)
                 for (type in info.supportedTypes) {
@@ -270,6 +312,13 @@ class FiraDisplayCapabilityProbe(
                             hasDv = true
                             if (isHw) hasHwDv = true
                             dvDecoders.add(info.name)
+                            collectDolbyVisionProfiles(
+                                info = info,
+                                mimeType = type,
+                                isHardware = isHw,
+                                allProfiles = dvProfiles,
+                                hwProfiles = hwDvProfiles,
+                            )
                         }
                         MediaFormat.MIMETYPE_VIDEO_HEVC -> {
                             if (!hasHevc10 && isHw && hasMatchingProfile(
@@ -317,11 +366,38 @@ class FiraDisplayCapabilityProbe(
         return VideoCodecResult(
             hasDolbyVisionDecoder = hasDv,
             hasHardwareDolbyVisionDecoder = hasHwDv,
+            dolbyVisionProfiles = dvProfiles.toList(),
+            hardwareDolbyVisionProfiles = hwDvProfiles.toList(),
             hasHevc10BitDecoder = hasHevc10,
             hasAv110BitDecoder = hasAv110,
             hasVp910BitDecoder = hasVp910,
             dolbyVisionDecoders = dvDecoders.toList(),
         )
+    }
+
+    private fun collectDolbyVisionProfiles(
+        info: MediaCodecInfo,
+        mimeType: String,
+        isHardware: Boolean,
+        allProfiles: MutableSet<Int>,
+        hwProfiles: MutableSet<Int>,
+    ) {
+        try {
+            val caps = info.getCapabilitiesForType(mimeType) ?: return
+            val levels = caps.profileLevels ?: return
+            for (pl in levels) {
+                val mask = pl.profile
+                for ((bit, profile) in DOLBY_VISION_PROFILE_BITS) {
+                    if ((mask and bit) != 0) {
+                        allProfiles.add(profile)
+                        if (isHardware) {
+                            hwProfiles.add(profile)
+                        }
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
     }
 
     private fun hasMatchingProfile(

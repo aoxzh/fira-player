@@ -14,8 +14,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       _activeKernel == FiraActivePlaybackKernel.pcNativeHdrMpv &&
       (_pcNativeHdr?.isAttached ?? false);
 
-  bool get _usesTransparentNativeSurface =>
-      _isMedia3Active || _isPcNativeHdrActive;
+  bool get _usesTransparentNativeSurface => _usesNativeUnderlay;
 
   Future<void> _backendPlay() async {
     if (_teardown.isDisposed) return;
@@ -39,22 +38,6 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       await (shouldPause ? _player.pause() : _player.play());
     }
   }
-
-  FiraPlaybackTarget _buildResumeTargetForUri(
-    String uri,
-    Duration pos, {
-    List<FiraExternalSubtitle>? externalSubtitles,
-  }) => FiraPlaybackTarget(
-    itemId: widget.target.itemId, itemUid: widget.target.itemUid, title: widget.target.title,
-    subtitle: widget.target.subtitle, uri: uri, viaProxy: widget.target.viaProxy,
-    container: widget.target.container, sizeBytes: widget.target.sizeBytes,
-    resumePositionMs: pos.inMilliseconds, durationMs: widget.target.durationMs,
-    externalSubtitles: externalSubtitles ?? _mergedExternalSubtitles,
-    profileId: widget.target.profileId, fileId: widget.target.fileId,
-  );
-
-  FiraPlaybackTarget _buildActiveResumeTarget(Duration pos) =>
-      _buildResumeTargetForUri(_activeStreamUri, pos);
 
   int? _currentAudioIndexForReopen() {
     final tracks = _tracks.audio
@@ -130,6 +113,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       subtitleStyle: ref.read(subtitleStyleConfigProvider),
       startFromBeginning: false,
       deferExternalSubtitleMount: true,
+      preserveNativeHdrSurfaceProps: _isAndroidMpvHdrActive,
     );
     return !_teardown.isDisposed && mounted;
   }
@@ -260,6 +244,8 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       container: widget.target.container,
       opticalDisc: widget.opticalDisc,
       externalSubtitles: widget.target.externalSubtitles,
+      dolbyVisionProfile: widget.target.dolbyVisionProfile,
+      dolbyVisionCompatId: widget.target.dolbyVisionCompatId,
     );
     if (initial == FiraActivePlaybackKernel.libmpvTexture) {
       _ensureTextureVideoController(settings);
@@ -281,13 +267,17 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       container: widget.target.container,
       opticalDisc: widget.opticalDisc,
       externalSubtitles: _mergedExternalSubtitles,
+      dolbyVisionProfile: widget.target.dolbyVisionProfile,
+      dolbyVisionCompatId: widget.target.dolbyVisionCompatId,
+      autoWindowsHdr: engineSettings.autoWindowsHdr,
     );
     if (_teardown.isDisposed || !mounted) return false;
     final isWinAutoHdr = !kIsWeb && Platform.isWindows && engineSettings.autoWindowsHdr;
     if (isWinAutoHdr &&
-        FiraPlaybackBackendResolver.targetLooksHdrOrDolbyVision(
-          title: widget.target.title, uri: widget.target.uri, container: widget.target.container,
-        )) {
+        (widget.target.dolbyVisionProfile != null ||
+            FiraPlaybackBackendResolver.targetLooksHdrOrDolbyVision(
+              title: widget.target.title, uri: widget.target.uri, container: widget.target.container,
+            ))) {
       await _triggerWinAutoHdr(engineSettings, trigger: 'hint');
       if (_teardown.isDisposed || !mounted) return false;
     }
@@ -312,7 +302,11 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         return true;
       }
     }
-    if (desired == FiraActivePlaybackKernel.pcNativeHdrMpv) {
+    if (desired == FiraActivePlaybackKernel.androidMpvHdr10) {
+      final attached = await _startAndroidMpvHdr10Surface(engineSettings);
+      if (attached) return false;
+      _ensureTextureVideoController(engineSettings);
+    } else if (desired == FiraActivePlaybackKernel.pcNativeHdrMpv) {
       final attached = await _tryStartPcNativeHdrSurface(engineSettings);
       if (!attached) {
         _ensureTextureVideoController(engineSettings);
@@ -405,6 +399,10 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
       return false;
     }
     _update(() => _activeKernel = FiraActivePlaybackKernel.pcNativeHdrMpv);
+    if (!kIsWeb && Platform.isWindows) {
+      _ensureWindowsChromeSync(ctrl);
+      _syncWindowsHdrChrome(force: true);
+    }
     if (!kIsWeb && Platform.isWindows && settings.autoWindowsHdr && att.hdrDisplayActive && att.sdrWhiteNits > 0) {
       unawaited(PcNativeHdrSurfaceController.applySubtitleLuminanceToPlayer(
         player: _player, sdrWhiteNits: att.sdrWhiteNits,
@@ -670,6 +668,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
             videoWidth: _videoWidth,
             videoHeight: _videoHeight,
             mediaTitle: widget.target.title,
+            dolbyVisionCompatId: widget.target.dolbyVisionCompatId,
           );
           if (badges.isNotEmpty) {
             _startupBadgesVN.value = badges;
@@ -726,15 +725,6 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
     }
   }
 
-  Future<void> _disposeNativeBackends() async {
-    await _disposeAndroidMedia3Only();
-    final pcHdr = _pcNativeHdr;
-    _pcNativeHdr = null;
-    if (pcHdr != null) {
-      await pcHdr.detachFromPlayer(_player);
-    }
-  }
-
   /// Seamlessly switches playback kernel live at the exact current timestamp
   /// (e.g., Android `libmpv` ↔ `Media3 Hardware DV/HDR`, or PC `gpu-next HDR` ↔ `libmpv texture`).
   Future<void> _switchPlaybackKernelLive(
@@ -788,6 +778,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
           : null;
 
       if (nextKernel == FiraActivePlaybackKernel.androidMedia3) {
+        await _disposeAndroidMpvHdrOnly();
         // Silence and pause libmpv before presenting Media3 SurfaceView.
         try {
           await _player.pause();
@@ -815,6 +806,16 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         nextKernel = FiraActivePlaybackKernel.libmpvTexture;
       }
 
+      if (nextKernel == FiraActivePlaybackKernel.androidMpvHdr10) {
+        final ok = await _switchToAndroidMpvHdr10Live(
+          resumePos: resumePos, shouldResumePlayback: shouldResumePlayback,
+          engineSettings: engineSettings, subtitleStyle: subtitleStyle,
+          handoffPlan: handoffPlan, appLocale: appLocale, reason: reason,
+        );
+        if (ok) return;
+        nextKernel = FiraActivePlaybackKernel.libmpvTexture;
+      }
+
       if (nextKernel == FiraActivePlaybackKernel.pcNativeHdrMpv) {
         if (!kIsWeb && Platform.isWindows && engineSettings.autoWindowsHdr &&
             (FiraPlaybackBackendResolver.targetLooksHdrOrDolbyVision(title: widget.target.title, uri: widget.target.uri, container: widget.target.container) ||
@@ -836,13 +837,17 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         return;
       }
 
-      // Target is libmpvTexture (either fallback from Media3 or user switched from PC Native HDR).
+      // Target is libmpvTexture (either fallback from Media3/HDR10 or user switched from PC Native HDR).
       await _disposeNativeBackends();
-      await _restoreTextureVideoOutput(
-        engineSettings,
-        forceRestoreVo:
-            previousKernel == FiraActivePlaybackKernel.pcNativeHdrMpv,
-      );
+      if (previousKernel == FiraActivePlaybackKernel.androidMpvHdr10) {
+        await _recreateLibmpvPlayerForKernelSwitch(engineSettings, attachTextureController: true);
+      } else {
+        await _restoreTextureVideoOutput(
+          engineSettings,
+          forceRestoreVo:
+              previousKernel == FiraActivePlaybackKernel.pcNativeHdrMpv,
+        );
+      }
       if (_teardown.isDisposed || !mounted) return;
       _update(() => _activeKernel = FiraActivePlaybackKernel.libmpvTexture);
 

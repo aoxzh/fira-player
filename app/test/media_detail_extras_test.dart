@@ -18,7 +18,10 @@ class _ExtrasFakeCore extends FiraCoreService {
   Future<FiraMediaDetail?> getMediaDetail(int itemId) async => details[itemId];
 
   @override
-  Future<FiraPlaybackTarget?> resolvePlayback(int itemId) async =>
+  Future<FiraPlaybackTarget?> resolvePlayback(
+    int itemId, {
+    int? profileId,
+  }) async =>
       targets[itemId];
 }
 

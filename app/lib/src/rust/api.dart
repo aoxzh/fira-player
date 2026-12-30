@@ -443,7 +443,7 @@ Future<ScanStatsDto> scanSource({
   probeHeaders: probeHeaders,
 );
 
-/// 获取「继续观看」列表。
+/// 获取「继续观看」列表（自动按当前激活家庭档案隔离与分级过滤）。
 Future<List<MediaItemDto>> listContinueWatching({required int limit}) =>
     RustLib.instance.api.crateApiListContinueWatching(limit: limit);
 
@@ -543,6 +543,15 @@ Future<List<MediaItemDto>> searchMediaForProfile({
 Future<PlaybackTargetDto> resolvePlayback({required PlatformInt64 itemId}) =>
     RustLib.instance.api.crateApiResolvePlayback(itemId: itemId);
 
+/// 按指定家庭档案解析播放目标（遵守内容分级门禁，并读取该档案的独立续播位置）。
+Future<PlaybackTargetDto> resolvePlaybackForProfile({
+  required PlatformInt64 itemId,
+  required PlatformInt64 profileId,
+}) => RustLib.instance.api.crateApiResolvePlaybackForProfile(
+  itemId: itemId,
+  profileId: profileId,
+);
+
 /// 为指定影视条目的特定文件版本（`file_id`）解析完整播放目标（含完整路径/代理 URL 与外挂字幕）。
 Future<PlaybackTargetDto> resolvePlaybackForFile({
   required PlatformInt64 itemId,
@@ -550,6 +559,17 @@ Future<PlaybackTargetDto> resolvePlaybackForFile({
 }) => RustLib.instance.api.crateApiResolvePlaybackForFile(
   itemId: itemId,
   fileId: fileId,
+);
+
+/// 按指定家庭档案为特定文件版本（`file_id`）解析完整播放目标。
+Future<PlaybackTargetDto> resolvePlaybackForFileAndProfile({
+  required PlatformInt64 itemId,
+  required PlatformInt64 fileId,
+  required PlatformInt64 profileId,
+}) => RustLib.instance.api.crateApiResolvePlaybackForFileAndProfile(
+  itemId: itemId,
+  fileId: fileId,
+  profileId: profileId,
 );
 
 /// 直接解析已保存媒体源中任意视频文件的播放目标（远端文件浏览器即时串流）。
@@ -1178,6 +1198,17 @@ Future<PlaybackTargetDto> resolvePlaybackForBlurayTitle({
 }) => RustLib.instance.api.crateApiResolvePlaybackForBlurayTitle(
   itemId: itemId,
   playlistId: playlistId,
+);
+
+/// 按指定家庭档案为片库中的蓝光原盘条目切换并解析指定播放列表。
+Future<PlaybackTargetDto> resolvePlaybackForBlurayTitleForProfile({
+  required PlatformInt64 itemId,
+  int? playlistId,
+  required PlatformInt64 profileId,
+}) => RustLib.instance.api.crateApiResolvePlaybackForBlurayTitleForProfile(
+  itemId: itemId,
+  playlistId: playlistId,
+  profileId: profileId,
 );
 
 /// 解析本机增强型 `.strm` 快捷方式文件（含 `#KODIPROP:`/`#EXTVLCOPT:` 与自定义头回环代理）。
@@ -4817,6 +4848,8 @@ class MediaVersionDto {
   final BigInt sizeBytes;
   final BigInt durationMs;
   final BigInt? bitrateBps;
+  final int? dvProfile;
+  final int? dvCompatId;
 
   const MediaVersionDto({
     required this.itemId,
@@ -4838,6 +4871,8 @@ class MediaVersionDto {
     required this.sizeBytes,
     required this.durationMs,
     this.bitrateBps,
+    this.dvProfile,
+    this.dvCompatId,
   });
 
   @override
@@ -4860,7 +4895,9 @@ class MediaVersionDto {
       videoCodec.hashCode ^
       sizeBytes.hashCode ^
       durationMs.hashCode ^
-      bitrateBps.hashCode;
+      bitrateBps.hashCode ^
+      dvProfile.hashCode ^
+      dvCompatId.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -4885,7 +4922,9 @@ class MediaVersionDto {
           videoCodec == other.videoCodec &&
           sizeBytes == other.sizeBytes &&
           durationMs == other.durationMs &&
-          bitrateBps == other.bitrateBps;
+          bitrateBps == other.bitrateBps &&
+          dvProfile == other.dvProfile &&
+          dvCompatId == other.dvCompatId;
 }
 
 /// Home / Away 网络故障转移状态。
@@ -5689,6 +5728,8 @@ class PlaybackTargetDto {
   final BigInt sizeBytes;
   final BigInt resumePositionMs;
   final BigInt durationMs;
+  final int? dolbyVisionProfile;
+  final int? dolbyVisionCompatId;
   final List<ExternalSubtitleDto> externalSubtitles;
 
   const PlaybackTargetDto({
@@ -5702,6 +5743,8 @@ class PlaybackTargetDto {
     required this.sizeBytes,
     required this.resumePositionMs,
     required this.durationMs,
+    this.dolbyVisionProfile,
+    this.dolbyVisionCompatId,
     required this.externalSubtitles,
   });
 
@@ -5717,6 +5760,8 @@ class PlaybackTargetDto {
       sizeBytes.hashCode ^
       resumePositionMs.hashCode ^
       durationMs.hashCode ^
+      dolbyVisionProfile.hashCode ^
+      dolbyVisionCompatId.hashCode ^
       externalSubtitles.hashCode;
 
   @override
@@ -5734,6 +5779,8 @@ class PlaybackTargetDto {
           sizeBytes == other.sizeBytes &&
           resumePositionMs == other.resumePositionMs &&
           durationMs == other.durationMs &&
+          dolbyVisionProfile == other.dolbyVisionProfile &&
+          dolbyVisionCompatId == other.dolbyVisionCompatId &&
           externalSubtitles == other.externalSubtitles;
 }
 

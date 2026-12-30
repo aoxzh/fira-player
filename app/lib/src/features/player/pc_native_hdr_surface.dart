@@ -603,6 +603,56 @@ class PcNativeHdrSurfaceController {
     } catch (_) {}
   }
 
+  /// Sets physical-pixel edge insets on the Windows native HDR child `HWND` so
+  /// `OnParentResize` keeps Flutter chrome uncovered during `WM_SIZE`/`WM_DPICHANGED`.
+  Future<void> setInsets({
+    int left = 0,
+    int top = 0,
+    int right = 0,
+    int bottom = 0,
+  }) async {
+    if (!isAttached) return;
+    try {
+      await _channel.invokeMethod<void>('setInsets', {
+        'left': left < 0 ? 0 : left,
+        'top': top < 0 ? 0 : top,
+        'right': right < 0 ? 0 : right,
+        'bottom': bottom < 0 ? 0 : bottom,
+      });
+    } catch (_) {}
+  }
+
+  /// Clears edge insets so the Windows native HDR child `HWND` fills its parent.
+  Future<void> clearInsets() async {
+    if (!isAttached) return;
+    try {
+      await _channel.invokeMethod<void>('clearInsets');
+    } catch (_) {}
+  }
+
+  /// Displays transient OSD feedback directly inside `libmpv` (`show-text`)
+  /// so full-screen HDR10 playback shows pills with zero Flutter occlusion.
+  static Future<bool> showNativeOsdText(
+    Player player,
+    String text, {
+    Duration duration = const Duration(milliseconds: 1200),
+  }) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return false;
+    final platform = player.platform;
+    if (platform is! NativePlayer) return false;
+    try {
+      await platform.command([
+        'show-text',
+        trimmed,
+        '${duration.inMilliseconds.clamp(100, 10000)}',
+      ]);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Shows or hides the native child surface (e.g. during modal teardown).
   Future<void> setVisible(bool visible) async {
     if (!isAttached) return;

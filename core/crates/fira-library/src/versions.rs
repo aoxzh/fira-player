@@ -51,6 +51,10 @@ pub struct MediaVersionEntry {
     pub duration_ms: u64,
     /// 估算总码率（bps，可选）。
     pub bitrate_bps: Option<u64>,
+    /// Dolby Vision profile identifier probed from container metadata, if available.
+    pub dv_profile: Option<u8>,
+    /// Dolby Vision base-layer signal compatibility ID probed from container metadata, if available.
+    pub dv_compat_id: Option<u8>,
 }
 
 impl MediaVersionEntry {
@@ -188,6 +192,12 @@ fn map_version_row(r: &Row<'_>) -> rusqlite::Result<MediaVersionEntry> {
         size_bytes: r.get::<_, i64>(13)?.max(0) as u64,
         duration_ms: r.get::<_, i64>(14)?.max(0) as u64,
         bitrate_bps: r.get::<_, Option<i64>>(15)?.map(|v| v.max(0) as u64),
+        dv_profile: r
+            .get::<_, Option<i64>>(16)?
+            .and_then(|v| u8::try_from(v).ok()),
+        dv_compat_id: r
+            .get::<_, Option<i64>>(17)?
+            .and_then(|v| u8::try_from(v).ok()),
     })
 }
 
@@ -295,7 +305,8 @@ pub(crate) fn list_item_versions_in_db(
             "SELECT mif.item_id, mf.id, s.id, s.name, s.kind, mf.path,
                     mif.version_label, mif.quality_score, mf.container,
                     mf.width, mf.height, mf.hdr_type, mf.video_codec,
-                    mf.size, mf.duration_ms, mf.bitrate_bps
+                    mf.size, mf.duration_ms, mf.bitrate_bps,
+                    mf.dv_profile, mf.dv_compat_id
              FROM media_item_file mif
              INNER JOIN media_file mf ON mf.id = mif.file_id
              INNER JOIN source s ON s.id = mf.source_id
@@ -679,6 +690,208 @@ mod tests {
             .await
             .expect("owner versions");
         assert_eq!(owner_versions.len(), 2);
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[tokio::test]
+    async fn dv_profile_and_compat_id_persist_preserve_and_refresh_on_ingest() {
+        let db_path = temp_db("dv_roundtrip");
+        let lib = Library::open(&db_path).expect("open db");
+
+        let sid = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "DV SSD".into(),
+                addresses: vec![r"D:\Media\DV".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .expect("add source");
+
+        let p5_path = VfsPath::parse("Show.2025.2160p.DV.P5.mp4").expect("p5 path");
+        let p81_path = VfsPath::parse("Show.2025.2160p.DV.P81.mkv").expect("p81 path");
+        let shared_nfo = || {
+            Some(ParsedNfo {
+                kind: Some(NfoKind::Movie),
+                title: Some("DV Sample".into()),
+                year: Some(2025),
+                tmdb_id: Some(999_001),
+                ..Default::default()
+            })
+        };
+
+        // 1. Ingest P5 (5, 0) and P8.1 (8, 1)
+        lib.ingest_scanned_videos(
+            sid,
+            vec![
+                ScannedVideo {
+                    path: p5_path.clone(),
+                    size: 10_000_000_000,
+                    mtime_ms: 1_700_000_001_000,
+                    parsed: parse_video_filename("Show.2025.2160p.DV.P5.mp4", None),
+                    nfo: shared_nfo(),
+                    series_nfo: None,
+                    probe: Some(VideoProbeInfo {
+                        container: "mp4".into(),
+                        duration_ms: 7_200_000,
+                        video_codec: Some("hevc".into()),
+                        width: Some(3840),
+                        height: Some(2160),
+                        hdr: HdrFormat::DolbyVision,
+                        dv_profile: Some(5),
+                        dv_compat_id: Some(0),
+                        ..Default::default()
+                    }),
+                    external_subtitles: vec![],
+                    sidecar_poster: None,
+                    sidecar_backdrop: None,
+                    sidecar_episode_thumb: None,
+                    season_nfo: None,
+                    sidecar_clearlogo: None,
+                    sidecar_season_poster: None,
+                },
+                ScannedVideo {
+                    path: p81_path.clone(),
+                    size: 20_000_000_000,
+                    mtime_ms: 1_700_000_002_000,
+                    parsed: parse_video_filename("Show.2025.2160p.DV.P81.mkv", None),
+                    nfo: shared_nfo(),
+                    series_nfo: None,
+                    probe: Some(VideoProbeInfo {
+                        container: "mkv".into(),
+                        duration_ms: 7_200_000,
+                        video_codec: Some("hevc".into()),
+                        width: Some(3840),
+                        height: Some(2160),
+                        hdr: HdrFormat::DolbyVision,
+                        dv_profile: Some(8),
+                        dv_compat_id: Some(1),
+                        ..Default::default()
+                    }),
+                    external_subtitles: vec![],
+                    sidecar_poster: None,
+                    sidecar_backdrop: None,
+                    sidecar_episode_thumb: None,
+                    season_nfo: None,
+                    sidecar_clearlogo: None,
+                    sidecar_season_poster: None,
+                },
+            ],
+        )
+        .await
+        .expect("initial ingest");
+
+        let items = lib
+            .list_media(Some(fira_types::MediaKind::Movie), 10, 0)
+            .await
+            .expect("list media");
+        assert_eq!(items.len(), 1);
+        let item_id = items[0].id;
+
+        // 2. Re-ingest with probe: None and unchanged (size, mtime_ms) -> DV fields preserved!
+        lib.ingest_scanned_videos(
+            sid,
+            vec![ScannedVideo {
+                path: p5_path.clone(),
+                size: 10_000_000_000,
+                mtime_ms: 1_700_000_001_000,
+                parsed: parse_video_filename("Show.2025.2160p.DV.P5.mp4", None),
+                nfo: shared_nfo(),
+                series_nfo: None,
+                probe: None,
+                external_subtitles: vec![],
+                sidecar_poster: None,
+                sidecar_backdrop: None,
+                sidecar_episode_thumb: None,
+                season_nfo: None,
+                sidecar_clearlogo: None,
+                sidecar_season_poster: None,
+            }],
+        )
+        .await
+        .expect("unchanged reingest");
+
+        let probes = lib
+            .list_known_source_probes(sid)
+            .await
+            .expect("known probes");
+        let p5_probe = probes.get(p5_path.as_str()).expect("p5 probe");
+        assert_eq!(p5_probe.dv_profile, Some(5));
+        assert_eq!(p5_probe.dv_compat_id, Some(0));
+        let p81_probe = probes.get(p81_path.as_str()).expect("p81 probe");
+        assert_eq!(p81_probe.dv_profile, Some(8));
+        assert_eq!(p81_probe.dv_compat_id, Some(1));
+
+        let owner = lib.resolve_profile("owner").await.expect("owner");
+        let detail = lib.get_media_detail(item_id).await.expect("detail");
+        assert_eq!(detail.dv_profile, Some(8));
+        assert_eq!(detail.dv_compat_id, Some(1));
+        let profile_detail = lib
+            .get_media_detail_for_profile(item_id, owner.id)
+            .await
+            .expect("profile detail");
+        assert_eq!(profile_detail.dv_profile, Some(8));
+        assert_eq!(profile_detail.dv_compat_id, Some(1));
+
+        let versions = lib.list_item_versions(item_id).await.expect("versions");
+        assert_eq!(versions.len(), 2);
+        let v_p5 = versions
+            .iter()
+            .find(|v| v.path == p5_path.as_str())
+            .expect("v_p5");
+        assert_eq!(v_p5.dv_profile, Some(5));
+        assert_eq!(v_p5.dv_compat_id, Some(0));
+        let v_p81 = versions
+            .iter()
+            .find(|v| v.path == p81_path.as_str())
+            .expect("v_p81");
+        assert_eq!(v_p81.dv_profile, Some(8));
+        assert_eq!(v_p81.dv_compat_id, Some(1));
+
+        // 3. Re-ingest with fresh non-DV probe -> DV fields cleared to None
+        lib.ingest_scanned_videos(
+            sid,
+            vec![ScannedVideo {
+                path: p5_path.clone(),
+                size: 10_000_000_000,
+                mtime_ms: 1_700_000_009_000,
+                parsed: parse_video_filename("Show.2025.2160p.DV.P5.mp4", None),
+                nfo: shared_nfo(),
+                series_nfo: None,
+                probe: Some(VideoProbeInfo {
+                    container: "mp4".into(),
+                    duration_ms: 7_200_000,
+                    video_codec: Some("hevc".into()),
+                    width: Some(3840),
+                    height: Some(2160),
+                    hdr: HdrFormat::Hdr10,
+                    ..Default::default()
+                }),
+                external_subtitles: vec![],
+                sidecar_poster: None,
+                sidecar_backdrop: None,
+                sidecar_episode_thumb: None,
+                season_nfo: None,
+                sidecar_clearlogo: None,
+                sidecar_season_poster: None,
+            }],
+        )
+        .await
+        .expect("fresh non-dv reingest");
+
+        let refreshed_versions = lib.list_item_versions(item_id).await.expect("versions");
+        let refreshed_p5 = refreshed_versions
+            .iter()
+            .find(|v| v.path == p5_path.as_str())
+            .expect("refreshed v_p5");
+        assert_eq!(refreshed_p5.dv_profile, None);
+        assert_eq!(refreshed_p5.dv_compat_id, None);
 
         let _ = std::fs::remove_file(&db_path);
     }

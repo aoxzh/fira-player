@@ -22,10 +22,11 @@ All Rust workspace and `fira-node` dependencies are audited via `core/deny.toml`
 
 ## Dynamic LGPL Libraries & External Tools (Video Playback & Transcoding)
 
-- **libmpv** — LGPLv2.1+ (built with `-Dgpl=false`, dynamically linked in client bundles; verified by `tools/check-lgpl-mpv.ps1` with zero GPL `libx264`/`libx265`/`libxvid`/`libdvdnav` markers). Windows bundles an LGPL `libmpv-2.dll` built with `-Dlibbluray=enabled` (`libbluray 1.5.2` + `libudfread 1.3.0`). Android `arm64-v8a` builds dynamically link LGPLv2.1+/LGPLv3 `libmpv.so` (`-Dgpl=false`, FFmpeg `--disable-gpl --enable-version3`); optional Android Blu-ray builds produced by `tools/build-android-lgpl-mpv.sh` statically link LGPLv2.1+ `libbluray 1.5.1` + `libudfread 1.2.0` (with Android compatibility fixes for `aarch64` JVM discovery, HDMV `INSN_BC`, angle bounds, and BD-J image decode) and are verified for zero GPL markers.
+- **libmpv** — LGPLv2.1+ (built with `-Dgpl=false`, dynamically linked in client bundles; verified by `tools/check-lgpl-mpv.ps1` with zero GPL `libx264`/`libx265`/`libxvid`/`libdvdnav` markers). Windows bundles an LGPL `libmpv-2.dll` built with `-Dlibbluray=enabled` (`libbluray 1.5.2` + `libudfread 1.3.0`). Android `arm64-v8a` release builds dynamically link LGPLv2.1+/LGPLv3 `libmpv.so` (`-Dgpl=false`, FFmpeg `--disable-gpl --enable-version3`) built by `tools/build-android-lgpl-mpv.sh`, statically linking LGPLv2.1+ `libbluray 1.5.1` + `libudfread 1.2.0` (with Android compatibility fixes for `aarch64` JVM discovery, HDMV `INSN_BC`, angle bounds, and BD-J image decode) and MIT `libdovi 3.5.0`, verified for zero GPL markers and DoVi RPU symbols.
 - **libbluray / libudfread / libbluray-j2se / libbluray-awt-j2se** — LGPLv2.1+ (VideoLAN; native HDMV & BD-J full Blu-ray disc menu navigation and UDF ISO reading; JARs bundled under `bdj/` on desktop and rebuilt from patched LGPL sources for Android BD-J).
 - **FFmpeg** — LGPLv2.1+ (built with `--disable-gpl`, dynamically linked in client playback; invoked strictly as an external host subprocess by optional `fira-node` HLS transcoding).
 - **libplacebo** — LGPLv2.1+
+- **libdovi** (`quietvoid/dovi_tool`, crate `dolby_vision` `3.5.0`, commit `c0de503453dc05ad6de34052c227e9dd5d6391a0`) — MIT (Dolby Vision RPU parsing library statically linked into Android `arm64-v8a` LGPL `libmpv.so` via `libplacebo` `-Ddovi=enabled -Dlibdovi=enabled`).
 - **libass** — ISC
 
 ## Isolated BD-J Java Runtime (Separate Directory)

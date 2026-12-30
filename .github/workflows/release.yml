@@ -40,6 +40,16 @@ on:
         required: false
         default: ""
         type: string
+      android_libmpv_manifest_url:
+        description: "Optional HTTPS URL to companion fira-dovi-capability-manifest.json for android_libmpv_url"
+        required: false
+        default: ""
+        type: string
+      android_libmpv_manifest_sha256:
+        description: "Optional expected SHA-256 hex digest for android_libmpv_manifest_url"
+        required: false
+        default: ""
+        type: string
 
 concurrency:
   group: release-${{ inputs.tag || github.ref }}-${{ inputs.macos_only == true && 'macos' || 'full' }}
@@ -137,10 +147,145 @@ jobs:
           command: check
           arguments: --all-features --config core/deny.toml
 
+  android-libmpv:
+    name: Android LGPL libmpv (arm64-v8a + libdovi)
+    needs: [version, preflight]
+    if: inputs.macos_only != true && (inputs.android_libmpv_url || vars.ANDROID_LGPL_MPV_URL || '') == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.checkout_ref }}
+
+      - name: Install cross-compile & BD-J JAR build dependencies
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+          sudo -E apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
+            build-essential autoconf automake libtool pkg-config cmake ninja-build \
+            nasm yasm ant python3 python3-venv python3-jinja2 python3-jsonschema \
+            zip unzip wget curl git file binutils patch zstd
+
+      - name: Install Meson 1.7.0 (for cross-compile Vulkan version detection)
+        run: |
+          set -euo pipefail
+          python3 -m venv --system-site-packages "$RUNNER_TEMP/meson-venv"
+          "$RUNNER_TEMP/meson-venv/bin/pip" install --no-cache-dir "meson==1.7.0"
+          sudo ln -sf "$RUNNER_TEMP/meson-venv/bin/meson" /usr/local/bin/meson
+          meson_ver="$(meson --version)"
+          echo "meson: $meson_ver ($(command -v meson))"
+          test "$meson_ver" = "1.7.0"
+          python3 -c "import jinja2, jsonschema"
+
+      - name: Set up JDK 8 (Azul Zulu, for BD-J JAR compilation)
+        uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: "8"
+
+      - name: Capture JAVA8_HOME
+        run: |
+          set -euo pipefail
+          echo "JAVA8_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          "$JAVA_HOME/bin/javac" -version
+
+      - name: Set up JDK 17 (Azul Zulu, for media-kit-android-helper Gradle build)
+        uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Install Rust toolchain (aarch64-linux-android, for MIT libdovi)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install prebuilt cargo-c v0.10.28 (for MIT libdovi C-API install)
+        run: |
+          set -euo pipefail
+          CARGO_C_URL="https://github.com/lu-zero/cargo-c/releases/download/v0.10.28/cargo-c-x86_64-unknown-linux-musl.tar.gz"
+          CARGO_C_SHA256="debde8114216946e3f48cd8ec0c92e79734ec728baacd73e99d2889b56f18b3b"
+          tmp_tar="$RUNNER_TEMP/cargo-c.tar.gz"
+          curl -fsSL --retry 3 --connect-timeout 20 -o "$tmp_tar" "$CARGO_C_URL"
+          echo "${CARGO_C_SHA256}  ${tmp_tar}" | sha256sum -c -
+          sudo tar -xzf "$tmp_tar" -C /usr/local/bin
+          rm -f "$tmp_tar"
+          cargo cinstall --version
+
+      - name: Install Android NDK 30.0.16248370 & helper build tools
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER=$(ls -d "$SDK"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n1)
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" \
+            "ndk;30.0.16248370" \
+            "cmake;3.22.1" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK/ndk/30.0.16248370" >> "$GITHUB_ENV"
+
+      - name: Build LGPL Android arm64-v8a libmpv.so + libdovi + patched libbluray
+        run: |
+          set -euo pipefail
+          bash tools/build-android-lgpl-mpv.sh \
+            --work-dir "$RUNNER_TEMP/android-lgpl-mpv-work" \
+            --output-dir "$PWD/dist/android-lgpl-mpv" \
+            --java8-home "$JAVA8_HOME" \
+            --require-dovi-rpu
+
+      - name: Verify Android LGPL libmpv, libbluray, libdovi RPU symbols & manifest v2
+        run: |
+          set -euo pipefail
+          mpv="dist/android-lgpl-mpv/arm64-v8a/libmpv.so"
+          manifest_json="dist/android-lgpl-mpv/fira-dovi-capability-manifest.json"
+          libdovi_a="$RUNNER_TEMP/android-lgpl-mpv-work/libmpv-android-video-build/buildscripts/prefix/arm64-v8a/lib/libdovi.a"
+          test -s "$mpv"
+          test -s "$manifest_json"
+          test -s "dist/android-lgpl-mpv/fira-dovi-capability-manifest.txt"
+          test -s "dist/android-lgpl-mpv/fira-libmpv-android-lgpl-bluray-arm64-v8a.tar.gz"
+          test -s "dist/android-lgpl-mpv/SHA256SUMS.txt"
+          test -s "$libdovi_a"
+          pwsh -NoProfile -File tools/check-lgpl-mpv.ps1 -BinaryPath "$mpv" -RequireBluray
+          bash tools/build-android-lgpl-mpv.sh --verify-only --require-dovi-rpu --manifest "$manifest_json" "$mpv"
+          python3 tools/probe-libmpv-dovi.py \
+            --binary "$mpv" \
+            --archive "$libdovi_a" \
+            --require-lgpl \
+            --require-pl-dovi \
+            --require-libdovi \
+            --require-ffmpeg-dovi
+
+      - name: Upload internal Android LGPL libmpv artifact (never published to GitHub Releases)
+        uses: actions/upload-artifact@v7
+        with:
+          name: internal-android-libmpv-arm64-v8a
+          retention-days: 7
+          path: |
+            dist/android-lgpl-mpv/fira-libmpv-android-lgpl-bluray-arm64-v8a.tar.gz
+            dist/android-lgpl-mpv/fira-dovi-capability-manifest.json
+            dist/android-lgpl-mpv/fira-dovi-capability-manifest.txt
+            dist/android-lgpl-mpv/SHA256SUMS.txt
+          if-no-files-found: error
+
   android:
     name: Android APK (arm64-v8a)
-    needs: [version, preflight]
-    if: inputs.macos_only != true
+    needs: [version, preflight, android-libmpv]
+    if: >-
+      always()
+      && !cancelled()
+      && inputs.macos_only != true
+      && needs.version.result == 'success'
+      && needs.preflight.result == 'success'
+      && (needs.android-libmpv.result == 'success' || needs.android-libmpv.result == 'skipped')
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -151,6 +296,8 @@ jobs:
       FIRA_KEY_PASSWORD: ${{ secrets.FIRA_KEY_PASSWORD }}
       ANDROID_LIBMPV_URL: ${{ inputs.android_libmpv_url || vars.ANDROID_LGPL_MPV_URL || '' }}
       ANDROID_LIBMPV_SHA256: ${{ inputs.android_libmpv_sha256 || vars.ANDROID_LGPL_MPV_SHA256 || '' }}
+      ANDROID_LIBMPV_MANIFEST_URL: ${{ inputs.android_libmpv_manifest_url || vars.ANDROID_LGPL_MPV_MANIFEST_URL || '' }}
+      ANDROID_LIBMPV_MANIFEST_SHA256: ${{ inputs.android_libmpv_manifest_sha256 || vars.ANDROID_LGPL_MPV_MANIFEST_SHA256 || '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -206,29 +353,59 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
 
-      - name: Stage optional prebuilt Android LGPL Blu-ray libmpv override
-        if: env.ANDROID_LIBMPV_URL != ''
+      - name: Download built Android LGPL libmpv artifact
+        if: env.ANDROID_LIBMPV_URL == ''
+        uses: actions/download-artifact@v8
+        with:
+          name: internal-android-libmpv-arm64-v8a
+          path: ${{ runner.temp }}/fira-android-libmpv-artifact
+
+      - name: Stage & verify Android LGPL Blu-ray + libdovi libmpv override
         run: |
           set -euo pipefail
           override_dir="$RUNNER_TEMP/fira-android-libmpv-override"
           rm -rf "$override_dir"
           mkdir -p "$override_dir/lib"
           archive="$override_dir/bundle.tar.gz"
-          echo "== Downloading prebuilt Android LGPL libmpv bundle from $ANDROID_LIBMPV_URL"
-          curl -fsSL --retry 3 --connect-timeout 20 -o "$archive" "$ANDROID_LIBMPV_URL"
-          if [ -n "$ANDROID_LIBMPV_SHA256" ]; then
-            actual="$(sha256sum "$archive" | awk '{print tolower($1)}')"
-            expected="$(printf '%s' "$ANDROID_LIBMPV_SHA256" | tr '[:upper:]' '[:lower:]')"
-            if [ "$actual" != "$expected" ]; then
-              echo "::error::ANDROID_LIBMPV_SHA256 mismatch (expected $expected, got $actual)"
+          manifest_json="$override_dir/fira-dovi-capability-manifest.json"
+          if [ -n "$ANDROID_LIBMPV_URL" ]; then
+            if [ -z "$ANDROID_LIBMPV_MANIFEST_URL" ]; then
+              echo "::error::ANDROID_LIBMPV_URL requires companion ANDROID_LIBMPV_MANIFEST_URL (fira-dovi-capability-manifest.json) for Decision 1 verification."
               exit 1
+            fi
+            echo "== Downloading prebuilt Android LGPL libmpv bundle from $ANDROID_LIBMPV_URL"
+            curl -fsSL --retry 3 --connect-timeout 20 -o "$archive" "$ANDROID_LIBMPV_URL"
+            if [ -n "$ANDROID_LIBMPV_SHA256" ]; then
+              actual="$(sha256sum "$archive" | awk '{print tolower($1)}')"
+              expected="$(printf '%s' "$ANDROID_LIBMPV_SHA256" | tr '[:upper:]' '[:lower:]')"
+              if [ "$actual" != "$expected" ]; then
+                echo "::error::ANDROID_LIBMPV_SHA256 mismatch (expected $expected, got $actual)"
+                exit 1
+              fi
+            fi
+            echo "== Downloading companion DoVi capability manifest from $ANDROID_LIBMPV_MANIFEST_URL"
+            curl -fsSL --retry 3 --connect-timeout 20 -o "$manifest_json" "$ANDROID_LIBMPV_MANIFEST_URL"
+            if [ -n "$ANDROID_LIBMPV_MANIFEST_SHA256" ]; then
+              actual_m="$(sha256sum "$manifest_json" | awk '{print tolower($1)}')"
+              expected_m="$(printf '%s' "$ANDROID_LIBMPV_MANIFEST_SHA256" | tr '[:upper:]' '[:lower:]')"
+              if [ "$actual_m" != "$expected_m" ]; then
+                echo "::error::ANDROID_LIBMPV_MANIFEST_SHA256 mismatch (expected $expected_m, got $actual_m)"
+                exit 1
+              fi
+            fi
+          else
+            art_dir="$RUNNER_TEMP/fira-android-libmpv-artifact"
+            cp -f "$art_dir/fira-libmpv-android-lgpl-bluray-arm64-v8a.tar.gz" "$archive"
+            cp -f "$art_dir/fira-dovi-capability-manifest.json" "$manifest_json"
+            if [ -f "$art_dir/fira-dovi-capability-manifest.txt" ]; then
+              cp -f "$art_dir/fira-dovi-capability-manifest.txt" "$override_dir/fira-dovi-capability-manifest.txt"
             fi
           fi
           tar -xzf "$archive" -C "$override_dir/lib"
           mpv_so="$(find "$override_dir/lib" -type f -name 'libmpv.so' | head -n1)"
           helper_so="$(find "$override_dir/lib" -type f -name 'libmediakitandroidhelper.so' | head -n1)"
           if [ -z "$mpv_so" ] || [ -z "$helper_so" ]; then
-            echo "::error::Prebuilt Android bundle must contain both libmpv.so and libmediakitandroidhelper.so"
+            echo "::error::Android libmpv bundle must contain both libmpv.so and libmediakitandroidhelper.so"
             exit 1
           fi
           lib_root="$(dirname "$mpv_so")"
@@ -236,8 +413,15 @@ jobs:
             cp -f "$helper_so" "$lib_root/libmediakitandroidhelper.so"
           fi
           pwsh -NoProfile -File tools/check-lgpl-mpv.ps1 -BinaryPath "$lib_root/libmpv.so" -RequireBluray
-          bash tools/build-android-lgpl-mpv.sh --verify-only "$lib_root/libmpv.so"
+          bash tools/build-android-lgpl-mpv.sh --verify-only --require-dovi-rpu --manifest "$manifest_json" "$lib_root/libmpv.so"
+          python3 tools/probe-libmpv-dovi.py \
+            --binary "$lib_root/libmpv.so" \
+            --require-lgpl \
+            --require-pl-dovi \
+            --require-libdovi \
+            --require-ffmpeg-dovi
           echo "ANDROID_LIBMPV_OVERRIDE_DIR=$lib_root" >> "$GITHUB_ENV"
+          echo "FIRA_DOVI_MANIFEST_PATH=$manifest_json" >> "$GITHUB_ENV"
 
       - name: Build Android release APK (arm64-v8a)
         working-directory: app
@@ -287,18 +471,30 @@ jobs:
             'lib/arm64-v8a/libfira_bridge.so' \
             'lib/arm64-v8a/libmpv.so' \
             'lib/arm64-v8a/libmediakitandroidhelper.so' \
-            'lib/arm64-v8a/libmedia_kit_event_loop.so'; do
+            'lib/arm64-v8a/libmedia_kit_event_loop.so' \
+            'assets/fira-dovi-capability-manifest.json'; do
             grep -Fxq "$so" <<<"$apk_files" \
               || { echo "::error::$apk is missing $so"; exit 1; }
           done
           verify_tmp=$(mktemp -d)
           unzip -p "$apk" 'lib/arm64-v8a/libmpv.so' > "$verify_tmp/libmpv.so"
-          if [ -n "${ANDROID_LIBMPV_OVERRIDE_DIR:-}" ]; then
-            pwsh -NoProfile -File tools/check-lgpl-mpv.ps1 -BinaryPath "$verify_tmp/libmpv.so" -RequireBluray
-            bash tools/build-android-lgpl-mpv.sh --verify-only "$verify_tmp/libmpv.so"
-          else
-            pwsh -NoProfile -File tools/check-lgpl-mpv.ps1 -BinaryPath "$verify_tmp/libmpv.so"
-          fi
+          unzip -p "$apk" 'assets/fira-dovi-capability-manifest.json' > "$verify_tmp/fira-dovi-capability-manifest.json"
+          test -s "$verify_tmp/fira-dovi-capability-manifest.json" || {
+            echo "::error::$apk contains an empty assets/fira-dovi-capability-manifest.json"
+            exit 1
+          }
+          pwsh -NoProfile -File tools/check-lgpl-mpv.ps1 -BinaryPath "$verify_tmp/libmpv.so" -RequireBluray
+          bash tools/build-android-lgpl-mpv.sh \
+            --verify-only \
+            --require-dovi-rpu \
+            --manifest "$verify_tmp/fira-dovi-capability-manifest.json" \
+            "$verify_tmp/libmpv.so"
+          python3 tools/probe-libmpv-dovi.py \
+            --binary "$verify_tmp/libmpv.so" \
+            --require-lgpl \
+            --require-pl-dovi \
+            --require-libdovi \
+            --require-ffmpeg-dovi
           rm -rf "$verify_tmp"
           apksigner=$(ls -d "$ANDROID_SDK_ROOT"/build-tools/*/apksigner | sort -V | tail -n1)
           certs=$("$apksigner" verify --print-certs "$apk")
@@ -411,6 +607,16 @@ jobs:
           }
           ./tools/check-lgpl-mpv.ps1 -BinaryPath (Join-Path $release 'libmpv-2.dll') -RequireBluray
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $probeJson = Join-Path $env:RUNNER_TEMP 'windows-libmpv-dovi-probe.json'
+          $py = if (Get-Command python -ErrorAction SilentlyContinue) { 'python' } else { 'python3' }
+          & $py tools/probe-libmpv-dovi.py --binary (Join-Path $release 'libmpv-2.dll') --json $probeJson
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @(
+            '### Windows libmpv DoVi Probe Telemetry'
+            '```json'
+            (Get-Content -Raw $probeJson).TrimEnd()
+            '```'
+          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           Write-Host 'Windows LGPL libmpv (libbluray) + BD-J JARs + minimal JRE 21 verified!'
 
       - name: Build Windows Inno Setup installer (.exe)
@@ -698,6 +904,14 @@ jobs:
             echo "Bundled libmpv detected: $bundled_mpv"
             echo "Bundled libmpv max GLIBC: $(objdump -T "$bundled_mpv" 2>/dev/null | grep -oE 'GLIBC_2\.[0-9]+' | sort -Vu | tail -n1 || echo unknown)"
             pwsh -NoProfile -File tools/check-lgpl-mpv.ps1 -BinaryPath "$bundled_mpv"
+            probe_json="$RUNNER_TEMP/linux-libmpv-dovi-probe.json"
+            python3 tools/probe-libmpv-dovi.py --binary "$bundled_mpv" --json "$probe_json"
+            {
+              echo "### Linux libmpv DoVi Probe Telemetry"
+              echo '```json'
+              cat "$probe_json"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "::error::Expected bundled LGPL libmpv.so.2 in AppImage usr/bin/lib/"
             rm -rf "$tmpdir"
@@ -835,6 +1049,14 @@ jobs:
           print(f"PASS: No GPL build markers detected in {sys.argv[1]}")
           PY
           fi
+          probe_json="$RUNNER_TEMP/macos-libmpv-dovi-probe.json"
+          python3 tools/probe-libmpv-dovi.py --binary "$mpv_bin" --json "$probe_json"
+          {
+            echo "### macOS libmpv DoVi Probe Telemetry"
+            echo '```json'
+            cat "$probe_json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
           bash tools/fetch-bdj-jars.sh --output-dir "$APP_PATH/Contents/Resources/bdj"
           bash tools/build-bdj-jre.sh --output-dir "$APP_PATH/Contents/Resources/bdj/jre"
@@ -1092,20 +1314,60 @@ jobs:
             fi
           fi
 
-      - name: Download core release artifacts
+      - name: Download Android release artifact
         if: steps.newest.outputs.superseded != 'true'
         uses: actions/download-artifact@v8
         with:
+          name: fira-player-android-arm64
           path: release-assets
-          merge-multiple: true
-          pattern: "!*macos*"
+
+      - name: Download Windows release artifact
+        if: steps.newest.outputs.superseded != 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: fira-player-windows-x64
+          path: release-assets
+
+      - name: Download Linux release artifact
+        if: steps.newest.outputs.superseded != 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: fira-player-linux-x64
+          path: release-assets
+
+      - name: Download fira-node linux-x64 artifact
+        if: steps.newest.outputs.superseded != 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: fira-node-linux-x64
+          path: release-assets
+
+      - name: Download fira-node linux-arm64 artifact
+        if: steps.newest.outputs.superseded != 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: fira-node-linux-arm64
+          path: release-assets
+
+      - name: Download fira-node windows-x64 artifact
+        if: steps.newest.outputs.superseded != 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: fira-node-windows-x64
+          path: release-assets
 
       - name: Verify required assets & generate SHA256SUMS.txt
         if: steps.newest.outputs.superseded != 'true'
         working-directory: release-assets
         run: |
           set -euo pipefail
-          rm -f ./*.dockerbuild ./*macos*
+          rm -f ./*.dockerbuild ./*macos* ./*internal-*
+          for leaked in fira-libmpv-android-* fira-dovi-capability-manifest.*; do
+            if [ -e "$leaked" ]; then
+              echo "::error::Internal artifact leaked into release-assets: $leaked"
+              exit 1
+            fi
+          done
           required=(
             "fira-player-${VERSION}-android-arm64.apk"
             "fira-player-${VERSION}-windows-x64.zip"

@@ -14,6 +14,7 @@ import 'package:path_provider/path_provider.dart';
 import 'device_memory_profile.dart';
 import 'dovi_p5_fallback_shader.dart';
 import 'dovi_p5_mpv_applier.dart';
+import 'mpv_dovi_build_capability.dart';
 import 'player_engine.dart';
 import 'player_pro_controls.dart';
 import 'player_video_dsp.dart';
@@ -116,6 +117,7 @@ class MpvEngineConfigurator {
     String? appLocale,
     SubtitleStyleConfig? subtitleStyle,
     FiraDeviceMemoryTier? memoryTier,
+    bool preserveNativeHdrSurfaceProps = false,
   }) async {
     final platform = player.platform;
     if (platform is! NativePlayer) return;
@@ -134,13 +136,30 @@ class MpvEngineConfigurator {
       appLocale: appLocale,
       memoryTier: effectiveTier,
     );
+    const protectedHdrKeys = <String>{
+      'vo',
+      'wid',
+      'gpu-api',
+      'hwdec',
+      'vd-lavc-threads',
+      'target-colorspace-hint',
+      'android-surface-size',
+      'force-window',
+      'gpu-dumb-mode',
+    };
     for (final entry in props.entries) {
+      if (preserveNativeHdrSurfaceProps && protectedHdrKeys.contains(entry.key)) {
+        continue;
+      }
       try {
         await platform.setProperty(entry.key, entry.value);
       } catch (_) {}
     }
     if (subtitleStyle != null) {
       await subtitleStyle.applyToPlayer(player, ensureVisible: false);
+    }
+    if (preserveNativeHdrSurfaceProps) {
+      return;
     }
     if (_isAndroid) {
       await applyDolbyVisionProfile5Fix(player, settings: settings);
@@ -627,11 +646,39 @@ class MpvEngineConfigurator {
   /// `gpu-next` is unavailable, falls back to the portable clean-room GLSL
   /// shader ([DoviP5FallbackShader]) if enabled.
   ///
+  /// Cross-platform post-open Dolby Vision Profile 5 remediation with build-level
+  /// `libdovi` capability telemetry.
+  static Future<DoviP5FixOutcome> applyDolbyVisionProfile5FixDetailed(
+    Player player, {
+    required PlayerEngineSettings settings,
+    bool? isAndroidOverride,
+    int? preOpenDolbyVisionProfile,
+    bool preferHdr10Output = false,
+    MpvDoviBuildCapability? buildCapabilityOverride,
+    MpvPropertyGetter? getPropertyOverride,
+    MpvPropertySetter? setPropertyOverride,
+    Future<void> Function(List<String> args)? commandOverride,
+    Directory? shaderCacheDirOverride,
+  }) => DoviP5MpvApplier.applyFixDetailed(
+    player,
+    settings: settings,
+    isAndroidOverride: isAndroidOverride,
+    preOpenDolbyVisionProfile: preOpenDolbyVisionProfile,
+    preferHdr10Output: preferHdr10Output,
+    buildCapabilityOverride: buildCapabilityOverride,
+    getPropertyOverride: getPropertyOverride,
+    setPropertyOverride: setPropertyOverride,
+    commandOverride: commandOverride,
+    shaderCacheDirOverride: shaderCacheDirOverride,
+  );
+
   /// Cross-platform post-open Dolby Vision Profile 5 remediation.
   static Future<DoviP5FixResult> applyDolbyVisionProfile5Fix(
     Player player, {
     required PlayerEngineSettings settings,
     bool? isAndroidOverride,
+    int? preOpenDolbyVisionProfile,
+    bool preferHdr10Output = false,
     MpvPropertyGetter? getPropertyOverride,
     MpvPropertySetter? setPropertyOverride,
     Future<void> Function(List<String> args)? commandOverride,
@@ -640,6 +687,8 @@ class MpvEngineConfigurator {
     player,
     settings: settings,
     isAndroidOverride: isAndroidOverride,
+    preOpenDolbyVisionProfile: preOpenDolbyVisionProfile,
+    preferHdr10Output: preferHdr10Output,
     getPropertyOverride: getPropertyOverride,
     setPropertyOverride: setPropertyOverride,
     commandOverride: commandOverride,

@@ -268,6 +268,11 @@ HdrSurfaceController::AttachResult HdrSurfaceController::Attach(
     hwnd_ = nullptr;
     parent_view_ = nullptr;
     has_custom_rect_ = false;
+    has_insets_ = false;
+    inset_left_ = 0;
+    inset_top_ = 0;
+    inset_right_ = 0;
+    inset_bottom_ = 0;
     if (::IsWindow(to_destroy)) {
       ::DestroyWindow(to_destroy);
     }
@@ -291,7 +296,9 @@ HdrSurfaceController::AttachResult HdrSurfaceController::Attach(
 
   // WS_DISABLED ensures mouse, touch, wheel, and pen hit-testing pass directly
   // through this child window (and mpv's inner thread window) to Flutter's
-  // view, while Flutter's DComp visual renders all OSD/drawers above it.
+  // view. Stock Flutter on Windows paints an opaque surface, so callers shrink
+  // this HWND with SetInsets/SetRect for docked bars/drawers or hide it with
+  // SetVisible(false) when showing full-window Flutter overlays.
   HWND child = ::CreateWindowExW(
       WS_EX_NOPARENTNOTIFY, L"STATIC", L"", kVideoHostWindowStyle, 0, 0, width,
       height, parent_view, nullptr, ::GetModuleHandleW(nullptr), nullptr);
@@ -302,6 +309,11 @@ HdrSurfaceController::AttachResult HdrSurfaceController::Attach(
   parent_view_ = parent_view;
   hwnd_ = child;
   has_custom_rect_ = false;
+  has_insets_ = false;
+  inset_left_ = 0;
+  inset_top_ = 0;
+  inset_right_ = 0;
+  inset_bottom_ = 0;
 
   res.supported = true;
   res.wid = reinterpret_cast<int64_t>(child);
@@ -320,14 +332,69 @@ HdrSurfaceController::AttachResult HdrSurfaceController::Attach(
 
 void HdrSurfaceController::SetRect(int left, int top, int width, int height) {
   if (hwnd_ == nullptr) return;
+  has_insets_ = false;
+  inset_left_ = 0;
+  inset_top_ = 0;
+  inset_right_ = 0;
+  inset_bottom_ = 0;
   has_custom_rect_ = true;
   ::SetWindowPos(hwnd_, nullptr, left, top, (std::max)(width, 1),
                  (std::max)(height, 1),
                  SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
 }
 
+void HdrSurfaceController::SetInsets(int left, int top, int right, int bottom) {
+  inset_left_ = (std::max)(left, 0);
+  inset_top_ = (std::max)(top, 0);
+  inset_right_ = (std::max)(right, 0);
+  inset_bottom_ = (std::max)(bottom, 0);
+  has_insets_ = true;
+  has_custom_rect_ = false;
+  if (hwnd_ == nullptr || parent_view_ == nullptr || !::IsWindow(parent_view_)) {
+    return;
+  }
+  RECT parent_rect{};
+  if (::GetClientRect(parent_view_, &parent_rect)) {
+    ApplyInsetsToWindow(parent_rect.right - parent_rect.left,
+                        parent_rect.bottom - parent_rect.top);
+  }
+}
+
+void HdrSurfaceController::ClearInsets() {
+  has_insets_ = false;
+  inset_left_ = 0;
+  inset_top_ = 0;
+  inset_right_ = 0;
+  inset_bottom_ = 0;
+  has_custom_rect_ = false;
+  if (hwnd_ == nullptr || parent_view_ == nullptr || !::IsWindow(parent_view_)) {
+    return;
+  }
+  RECT parent_rect{};
+  if (::GetClientRect(parent_view_, &parent_rect)) {
+    OnParentResize(parent_rect.right - parent_rect.left,
+                   parent_rect.bottom - parent_rect.top);
+  }
+}
+
+void HdrSurfaceController::ApplyInsetsToWindow(int parent_width,
+                                               int parent_height) {
+  if (hwnd_ == nullptr || !has_insets_) return;
+  const int target_w =
+      (std::max)(1, parent_width - inset_left_ - inset_right_);
+  const int target_h =
+      (std::max)(1, parent_height - inset_top_ - inset_bottom_);
+  ::SetWindowPos(hwnd_, nullptr, inset_left_, inset_top_, target_w, target_h,
+                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+}
+
 void HdrSurfaceController::OnParentResize(int width, int height) {
-  if (hwnd_ == nullptr || has_custom_rect_) return;
+  if (hwnd_ == nullptr) return;
+  if (has_insets_) {
+    ApplyInsetsToWindow(width, height);
+    return;
+  }
+  if (has_custom_rect_) return;
   ::SetWindowPos(hwnd_, nullptr, 0, 0, (std::max)(width, 1),
                  (std::max)(height, 1),
                  SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
@@ -344,6 +411,11 @@ void HdrSurfaceController::Detach() {
     hwnd_ = nullptr;
     parent_view_ = nullptr;
     has_custom_rect_ = false;
+    has_insets_ = false;
+    inset_left_ = 0;
+    inset_top_ = 0;
+    inset_right_ = 0;
+    inset_bottom_ = 0;
     if (::IsWindow(to_destroy)) {
       ::DestroyWindow(to_destroy);
     }

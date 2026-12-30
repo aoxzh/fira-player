@@ -131,6 +131,7 @@ Future<void> openPlayerMediaTarget({
   bool startFromBeginning = false,
   String? appLocale,
   bool deferExternalSubtitleMount = false,
+  bool preserveNativeHdrSurfaceProps = false,
 }) async {
   bool aborted() => (isDisposed?.call() ?? false) || !isMounted();
   if (aborted()) return;
@@ -140,6 +141,7 @@ Future<void> openPlayerMediaTarget({
       engineSettings,
       appLocale: appLocale,
       subtitleStyle: subtitleStyle,
+      preserveNativeHdrSurfaceProps: preserveNativeHdrSurfaceProps,
     );
   } catch (_) {}
   if (subtitleStyle != null) {

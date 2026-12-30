@@ -169,6 +169,8 @@ pub(crate) async fn resolve_media_ref(
             size_bytes: 0,
             resume_position_ms: 0,
             duration_ms: r.duration_ms,
+            dolby_vision_profile: None,
+            dolby_vision_compat_id: None,
             external_subtitles: Vec::<ExternalSubtitleTarget>::new(),
         },
         MediaVia::Stream,

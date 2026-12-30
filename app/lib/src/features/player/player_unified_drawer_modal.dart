@@ -88,6 +88,7 @@ Future<void> showPlayerUnifiedDrawer(
   bool Function()? getIsRecording,
   Future<void> Function()? onToggleRecording,
   bool Function()? getIsMedia3Active,
+  bool Function()? getIsNativeHdrMpvActive,
   Set<String> Function()? getDeletableSubtitleUris,
   Future<void> Function(FiraExternalSubtitle sub)? onDeleteDownloadedSubtitle,
   VoidCallback? onBrowseRemoteSubtitles,
@@ -355,6 +356,8 @@ Future<void> showPlayerUnifiedDrawer(
                     player,
                     next,
                     subtitleStyle: subStyle,
+                    preserveNativeHdrSurfaceProps:
+                        getIsNativeHdrMpvActive?.call() ?? false,
                   ),
                 );
                 unawaited(

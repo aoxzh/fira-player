@@ -69,7 +69,10 @@ class _R3FakeCore extends FiraCoreService with FiraLibraryBridgeHooks {
       collectionItems[collectionId] ?? const [];
 
   @override
-  Future<FiraPlaybackTarget?> resolvePlayback(int itemId) async {
+  Future<FiraPlaybackTarget?> resolvePlayback(
+    int itemId, {
+    int? profileId,
+  }) async {
     final item = items.where((m) => m.id == itemId).firstOrNull;
     if (item == null) return null;
     return FiraPlaybackTarget(

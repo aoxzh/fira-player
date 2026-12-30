@@ -56,6 +56,7 @@ extension _VideoPlayerRecovery on _VideoPlayerPageState {
       subtitleStyle: ref.read(subtitleStyleConfigProvider),
       startFromBeginning: false,
       deferExternalSubtitleMount: true,
+      preserveNativeHdrSurfaceProps: _isAndroidMpvHdrActive,
     );
   }
 
@@ -67,7 +68,7 @@ extension _VideoPlayerRecovery on _VideoPlayerPageState {
     final swSettings = current.copyWith(hwdecMode: FiraHwdecMode.software);
     _hwdecWatcher.updateRequestedMode(FiraHwdecMode.software);
     _persistEngineSettings((s) => s.copyWith(hwdecMode: FiraHwdecMode.software));
-    if (_isMedia3Active) {
+    if (_isMedia3Active || _isAndroidMpvHdrActive) {
       await _switchPlaybackKernelLive(
         FiraActivePlaybackKernel.libmpvTexture,
         reason: 'SW Decode · libmpv',

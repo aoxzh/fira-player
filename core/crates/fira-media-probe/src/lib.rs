@@ -123,14 +123,16 @@ pub async fn probe_vfs(
 
     // 1. Matroska / WebM (EBML magic: 0x1A 0x45 0xDF 0xA3)
     if head.len() >= 4 && head[0..4] == [0x1A, 0x45, 0xDF, 0xA3] {
-        let mut info = ebml::parse_ebml(&head, &ext);
+        let (mut info, dv) = ebml::parse_ebml_with_dv(&head, &ext);
+        apply_dv_config(&mut info, dv);
         attach_bitrate(&mut info, size);
         return Ok(info);
     }
 
     // 2. MP4 / M4V / MOV (`ftyp` box at offset 4)
     if head.len() >= 12 && &head[4..8] == b"ftyp" {
-        if let Some(mut info) = mp4::parse_mp4_buffer(&head, &ext) {
+        if let Some((mut info, dv)) = mp4::parse_mp4_buffer_with_dv(&head, &ext) {
+            apply_dv_config(&mut info, dv);
             attach_bitrate(&mut info, size);
             return Ok(info);
         }
@@ -138,7 +140,8 @@ pub async fn probe_vfs(
         if size > head_len {
             let tail_start = size.saturating_sub(TAIL_BYTES);
             let tail = vfs.read_range(path, tail_start..size).await?;
-            if let Some(mut info) = mp4::parse_mp4_buffer(&tail, &ext) {
+            if let Some((mut info, dv)) = mp4::parse_mp4_buffer_with_dv(&tail, &ext) {
+                apply_dv_config(&mut info, dv);
                 attach_bitrate(&mut info, size);
                 return Ok(info);
             }
@@ -153,7 +156,8 @@ pub async fn probe_vfs(
         } else {
             None
         };
-        if let Some(mut info) = ts::parse_mpeg_ts(&head, tail.as_deref(), &ext) {
+        if let Some((mut info, dv)) = ts::parse_mpeg_ts_with_dv(&head, tail.as_deref(), &ext) {
+            apply_dv_config(&mut info, dv);
             attach_bitrate(&mut info, size);
             return Ok(info);
         }
@@ -167,6 +171,13 @@ pub async fn probe_vfs(
         },
         ..Default::default()
     })
+}
+
+fn apply_dv_config(info: &mut VideoProbeInfo, dv: Option<DolbyVisionConfig>) {
+    if let Some(cfg) = dv {
+        info.dv_profile = Some(cfg.dv_profile);
+        info.dv_compat_id = Some(cfg.bl_signal_compatibility_id);
+    }
 }
 
 fn attach_bitrate(info: &mut VideoProbeInfo, size: u64) {
@@ -426,5 +437,59 @@ mod tests {
             assert_eq!(cfg.bl_signal_compatibility_id, compat);
             assert_eq!(cfg.el_present, el);
         }
+    }
+
+    #[tokio::test]
+    async fn probe_vfs_extracts_dv_profile_and_compat_for_mp4_mkv_and_ts() {
+        let dir = std::env::temp_dir().join(format!("fira_probe_dv_vfs_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let vfs = fira_vfs::local::LocalVfs::new(&dir).expect("local vfs");
+
+        // 1. MP4 dvcC P5 (profile=5, compat=0)
+        let mp4_bytes =
+            mp4::tests::build_sample_mp4_multi_stsd_dv(b"dvh1", &dv_record(5, 0, 6, false));
+        std::fs::write(dir.join("p5.mp4"), &mp4_bytes).expect("write p5.mp4");
+        let mp4_info = probe_vfs(&vfs, &VfsPath::parse("p5.mp4").unwrap(), None)
+            .await
+            .expect("probe p5.mp4");
+        assert_eq!(mp4_info.hdr, HdrFormat::DolbyVision);
+        assert_eq!(mp4_info.dv_profile, Some(5));
+        assert_eq!(mp4_info.dv_compat_id, Some(0));
+
+        // 2. MKV dvvC P8.1 (profile=8, compat=1)
+        let mkv_bytes = ebml::tests::build_sample_dv_mkv_with_record(&dv_record(8, 1, 6, false));
+        std::fs::write(dir.join("p81.mkv"), &mkv_bytes).expect("write p81.mkv");
+        let mkv_info = probe_vfs(&vfs, &VfsPath::parse("p81.mkv").unwrap(), None)
+            .await
+            .expect("probe p81.mkv");
+        assert_eq!(mkv_info.hdr, HdrFormat::DolbyVision);
+        assert_eq!(mkv_info.dv_profile, Some(8));
+        assert_eq!(mkv_info.dv_compat_id, Some(1));
+
+        // 3. MPEG-TS DOVI P7 (profile=7, compat=6)
+        let p7_rec = dv_record(7, 6, 9, true);
+        let (ts_head, ts_tail) = ts::tests::build_ts_with_dovi_0xb0_descriptor(&p7_rec[..5]);
+        let mut ts_bytes = ts_head;
+        ts_bytes.extend_from_slice(&ts_tail);
+        std::fs::write(dir.join("p7.ts"), &ts_bytes).expect("write p7.ts");
+        let ts_info = probe_vfs(&vfs, &VfsPath::parse("p7.ts").unwrap(), None)
+            .await
+            .expect("probe p7.ts");
+        assert_eq!(ts_info.hdr, HdrFormat::DolbyVision);
+        assert_eq!(ts_info.dv_profile, Some(7));
+        assert_eq!(ts_info.dv_compat_id, Some(6));
+
+        // 4. Non-DV HDR10 MKV keeps dv_profile/dv_compat_id empty
+        let hdr10_bytes = ebml::tests::build_sample_mkv();
+        std::fs::write(dir.join("hdr10.mkv"), &hdr10_bytes).expect("write hdr10.mkv");
+        let hdr10_info = probe_vfs(&vfs, &VfsPath::parse("hdr10.mkv").unwrap(), None)
+            .await
+            .expect("probe hdr10.mkv");
+        assert_eq!(hdr10_info.hdr, HdrFormat::Hdr10);
+        assert_eq!(hdr10_info.dv_profile, None);
+        assert_eq!(hdr10_info.dv_compat_id, None);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

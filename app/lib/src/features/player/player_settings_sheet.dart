@@ -895,6 +895,7 @@ Future<void> showPlayerEngineSettingsModal(
   required VoidCallback onEngineApplied,
   VoidCallback? onOpenSubtitleStyle,
   ValueChanged<bool>? onStepFrame,
+  bool Function()? getIsNativeHdrMpvActive,
 }) {
   return showFiraAdaptiveSheet<void>(
     context: context,
@@ -927,6 +928,8 @@ Future<void> showPlayerEngineSettingsModal(
                   player,
                   next,
                   subtitleStyle: subStyle,
+                  preserveNativeHdrSurfaceProps:
+                      getIsNativeHdrMpvActive?.call() ?? false,
                 ),
               );
               onEngineApplied();

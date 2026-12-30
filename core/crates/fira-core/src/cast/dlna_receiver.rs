@@ -313,6 +313,8 @@ async fn handle_avtransport_soap(
                         size_bytes: 0,
                         resume_position_ms: 0,
                         duration_ms,
+                        dolby_vision_profile: None,
+                        dolby_vision_compat_id: None,
                         external_subtitles: Vec::new(),
                     };
                     st.connect.enqueue_command(LocalCommand::PlayQueue {

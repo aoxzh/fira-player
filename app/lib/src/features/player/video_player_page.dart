@@ -33,6 +33,7 @@ import '../settings/auto_sync_controller.dart';
 import '../settings/lan_sync_controller.dart';
 import 'android_brightness.dart';
 import 'android_media3_engine.dart';
+import 'android_mpv_hdr_surface.dart';
 import 'android_player_device_bridge.dart';
 import 'anime4k_shaders.dart';
 import 'bluray_menu_overlay.dart';
@@ -43,6 +44,7 @@ import 'disc_menu_interactive_layer.dart';
 import 'dovi_p5_fallback_shader.dart';
 import 'live_thumbnail_preview.dart';
 import 'media_kit_lazy_init.dart';
+import 'mpv_dovi_build_capability.dart';
 import 'mpv_error_resilience.dart';
 import 'pc_native_hdr_surface.dart';
 import 'playback_backend_resolver.dart';
@@ -75,11 +77,13 @@ import 'subtitle_style_sheet.dart';
 import 'syncplay_sheet.dart';
 import 'video_player_hud.dart';
 import 'video_player_osd.dart';
+import 'windows_hdr_chrome_sync.dart';
 
 part 'video_player_page_sheets.dart';
 part 'video_player_page_platform.dart';
 part 'video_player_page_track_restore.dart';
 part 'video_player_page_native_backend.dart';
+part 'video_player_page_hdr_surfaces.dart';
 part 'video_player_page_recovery.dart';
 part 'video_player_page_backend_sync.dart';
 part 'video_player_page_ergonomics.dart';
@@ -161,11 +165,12 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     with WidgetsBindingObserver {
   static const List<double> _speedSteps = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
 
-  late final Player _player;
+  late Player _player;
   VideoController? _controller;
   FiraActivePlaybackKernel _activeKernel = FiraActivePlaybackKernel.libmpvTexture;
   PcNativeHdrSurfaceController? _pcNativeHdr;
   AndroidMedia3Engine? _androidMedia3;
+  final _HdrSurfaceSessionState _hdrSurfaces = _HdrSurfaceSessionState();
   bool _androidKernelHandedOff = false;
   bool _switchingKernel = false;
   bool _checkingDv5Fix = false;
@@ -349,8 +354,10 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
     }
     ensureMediaKitInitialized();
     _player = Player(configuration: MpvEngineConfigurator.createPlayerConfiguration(engineSettings));
-    _teardown = widget.teardownCoordinator ?? PlayerTeardownCoordinator(MediaKitPlayerControl(_player));
+    _hdrSurfaces.switchableControl = _SwitchablePlayerControl(_player);
+    _teardown = widget.teardownCoordinator ?? PlayerTeardownCoordinator(_hdrSurfaces.switchableControl!);
     _initV042Session();
+    _initHdrSurfaceSync();
     _initControllerIfTextureKernel(engineSettings);
     _timelineListenable = Listenable.merge([_positionVN, _durationVN, _bufferVN]);
     _liveThumbController = _buildLiveThumbController(widget.target.uri);
@@ -360,79 +367,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
       'Player',
       'Open "${widget.target.title}" (${widget.target.container}, viaProxy=${widget.target.viaProxy})',
     ));
-
-    _subs.add(_player.stream.position.listen((pos) {
-      if (!_isMedia3Active) _onPositionUpdate(pos);
-    }));
-    _subs.add(_player.stream.duration.listen((v) {
-      if (_teardown.isDisposed || _isMedia3Active) return;
-      _durationVN.value = v;
-      _syncPlatformMediaSession(force: true, duration: v);
-      if (_discMenuInteractive && !_discMenuActiveProp) {
-        _maybeAutoExitDiscMenuOnDuration(v);
-      }
-      if (_chapters.isNotEmpty ||
-          _persistedIntros.isNotEmpty ||
-          _seriesSkipPref.hasCustomWindow) {
-        _syncSkipSegmentsIfChanged(v);
-      }
-    }));
-    _subs.add(_player.stream.buffer.listen((v) { if (!_teardown.isDisposed && !_isMedia3Active) _bufferVN.value = v; }));
-    _subs.add(_player.stream.log.listen(_handlePlayerLogForBluray));
-    _subs.add(_player.stream.error.listen(_handleMpvStreamError));
-    _subs.add(_player.stream.buffering.listen((v) { if (!_teardown.isDisposed && !_isMedia3Active) _onResilienceBufferingChanged(v, isMedia3: false); }));
-    _subs.add(_player.stream.completed.listen((done) {
-      if (done && mounted && !_teardown.isDisposed && !_isMedia3Active && !_playbackEndedVN.value && !_sleepTimer.handleEpisodeCompleted()) _handlePlaybackCompleted();
-    }));
-
-    void onUi<T>(Stream<T> stream, void Function(T value) apply) =>
-        _subs.add(stream.listen((v) { if (mounted && !_teardown.isDisposed && !_isMedia3Active) setState(() => apply(v)); }));
-
-    _subs.add(_player.stream.playing.listen((v) {
-      if (_teardown.isDisposed || _isMedia3Active) return;
-      final wasPlaying = _playing;
-      _playing = v; _playingVN.value = v; FiraWakelock.setKeepScreenOn(v); _syncAlwaysOnTopPlaybackV042(v);
-      if (v && !wasPlaying && _osdVisibleVN.value) _scheduleHideOsd();
-      if (!_switchingKernel) _desiredPlaying = v;
-      if (v && _playbackEndedVN.value) _playbackEndedVN.value = false;
-      _syncAndroidAutoPip();
-      _syncPlatformMediaSession(force: true);
-      _maybeReportDirectLiveProgress(force: true);
-      if (_androidPip.isInPipMode.value) {
-        unawaited(_androidPip.updatePlaybackState(
-          playing: v, aspectWidth: _videoWidth, aspectHeight: _videoHeight,
-          sourceRectHint: _computeVideoSourceRectPhysicalPx(),
-        ));
-      }
-    }));
-    onUi(_player.stream.tracks, _handleLibmpvTracksEvent);
-    onUi(_player.stream.track, (v) => _activeTrack = v);
-    onUi(_player.stream.width, (v) {
-      _videoWidth = v;
-      if (_shaderPreset != FiraShaderPreset.off || _hasActiveCustomShaderChainV042) unawaited(_applyShaderPreset());
-      if (v != null && v > 0) _syncAndroidAutoPip();
-      if (v != null && v > 0 && !_startupBadgeShown) {
-        _startupBadgeShown = true;
-        unawaited(recordFirstFrameRenderSnapshot(_player, _videoParams, v, _videoHeight));
-        if (!_initialVideoProbeRan) {
-          _initialVideoProbeRan = true;
-          unawaited(_maybeApplyAndroidDolbyVisionProfile5Fix());
-        }
-        unawaited(Future<void>.delayed(const Duration(milliseconds: 650), _refreshStartupFormatBadges));
-        unawaited(Future<void>.delayed(const Duration(milliseconds: 500), _maybeApplyAutoFrameRate));
-      }
-    });
-    onUi(_player.stream.height, (v) {
-      _videoHeight = v;
-      if (v != null && v > 0) _syncAndroidAutoPip();
-    });
-    onUi(_player.stream.videoParams, (v) => _videoParams = v);
-    _subs.add(_player.stream.volume.listen((v) {
-      if (!_teardown.isDisposed && !_isMedia3Active && _dragMode != FiraDragGestureMode.volume && !_usesAndroidHardwareVolume) {
-        _volume = v.clamp(0.0, 200.0); _volumeVN.value = _volume;
-      }
-    }));
-
+    _bindLibmpvStreams();
     unawaited(_openMedia(engineSettings));
     _scheduleHideOsd();
     _connectNotifier.setPlayerActive(true);
@@ -518,8 +453,11 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
       startFromBeginning: widget.startFromBeginning,
       appLocale: appLocale,
       deferExternalSubtitleMount: true,
+      preserveNativeHdrSurfaceProps: _isAndroidMpvHdrActive,
     );
     if (mounted && !_teardown.isDisposed) {
+      if (_isAndroidMpvHdrActive) unawaited(_verifyAndroidMpvHdr10AfterOpen());
+      if (_isPcNativeHdrActive) _syncWindowsHdrChrome(force: true);
       unawaited(PlayerGesturePrefs.applyToPlayer(_player, gesturePrefs));
       if (isOptical) unawaited(_attachDiscMenuActiveObserver());
       unawaited(_reapplyLibmpvPlaybackStateAfterOpen(engineSettings));
@@ -563,6 +501,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
   }) {
     _feedbackTimer?.cancel();
     _transientFeedbackVN.value = feedback;
+    _maybeMirrorTransientToWindowsHdr(feedback);
     _feedbackTimer = Timer(duration, () {
       if (mounted) _transientFeedbackVN.value = null;
     });
@@ -626,12 +565,21 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _handleHdrLifecycleState(state);
     if (state == AppLifecycleState.resumed) _handleMobileLifecycleResumed();
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (_isPcNativeHdrActive) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _syncWindowsHdrChrome(force: true));
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _disposeHdrSurfaceSyncListeners();
     _cancelTimersAndSubs();
     _androidPip.isInPipMode.removeListener(_onAndroidPipModeChanged);
     _desktopPlatform.isPipActiveVN.removeListener(_onDesktopPipChanged);
@@ -780,7 +728,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                       OsdAnimatedChrome(
                         key: const Key('osd_top_bar_chrome'),
                         visible: osdVisible, hiddenOffset: const Offset(0, -0.22),
-                        child: PlayerOsdHoverGuard(onHoverChanged: _onOsdChromeHoverChanged, child: RepaintBoundary(child: ListenableBuilder(
+                        child: KeyedSubtree(key: _hdrSurfaces.topOsdKey, child: PlayerOsdHoverGuard(onHoverChanged: _onOsdChromeHoverChanged, child: RepaintBoundary(child: ListenableBuilder(
                           listenable: Listenable.merge([_sleepTimer, _syncPlay, _platformSession.afrStatusVN, _desktopPlatform.isPipActiveVN]),
                           builder: (_, _) => VideoPlayerTopBar(
                             target: widget.target, hasChapters: _chapters.isNotEmpty, showStatsHud: _showStatsHud,
@@ -826,13 +774,13 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                             onToggleStatsHud: () { _toggleStatsHud(); _scheduleHideOsd(); }, onToggleLock: _toggleScreenLock,
                             onMenuOpened: () => _hideTimer?.cancel(), onMenuClosed: _scheduleHideOsd,
                           ),
-                        ))),
+                        )))),
                       ),
                       const Spacer(),
                       OsdAnimatedChrome(
                         key: const Key('osd_bottom_bar_chrome'),
                         visible: osdVisible, hiddenOffset: const Offset(0, 0.22),
-                        child: PlayerOsdHoverGuard(onHoverChanged: _onOsdChromeHoverChanged, child: RepaintBoundary(child: VideoPlayerBottomBar(
+                        child: KeyedSubtree(key: _hdrSurfaces.bottomOsdKey, child: PlayerOsdHoverGuard(onHoverChanged: _onOsdChromeHoverChanged, child: RepaintBoundary(child: VideoPlayerBottomBar(
                           timelineListenable: _timelineListenable, positionVN: _positionVN,
                           durationVN: _durationVN, bufferVN: _bufferVN, osdVisibleListenable: _osdVisibleVN,
                           sliderDragMsListenable: _sliderDragMsVN, scrubPreviewPosListenable: _scrubPreviewPosVN,
@@ -877,7 +825,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                           onOpenSubtitleTracks: () => _openUnifiedCinemaDrawer(PlayerDrawerTab.subtitles),
                           onOpenUnifiedTracks: () => _openUnifiedCinemaDrawer(PlayerDrawerTab.subtitles),
                           onMenuOpened: () => _hideTimer?.cancel(), onMenuClosed: _scheduleHideOsd,
-                        ))),
+                        )))),
                       ),
                     ],
                   );

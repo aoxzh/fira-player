@@ -22,12 +22,17 @@ set -euo pipefail
 
 UPSTREAM_REPO="https://github.com/Predidit/libmpv-android-video-build.git"
 UPSTREAM_REF="v1.3.2"
+UPSTREAM_PINNED_SHA="6e68b9fcd1724572d792bb73b93a4bb1a6c15f95"
 LIBUDFREAD_REPO="https://code.videolan.org/videolan/libudfread.git"
 LIBUDFREAD_VERSION="1.2.0"
 LIBUDFREAD_PINNED_SHA="c3cd5cbb097924557ea4d9da1ff76a74620c51a8"
 LIBBLURAY_REPO="https://code.videolan.org/videolan/libbluray.git"
 LIBBLURAY_VERSION="1.5.1"
 LIBBLURAY_PINNED_SHA="a24f4fad4d62893de647abc8671397747b2359dd"
+LIBDOVI_VERSION="3.5.0"
+LIBDOVI_COMMIT="c0de503453dc05ad6de34052c227e9dd5d6391a0"
+LIBDOVI_URL="https://github.com/quietvoid/dovi_tool/archive/refs/tags/libdovi-3.5.0.tar.gz"
+LIBDOVI_SHA256="5bf61b3da2fe1a185d87bc35e4e75e6f87236bf52ab282503376df911cb19207"
 
 WORK_DIR="$PWD/build-android-lgpl-mpv"
 OUTPUT_DIR="$PWD/dist/android-lgpl-mpv"
@@ -35,6 +40,7 @@ JAVA8_HOME_OVERRIDE="${JAVA8_HOME:-}"
 SKIP_BDJ_JARS=0
 VERIFY_ONLY=""
 REQUIRE_DOVI_RPU=0
+MANIFEST_PATH=""
 
 usage() {
   cat <<'EOF'
@@ -49,7 +55,9 @@ Options:
   --java8-home <dir>          JDK 8 home used by ant to rebuild patched BD-J JARs
   --skip-bdj-jars             Skip rebuilding BD-J JARs with ant
   --require-dovi-rpu          Fail unless the source and libmpv binary expose
-                              the markers required for a verified DOVI RPU path
+                              the markers required for a verified libdovi RPU path
+  --manifest <path>           Path to companion fira-dovi-capability-manifest.{json,txt}
+                              for --verify-only --require-dovi-rpu
   --verify-only <libmpv.so>   Run strict LGPL + libbluray + JVM-path verification on an existing libmpv.so
   -h, --help                  Show this help
 EOF
@@ -88,6 +96,10 @@ while [ $# -gt 0 ]; do
     --require-dovi-rpu)
       REQUIRE_DOVI_RPU=1
       shift
+      ;;
+    --manifest)
+      MANIFEST_PATH="${2:?missing value for --manifest}"
+      shift 2
       ;;
     --verify-only)
       VERIFY_ONLY="${2:?missing value for --verify-only}"
@@ -195,120 +207,230 @@ PY
 
 inspect_dovi_binary_markers() {
   local libmpv="$1"
-  local rpu_hit="false"
-  local reshape_hit="false"
+  python3 - "$libmpv" <<'PY'
+from pathlib import Path
+import re, shutil, subprocess, sys
 
-  if ! command -v strings >/dev/null 2>&1; then
-    echo "WARN: 'strings' not found in PATH; cannot inspect rodata DoVi markers in $libmpv" >&2
-  else
-    # Drain strings into a temp file (never pipe into grep -q under set -euo pipefail -> SIGPIPE 141).
-    local strings_tmp
-    strings_tmp="$(mktemp)"
-    if strings "$libmpv" > "$strings_tmp"; then
-      if grep -E 'pl_hdr_metadata_from_dovi_rpu|pl_shader_dovi_reshape|dovi_reshape|dolby_vision_reshape|ipt_pq|IPT-PQ' "$strings_tmp" >/dev/null; then
-        reshape_hit="true"
-      fi
-      if grep -E 'ff_dovi_rpu_parse|Invalid Dolby Vision RPU|dovi_rpudec|dovi_rpu_parse' "$strings_tmp" >/dev/null; then
-        rpu_hit="true"
-      fi
-    fi
-    rm -f "$strings_tmp"
-  fi
+path = Path(sys.argv[1])
+data = path.read_bytes()
 
-  local readelf_bin=""
-  if command -v readelf >/dev/null 2>&1; then
-    readelf_bin="readelf"
-  elif command -v llvm-readelf >/dev/null 2>&1; then
-    readelf_bin="llvm-readelf"
-  fi
+def has_token(text: str, raw: bytes, tok: str) -> bool:
+    pat_s = rf"(?<![A-Za-z0-9_]){re.escape(tok)}(?![A-Za-z0-9_])"
+    if text and re.search(pat_s, text):
+        return True
+    tok_b = tok.encode("ascii")
+    if tok_b in raw:
+        pat_b = rb"(?<![A-Za-z0-9_])" + re.escape(tok_b) + rb"(?![A-Za-z0-9_])"
+        return re.search(pat_b, raw) is not None
+    return False
 
-  local nm_bin=""
-  if command -v nm >/dev/null 2>&1; then
-    nm_bin="nm"
-  elif command -v llvm-nm >/dev/null 2>&1; then
-    nm_bin="llvm-nm"
-  fi
+sym_chunks = []
+for tool in ("readelf", "llvm-readelf"):
+    exe = shutil.which(tool)
+    if exe:
+        proc = subprocess.run([exe, "-sW", str(path)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
+        if proc.stdout:
+            sym_chunks.append(proc.stdout.decode("utf-8", errors="replace"))
+        break
+if not sym_chunks:
+    for tool in ("nm", "llvm-nm"):
+        exe = shutil.which(tool)
+        if exe:
+            for args in (["-D", str(path)], [str(path)]):
+                proc = subprocess.run([exe] + args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
+                if proc.stdout:
+                    sym_chunks.append(proc.stdout.decode("utf-8", errors="replace"))
+            break
+sym_text = "\n".join(sym_chunks)
 
-  local sym_tmp=""
-  if [ -n "$readelf_bin" ]; then
-    sym_tmp="$(mktemp)"
-    "$readelf_bin" -sW "$libmpv" > "$sym_tmp" 2>/dev/null || true
-  elif [ -n "$nm_bin" ]; then
-    sym_tmp="$(mktemp)"
-    "$nm_bin" -D "$libmpv" > "$sym_tmp" 2>/dev/null || true
-    "$nm_bin" "$libmpv" >> "$sym_tmp" 2>/dev/null || true
-  fi
-  if [ -n "$sym_tmp" ]; then
-    if grep -E '(^|[^A-Za-z0-9_])ff_dovi_rpu_parse([^A-Za-z0-9_]|$)' "$sym_tmp" >/dev/null; then
-      rpu_hit="true"
-    fi
-    if grep -E '(^|[^A-Za-z0-9_])(pl_hdr_metadata_from_dovi_rpu|pl_shader_dovi_reshape)([^A-Za-z0-9_]|$)' "$sym_tmp" >/dev/null; then
-      reshape_hit="true"
-      rpu_hit="true"
-    fi
-    rm -f "$sym_tmp"
-  fi
+rpu_tokens = (
+    "ff_dovi_rpu_parse",
+    "Invalid Dolby Vision RPU",
+    "dovi_rpudec",
+    "dovi_rpu_parse",
+    "dovi_parse_unspec62_nalu",
+    "dovi_rpu_get_header",
+    "dovi_rpu_get_vdr_dm_data",
+    "pl_hdr_metadata_from_dovi_rpu",
+)
+reshape_tokens = (
+    "pl_hdr_metadata_from_dovi_rpu",
+    "pl_shader_dovi_reshape",
+    "sh_dovi_compose_nlq",
+    "pl_map_avdovi_metadata",
+    "dovi_reshape",
+    "dolby_vision_reshape",
+)
+libdovi_required = (
+    "dovi_parse_unspec62_nalu",
+    "dovi_rpu_get_header",
+    "dovi_rpu_get_vdr_dm_data",
+    "pl_hdr_metadata_from_dovi_rpu",
+)
 
-  printf '%s %s\n' "$rpu_hit" "$reshape_hit"
+rpu_hit = any(has_token(sym_text, data, t) for t in rpu_tokens)
+reshape_hit = any(has_token(sym_text, data, t) for t in reshape_tokens)
+found_libdovi = [t for t in libdovi_required if has_token(sym_text, data, t)]
+print(
+    f"{'true' if rpu_hit else 'false'} "
+    f"{'true' if reshape_hit else 'false'} "
+    f"{','.join(found_libdovi) if found_libdovi else 'NONE'}"
+)
+PY
 }
 
 verify_dovi_companion_manifest() {
   local libmpv="$1"
   local lib_dir manifest=""
   lib_dir="$(cd "$(dirname "$libmpv")" && pwd)"
-  if [ -s "$lib_dir/fira-dovi-capability-manifest.txt" ]; then
+  if [ -n "$MANIFEST_PATH" ]; then
+    if [ ! -s "$MANIFEST_PATH" ]; then
+      echo "ERROR: --manifest path does not exist or is empty: $MANIFEST_PATH" >&2
+      return 1
+    fi
+    manifest="$MANIFEST_PATH"
+  elif [ -s "$lib_dir/fira-dovi-capability-manifest.json" ]; then
+    manifest="$lib_dir/fira-dovi-capability-manifest.json"
+  elif [ -s "$lib_dir/../fira-dovi-capability-manifest.json" ]; then
+    manifest="$lib_dir/../fira-dovi-capability-manifest.json"
+  elif [ -s "$lib_dir/fira-dovi-capability-manifest.txt" ]; then
     manifest="$lib_dir/fira-dovi-capability-manifest.txt"
   elif [ -s "$lib_dir/../fira-dovi-capability-manifest.txt" ]; then
     manifest="$lib_dir/../fira-dovi-capability-manifest.txt"
   else
-    echo "ERROR: --require-dovi-rpu passed with --verify-only, but companion fira-dovi-capability-manifest.txt was not found beside $libmpv or its parent directory." >&2
+    echo "ERROR: --require-dovi-rpu passed with --verify-only, but companion fira-dovi-capability-manifest.{json,txt} was not found beside $libmpv or its parent directory (pass --manifest <path>)." >&2
     return 1
   fi
 
-  python3 - "$manifest" <<'PY'
+  python3 - "$manifest" "$libmpv" <<'PY'
+import hashlib
+import json
 from pathlib import Path
 import sys
 
 path = Path(sys.argv[1])
-kv = {}
-for line in path.read_text(encoding="utf-8").splitlines():
-    line = line.strip()
-    if not line or "=" not in line:
-        continue
-    k, v = line.split("=", 1)
-    kv[k.strip()] = v.strip()
+libmpv_path = Path(sys.argv[2])
+text = path.read_text(encoding="utf-8")
 
-if kv.get("schema") != "fira.dovi-capability.v1":
-    sys.stderr.write(f"ERROR: Unexpected DoVi capability manifest schema in {path}: {kv.get('schema')!r}\n")
-    sys.exit(1)
-
-required = (
-    "ffmpeg_config_dovi_rpudec",
-    "ffmpeg_dovi_rpu_object",
-    "libplacebo_dovi_enabled",
-    "binary_dovi_rpu_markers",
-    "binary_libplacebo_reshape_markers",
+required_libdovi_rpu_syms = (
+    "dovi_parse_unspec62_nalu",
+    "dovi_rpu_get_header",
+    "dovi_rpu_get_vdr_dm_data",
+    "pl_hdr_metadata_from_dovi_rpu",
 )
-missing = [k for k in required if kv.get(k) != "true"]
-if missing:
-    sys.stderr.write(
-        f"ERROR: Companion DoVi capability manifest {path} is unverified for: {', '.join(missing)}\n"
+required_archive_syms = (
+    "dovi_parse_rpu",
+    "dovi_parse_unspec62_nalu",
+)
+
+if path.suffix.lower() == ".json" or text.lstrip().startswith("{"):
+    data = json.loads(text)
+    if data.get("schema") != "fira.dovi-capability.v2":
+        sys.stderr.write(
+            f"ERROR: Unexpected DoVi capability manifest schema in {path}: {data.get('schema')!r} (expected 'fira.dovi-capability.v2')\n"
+        )
+        sys.exit(1)
+
+    required_bools = (
+        "ffmpeg_config_dovi_rpudec",
+        "ffmpeg_dovi_rpu_object",
+        "libplacebo_dovi_enabled",
+        "libplacebo_libdovi_enabled",
+        "binary_dovi_rpu_markers",
+        "binary_libplacebo_reshape_markers",
     )
-    sys.exit(1)
-print(f"PASS: Companion DoVi capability manifest verified: {path}")
+    missing_bools = [k for k in required_bools if data.get(k) is not True]
+    if missing_bools:
+        sys.stderr.write(
+            f"ERROR: Companion DoVi capability manifest v2 {path} is unverified for: {', '.join(missing_bools)}\n"
+        )
+        sys.exit(1)
+
+    archive_syms = set(data.get("libdovi_archive_symbols") or [])
+    missing_archive = [s for s in required_archive_syms if s not in archive_syms]
+    if missing_archive:
+        sys.stderr.write(
+            f"ERROR: Manifest v2 {path} missing required libdovi.a symbols: {', '.join(missing_archive)}\n"
+        )
+        sys.exit(1)
+
+    rpu_syms = set(data.get("libdovi_rpu_symbols") or [])
+    missing_rpu = [s for s in required_libdovi_rpu_syms if s not in rpu_syms]
+    if missing_rpu:
+        sys.stderr.write(
+            f"ERROR: Manifest v2 {path} missing required libmpv.so libdovi RPU symbols: {', '.join(missing_rpu)}\n"
+        )
+        sys.exit(1)
+
+    expected_sha = str(data.get("libmpv_sha256") or "").lower()
+    if expected_sha:
+        actual_sha = hashlib.sha256(libmpv_path.read_bytes()).hexdigest().lower()
+        if actual_sha != expected_sha:
+            sys.stderr.write(
+                f"ERROR: libmpv_sha256 mismatch between {path} ({expected_sha}) and {libmpv_path} ({actual_sha})\n"
+            )
+            sys.exit(1)
+
+    if not data.get("libdovi_version"):
+        sys.stderr.write(f"ERROR: Manifest v2 {path} is missing libdovi_version\n")
+        sys.exit(1)
+
+    print(f"PASS: Companion DoVi capability manifest v2 verified: {path}")
+else:
+    kv = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        kv[k.strip()] = v.strip()
+
+    if kv.get("schema") != "fira.dovi-capability.v1":
+        sys.stderr.write(f"ERROR: Unexpected DoVi capability manifest schema in {path}: {kv.get('schema')!r}\n")
+        sys.exit(1)
+
+    required = (
+        "ffmpeg_config_dovi_rpudec",
+        "ffmpeg_dovi_rpu_object",
+        "libplacebo_dovi_enabled",
+        "libplacebo_libdovi_enabled",
+        "binary_dovi_rpu_markers",
+        "binary_libplacebo_reshape_markers",
+    )
+    missing = [k for k in required if kv.get(k) != "true"]
+    if missing:
+        sys.stderr.write(
+            f"ERROR: Companion DoVi capability manifest v1 {path} is unverified for: {', '.join(missing)}\n"
+        )
+        sys.exit(1)
+    print(f"PASS: Companion DoVi capability manifest v1 verified: {path}")
 PY
   local manifest_rc=$?
   if [ "$manifest_rc" -ne 0 ]; then
     return "$manifest_rc"
   fi
 
-  local rpu_hit reshape_hit
-  read -r rpu_hit reshape_hit < <(inspect_dovi_binary_markers "$libmpv")
+  local rpu_hit reshape_hit libdovi_found
+  read -r rpu_hit reshape_hit libdovi_found < <(inspect_dovi_binary_markers "$libmpv")
+  rpu_hit="${rpu_hit%$'\r'}"
+  reshape_hit="${reshape_hit%$'\r'}"
+  libdovi_found="${libdovi_found%$'\r'}"
   if [ "$rpu_hit" != "true" ] || [ "$reshape_hit" != "true" ]; then
     echo "ERROR: --require-dovi-rpu failed binary verification for $libmpv (binary_dovi_rpu_markers=$rpu_hit, binary_libplacebo_reshape_markers=$reshape_hit)" >&2
     return 1
   fi
-  echo "PASS: Binary DoVi RPU + libplacebo reshape markers verified in $libmpv"
+  local missing_syms=()
+  local sym
+  for sym in dovi_parse_unspec62_nalu dovi_rpu_get_header dovi_rpu_get_vdr_dm_data pl_hdr_metadata_from_dovi_rpu; do
+    if [[ ",${libdovi_found}," != *",${sym},"* ]]; then
+      missing_syms+=("$sym")
+    fi
+  done
+  if [ "${#missing_syms[@]}" -gt 0 ]; then
+    echo "ERROR: --require-dovi-rpu failed libdovi RPU symbol check in $libmpv (missing: ${missing_syms[*]}, found: $libdovi_found)" >&2
+    return 1
+  fi
+  echo "PASS: Binary DoVi RPU + libplacebo reshape + 4 libdovi RPU symbols verified in $libmpv"
 }
 
 if [ -n "$VERIFY_ONLY" ]; then
@@ -321,6 +443,22 @@ fi
 
 # Strictly refuse any GPL build override
 unset ENCODERS_GPL || true
+
+# Preflight-check Rust toolchain + cargo-cinstall required to cross-compile MIT libdovi.
+if ! command -v cargo >/dev/null 2>&1; then
+  echo "ERROR: 'cargo' is required to build MIT libdovi ${LIBDOVI_VERSION} (install Rust with target aarch64-linux-android)." >&2
+  exit 1
+fi
+if ! cargo cinstall --version >/dev/null 2>&1; then
+  echo "ERROR: 'cargo-cinstall' (cargo-c) is required to build MIT libdovi ${LIBDOVI_VERSION} (e.g. install lu-zero/cargo-c v0.10.28)." >&2
+  exit 1
+fi
+if ! command -v rustc >/dev/null 2>&1 || ! rustc --print target-libdir --target aarch64-linux-android >/dev/null 2>&1; then
+  echo "ERROR: Rust target 'aarch64-linux-android' is not installed (run: rustup target add aarch64-linux-android)." >&2
+  exit 1
+fi
+echo "== Cargo: $(cargo --version)"
+echo "== cargo-cinstall: $(cargo cinstall --version)"
 
 # Resolve Android SDK & NDK on host
 HOST_ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
@@ -411,124 +549,263 @@ verify_pinned_git_sha() {
 }
 
 write_dovi_capability_manifest() {
-  local source_root="$1" libmpv="$2" output="$3"
-  local ffmpeg_config_dovi_rpudec="false"
-  local ffmpeg_dovi_rpu_object="false"
-  local libplacebo_dovi_enabled="false"
-  local binary_dovi_rpu_markers="false"
-  local binary_libplacebo_reshape_markers="false"
-
-  # 1. Check generated FFmpeg config headers strictly for CONFIG_DOVI_RPUDEC=1 (never 0 or comments).
-  if [ -d "$source_root/deps/ffmpeg" ]; then
-    local ff_cfg
-    while IFS= read -r ff_cfg; do
-      if grep -E '^#define[[:space:]]+CONFIG_DOVI_RPUDEC[[:space:]]+1$' "$ff_cfg" >/dev/null; then
-        ffmpeg_config_dovi_rpudec="true"
-        break
-      fi
-    done < <(find "$source_root/deps/ffmpeg" -maxdepth 4 -type f \( -name 'config_components.h' -o -name 'config.h' \) 2>/dev/null || true)
-
-    # 2. Check compiled FFmpeg RPU object files (avoid encoder-only dovi_rpuenc.o).
-    if [ -n "$(find "$source_root/deps/ffmpeg" -maxdepth 5 -type f \( -name 'dovi_rpu.o' -o -name 'dovi_rpudec.o' -o -name 'dovi_rpu_dec.o' \) 2>/dev/null | head -n1)" ]; then
-      ffmpeg_dovi_rpu_object="true"
-    fi
+  local source_root="$1" libmpv="$2" json_output="$3" txt_output="$4"
+  local upstream_sha="unknown"
+  if [ -d "$source_root/../.git" ]; then
+    upstream_sha="$(git -C "$source_root/.." rev-parse HEAD 2>/dev/null || echo unknown)"
   fi
 
-  # Also check unstripped libavcodec.a symbol table if available.
-  if [ "$ffmpeg_dovi_rpu_object" != "true" ] && [ -f "$source_root/prefix/arm64-v8a/lib/libavcodec.a" ]; then
-    local ar_nm=""
-    if command -v nm >/dev/null 2>&1; then
-      ar_nm="nm"
-    elif command -v llvm-nm >/dev/null 2>&1; then
-      ar_nm="llvm-nm"
-    fi
-    if [ -n "$ar_nm" ]; then
-      local nm_out
-      nm_out="$(mktemp)"
-      "$ar_nm" --defined-only "$source_root/prefix/arm64-v8a/lib/libavcodec.a" > "$nm_out" 2>/dev/null || true
-      if grep -E '(^|[^A-Za-z0-9_])ff_dovi_rpu_parse([^A-Za-z0-9_]|$)' "$nm_out" >/dev/null; then
-        ffmpeg_dovi_rpu_object="true"
-      fi
-      rm -f "$nm_out"
-    fi
-  fi
+  local rpu_hit reshape_hit libdovi_found_csv
+  read -r rpu_hit reshape_hit libdovi_found_csv < <(inspect_dovi_binary_markers "$libmpv")
+  rpu_hit="${rpu_hit%$'\r'}"
+  reshape_hit="${reshape_hit%$'\r'}"
+  libdovi_found_csv="${libdovi_found_csv%$'\r'}"
 
-  # 3. Check generated libplacebo config.h / meson logs / build options (not raw source comments).
-  local pl_cfg
-  while IFS= read -r pl_cfg; do
-    if grep -E '^#define[[:space:]]+PL_HAVE_(LIB)?DOVI[[:space:]]+1$' "$pl_cfg" >/dev/null; then
-      libplacebo_dovi_enabled="true"
-      break
-    fi
-  done < <(
-    {
-      if [ -d "$source_root/deps/libplacebo" ]; then
-        find "$source_root/deps/libplacebo" -maxdepth 5 -type f -name 'config.h' 2>/dev/null || true
-      fi
-      if [ -d "$source_root/prefix" ]; then
-        find "$source_root/prefix" -maxdepth 5 -type f -path '*/libplacebo/config.h' 2>/dev/null || true
-      fi
-    } | sort -u
-  )
-  if [ "$libplacebo_dovi_enabled" != "true" ] && [ -d "$source_root/deps/libplacebo" ]; then
-    local pl_log
-    while IFS= read -r pl_log; do
-      if grep -E '^[[:space:]]*(lib)?dovi[[:space:]]*:[[:space:]]*(YES|true)[[:space:]]*$' "$pl_log" >/dev/null; then
-        libplacebo_dovi_enabled="true"
-        break
-      fi
-    done < <(find "$source_root/deps/libplacebo" -maxdepth 4 -type f -name 'meson-log.txt' 2>/dev/null || true)
-    if [ "$libplacebo_dovi_enabled" != "true" ]; then
-      local pl_opts
-      while IFS= read -r pl_opts; do
-        if python3 - "$pl_opts" <<'PY'
-import json, sys
-try:
-    opts = json.load(open(sys.argv[1], encoding="utf-8"))
-except Exception:
-    sys.exit(1)
-for opt in opts if isinstance(opts, list) else []:
-    if opt.get("name") in ("dovi", "libdovi") and str(opt.get("value", "")).lower() in ("enabled", "true"):
-        sys.exit(0)
-sys.exit(1)
+  python3 - \
+    "$source_root" \
+    "$libmpv" \
+    "$json_output" \
+    "$txt_output" \
+    "$UPSTREAM_REF" \
+    "$upstream_sha" \
+    "$LIBDOVI_VERSION" \
+    "$LIBDOVI_COMMIT" \
+    "$LIBDOVI_SHA256" \
+    "$rpu_hit" \
+    "$reshape_hit" \
+    "$libdovi_found_csv" \
+    "$REQUIRE_DOVI_RPU" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+(
+    source_root_s,
+    libmpv_s,
+    json_out_s,
+    txt_out_s,
+    upstream_ref,
+    upstream_sha,
+    libdovi_version,
+    libdovi_commit,
+    libdovi_archive_sha256,
+    rpu_hit_s,
+    reshape_hit_s,
+    libdovi_found_csv,
+    require_dovi_rpu_s,
+) = sys.argv[1:]
+
+source_root = Path(source_root_s)
+libmpv = Path(libmpv_s)
+json_out = Path(json_out_s)
+txt_out = Path(txt_out_s)
+require_dovi = require_dovi_rpu_s == "1"
+
+# 1. Generated FFmpeg config headers: strict CONFIG_DOVI_RPUDEC=1.
+ffmpeg_config_dovi_rpudec = False
+ffmpeg_dovi_rpu_object = False
+ffmpeg_dir = source_root / "deps" / "ffmpeg"
+if ffmpeg_dir.is_dir():
+    cfg_re = re.compile(r"^#define[ \t]+CONFIG_DOVI_RPUDEC[ \t]+1$", re.M)
+    for name in ("config_components.h", "config.h"):
+        for cfg in ffmpeg_dir.rglob(name):
+            try:
+                if len(cfg.relative_to(ffmpeg_dir).parts) <= 4 and cfg_re.search(
+                    cfg.read_text(encoding="utf-8", errors="replace")
+                ):
+                    ffmpeg_config_dovi_rpudec = True
+                    break
+            except OSError:
+                continue
+        if ffmpeg_config_dovi_rpudec:
+            break
+
+    obj_names = {"dovi_rpu.o", "dovi_rpudec.o", "dovi_rpu_dec.o"}
+    for obj in ffmpeg_dir.rglob("*.o"):
+        if obj.name in obj_names and len(obj.relative_to(ffmpeg_dir).parts) <= 5:
+            ffmpeg_dovi_rpu_object = True
+            break
+
+if not ffmpeg_dovi_rpu_object:
+    avcodec_a = source_root / "prefix" / "arm64-v8a" / "lib" / "libavcodec.a"
+    if avcodec_a.is_file():
+        for tool in ("nm", "llvm-nm"):
+            exe = shutil.which(tool)
+            if exe:
+                proc = subprocess.run(
+                    [exe, "--defined-only", str(avcodec_a)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                )
+                out = proc.stdout.decode("utf-8", errors="replace")
+                if re.search(r"(?<![A-Za-z0-9_])ff_dovi_rpu_parse(?![A-Za-z0-9_])", out):
+                    ffmpeg_dovi_rpu_object = True
+                break
+
+# 2. Strict libplacebo split:
+#    - libplacebo_dovi_enabled checks PL_HAVE_DOVI == 1
+#    - libplacebo_libdovi_enabled strictly checks PL_HAVE_LIBDOVI == 1 (and libdovi : YES in meson-log.txt)
+pl_cfg_files = set()
+pl_dir = source_root / "deps" / "libplacebo"
+if pl_dir.is_dir():
+    for p in pl_dir.rglob("config.h"):
+        if len(p.relative_to(pl_dir).parts) <= 5:
+            pl_cfg_files.add(p)
+prefix_dir = source_root / "prefix"
+if prefix_dir.is_dir():
+    for p in prefix_dir.rglob("libplacebo/config.h"):
+        if len(p.relative_to(prefix_dir).parts) <= 6:
+            pl_cfg_files.add(p)
+
+pl_dovi_re = re.compile(r"^#define[ \t]+PL_HAVE_DOVI[ \t]+1$", re.M)
+pl_libdovi_re = re.compile(r"^#define[ \t]+PL_HAVE_LIBDOVI[ \t]+1$", re.M)
+pl_have_dovi = False
+pl_have_libdovi = False
+for cfg in sorted(pl_cfg_files):
+    try:
+        content = cfg.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        continue
+    if pl_dovi_re.search(content):
+        pl_have_dovi = True
+    if pl_libdovi_re.search(content):
+        pl_have_libdovi = True
+
+meson_logs = []
+if pl_dir.is_dir():
+    for p in pl_dir.rglob("meson-log.txt"):
+        if len(p.relative_to(pl_dir).parts) <= 4:
+            meson_logs.append(p)
+meson_libdovi_yes = False
+if meson_logs:
+    log_libdovi_re = re.compile(r"^[ \t]*libdovi[ \t]*:[ \t]*(YES|true)[ \t]*$", re.M)
+    for log_file in sorted(meson_logs):
+        try:
+            if log_libdovi_re.search(log_file.read_text(encoding="utf-8", errors="replace")):
+                meson_libdovi_yes = True
+                break
+        except OSError:
+            continue
+    libplacebo_libdovi_enabled = pl_have_libdovi and meson_libdovi_yes
+else:
+    libplacebo_libdovi_enabled = pl_have_libdovi
+
+libplacebo_dovi_enabled = pl_have_dovi
+
+# 3. Inspect libdovi.a archive symbols (dovi_parse_rpu & dovi_parse_unspec62_nalu).
+required_archive_syms = ("dovi_parse_rpu", "dovi_parse_unspec62_nalu")
+libdovi_archive_symbols = []
+libdovi_a = source_root / "prefix" / "arm64-v8a" / "lib" / "libdovi.a"
+if libdovi_a.is_file():
+    ar_sym_text = ""
+    for tool in ("nm", "llvm-nm"):
+        exe = shutil.which(tool)
+        if exe:
+            proc = subprocess.run(
+                [exe, "--defined-only", str(libdovi_a)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            if proc.stdout:
+                ar_sym_text = proc.stdout.decode("utf-8", errors="replace")
+            break
+    ar_raw = libdovi_a.read_bytes()
+    for sym in required_archive_syms:
+        if (ar_sym_text and re.search(rf"(?<![A-Za-z0-9_]){re.escape(sym)}(?![A-Za-z0-9_])", ar_sym_text)) or (
+            sym.encode("ascii") in ar_raw
+            and re.search(rb"(?<![A-Za-z0-9_])" + re.escape(sym.encode("ascii")) + rb"(?![A-Za-z0-9_])", ar_raw)
+        ):
+            libdovi_archive_symbols.append(sym)
+
+# 4. Binary markers & libdovi RPU symbols in libmpv.so.
+required_rpu_syms = (
+    "dovi_parse_unspec62_nalu",
+    "dovi_rpu_get_header",
+    "dovi_rpu_get_vdr_dm_data",
+    "pl_hdr_metadata_from_dovi_rpu",
+)
+libdovi_rpu_symbols = (
+    [] if libdovi_found_csv == "NONE" else [s for s in libdovi_found_csv.split(",") if s]
+)
+binary_dovi_rpu_markers = rpu_hit_s == "true"
+binary_libplacebo_reshape_markers = reshape_hit_s == "true"
+libmpv_sha256 = hashlib.sha256(libmpv.read_bytes()).hexdigest()
+
+manifest_v2 = {
+    "schema": "fira.dovi-capability.v2",
+    "upstream_ref": upstream_ref,
+    "upstream_sha": upstream_sha,
+    "libmpv": libmpv.name,
+    "libmpv_sha256": libmpv_sha256,
+    "libdovi_version": libdovi_version,
+    "libdovi_commit": libdovi_commit,
+    "libdovi_archive_sha256": libdovi_archive_sha256,
+    "ffmpeg_config_dovi_rpudec": ffmpeg_config_dovi_rpudec,
+    "ffmpeg_dovi_rpu_object": ffmpeg_dovi_rpu_object,
+    "libplacebo_dovi_enabled": libplacebo_dovi_enabled,
+    "libplacebo_libdovi_enabled": libplacebo_libdovi_enabled,
+    "libdovi_archive_symbols": libdovi_archive_symbols,
+    "libdovi_rpu_symbols": libdovi_rpu_symbols,
+    "binary_dovi_rpu_markers": binary_dovi_rpu_markers,
+    "binary_libplacebo_reshape_markers": binary_libplacebo_reshape_markers,
+    "rpu_runtime_verified": False,
+    "pixel_output_verified": False,
+}
+json_out.write_text(json.dumps(manifest_v2, indent=2) + "\n", encoding="utf-8")
+
+txt_lines = [
+    "schema=fira.dovi-capability.v1",
+    f"source_root={source_root.name}",
+    f"libmpv={libmpv.name}",
+    f"libmpv_sha256={libmpv_sha256}",
+    f"libdovi_version={libdovi_version}",
+    f"libdovi_commit={libdovi_commit}",
+    f"ffmpeg_config_dovi_rpudec={'true' if ffmpeg_config_dovi_rpudec else 'false'}",
+    f"ffmpeg_dovi_rpu_object={'true' if ffmpeg_dovi_rpu_object else 'false'}",
+    f"libplacebo_dovi_enabled={'true' if libplacebo_dovi_enabled else 'false'}",
+    f"libplacebo_libdovi_enabled={'true' if libplacebo_libdovi_enabled else 'false'}",
+    f"binary_dovi_rpu_markers={'true' if binary_dovi_rpu_markers else 'false'}",
+    f"binary_libplacebo_reshape_markers={'true' if binary_libplacebo_reshape_markers else 'false'}",
+    "rpu_runtime_verified=false",
+    "pixel_output_verified=false",
+]
+txt_out.write_text("\n".join(txt_lines) + "\n", encoding="utf-8")
+
+print("== DOVI capability manifest v2 (JSON)")
+print(json.dumps(manifest_v2, indent=2))
+
+if require_dovi:
+    failures = []
+    for k in (
+        "ffmpeg_config_dovi_rpudec",
+        "ffmpeg_dovi_rpu_object",
+        "libplacebo_dovi_enabled",
+        "libplacebo_libdovi_enabled",
+        "binary_dovi_rpu_markers",
+        "binary_libplacebo_reshape_markers",
+    ):
+        if manifest_v2[k] is not True:
+            failures.append(f"{k}={manifest_v2[k]}")
+    missing_ar = [s for s in required_archive_syms if s not in libdovi_archive_symbols]
+    if missing_ar:
+        failures.append(f"libdovi_archive_symbols missing {missing_ar}")
+    missing_rpu = [s for s in required_rpu_syms if s not in libdovi_rpu_symbols]
+    if missing_rpu:
+        failures.append(f"libdovi_rpu_symbols missing {missing_rpu}")
+    if failures:
+        sys.stderr.write(
+            "ERROR: requested verified libdovi RPU build, but checks failed: "
+            + "; ".join(failures)
+            + "\n"
+        )
+        sys.exit(1)
 PY
-        then
-          libplacebo_dovi_enabled="true"
-          break
-        fi
-      done < <(find "$source_root/deps/libplacebo" -maxdepth 4 -type f -name 'intro-buildoptions.json' 2>/dev/null || true)
-    fi
-  fi
-
-  # 4. Check ELF dynamic/symbol/rodata markers without SIGPIPE.
-  read -r binary_dovi_rpu_markers binary_libplacebo_reshape_markers < <(inspect_dovi_binary_markers "$libmpv")
-
-  cat > "$output" <<EOF
-schema=fira.dovi-capability.v1
-source_root=$(basename "$source_root")
-libmpv=$(basename "$libmpv")
-ffmpeg_config_dovi_rpudec=$ffmpeg_config_dovi_rpudec
-ffmpeg_dovi_rpu_object=$ffmpeg_dovi_rpu_object
-libplacebo_dovi_enabled=$libplacebo_dovi_enabled
-binary_dovi_rpu_markers=$binary_dovi_rpu_markers
-binary_libplacebo_reshape_markers=$binary_libplacebo_reshape_markers
-rpu_runtime_verified=false
-pixel_output_verified=false
-EOF
-
-  if [ "$REQUIRE_DOVI_RPU" = "1" ] && {
-    [ "$ffmpeg_config_dovi_rpudec" != "true" ] ||
-    [ "$ffmpeg_dovi_rpu_object" != "true" ] ||
-    [ "$libplacebo_dovi_enabled" != "true" ] ||
-    [ "$binary_dovi_rpu_markers" != "true" ] ||
-    [ "$binary_libplacebo_reshape_markers" != "true" ];
-  }; then
-    echo "ERROR: requested verified DOVI RPU build, but one or more capability markers are missing" >&2
-    cat "$output" >&2
-    return 1
-  fi
-  echo "== DOVI capability manifest"
-  cat "$output"
 }
 
 git_sync_ref() {
@@ -554,6 +831,9 @@ git_sync_ref() {
 
 UPSTREAM_DIR="$WORK_DIR/libmpv-android-video-build"
 git_sync_ref "$UPSTREAM_REF" "$UPSTREAM_REPO" "$UPSTREAM_DIR"
+if [ "$UPSTREAM_REF" = "v1.3.2" ]; then
+  verify_pinned_git_sha "$UPSTREAM_DIR" "$UPSTREAM_PINNED_SHA" "libmpv-android-video-build v1.3.2"
+fi
 
 BS_DIR="$UPSTREAM_DIR/buildscripts"
 cd "$BS_DIR"
@@ -634,6 +914,47 @@ if actual < required:
     sys.exit(1)
 print(f"  [OK] NDK Vulkan headers {actual_s} satisfy mpv requirement >= {req_s}")
 PY
+
+# ---------------------------------------------------------------------------
+# Fetch & SHA256-verify pinned MIT libdovi (quietvoid/dovi_tool dolby_vision)
+# ---------------------------------------------------------------------------
+echo "== Fetching MIT libdovi ${LIBDOVI_VERSION} (commit ${LIBDOVI_COMMIT})..."
+LIBDOVI_TARBALL="$WORK_DIR/libdovi-${LIBDOVI_VERSION}.tar.gz"
+verify_file_sha256() {
+  local file_path="$1" expected_sha="$2"
+  python3 - "$file_path" "$expected_sha" <<'PY'
+import hashlib
+from pathlib import Path
+import sys
+
+actual = hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest().lower()
+expected = sys.argv[2].lower()
+if actual != expected:
+    sys.stderr.write(f"ERROR: SHA256 mismatch for {sys.argv[1]} (expected {expected}, got {actual})\n")
+    sys.exit(1)
+PY
+}
+if [ ! -s "$LIBDOVI_TARBALL" ] || ! verify_file_sha256 "$LIBDOVI_TARBALL" "$LIBDOVI_SHA256" 2>/dev/null; then
+  rm -f "$LIBDOVI_TARBALL"
+  curl -fsSL --retry 3 --connect-timeout 20 -o "$LIBDOVI_TARBALL" "$LIBDOVI_URL"
+fi
+verify_file_sha256 "$LIBDOVI_TARBALL" "$LIBDOVI_SHA256"
+echo "  [OK] libdovi-${LIBDOVI_VERSION}.tar.gz SHA256 verified ($LIBDOVI_SHA256)"
+
+if [ ! -f "deps/libdovi/.fira-libdovi-sha256" ] || [ "$(cat deps/libdovi/.fira-libdovi-sha256)" != "$LIBDOVI_SHA256" ]; then
+  rm -rf deps/libdovi
+  mkdir -p deps/libdovi
+  tar -xzf "$LIBDOVI_TARBALL" --strip-components=1 -C deps/libdovi
+  printf '%s' "$LIBDOVI_SHA256" > deps/libdovi/.fira-libdovi-sha256
+fi
+test -s deps/libdovi/dolby_vision/Cargo.toml || {
+  echo "ERROR: deps/libdovi/dolby_vision/Cargo.toml missing after extraction" >&2
+  exit 1
+}
+test -s deps/libdovi/dolby_vision/Cargo.lock || {
+  echo "ERROR: deps/libdovi/dolby_vision/Cargo.lock missing after extraction" >&2
+  exit 1
+}
 
 # ---------------------------------------------------------------------------
 # Fetch & patch libudfread (LGPLv2.1+) and libbluray (LGPLv2.1+)
@@ -794,8 +1115,113 @@ print("  [OK] 008-all-bdj-await-image-decode applied")
 PY
 
 # ---------------------------------------------------------------------------
-# Inject libudfread & libbluray buildscripts, wire depinfo/ffmpeg/mpv
+# Inject libdovi, libudfread & libbluray buildscripts, wire depinfo/libplacebo/ffmpeg/mpv
 # ---------------------------------------------------------------------------
+cat > scripts/libdovi.sh <<'EOF'
+#!/bin/bash -e
+
+. ../../include/depinfo.sh
+. ../../include/path.sh
+
+if [ "$1" == "build" ]; then
+	true
+elif [ "$1" == "clean" ]; then
+	rm -rf target dolby_vision/target
+	exit 0
+else
+	exit 255
+fi
+
+# Unset host-poisoning compiler/linker env vars so Rust build.rs and proc-macro
+# crates compile for the build host while target crates use Android clang.
+unset CC CXX AR RANLIB CFLAGS CXXFLAGS LDFLAGS
+
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${ndk_triple}26-clang"
+export CC_aarch64_linux_android="${ndk_triple}26-clang"
+export AR_aarch64_linux_android="llvm-ar"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-Cpanic=abort -C link-arg=-Wl,-z,max-page-size=16384"
+
+# Root Cargo.toml in dovi_tool is the CLI binary, NOT a workspace.
+# Build inside dolby_vision/ which holds libdovi's own Cargo.lock.
+mkdir -p "$prefix_dir"
+prefix_dir="$(cd "$prefix_dir" && pwd)"
+cd dolby_vision
+
+cargo cinstall --release --locked \
+	--target aarch64-linux-android \
+	--library-type staticlib \
+	--prefix="$prefix_dir" \
+	--libdir=lib \
+	--includedir=include
+
+pc_file="$prefix_dir/lib/pkgconfig/dovi.pc"
+test -s "$prefix_dir/lib/libdovi.a" || {
+	echo "ERROR: libdovi.a missing at $prefix_dir/lib/libdovi.a" >&2
+	exit 1
+}
+test -s "$prefix_dir/include/libdovi/rpu_parser.h" || {
+	echo "ERROR: rpu_parser.h missing at $prefix_dir/include/libdovi/rpu_parser.h" >&2
+	exit 1
+}
+test -s "$pc_file" || {
+	echo "ERROR: dovi.pc missing at $pc_file" >&2
+	exit 1
+}
+
+# 1. Under PKG_CONFIG_SYSROOT_DIR="$prefix_dir", cargo cinstall's absolute prefix
+#    causes pkg-config to double the sysroot path. Rewrite to sysroot-relative
+#    prefix=/ (matching Meson DESTDIR="$prefix_dir" .pc files).
+# 2. NDK r30 uses libunwind (not libgcc_s) and Bionic merges rt/util into libc.
+#    Strip any incompatible Linux glibc link flags if emitted by cargo-c.
+# 3. Validate pkg-config resolved -I and -L directories exist and hold expected artifacts.
+python3 - "$pc_file" "$prefix_dir" <<'PY'
+from pathlib import Path
+import os, re, shlex, subprocess, sys
+
+pc = Path(sys.argv[1])
+prefix_dir = Path(sys.argv[2]).resolve()
+sysroot_raw = os.environ.get("PKG_CONFIG_SYSROOT_DIR", "").strip()
+sysroot_matches = bool(sysroot_raw) and Path(sysroot_raw).resolve() == prefix_dir
+
+lines = []
+for line in pc.read_text(encoding="utf-8").splitlines():
+    if sysroot_matches:
+        if line.startswith("prefix="):
+            line = "prefix=/"
+        elif line.startswith("exec_prefix="):
+            line = "exec_prefix=${prefix}"
+        elif line.startswith("libdir="):
+            line = "libdir=${prefix}/lib"
+        elif line.startswith("includedir="):
+            line = "includedir=${prefix}/include"
+    if line.startswith("Libs.private:") or line.startswith("Libs:"):
+        line = re.sub(r"\s+-l(?:gcc_s|rt|util)\b", "", line)
+    lines.append(line)
+pc.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+cflags_i = subprocess.check_output(["pkg-config", "--cflags-only-I", "dovi"], text=True)
+inc_dirs = [tok[2:] for tok in shlex.split(cflags_i) if tok.startswith("-I") and len(tok) > 2]
+if not any((Path(d) / "libdovi" / "rpu_parser.h").is_file() for d in inc_dirs):
+    raise SystemExit(
+        f"ERROR: pkg-config --cflags-only-I dovi ({cflags_i.strip()!r}) does not resolve libdovi/rpu_parser.h "
+        f"(PKG_CONFIG_SYSROOT_DIR={sysroot_raw!r}, prefix_dir={str(prefix_dir)!r})"
+    )
+
+libs_l = subprocess.check_output(["pkg-config", "--static", "--libs-only-L", "dovi"], text=True)
+lib_dirs = [tok[2:] for tok in shlex.split(libs_l) if tok.startswith("-L") and len(tok) > 2]
+candidate_lib_dirs = lib_dirs if lib_dirs else [str(prefix_dir / "lib")]
+if not any((Path(d) / "libdovi.a").is_file() for d in candidate_lib_dirs):
+    raise SystemExit(
+        f"ERROR: pkg-config --static --libs-only-L dovi ({libs_l.strip()!r}) does not resolve libdovi.a "
+        f"(PKG_CONFIG_SYSROOT_DIR={sysroot_raw!r}, prefix_dir={str(prefix_dir)!r})"
+    )
+PY
+
+dovi_static_libs="$(pkg-config --static --libs dovi)"
+echo "  [OK] dovi.pc static libs: $dovi_static_libs"
+EOF
+chmod +x scripts/libdovi.sh
+
 cat > scripts/libudfread.sh <<'EOF'
 #!/bin/bash -e
 
@@ -877,19 +1303,26 @@ DESTDIR="$prefix_dir" ninja -C "$build" install
 EOF
 chmod +x scripts/libbluray.sh
 
-echo "== Wiring libudfread, libbluray, LGPL Blu-ray FFmpeg codecs, and mpv -Dlibbluray=enabled..."
+echo "== Wiring libdovi, libudfread, libbluray, libplacebo, LGPL Blu-ray FFmpeg codecs, and mpv -Dlibbluray=enabled..."
 python3 - "$BS_DIR" <<'PY'
 from pathlib import Path
-import sys
+import re, sys
 
 bs = Path(sys.argv[1])
 
-# 1. depinfo.sh: add dep_libudfread, dep_libbluray, and add libbluray to LGPL dep_mpv.
+# 1. depinfo.sh: add dep_libdovi (before libplacebo), dep_libudfread, dep_libbluray,
+#    and add libbluray to LGPL dep_mpv.
 # Note: dep_mpv builds ffmpeg (which builds libxml2) and libass (which builds freetype)
 # before libbluray; omitting freetype/libxml2 from dep_libbluray prevents build.sh from
 # re-invoking upstream scripts/freetype.sh (which lacks `rm -rf $build` and crashes Meson).
 depinfo = bs / "include/depinfo.sh"
 text = depinfo.read_text(encoding="utf-8")
+if "dep_libdovi=" not in text:
+    text += "\ndep_libdovi=()\n"
+if "dep_libplacebo=(shaderc lcms2)" in text:
+    text = text.replace("dep_libplacebo=(shaderc lcms2)", "dep_libplacebo=(shaderc lcms2 libdovi)", 1)
+elif "dep_libplacebo=(shaderc lcms2 libdovi)" not in text:
+    raise RuntimeError("Could not locate dep_libplacebo=(shaderc lcms2) in include/depinfo.sh")
 if "dep_libudfread=" not in text:
     text += "\ndep_libudfread=()\ndep_libbluray=(libudfread)\n"
 target_mpv = "dep_mpv=(ffmpeg libass libplacebo)"
@@ -899,7 +1332,32 @@ elif "dep_mpv=(ffmpeg libass libplacebo libbluray)" not in text:
     raise RuntimeError("Could not locate non-GPL dep_mpv in include/depinfo.sh")
 depinfo.write_text(text, encoding="utf-8")
 
-# 2. scripts/ffmpeg.sh from LGPL flavors/default.sh + Blu-ray LGPL decoders/parsers
+# 2. scripts/libplacebo.sh: add `rm -rf "$build"`, enable `-Ddovi=enabled -Dlibdovi=enabled`,
+#    and preserve vulkan/demos/shaderc/lcms flags + `-lc++` pkg-config patch.
+pl_sh = bs / "scripts/libplacebo.sh"
+pl_text = pl_sh.read_text(encoding="utf-8")
+for required_pl in (
+    "-Dvulkan=enabled",
+    "-Ddemos=false",
+    "-Dshaderc=enabled",
+    "-Dlcms=enabled",
+    "sed '/^Libs:/ s|$| -lc++|'",
+):
+    if required_pl not in pl_text:
+        raise RuntimeError(f"Expected {required_pl!r} in scripts/libplacebo.sh")
+if 'rm -rf "$build"' not in pl_text:
+    if "meson setup" not in pl_text:
+        raise RuntimeError("Could not find 'meson setup' anchor in scripts/libplacebo.sh")
+    pl_text = pl_text.replace("meson setup", 'rm -rf "$build"\nmeson setup', 1)
+for flag in ("-Ddovi=enabled", "-Dlibdovi=enabled"):
+    opt_name = flag.split("=", 1)[0]
+    if re.search(rf"{re.escape(opt_name)}=[^\s\\]+", pl_text):
+        pl_text = re.sub(rf"{re.escape(opt_name)}=[^\s\\]+", flag, pl_text)
+    else:
+        pl_text = pl_text.replace("-Dlcms=enabled", f"-Dlcms=enabled \\\n\t{flag}", 1)
+pl_sh.write_text(pl_text, encoding="utf-8")
+
+# 3. scripts/ffmpeg.sh from LGPL flavors/default.sh + Blu-ray LGPL decoders/parsers
 default_ff = (bs / "flavors/default.sh").read_text(encoding="utf-8")
 for required in ("--disable-gpl", "--disable-nonfree", "--enable-version3"):
     if required not in default_ff:
@@ -922,7 +1380,7 @@ if "--enable-decoder=pgssub" not in default_ff:
 ffmpeg_sh = bs / "scripts/ffmpeg.sh"
 ffmpeg_sh.write_text(default_ff, encoding="utf-8")
 
-# 3. scripts/mpv.sh: enforce -Dgpl=false and enable -Dlibbluray=enabled
+# 4. scripts/mpv.sh: enforce -Dgpl=false and enable -Dlibbluray=enabled
 mpv_sh = bs / "scripts/mpv.sh"
 mpv_text = mpv_sh.read_text(encoding="utf-8")
 if "-Dgpl=false" not in mpv_text:
@@ -933,9 +1391,9 @@ if "-Dlibbluray=enabled" not in mpv_text:
         raise RuntimeError("Could not find meson anchor in scripts/mpv.sh")
     mpv_text = mpv_text.replace(anchor, anchor + " \\\n\t-Dlibbluray=enabled", 1)
 mpv_sh.write_text(mpv_text, encoding="utf-8")
-print("  [OK] depinfo.sh, scripts/ffmpeg.sh, and scripts/mpv.sh patched")
+print("  [OK] depinfo.sh, scripts/libplacebo.sh, scripts/ffmpeg.sh, and scripts/mpv.sh patched")
 PY
-chmod +x scripts/ffmpeg.sh scripts/mpv.sh
+chmod +x scripts/libplacebo.sh scripts/ffmpeg.sh scripts/mpv.sh
 
 # ---------------------------------------------------------------------------
 # Cross-compile LGPL libmpv.so for arm64-v8a
@@ -989,6 +1447,7 @@ cp -f "$BUILT_HELPER" "$OUTPUT_DIR/arm64-v8a/libmediakitandroidhelper.so"
 write_dovi_capability_manifest \
   "$BS_DIR" \
   "$OUTPUT_DIR/arm64-v8a/libmpv.so" \
+  "$OUTPUT_DIR/fira-dovi-capability-manifest.json" \
   "$OUTPUT_DIR/fira-dovi-capability-manifest.txt"
 
 if [ "$SKIP_BDJ_JARS" != "1" ]; then
@@ -1057,7 +1516,7 @@ if [ "$SKIP_BDJ_JARS" != "1" ]; then
 fi
 
 # Package media_kit-ready arm64-v8a native bundle (strictly .so files only;
-# companion manifest stays at $OUTPUT_DIR/fira-dovi-capability-manifest.txt).
+# companion manifests stay at $OUTPUT_DIR/fira-dovi-capability-manifest.{json,txt}).
 tar -C "$OUTPUT_DIR/arm64-v8a" -czf \
   "$OUTPUT_DIR/fira-libmpv-android-lgpl-bluray-arm64-v8a.tar.gz" \
   libmpv.so \

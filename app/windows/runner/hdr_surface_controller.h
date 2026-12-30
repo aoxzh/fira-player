@@ -8,10 +8,13 @@
 
 // Manages a Win32 child HWND embedded inside Flutter's FlutterView HWND so
 // libmpv (`vo=gpu-next`, `gpu-api=d3d11`, `target-colorspace-hint=yes`) can
-// present true 10-bit PQ HDR & Dolby Vision swapchains directly underneath
-// Flutter's topmost DirectComposition UI visual. Also owns per-monitor Windows
-// CCD (`DisplayConfig`) HDR capability queries, Win11 24H2 ACM-safe HDR toggle,
-// SDR white-level readout, and guaranteed restore on teardown.
+// present true 10-bit PQ HDR & Dolby Vision swapchains directly. Because stock
+// Flutter 3.50 on Windows uses an opaque child window surface rather than a
+// transparent overlay visual, callers coordinate uncovered chrome strips via
+// `SetInsets`/`SetRect` and reveal full-window modals via `SetVisible(false)`.
+// Also owns per-monitor Windows CCD (`DisplayConfig`) HDR capability queries,
+// Win11 24H2 ACM-safe HDR toggle, SDR white-level readout, and guaranteed
+// restore on teardown.
 class HdrSurfaceController {
  public:
   struct AttachResult {
@@ -49,6 +52,8 @@ class HdrSurfaceController {
 
   AttachResult Attach(HWND parent_view, int width, int height);
   void SetRect(int left, int top, int width, int height);
+  void SetInsets(int left, int top, int right, int bottom);
+  void ClearInsets();
   void OnParentResize(int width, int height);
   void SetVisible(bool visible);
   void Detach();
@@ -61,12 +66,18 @@ class HdrSurfaceController {
   bool DidEnableWindowsHdr() const { return we_enabled_hdr_; }
 
  private:
+  void ApplyInsetsToWindow(int parent_width, int parent_height);
   void QueryDisplayAndGpuCaps(HWND ref_hwnd, bool* hdr_active,
                               double* max_nits, bool* is_adreno) const;
 
   HWND parent_view_ = nullptr;
   HWND hwnd_ = nullptr;
   bool has_custom_rect_ = false;
+  bool has_insets_ = false;
+  int inset_left_ = 0;
+  int inset_top_ = 0;
+  int inset_right_ = 0;
+  int inset_bottom_ = 0;
   bool we_enabled_hdr_ = false;
   std::wstring saved_device_name_;
 };

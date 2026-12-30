@@ -42,6 +42,8 @@ class FiraMediaVersion {
     required this.sizeBytes,
     required this.durationMs,
     this.bitrateBps,
+    this.dvProfile,
+    this.dvCompatId,
   });
 
   final int itemId;
@@ -63,6 +65,8 @@ class FiraMediaVersion {
   final int sizeBytes;
   final int durationMs;
   final int? bitrateBps;
+  final int? dvProfile;
+  final int? dvCompatId;
 
   factory FiraMediaVersion.fromDto(rust_api.MediaVersionDto dto) =>
       FiraMediaVersion(
@@ -85,6 +89,8 @@ class FiraMediaVersion {
         sizeBytes: dto.sizeBytes.toInt(),
         durationMs: dto.durationMs.toInt(),
         bitrateBps: dto.bitrateBps?.toInt(),
+        dvProfile: dto.dvProfile,
+        dvCompatId: dto.dvCompatId,
       );
 }
 
@@ -1274,6 +1280,8 @@ class FiraPlaybackTarget {
     this.externalSubtitles = const [],
     this.profileId,
     this.fileId,
+    this.dolbyVisionProfile,
+    this.dolbyVisionCompatId,
   });
 
   final int itemId;
@@ -1294,11 +1302,19 @@ class FiraPlaybackTarget {
   /// 手动或解析选中的版本文件 ID（`media_file.id`）。
   final int? fileId;
 
+  /// 容器探测得到的杜比视界 Profile（如 5、7、8），未知为 `null`。
+  final int? dolbyVisionProfile;
+
+  /// 容器探测得到的杜比视界基础层兼容 ID（如 0=P5、1=HDR10/P8.1、4=HLG/P8.4、6=P7），未知为 `null`。
+  final int? dolbyVisionCompatId;
+
   FiraPlaybackTarget copyWith({
     int? resumePositionMs,
     int? profileId,
     int? fileId,
     String? subtitle,
+    int? dolbyVisionProfile,
+    int? dolbyVisionCompatId,
   }) => FiraPlaybackTarget(
     itemId: itemId,
     itemUid: itemUid,
@@ -1313,6 +1329,8 @@ class FiraPlaybackTarget {
     externalSubtitles: externalSubtitles,
     profileId: profileId ?? this.profileId,
     fileId: fileId ?? this.fileId,
+    dolbyVisionProfile: dolbyVisionProfile ?? this.dolbyVisionProfile,
+    dolbyVisionCompatId: dolbyVisionCompatId ?? this.dolbyVisionCompatId,
   );
 
   factory FiraPlaybackTarget.directFile(String path) {
@@ -1358,6 +1376,8 @@ class FiraPlaybackTarget {
         .toList(),
     profileId: profileId,
     fileId: fileId,
+    dolbyVisionProfile: dto.dolbyVisionProfile,
+    dolbyVisionCompatId: dto.dolbyVisionCompatId,
   );
 }
 
@@ -3010,11 +3030,17 @@ class FiraCoreService {
     await rust_api.setFavorite(itemId: itemId, favorite: favorite);
   }
 
-  Future<FiraPlaybackTarget?> resolvePlayback(int itemId) async {
+  Future<FiraPlaybackTarget?> resolvePlayback(
+    int itemId, {
+    int? profileId,
+  }) async {
     await ensureInitialized();
     if (!_nativeAvailable) return null;
-    final effectiveProfileId = (await getActiveProfile()).id;
-    final dto = await rust_api.resolvePlayback(itemId: itemId);
+    final effectiveProfileId = profileId ?? (await getActiveProfile()).id;
+    final dto = await rust_api.resolvePlaybackForProfile(
+      itemId: itemId,
+      profileId: effectiveProfileId,
+    );
     return FiraPlaybackTarget.fromDto(dto, profileId: effectiveProfileId);
   }
 
@@ -3027,9 +3053,10 @@ class FiraCoreService {
     await ensureInitialized();
     if (!_nativeAvailable) return null;
     final effectiveProfileId = profileId ?? (await getActiveProfile()).id;
-    final dto = await rust_api.resolvePlaybackForFile(
+    final dto = await rust_api.resolvePlaybackForFileAndProfile(
       itemId: itemId,
       fileId: fileId,
+      profileId: effectiveProfileId,
     );
     return FiraPlaybackTarget.fromDto(
       dto,
@@ -3042,16 +3069,15 @@ class FiraCoreService {
   Future<FiraPlaybackTarget?> resolvePlaybackForBlurayTitle(
     int itemId, {
     int? playlistId,
+    int? profileId,
   }) async {
     await ensureInitialized();
     if (!_nativeAvailable) return null;
-    int? effectiveProfileId;
-    try {
-      effectiveProfileId = (await getActiveProfile()).id;
-    } catch (_) {}
-    final dto = await rust_api.resolvePlaybackForBlurayTitle(
+    final effectiveProfileId = profileId ?? (await getActiveProfile()).id;
+    final dto = await rust_api.resolvePlaybackForBlurayTitleForProfile(
       itemId: itemId,
       playlistId: playlistId,
+      profileId: effectiveProfileId,
     );
     return FiraPlaybackTarget.fromDto(dto, profileId: effectiveProfileId);
   }

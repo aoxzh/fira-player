@@ -104,6 +104,9 @@ class MainActivity : FlutterActivity() {
     private var media3MethodChannel: MethodChannel? = null
     private var media3EventChannel: EventChannel? = null
     private var media3Controller: FiraMedia3Controller? = null
+    private var mpvHdrMethodChannel: MethodChannel? = null
+    private var mpvHdrEventChannel: EventChannel? = null
+    private var mpvHdrSurfaceController: FiraMpvHdrSurfaceController? = null
     private var deviceProfileChannel: MethodChannel? = null
     private var crashBlackboxChannel: MethodChannel? = null
     private var crashBlackboxPlugin: FiraCrashBlackboxPlugin? = null
@@ -130,7 +133,10 @@ class MainActivity : FlutterActivity() {
         configureEdgeToEdgeAndCutout()
         val afr = FiraFrameRateController(
             activity = this,
-            videoSurfaceProvider = { media3Controller?.activeVideoSurfaceView },
+            videoSurfaceProvider = {
+                media3Controller?.activeVideoSurfaceView
+                    ?: mpvHdrSurfaceController?.activeVideoSurfaceView
+            },
         ).also { frameRateController = it }
         afr.enableHighRefreshRate()
         captureIncomingViewIntent(intent)
@@ -418,6 +424,8 @@ class MainActivity : FlutterActivity() {
         ).also { it.setMethodCallHandler(blackbox) }
         val media3 = FiraMedia3Controller(
             activity = this,
+            onBeforeAttach = { mpvHdrSurfaceController?.dispose() },
+            shouldRestoreFlutterZOrder = { mpvHdrSurfaceController?.isAttached != true },
             onVideoSurfaceRecreated = { frameRateController?.reapplyVideoSurfaceFrameRate() },
         ).also { media3Controller = it }
         media3MethodChannel = MethodChannel(
@@ -428,6 +436,24 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             FiraMedia3Controller.EVENT_CHANNEL,
         ).also { it.setStreamHandler(media3) }
+        val mpvHdr = FiraMpvHdrSurfaceController(
+            activity = this,
+            onBeforeAttach = {
+                if (media3Controller?.hasActiveUnderlay == true) {
+                    media3Controller?.dispose()
+                }
+            },
+            shouldRestoreFlutterZOrder = { media3Controller?.hasActiveUnderlay != true },
+            onVideoSurfaceRecreated = { frameRateController?.reapplyVideoSurfaceFrameRate() },
+        ).also { mpvHdrSurfaceController = it }
+        mpvHdrMethodChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            FiraMpvHdrSurfaceController.METHOD_CHANNEL,
+        ).also { it.setMethodCallHandler(mpvHdr) }
+        mpvHdrEventChannel = EventChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            FiraMpvHdrSurfaceController.EVENT_CHANNEL,
+        ).also { it.setStreamHandler(mpvHdr) }
         val capProbe = FiraDisplayCapabilityProbe(this).also { displayCapabilityProbe = it }
         displayCapabilitiesChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -1219,7 +1245,10 @@ class MainActivity : FlutterActivity() {
     private fun configureFrameRateChannel(flutterEngine: FlutterEngine) {
         val afr = frameRateController ?: FiraFrameRateController(
             activity = this,
-            videoSurfaceProvider = { media3Controller?.activeVideoSurfaceView },
+            videoSurfaceProvider = {
+                media3Controller?.activeVideoSurfaceView
+                    ?: mpvHdrSurfaceController?.activeVideoSurfaceView
+            },
         ).also {
             frameRateController = it
         }
@@ -1280,8 +1309,14 @@ class MainActivity : FlutterActivity() {
         media3MethodChannel = null
         media3EventChannel?.setStreamHandler(null)
         media3EventChannel = null
+        mpvHdrMethodChannel?.setMethodCallHandler(null)
+        mpvHdrMethodChannel = null
+        mpvHdrEventChannel?.setStreamHandler(null)
+        mpvHdrEventChannel = null
         media3Controller?.dispose()
         media3Controller = null
+        mpvHdrSurfaceController?.dispose()
+        mpvHdrSurfaceController = null
         deviceProfileChannel?.setMethodCallHandler(null)
         deviceProfileChannel = null
         crashBlackboxChannel?.setMethodCallHandler(null)
@@ -1647,12 +1682,14 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         media3Controller?.onActivityResume()
+        mpvHdrSurfaceController?.onActivityResume()
         frameRateController?.onActivityResume()
     }
 
     override fun onPause() {
         val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
         media3Controller?.onActivityPause(inPip)
+        mpvHdrSurfaceController?.onActivityPause(inPip)
         super.onPause()
     }
 
@@ -1708,8 +1745,14 @@ class MainActivity : FlutterActivity() {
         media3MethodChannel = null
         media3EventChannel?.setStreamHandler(null)
         media3EventChannel = null
+        mpvHdrMethodChannel?.setMethodCallHandler(null)
+        mpvHdrMethodChannel = null
+        mpvHdrEventChannel?.setStreamHandler(null)
+        mpvHdrEventChannel = null
         media3Controller?.dispose()
         media3Controller = null
+        mpvHdrSurfaceController?.dispose()
+        mpvHdrSurfaceController = null
         deviceProfileChannel?.setMethodCallHandler(null)
         deviceProfileChannel = null
         crashBlackboxChannel?.setMethodCallHandler(null)

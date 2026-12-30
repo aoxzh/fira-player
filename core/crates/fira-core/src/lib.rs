@@ -2646,6 +2646,8 @@ impl FiraCore {
                     size_bytes,
                     resume_position_ms: 0,
                     duration_ms: 0,
+                    dolby_vision_profile: None,
+                    dolby_vision_compat_id: None,
                     external_subtitles,
                 });
             }
@@ -2675,6 +2677,8 @@ impl FiraCore {
                     fallback_title,
                     0,
                     0,
+                    None,
+                    None,
                     external_subtitles,
                 )
                 .await;
@@ -2710,6 +2714,8 @@ impl FiraCore {
                 size_bytes: 0,
                 resume_position_ms: 0,
                 duration_ms: plan.duration_ms,
+                dolby_vision_profile: None,
+                dolby_vision_compat_id: None,
                 external_subtitles,
             });
         }
@@ -2767,6 +2773,8 @@ impl FiraCore {
             size_bytes,
             resume_position_ms: 0,
             duration_ms: 0,
+            dolby_vision_profile: None,
+            dolby_vision_compat_id: None,
             external_subtitles,
         })
     }
@@ -4030,6 +4038,11 @@ impl FiraCore {
                         .map(|m| m.len())
                         .unwrap_or(cached.bytes_done);
                     let bundled_subs = self.list_offline_bundled_subtitles(detail.summary.id);
+                    let (offline_dv_profile, offline_dv_compat_id) = cached
+                        .file_id
+                        .and_then(|fid| bundle.versions.iter().find(|v| v.file_id == fid))
+                        .map(|v| (v.dv_profile, v.dv_compat_id))
+                        .unwrap_or((detail.dv_profile, detail.dv_compat_id));
                     return Ok(PlaybackTarget {
                         item_id: detail.summary.id,
                         item_uid: detail.summary.uid.0,
@@ -4045,6 +4058,8 @@ impl FiraCore {
                             false,
                         ),
                         duration_ms: detail.summary.duration_ms,
+                        dolby_vision_profile: offline_dv_profile,
+                        dolby_vision_compat_id: offline_dv_compat_id,
                         external_subtitles: bundled_subs,
                     });
                 }
@@ -4088,6 +4103,8 @@ impl FiraCore {
                         chosen.path,
                         chosen.size_bytes,
                         chosen.container,
+                        chosen.dv_profile,
+                        chosen.dv_compat_id,
                         streams,
                     )
                     .await;
@@ -4103,6 +4120,8 @@ impl FiraCore {
             .ok_or_else(|| FiraError::not_found("media item has no file path"))?;
         let file_size = detail.file_size;
         let container = detail.container.clone();
+        let dv_profile = detail.dv_profile;
+        let dv_compat_id = detail.dv_compat_id;
         let streams = detail.streams.clone();
         let preloaded_source = sources.get(&source_id).cloned();
         self.resolve_playback_with_selected_file_and_source(
@@ -4112,6 +4131,8 @@ impl FiraCore {
             rel_path,
             file_size,
             container,
+            dv_profile,
+            dv_compat_id,
             streams,
         )
         .await
@@ -4158,6 +4179,8 @@ impl FiraCore {
             chosen.path,
             chosen.size_bytes,
             chosen.container,
+            chosen.dv_profile,
+            chosen.dv_compat_id,
             streams,
         )
         .await
@@ -4170,6 +4193,7 @@ impl FiraCore {
         self.resolve_playback_bundle(item_id, None, false).await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn resolve_playback_with_selected_file(
         &self,
         detail: MediaItemDetail,
@@ -4177,10 +4201,20 @@ impl FiraCore {
         rel_path: String,
         file_size: u64,
         container: String,
+        dv_profile: Option<u8>,
+        dv_compat_id: Option<u8>,
         streams: Vec<MediaStreamInfo>,
     ) -> Result<PlaybackTarget> {
         self.resolve_playback_with_selected_file_and_source(
-            detail, source_id, None, rel_path, file_size, container, streams,
+            detail,
+            source_id,
+            None,
+            rel_path,
+            file_size,
+            container,
+            dv_profile,
+            dv_compat_id,
+            streams,
         )
         .await
     }
@@ -4194,6 +4228,8 @@ impl FiraCore {
         rel_path: String,
         file_size: u64,
         container: String,
+        dv_profile: Option<u8>,
+        dv_compat_id: Option<u8>,
         streams: Vec<MediaStreamInfo>,
     ) -> Result<PlaybackTarget> {
         let source = match preloaded_source {
@@ -4244,6 +4280,8 @@ impl FiraCore {
                             false,
                         ),
                         duration_ms: detail.summary.duration_ms,
+                        dolby_vision_profile: dv_profile,
+                        dolby_vision_compat_id: dv_compat_id,
                         external_subtitles,
                     });
                 }
@@ -4286,6 +4324,8 @@ impl FiraCore {
                             false,
                         ),
                         detail.summary.duration_ms,
+                        dv_profile,
+                        dv_compat_id,
                         external_subtitles,
                     )
                     .await;
@@ -4299,6 +4339,8 @@ impl FiraCore {
                         Some(source),
                         rel_path,
                         streams,
+                        dv_profile,
+                        dv_compat_id,
                         playlist_id,
                     )
                     .await;
@@ -4853,6 +4895,8 @@ impl FiraCore {
                 false,
             ),
             duration_ms: detail.summary.duration_ms,
+            dolby_vision_profile: dv_profile,
+            dolby_vision_compat_id: dv_compat_id,
             external_subtitles,
         })
     }
@@ -9806,6 +9850,8 @@ mod tests {
                         height: Some(2160),
                         hdr: HdrFormat::Hdr10,
                         bitrate_bps: Some(25_000_000),
+                        dv_profile: None,
+                        dv_compat_id: None,
                         streams: vec![MediaStreamInfo {
                             index: 0,
                             kind: StreamKind::Video,
@@ -10924,6 +10970,148 @@ mod tests {
                 .code,
             ErrorCode::PermissionDenied
         );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn resolve_playback_for_file_and_profile_uses_selected_version_dv_fields() {
+        let base = std::env::temp_dir().join(format!(
+            "fira_core_dv_versions_{}_{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let media_dir = base.join("media");
+        let data_dir = base.join("data");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::write(media_dir.join("Film.2025.2160p.P81.mkv"), b"p81").unwrap();
+        std::fs::write(media_dir.join("Film.2025.2160p.P5.mp4"), b"p5").unwrap();
+
+        let core = FiraCore::open(&data_dir, None).await.unwrap();
+        let sid = core
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "DV Test".into(),
+                addresses: vec![media_dir.to_string_lossy().to_string()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .unwrap();
+
+        let shared_nfo = || {
+            Some(fira_scanner::ParsedNfo {
+                kind: Some(fira_scanner::NfoKind::Movie),
+                title: Some("DV MultiVersion".into()),
+                year: Some(2025),
+                tmdb_id: Some(777_123),
+                ..Default::default()
+            })
+        };
+        core.library()
+            .ingest_scanned_videos(
+                sid,
+                vec![
+                    fira_scanner::ScannedVideo {
+                        path: VfsPath::parse("Film.2025.2160p.P81.mkv").unwrap(),
+                        size: 30_000_000_000,
+                        mtime_ms: 1_000,
+                        parsed: fira_scanner::filename::parse_video_filename(
+                            "Film.2025.2160p.P81.mkv",
+                            None,
+                        ),
+                        nfo: shared_nfo(),
+                        series_nfo: None,
+                        season_nfo: None,
+                        probe: Some(VideoProbeInfo {
+                            container: "mkv".into(),
+                            duration_ms: 7_200_000,
+                            video_codec: Some("hevc".into()),
+                            width: Some(3840),
+                            height: Some(2160),
+                            hdr: HdrFormat::DolbyVision,
+                            dv_profile: Some(8),
+                            dv_compat_id: Some(1),
+                            ..Default::default()
+                        }),
+                        external_subtitles: vec![],
+                        sidecar_poster: None,
+                        sidecar_backdrop: None,
+                        sidecar_episode_thumb: None,
+                        sidecar_clearlogo: None,
+                        sidecar_season_poster: None,
+                    },
+                    fira_scanner::ScannedVideo {
+                        path: VfsPath::parse("Film.2025.2160p.P5.mp4").unwrap(),
+                        size: 12_000_000_000,
+                        mtime_ms: 2_000,
+                        parsed: fira_scanner::filename::parse_video_filename(
+                            "Film.2025.2160p.P5.mp4",
+                            None,
+                        ),
+                        nfo: shared_nfo(),
+                        series_nfo: None,
+                        season_nfo: None,
+                        probe: Some(VideoProbeInfo {
+                            container: "mp4".into(),
+                            duration_ms: 7_200_000,
+                            video_codec: Some("hevc".into()),
+                            width: Some(3840),
+                            height: Some(2160),
+                            hdr: HdrFormat::DolbyVision,
+                            dv_profile: Some(5),
+                            dv_compat_id: Some(0),
+                            ..Default::default()
+                        }),
+                        external_subtitles: vec![],
+                        sidecar_poster: None,
+                        sidecar_backdrop: None,
+                        sidecar_episode_thumb: None,
+                        sidecar_clearlogo: None,
+                        sidecar_season_poster: None,
+                    },
+                ],
+            )
+            .await
+            .unwrap();
+
+        let movies = core
+            .library()
+            .list_media(Some(MediaKind::Movie), 10, 0)
+            .await
+            .unwrap();
+        assert_eq!(movies.len(), 1);
+        let movie_id = movies[0].id;
+        let owner = core.get_active_profile().await.unwrap();
+
+        // Primary version is larger P8.1 MKV
+        let primary_target = core
+            .resolve_playback_for_profile(movie_id, owner.id)
+            .await
+            .unwrap();
+        assert_eq!(primary_target.dolby_vision_profile, Some(8));
+        assert_eq!(primary_target.dolby_vision_compat_id, Some(1));
+
+        // Explicit selection of smaller P5 MP4 MUST return P5 (5, 0), NOT primary detail's (8, 1)!
+        let versions = core
+            .list_item_versions_for_profile(movie_id, owner.id)
+            .await
+            .unwrap();
+        let p5_version = versions
+            .iter()
+            .find(|v| v.path.ends_with("P5.mp4"))
+            .unwrap();
+        let p5_target = core
+            .resolve_playback_for_file_and_profile(movie_id, p5_version.file_id, owner.id)
+            .await
+            .unwrap();
+        assert_eq!(p5_target.dolby_vision_profile, Some(5));
+        assert_eq!(p5_target.dolby_vision_compat_id, Some(0));
 
         let _ = std::fs::remove_dir_all(&base);
     }

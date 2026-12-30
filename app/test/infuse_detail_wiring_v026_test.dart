@@ -33,7 +33,10 @@ class _DetailWiringFakeCore extends FiraCoreService with FiraLibraryBridgeHooks 
   }
 
   @override
-  Future<FiraPlaybackTarget?> resolvePlayback(int itemId) async {
+  Future<FiraPlaybackTarget?> resolvePlayback(
+    int itemId, {
+    int? profileId,
+  }) async {
     calls.add('resolvePlayback:$itemId');
     return playbackTarget;
   }

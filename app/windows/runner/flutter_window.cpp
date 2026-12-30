@@ -372,6 +372,27 @@ void FlutterWindow::SetupNativeHdrSurfaceChannel() {
           result->Success(flutter::EncodableValue(true));
           return;
         }
+        if (method == "setInsets") {
+          int left = 0;
+          int top = 0;
+          int right = 0;
+          int bottom = 0;
+          if (const auto* map =
+                  std::get_if<flutter::EncodableMap>(call.arguments())) {
+            left = static_cast<int>(GetInt64Arg(*map, "left").value_or(0));
+            top = static_cast<int>(GetInt64Arg(*map, "top").value_or(0));
+            right = static_cast<int>(GetInt64Arg(*map, "right").value_or(0));
+            bottom = static_cast<int>(GetInt64Arg(*map, "bottom").value_or(0));
+          }
+          hdr_surface_controller_.SetInsets(left, top, right, bottom);
+          result->Success(flutter::EncodableValue(true));
+          return;
+        }
+        if (method == "clearInsets") {
+          hdr_surface_controller_.ClearInsets();
+          result->Success(flutter::EncodableValue(true));
+          return;
+        }
         if (method == "setVisible") {
           bool visible = true;
           if (const auto* map =
@@ -542,5 +563,17 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       break;
   }
 
-  return Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+  const LRESULT win32_result =
+      Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+  if (message == WM_DPICHANGED && hdr_surface_controller_.IsAttached()) {
+    HWND view_hwnd = flutter_controller_ && flutter_controller_->view()
+                         ? flutter_controller_->view()->GetNativeWindow()
+                         : hwnd;
+    RECT view_rect{};
+    if (view_hwnd != nullptr && ::GetClientRect(view_hwnd, &view_rect)) {
+      hdr_surface_controller_.OnParentResize(
+          view_rect.right - view_rect.left, view_rect.bottom - view_rect.top);
+    }
+  }
+  return win32_result;
 }

@@ -488,6 +488,8 @@ impl FiraCore {
         fallback_title: String,
         resume_position_ms: u64,
         fallback_duration_ms: u64,
+        dv_profile: Option<u8>,
+        dv_compat_id: Option<u8>,
         external_subtitles: Vec<ExternalSubtitleTarget>,
     ) -> Result<PlaybackTarget> {
         let plan = self
@@ -515,6 +517,8 @@ impl FiraCore {
             } else {
                 fallback_duration_ms
             },
+            dolby_vision_profile: dv_profile,
+            dolby_vision_compat_id: dv_compat_id,
             external_subtitles,
         })
     }
@@ -551,12 +555,16 @@ impl FiraCore {
             .clone()
             .ok_or_else(|| FiraError::not_found("media item has no file path"))?;
         let streams = detail.streams.clone();
+        let dv_profile = detail.dv_profile;
+        let dv_compat_id = detail.dv_compat_id;
         self.resolve_bluray_playback_with_detail(
             detail,
             source_id,
             None,
             rel_path,
             streams,
+            dv_profile,
+            dv_compat_id,
             playlist_id,
         )
         .await
@@ -564,6 +572,7 @@ impl FiraCore {
 
     /// 使用已完成家庭档案校验与文件版本选定的 [`MediaItemDetail`] 解析蓝光播放目标，
     /// 避免二次无档案查询丢失家庭档案上下文或覆盖指定版本文件。
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn resolve_bluray_playback_with_detail(
         &self,
         detail: MediaItemDetail,
@@ -571,6 +580,8 @@ impl FiraCore {
         preloaded_source: Option<SourceRecord>,
         rel_path: String,
         streams: Vec<MediaStreamInfo>,
+        dv_profile: Option<u8>,
+        dv_compat_id: Option<u8>,
         playlist_id: Option<u32>,
     ) -> Result<PlaybackTarget> {
         let source = match preloaded_source {
@@ -653,6 +664,8 @@ impl FiraCore {
             } else {
                 detail.summary.duration_ms
             },
+            dolby_vision_profile: dv_profile,
+            dolby_vision_compat_id: dv_compat_id,
             external_subtitles,
         })
     }

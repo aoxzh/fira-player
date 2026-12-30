@@ -49,6 +49,7 @@ List<FiraMediaFormatBadge> detectPlayerMediaFormatBadges({
   int? videoWidth,
   int? videoHeight,
   String? mediaTitle,
+  int? dolbyVisionCompatId,
 }) {
   final badges = <FiraMediaFormatBadge>[];
   final w = videoWidth ?? telemetry.videoWidth ?? videoParams.dw ?? 0;
@@ -63,6 +64,7 @@ List<FiraMediaFormatBadge> detectPlayerMediaFormatBadges({
 
   final dvProfileLabel = parseDolbyVisionProfileLabel(
     dolbyVisionProfile: telemetry.dolbyVisionProfile,
+    dolbyVisionCompatId: dolbyVisionCompatId,
     videoCodec: telemetry.videoCodec ?? activeTrack.video.codec,
     videoCodecDesc: telemetry.videoCodecDesc,
     videoTitle: activeTrack.video.title,

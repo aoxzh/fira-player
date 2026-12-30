@@ -193,6 +193,8 @@ fn build_synthetic_movies(count: usize) -> Vec<ScannedVideo> {
             height: Some(height),
             hdr,
             bitrate_bps: Some(if is_4k { 24_000_000 } else { 8_000_000 }),
+            dv_profile: None,
+            dv_compat_id: None,
             streams: Vec::new(),
             chapters: Vec::new(),
         };

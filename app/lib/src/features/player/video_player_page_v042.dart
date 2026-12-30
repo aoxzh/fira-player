@@ -826,6 +826,8 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
         getIsRecording: () => _v042.streamRecorder.isRecording,
         onToggleRecording: _toggleStreamRecordingV042,
         getIsMedia3Active: () => _isMedia3Active,
+        getIsNativeHdrMpvActive: () =>
+            _isAndroidMpvHdrActive || _isPcNativeHdrActive,
         getDeletableSubtitleUris: () => _deletableDownloadedSubtitleUris,
         onDeleteDownloadedSubtitle: _deleteDownloadedSubtitle,
         onBrowseRemoteSubtitles: _openRemoteSubtitleBrowser,
@@ -937,6 +939,7 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
             unawaited(_openAiBilingualTranslateDialog()),
         onOpenSubtitleStyleSheet: _openSubtitleStyleSheet,
       ),
+      isCinemaDrawer: true,
     );
   }
 }

@@ -505,6 +505,12 @@ pub struct VideoProbeInfo {
     pub hdr: HdrFormat,
     /// 估算总码率（bps）。
     pub bitrate_bps: Option<u64>,
+    /// Dolby Vision profile identifier (e.g. `5`, `7`, `8`, `10`), if probed from container metadata.
+    #[serde(default)]
+    pub dv_profile: Option<u8>,
+    /// Dolby Vision base-layer signal compatibility ID (`0`=P5, `1`=HDR10/P8.1, `4`=HLG/P8.4, `6`=P7).
+    #[serde(default)]
+    pub dv_compat_id: Option<u8>,
     /// 内封轨道列表。
     pub streams: Vec<MediaStreamInfo>,
     /// 章节列表。
@@ -663,6 +669,12 @@ pub struct PlaybackTarget {
     pub resume_position_ms: u64,
     /// 总时长（毫秒）。
     pub duration_ms: u64,
+    /// Dolby Vision profile identifier probed from container metadata, if available.
+    #[serde(default)]
+    pub dolby_vision_profile: Option<u8>,
+    /// Dolby Vision base-layer signal compatibility ID probed from container metadata, if available.
+    #[serde(default)]
+    pub dolby_vision_compat_id: Option<u8>,
     /// 同目录外挂字幕列表（本地路径或回环代理 URL）。
     pub external_subtitles: Vec<ExternalSubtitleTarget>,
 }

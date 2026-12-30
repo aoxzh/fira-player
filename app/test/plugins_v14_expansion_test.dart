@@ -101,6 +101,7 @@ class _PluginV14FakeCore extends FiraCoreService
     int itemId, {
     bool startFromBeginning = false,
     int? fileId,
+    int? profileId,
   }) async => const FiraPlaybackTarget(
     itemId: 42,
     itemUid: 'tmdb:movie:693134',

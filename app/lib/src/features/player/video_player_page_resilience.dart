@@ -97,7 +97,10 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
       }
       final fileUri = resolved?.uri.trim();
       if (fileUri == null || fileUri.isEmpty) {
-        resolved = await _core.resolvePlayback(widget.target.itemId);
+        resolved = await _core.resolvePlayback(
+          widget.target.itemId,
+          profileId: widget.target.profileId,
+        );
       }
       final uri = resolved?.uri.trim();
       if (uri != null && uri.isNotEmpty) {
@@ -375,6 +378,7 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
   void _handleDoviP5FixOutcome(
     DoviP5FixResult result, {
     required PlayerEngineSettings settings,
+    MpvDoviBuildCapability? buildCapability,
   }) {
     if (_teardown.isDisposed || !mounted) return;
     switch (result) {
@@ -400,17 +404,23 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
         final firstTime = !_androidDv5FixApplied;
         _androidDv5FixApplied = true;
         _hwdecWatcher.setSuppressed(true);
+        final verifiedRpu = buildCapability?.hasVerifiedLibdoviRpu ?? false;
+        final capSummary =
+            buildCapability?.statusSummary ??
+            'unverified build (no capability manifest)';
         unawaited(
           AppDiagnosticLog.instance.info(
             'Player',
-            'Dolby Vision Profile 5 (IPTPQc2) detected: switched to vo=gpu-next + multi-threaded SW HEVC decode to attempt libplacebo processing (build-dependent RPU support)',
+            'Dolby Vision Profile 5 (IPTPQc2) detected: switched to vo=gpu-next + multi-threaded SW HEVC decode ($capSummary)',
           ),
         );
         if (firstTime) {
           _showTransient(
-            const FiraTransientFeedback(
+            FiraTransientFeedback(
               icon: Icons.hd_rounded,
-              label: 'Dolby Vision P5 · gpu-next',
+              label: verifiedRpu
+                  ? 'Dolby Vision P5 · gpu-next (libdovi)'
+                  : 'Dolby Vision P5 · gpu-next',
               accentColor: FiraPalette.darkFlameGold,
             ),
           );

@@ -89,6 +89,23 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
 
+      - name: Install Rust toolchain (aarch64-linux-android, for MIT libdovi)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install prebuilt cargo-c v0.10.28 (for MIT libdovi C-API install)
+        run: |
+          set -euo pipefail
+          CARGO_C_URL="https://github.com/lu-zero/cargo-c/releases/download/v0.10.28/cargo-c-x86_64-unknown-linux-musl.tar.gz"
+          CARGO_C_SHA256="debde8114216946e3f48cd8ec0c92e79734ec728baacd73e99d2889b56f18b3b"
+          tmp_tar="$RUNNER_TEMP/cargo-c.tar.gz"
+          curl -fsSL --retry 3 --connect-timeout 20 -o "$tmp_tar" "$CARGO_C_URL"
+          echo "${CARGO_C_SHA256}  ${tmp_tar}" | sha256sum -c -
+          sudo tar -xzf "$tmp_tar" -C /usr/local/bin
+          rm -f "$tmp_tar"
+          cargo cinstall --version
+
       - name: Install Android NDK (${{ inputs.ndk_version || '30.0.16248370' }}) & helper build tools
         env:
           NDK_VERSION: ${{ inputs.ndk_version || '30.0.16248370' }}
@@ -119,9 +136,10 @@ jobs:
             --upstream-ref "$UPSTREAM_REF" \
             --libudfread-version "$LIBUDFREAD_VERSION" \
             --libbluray-version "$LIBBLURAY_VERSION" \
-            --java8-home "$JAVA8_HOME"
+            --java8-home "$JAVA8_HOME" \
+            --require-dovi-rpu
 
-      - name: Verify LGPL compliance, libbluray symbols, JVM paths, and BD-J JARs
+      - name: Verify LGPL compliance, libbluray symbols, libdovi RPU symbols, JVM paths, and BD-J JARs
         env:
           LIBBLURAY_VERSION: ${{ inputs.libbluray_version || '1.5.1' }}
         run: |
@@ -130,6 +148,8 @@ jobs:
           helper="dist/android-lgpl-mpv/arm64-v8a/libmediakitandroidhelper.so"
           j2se="dist/android-lgpl-mpv/bdj/libbluray-j2se-${LIBBLURAY_VERSION}.jar"
           awt="dist/android-lgpl-mpv/bdj/libbluray-awt-j2se-${LIBBLURAY_VERSION}.jar"
+          manifest_json="dist/android-lgpl-mpv/fira-dovi-capability-manifest.json"
+          libdovi_a="$RUNNER_TEMP/android-lgpl-mpv-work/libmpv-android-video-build/buildscripts/prefix/arm64-v8a/lib/libdovi.a"
 
           test -s "$mpv"
           test -s "$helper"
@@ -137,11 +157,20 @@ jobs:
           test -s "$awt"
           test -s "dist/android-lgpl-mpv/fira-libmpv-android-lgpl-bluray-arm64-v8a.tar.gz"
           test -s "dist/android-lgpl-mpv/fira-bdj-jars-android-${LIBBLURAY_VERSION}.tar.gz"
+          test -s "$manifest_json"
           test -s "dist/android-lgpl-mpv/fira-dovi-capability-manifest.txt"
           test -s "dist/android-lgpl-mpv/SHA256SUMS.txt"
+          test -s "$libdovi_a"
 
           pwsh -NoProfile -File tools/check-lgpl-mpv.ps1 -BinaryPath "$mpv" -RequireBluray
-          bash tools/build-android-lgpl-mpv.sh --verify-only "$mpv"
+          bash tools/build-android-lgpl-mpv.sh --verify-only --require-dovi-rpu --manifest "$manifest_json" "$mpv"
+          python3 tools/probe-libmpv-dovi.py \
+            --binary "$mpv" \
+            --archive "$libdovi_a" \
+            --require-lgpl \
+            --require-pl-dovi \
+            --require-libdovi \
+            --require-ffmpeg-dovi
 
       - name: Upload verified Android LGPL libmpv & BD-J JARs artifact
         uses: actions/upload-artifact@v7
@@ -155,6 +184,7 @@ jobs:
             dist/android-lgpl-mpv/bdj/libbluray-awt-j2se-*.jar
             dist/android-lgpl-mpv/fira-libmpv-android-lgpl-bluray-arm64-v8a.tar.gz
             dist/android-lgpl-mpv/fira-bdj-jars-android-*.tar.gz
+            dist/android-lgpl-mpv/fira-dovi-capability-manifest.json
             dist/android-lgpl-mpv/fira-dovi-capability-manifest.txt
             dist/android-lgpl-mpv/SHA256SUMS.txt
           if-no-files-found: error

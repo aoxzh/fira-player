@@ -132,6 +132,10 @@ pub struct MediaItemDetail {
     pub file_size: u64,
     /// 容器格式。
     pub container: String,
+    /// Dolby Vision profile identifier probed from container metadata, if available.
+    pub dv_profile: Option<u8>,
+    /// Dolby Vision base-layer signal compatibility ID probed from container metadata, if available.
+    pub dv_compat_id: Option<u8>,
     /// 内封及外挂轨道清单。
     pub streams: Vec<MediaStreamInfo>,
 }
@@ -491,7 +495,7 @@ fn load_media_detail_for_profile_in_db(
 
     let mut file_stmt = conn
         .prepare_cached(
-            "SELECT mf.id, mf.source_id, mf.path, mf.size, mf.container
+            "SELECT mf.id, mf.source_id, mf.path, mf.size, mf.container, mf.dv_profile, mf.dv_compat_id
              FROM media_item_file mif
              INNER JOIN media_file mf ON mf.id = mif.file_id
              WHERE mif.item_id = ?1
@@ -499,27 +503,46 @@ fn load_media_detail_for_profile_in_db(
              LIMIT 1",
         )
         .db()?;
-    let file_row: Option<(i64, i64, String, i64, String)> = file_stmt
+    #[allow(clippy::type_complexity)]
+    let file_row: Option<(i64, i64, String, i64, String, Option<i64>, Option<i64>)> = file_stmt
         .query_row(params![id.0], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
         })
         .optional()
         .db()?;
 
-    let (primary_file_id, source_id, file_path, file_size, container, streams) =
-        if let Some((fid, sid, path, size, container)) = file_row {
-            let streams = load_file_streams_in_db(conn, fid)?;
-            (
-                Some(fid),
-                Some(SourceId(sid)),
-                Some(path),
-                size.max(0) as u64,
-                container,
-                streams,
-            )
-        } else {
-            (None, None, None, 0, String::new(), Vec::new())
-        };
+    let (
+        primary_file_id,
+        source_id,
+        file_path,
+        file_size,
+        container,
+        dv_profile,
+        dv_compat_id,
+        streams,
+    ) = if let Some((fid, sid, path, size, container, dvp, dvc)) = file_row {
+        let streams = load_file_streams_in_db(conn, fid)?;
+        (
+            Some(fid),
+            Some(SourceId(sid)),
+            Some(path),
+            size.max(0) as u64,
+            container,
+            dvp.and_then(|v| u8::try_from(v).ok()),
+            dvc.and_then(|v| u8::try_from(v).ok()),
+            streams,
+        )
+    } else {
+        (None, None, None, 0, String::new(), None, None, Vec::new())
+    };
 
     Ok((
         MediaItemDetail {
@@ -529,6 +552,8 @@ fn load_media_detail_for_profile_in_db(
             file_path,
             file_size,
             container,
+            dv_profile,
+            dv_compat_id,
             streams,
         },
         primary_file_id,
@@ -1233,6 +1258,8 @@ impl Library {
                     .filter(|h| *h != HdrFormat::Sdr)
                     .unwrap_or(video.parsed.hdr);
                 let mut bitrate_bps = video.probe.as_ref().and_then(|p| p.bitrate_bps);
+                let mut dv_profile = video.probe.as_ref().and_then(|p| p.dv_profile);
+                let mut dv_compat_id = video.probe.as_ref().and_then(|p| p.dv_compat_id);
                 let mut res_badge = video
                     .probe
                     .as_ref()
@@ -1252,9 +1279,11 @@ impl Library {
                     Option<i64>,
                     String,
                     Option<i64>,
+                    Option<i64>,
+                    Option<i64>,
                 )> = tx
                     .query_row(
-                        "SELECT id, size, mtime_ms, container, duration_ms, video_codec, width, height, hdr_type, bitrate_bps
+                        "SELECT id, size, mtime_ms, container, duration_ms, video_codec, width, height, hdr_type, bitrate_bps, dv_profile, dv_compat_id
                          FROM media_file WHERE source_id = ?1 AND path = ?2",
                         params![source_id.0, video.path.as_str()],
                         |r| {
@@ -1269,6 +1298,8 @@ impl Library {
                                 r.get(7)?,
                                 r.get(8)?,
                                 r.get(9)?,
+                                r.get(10)?,
+                                r.get(11)?,
                             ))
                         },
                     )
@@ -1287,6 +1318,8 @@ impl Library {
                     ex_height,
                     ex_hdr_type,
                     ex_bitrate_bps,
+                    ex_dv_profile,
+                    ex_dv_compat_id,
                 )) = existing_file
                 {
                     // 当视频文件 `(size, mtime_ms)` 未变更且本次未重探（如仅 NFO 变更触发增量刷新）时，
@@ -1318,10 +1351,18 @@ impl Library {
                         if let Some(bps) = ex_bitrate_bps.filter(|&v| v > 0) {
                             bitrate_bps = Some(bps as u64);
                         }
+                        if let Some(p) = ex_dv_profile.and_then(|v| u8::try_from(v).ok()) {
+                            dv_profile = Some(p);
+                        }
+                        if let Some(c) = ex_dv_compat_id.and_then(|v| u8::try_from(v).ok()) {
+                            dv_compat_id = Some(c);
+                        }
                         let synth_probe = VideoProbeInfo {
                             width,
                             height,
                             hdr,
+                            dv_profile,
+                            dv_compat_id,
                             ..Default::default()
                         };
                         res_badge = synth_probe
@@ -1334,8 +1375,8 @@ impl Library {
                         "UPDATE media_file
                          SET size = ?1, mtime_ms = ?2, container = ?3, duration_ms = ?4,
                              video_codec = ?5, width = ?6, height = ?7, hdr_type = ?8,
-                             bitrate_bps = ?9, last_seen_at = ?10
-                         WHERE id = ?11",
+                             bitrate_bps = ?9, dv_profile = ?10, dv_compat_id = ?11, last_seen_at = ?12
+                         WHERE id = ?13",
                         params![
                             video.size as i64,
                             video.mtime_ms,
@@ -1346,6 +1387,8 @@ impl Library {
                             height.map(i64::from),
                             hdr.as_str(),
                             bitrate_bps.map(|b| b as i64),
+                            dv_profile.map(i64::from),
+                            dv_compat_id.map(i64::from),
                             now,
                             fid,
                         ],
@@ -1356,8 +1399,8 @@ impl Library {
                 } else {
                     tx.execute(
                         "INSERT INTO media_file
-                         (source_id, path, size, mtime_ms, container, duration_ms, video_codec, width, height, hdr_type, bitrate_bps, last_seen_at)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                         (source_id, path, size, mtime_ms, container, duration_ms, video_codec, width, height, hdr_type, bitrate_bps, dv_profile, dv_compat_id, last_seen_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
                         params![
                             source_id.0,
                             video.path.as_str(),
@@ -1370,6 +1413,8 @@ impl Library {
                             height.map(i64::from),
                             hdr.as_str(),
                             bitrate_bps.map(|b| b as i64),
+                            dv_profile.map(i64::from),
+                            dv_compat_id.map(i64::from),
                             now,
                         ],
                     )
@@ -2090,7 +2135,7 @@ impl Library {
         self.read(move |conn| {
             let mut file_stmt = conn
                 .prepare(
-                    "SELECT id, path, container, duration_ms, video_codec, width, height, hdr_type, bitrate_bps
+                    "SELECT id, path, container, duration_ms, video_codec, width, height, hdr_type, bitrate_bps, dv_profile, dv_compat_id
                      FROM media_file WHERE source_id = ?1",
                 )
                 .db()?;
@@ -2106,6 +2151,10 @@ impl Library {
                     let height = r.get::<_, Option<i64>>(6)?.map(|v| v.max(0) as u32);
                     let hdr_raw: String = r.get::<_, Option<String>>(7)?.unwrap_or_default();
                     let bitrate_bps = r.get::<_, Option<i64>>(8)?.map(|v| v.max(0) as u64);
+                    let dv_profile = r.get::<_, Option<i64>>(9)?.and_then(|v| u8::try_from(v).ok());
+                    let dv_compat_id = r
+                        .get::<_, Option<i64>>(10)?
+                        .and_then(|v| u8::try_from(v).ok());
                     Ok((
                         file_id,
                         path,
@@ -2117,6 +2166,8 @@ impl Library {
                             height,
                             hdr: HdrFormat::parse(&hdr_raw),
                             bitrate_bps,
+                            dv_profile,
+                            dv_compat_id,
                             streams: Vec::new(),
                             chapters: Vec::new(),
                         },
@@ -2411,22 +2462,33 @@ impl Library {
                 .db()?;
             let episodes = collect_summaries(&mut ep_stmt, params![id.0])?;
 
-            let file_row: Option<(i64, i64, String, i64, String)> = conn
+            #[allow(clippy::type_complexity)]
+            let file_row: Option<(i64, i64, String, i64, String, Option<i64>, Option<i64>)> = conn
                 .query_row(
-                    "SELECT mf.id, mf.source_id, mf.path, mf.size, mf.container
+                    "SELECT mf.id, mf.source_id, mf.path, mf.size, mf.container, mf.dv_profile, mf.dv_compat_id
                      FROM media_item_file mif
                      INNER JOIN media_file mf ON mf.id = mif.file_id
                      WHERE mif.item_id = ?1
                      ORDER BY mif.quality_score DESC, mf.size DESC
                      LIMIT 1",
                     params![id.0],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                    |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                            r.get(6)?,
+                        ))
+                    },
                 )
                 .optional()
                 .db()?;
 
-            let (source_id, file_path, file_size, container, streams) =
-                if let Some((fid, sid, path, size, container)) = file_row {
+            let (source_id, file_path, file_size, container, dv_profile, dv_compat_id, streams) =
+                if let Some((fid, sid, path, size, container, dvp, dvc)) = file_row {
                     let mut st = conn
                         .prepare(
                             "SELECT stream_index, kind, codec, language, title, width, height, channels, is_default, is_forced, is_external, external_path
@@ -2461,10 +2523,12 @@ impl Library {
                         Some(path),
                         size.max(0) as u64,
                         container,
+                        dvp.and_then(|v| u8::try_from(v).ok()),
+                        dvc.and_then(|v| u8::try_from(v).ok()),
                         streams,
                     )
                 } else {
-                    (None, None, 0, String::new(), Vec::new())
+                    (None, None, 0, String::new(), None, None, Vec::new())
                 };
 
             Ok(MediaItemDetail {
@@ -2474,6 +2538,8 @@ impl Library {
                 file_path,
                 file_size,
                 container,
+                dv_profile,
+                dv_compat_id,
                 streams,
             })
         })
@@ -6496,6 +6562,8 @@ mod tests {
                             height: Some(2160),
                             hdr: HdrFormat::Hdr10,
                             bitrate_bps: Some(40_000_000),
+                            dv_profile: None,
+                            dv_compat_id: None,
                             streams: vec![],
                             chapters: vec![],
                         }),
@@ -6557,6 +6625,8 @@ mod tests {
                             height: Some(1080),
                             hdr: HdrFormat::Sdr,
                             bitrate_bps: Some(8_000_000),
+                            dv_profile: None,
+                            dv_compat_id: None,
                             streams: vec![],
                             chapters: vec![],
                         }),

@@ -12,12 +12,18 @@ import 'package:media_kit/media_kit.dart' show AudioTrack, SubtitleTrack, Track,
 import '../../bridge/fira_core_service.dart';
 import 'android_media3_engine.dart' show resolveBackendSwitchAutoPlay;
 import 'disc_menu_interactive_layer.dart';
+import 'pc_native_hdr_surface.dart';
 import 'player_engine_types.dart';
 
 /// Concrete runtime video backend currently driving `VideoPlayerPage`.
 enum FiraActivePlaybackKernel {
   /// Classic `media_kit` `VideoController` (`vo=libmpv` texture on PC, `SurfaceTexture` on Android).
   libmpvTexture,
+
+  /// Android Tier 2 HDR10 `libmpv` (`vo=gpu-next` + `gpu-api=vulkan` +
+  /// `target-colorspace-hint=yes`) rendered directly onto a `COLOR_MODE_HDR`
+  /// `SurfaceView` underlay without a `media_kit_video` `VideoController`.
+  androidMpvHdr10,
 
   /// PC native `vo=gpu-next` HDR surface (`wid` child HWND / Metal EDR layer / X11 surface)
   /// driven by the existing `libmpv` `Player` for true 10-bit PQ/EDR HDR + Dolby Vision + ASS.
@@ -29,12 +35,18 @@ enum FiraActivePlaybackKernel {
 }
 
 extension FiraActivePlaybackKernelX on FiraActivePlaybackKernel {
-  bool get usesTransparentFlutterSurface =>
+  bool get isMpvKernel => this != FiraActivePlaybackKernel.androidMedia3;
+
+  bool get usesNativeUnderlaySurface =>
       this == FiraActivePlaybackKernel.androidMedia3 ||
+      this == FiraActivePlaybackKernel.androidMpvHdr10 ||
       this == FiraActivePlaybackKernel.pcNativeHdrMpv;
+
+  bool get usesTransparentFlutterSurface => usesNativeUnderlaySurface;
 
   String get shortTag => switch (this) {
     FiraActivePlaybackKernel.androidMedia3 => 'Media3 HDR/DV',
+    FiraActivePlaybackKernel.androidMpvHdr10 => 'libmpv HDR10',
     FiraActivePlaybackKernel.pcNativeHdrMpv => 'gpu-next HDR',
     FiraActivePlaybackKernel.libmpvTexture => 'libmpv',
   };
@@ -380,14 +392,22 @@ class FiraPlaybackBackendResolver {
 
   /// Resolves the initial playback kernel before opening a media item.
   ///
-  /// - On Android `auto`: when [androidCapabilities] (or [cachedAndroidCapabilities])
-  ///   have been probed, only selects Media3 when the display + MediaCodec pipeline
-  ///   actually supports the detected HDR/DV format; otherwise falls back to `libmpv`
-  ///   tone-mapping so SDR-only displays never output broken DV/HDR.
-  /// - On Windows `auto`: defaults to [FiraActivePlaybackKernel.libmpvTexture] because
-  ///   Win32 child `HWND` D3D11 swap chains composite above `FlutterView` and occlude
-  ///   Flutter OSD/drawers. Explicit [FiraPlaybackBackendMode.nativeHdr] remains
-  ///   available as opt-in on Windows; macOS/Linux keep `pcNativeHdrMpv` in `auto`.
+  /// Routing tiers on Android `auto` (precedence: container-probed
+  /// [dolbyVisionProfile] / [dolbyVisionCompatId] > URI/title token hints):
+  /// - Tier 3 (`androidMedia3`): non-optical, no styled ASS, probed display +
+  ///   decoder supports DV profile `P` (`supportsNativeDolbyVisionProfile(P)`),
+  ///   or non-DV HDR10/HLG (`supportsNativeHdr10OrHlg`).
+  /// - Tier 2 (`androidMpvHdr10`): known DV profile (including P5, optical, or
+  ///   styled ASS) when Media3 lacks native DV profile `P` AND the probed
+  ///   display supports HDR10 / HDR10+.
+  /// - Tier 1 (`libmpvTexture`): SDR displays, unknown DV profile pre-open, or
+  ///   fallback when Vulkan/`gpu-next` fails to initialize.
+  ///
+  /// On Windows `auto`: defaults to [FiraActivePlaybackKernel.libmpvTexture]
+  /// unless [windowsNativeHdrAvailable] is `true` for Dolby Vision Profile 5
+  /// (queried asynchronously by [resolveInitialKernelAsync]). Explicit
+  /// [FiraPlaybackBackendMode.nativeHdr] remains opt-in on Windows; macOS/Linux
+  /// keep `pcNativeHdrMpv` in `auto`.
   static FiraActivePlaybackKernel resolveInitialKernel({
     required FiraPlaybackBackendMode mode,
     required bool isAndroid,
@@ -398,6 +418,9 @@ class FiraPlaybackBackendResolver {
     OpticalDiscLaunchConfig? opticalDisc,
     List<FiraExternalSubtitle> externalSubtitles = const [],
     bool hasHdrOrDvHint = false,
+    int? dolbyVisionProfile,
+    int? dolbyVisionCompatId,
+    bool windowsNativeHdrAvailable = false,
     FiraAndroidDisplayCapabilities? androidCapabilities,
     bool? isWindows,
   }) {
@@ -406,15 +429,40 @@ class FiraPlaybackBackendResolver {
       container: container,
       opticalDisc: opticalDisc,
     );
+    final knownDvProfile =
+        (dolbyVisionProfile != null && dolbyVisionProfile > 0)
+        ? dolbyVisionProfile
+        : null;
     if (isAndroid) {
-      if (optical) return FiraActivePlaybackKernel.libmpvTexture;
       switch (mode) {
         case FiraPlaybackBackendMode.libmpv:
           return FiraActivePlaybackKernel.libmpvTexture;
         case FiraPlaybackBackendMode.nativeHdr:
+          if (optical) return FiraActivePlaybackKernel.libmpvTexture;
           return FiraActivePlaybackKernel.androidMedia3;
         case FiraPlaybackBackendMode.auto:
-          if (hasStyledAssSubtitle(externalSubtitles)) {
+          final styledAss = hasStyledAssSubtitle(externalSubtitles);
+          final caps = androidCapabilities ?? _cachedAndroidCapabilities;
+          final probed = caps != null && caps.probed;
+          final hdr10Display =
+              probed &&
+              (caps.displaySupportsHdr10 || caps.displaySupportsHdr10Plus);
+
+          // Container-probed Dolby Vision profile takes precedence over token heuristics.
+          if (knownDvProfile != null) {
+            if (!optical &&
+                !styledAss &&
+                probed &&
+                caps.supportsNativeDolbyVisionProfile(knownDvProfile)) {
+              return FiraActivePlaybackKernel.androidMedia3;
+            }
+            if (hdr10Display) {
+              return FiraActivePlaybackKernel.androidMpvHdr10;
+            }
+            return FiraActivePlaybackKernel.libmpvTexture;
+          }
+
+          if (optical || styledAss) {
             return FiraActivePlaybackKernel.libmpvTexture;
           }
           final looksDv = targetLooksDolbyVision(
@@ -430,23 +478,16 @@ class FiraPlaybackBackendResolver {
           if (!hasHdrOrDvHint && !looksDv && !looksHdr10OrHlg) {
             return FiraActivePlaybackKernel.libmpvTexture;
           }
-          final caps = androidCapabilities ?? _cachedAndroidCapabilities;
-          // A filename/container hint does not identify the Dolby Vision
-          // profile. Start on libmpv so the actual stream probe can choose a
-          // verified path instead of sending a Profile 5 stream to a generic
-          // MediaCodec DV entry.
+          // Unknown DV profile from filename/container hint only: start on libmpv
+          // so post-open probing chooses a verified path instead of guessing.
           if (looksDv) {
             return FiraActivePlaybackKernel.libmpvTexture;
           }
-          if (caps != null && caps.probed) {
-            return caps.supportsAnyNativeHdr
+          if (probed) {
+            return caps.supportsNativeHdr10OrHlg
                 ? FiraActivePlaybackKernel.androidMedia3
                 : FiraActivePlaybackKernel.libmpvTexture;
           }
-          // Automatic native HDR output requires a real capability probe. If
-          // the probe is unavailable, keep the texture/libmpv path so an SDR
-          // device or a decoder with a misleading MIME entry does not receive
-          // an unverified HDR surface.
           return FiraActivePlaybackKernel.libmpvTexture;
       }
     }
@@ -459,7 +500,9 @@ class FiraPlaybackBackendResolver {
           FiraActivePlaybackKernel.pcNativeHdrMpv,
         FiraPlaybackBackendMode.auto =>
           effectiveIsWindows
-              ? FiraActivePlaybackKernel.libmpvTexture
+              ? (windowsNativeHdrAvailable && knownDvProfile == 5
+                    ? FiraActivePlaybackKernel.pcNativeHdrMpv
+                    : FiraActivePlaybackKernel.libmpvTexture)
               : FiraActivePlaybackKernel.pcNativeHdrMpv,
       };
     }
@@ -467,8 +510,8 @@ class FiraPlaybackBackendResolver {
     return FiraActivePlaybackKernel.libmpvTexture;
   }
 
-  /// Async wrapper that probes Android display/codec capabilities before
-  /// calling [resolveInitialKernel].
+  /// Async wrapper that probes Android display/codec capabilities (or Windows
+  /// HDR display availability for DV Profile 5) before calling [resolveInitialKernel].
   static Future<FiraActivePlaybackKernel> resolveInitialKernelAsync({
     required FiraPlaybackBackendMode mode,
     required bool isAndroid,
@@ -479,8 +522,13 @@ class FiraPlaybackBackendResolver {
     OpticalDiscLaunchConfig? opticalDisc,
     List<FiraExternalSubtitle> externalSubtitles = const [],
     bool hasHdrOrDvHint = false,
+    int? dolbyVisionProfile,
+    int? dolbyVisionCompatId,
+    bool? windowsNativeHdrAvailable,
+    bool autoWindowsHdr = false,
     bool? isWindows,
     MethodChannel? capabilitiesChannel,
+    Future<bool> Function()? windowsNativeHdrProbe,
   }) async {
     final caps = isAndroid
         ? await probeAndroidCapabilities(
@@ -488,6 +536,28 @@ class FiraPlaybackBackendResolver {
             isAndroidOverride: true,
           )
         : null;
+    final effectiveIsWindows =
+        !isAndroid && isDesktop && (isWindows ?? (!kIsWeb && Platform.isWindows));
+    var winHdrAvailable = windowsNativeHdrAvailable ?? false;
+    if (windowsNativeHdrAvailable == null &&
+        effectiveIsWindows &&
+        mode == FiraPlaybackBackendMode.auto &&
+        dolbyVisionProfile == 5) {
+      if (windowsNativeHdrProbe != null) {
+        try {
+          winHdrAvailable = await windowsNativeHdrProbe();
+        } catch (_) {
+          winHdrAvailable = false;
+        }
+      } else {
+        try {
+          final cap = await PcNativeHdrSurfaceController().queryHdrCapability();
+          winHdrAvailable = cap.active || (autoWindowsHdr && cap.supported);
+        } catch (_) {
+          winHdrAvailable = false;
+        }
+      }
+    }
     return resolveInitialKernel(
       mode: mode,
       isAndroid: isAndroid,
@@ -498,25 +568,29 @@ class FiraPlaybackBackendResolver {
       opticalDisc: opticalDisc,
       externalSubtitles: externalSubtitles,
       hasHdrOrDvHint: hasHdrOrDvHint,
+      dolbyVisionProfile: dolbyVisionProfile,
+      dolbyVisionCompatId: dolbyVisionCompatId,
+      windowsNativeHdrAvailable: winHdrAvailable,
       androidCapabilities: caps,
       isWindows: isWindows,
     );
   }
 
   /// On Android in [FiraPlaybackBackendMode.auto], files without `DV`/`HDR` in their
-  /// filename (e.g. `Pachinko - S02E07.mp4`) initially open in `libmpv`; once `libmpv`
-  /// probes Dolby Vision or HDR10/HLG metadata from the container, this determines
-  /// whether to seamlessly escalate to native Media3 hardware DV/HDR SurfaceView.
+  /// filename initially open in `libmpv`; once `libmpv` probes Dolby Vision or
+  /// HDR10/HLG metadata from the container, this determines whether to escalate
+  /// to native Media3 hardware DV/HDR SurfaceView.
   ///
-  /// When [androidCapabilities] (or [cachedAndroidCapabilities]) are probed, escalation
-  /// requires real display + MediaCodec support for the stream's dynamic range;
-  /// unsupported / SDR-only devices stay on `libmpv` tone-mapping.
+  /// Live [dolbyVisionProfile] takes precedence over container-probed
+  /// [targetDolbyVisionProfile].
   static bool shouldAutoEscalateAndroidToMedia3({
     required FiraPlaybackBackendMode mode,
     required bool isAndroid,
     required bool isOpticalDisc,
     required bool alreadyHandedOff,
     required int? dolbyVisionProfile,
+    int? targetDolbyVisionProfile,
+    int? dolbyVisionCompatId,
     required String? videoGamma,
     required String? colorMatrix,
     required bool activeSubtitleIsAss,
@@ -530,11 +604,15 @@ class FiraPlaybackBackendResolver {
       return false;
     }
 
+    final effectiveDvProfile =
+        (dolbyVisionProfile != null && dolbyVisionProfile > 0)
+        ? dolbyVisionProfile
+        : ((targetDolbyVisionProfile != null && targetDolbyVisionProfile > 0)
+              ? targetDolbyVisionProfile
+              : null);
     final gamma = (videoGamma ?? '').trim().toLowerCase();
     final matrix = (colorMatrix ?? '').trim().toLowerCase();
-    final isDv =
-        (dolbyVisionProfile != null && dolbyVisionProfile > 0) ||
-        matrix.contains('dolbyvision');
+    final isDv = effectiveDvProfile != null || matrix.contains('dolbyvision');
     final isPq = gamma == 'pq' || gamma == 'smpte2084';
     final isHlg = gamma == 'hlg' || gamma == 'arib-std-b67';
 
@@ -544,29 +622,73 @@ class FiraPlaybackBackendResolver {
 
     final caps = androidCapabilities ?? _cachedAndroidCapabilities;
     if (caps == null || !caps.probed) {
-      // Automatic native HDR/DV escalation requires a real Android capability
-      // probe, matching resolveInitialKernel so unprobed devices stay on libmpv.
       return false;
     }
 
     if (isDv) {
-      // A generic `video/dolby-vision` decoder entry does not prove support
-      // for a particular DV profile or RPU reshaping behavior. Only a future
-      // platform probe that explicitly reports the profile may escalate here.
-      return dolbyVisionProfile != null &&
-          caps.supportsNativeDolbyVisionProfile(dolbyVisionProfile);
+      return effectiveDvProfile != null &&
+          caps.supportsNativeDolbyVisionProfile(effectiveDvProfile);
     }
 
     if (isHlg) {
-      return (caps.displaySupportsHlg || caps.displaySupportsHdr10) &&
-          caps.has10BitHdrDecoder;
+      return caps.supportsNativeHlg || caps.supportsNativeHdr10;
     }
 
     // PQ / HDR10 / HDR10+
-    return (caps.displaySupportsHdr10 ||
-            caps.displaySupportsHdr10Plus ||
-            caps.displaySupportsDolbyVision) &&
-        caps.has10BitHdrDecoder;
+    return caps.supportsNativeHdr10;
+  }
+
+  /// Resolves whether a live Android `libmpvTexture` session in `auto` mode
+  /// should escalate to Tier 2 `androidMpvHdr10` when Media3 lacks native DV
+  /// support but the probed display supports HDR10 / HDR10+.
+  static bool shouldAutoEscalateAndroidToMpvHdr10({
+    required FiraPlaybackBackendMode mode,
+    required bool isAndroid,
+    required bool alreadyHandedOff,
+    required int? dolbyVisionProfile,
+    int? targetDolbyVisionProfile,
+    FiraAndroidDisplayCapabilities? androidCapabilities,
+  }) {
+    if (!isAndroid || alreadyHandedOff || mode != FiraPlaybackBackendMode.auto) {
+      return false;
+    }
+    final effectiveDvProfile =
+        (dolbyVisionProfile != null && dolbyVisionProfile > 0)
+        ? dolbyVisionProfile
+        : ((targetDolbyVisionProfile != null && targetDolbyVisionProfile > 0)
+              ? targetDolbyVisionProfile
+              : null);
+    if (effectiveDvProfile == null) return false;
+    final caps = androidCapabilities ?? _cachedAndroidCapabilities;
+    if (caps == null || !caps.probed) return false;
+    if (caps.supportsNativeDolbyVisionProfile(effectiveDvProfile)) return false;
+    return caps.displaySupportsHdr10 || caps.displaySupportsHdr10Plus;
+  }
+
+  /// Async wrapper that probes Android display capabilities before deciding
+  /// whether to auto-escalate playback to Tier 2 `androidMpvHdr10`.
+  static Future<bool> shouldAutoEscalateAndroidToMpvHdr10Async({
+    required FiraPlaybackBackendMode mode,
+    required bool isAndroid,
+    required bool alreadyHandedOff,
+    required int? dolbyVisionProfile,
+    int? targetDolbyVisionProfile,
+    MethodChannel? capabilitiesChannel,
+  }) async {
+    final caps = isAndroid
+        ? await probeAndroidCapabilities(
+            channel: capabilitiesChannel,
+            isAndroidOverride: true,
+          )
+        : null;
+    return shouldAutoEscalateAndroidToMpvHdr10(
+      mode: mode,
+      isAndroid: isAndroid,
+      alreadyHandedOff: alreadyHandedOff,
+      dolbyVisionProfile: dolbyVisionProfile,
+      targetDolbyVisionProfile: targetDolbyVisionProfile,
+      androidCapabilities: caps,
+    );
   }
 
   /// Async wrapper that probes Android hardware capabilities before deciding
@@ -577,6 +699,8 @@ class FiraPlaybackBackendResolver {
     required bool isOpticalDisc,
     required bool alreadyHandedOff,
     required int? dolbyVisionProfile,
+    int? targetDolbyVisionProfile,
+    int? dolbyVisionCompatId,
     required String? videoGamma,
     required String? colorMatrix,
     required bool activeSubtitleIsAss,
@@ -594,6 +718,8 @@ class FiraPlaybackBackendResolver {
       isOpticalDisc: isOpticalDisc,
       alreadyHandedOff: alreadyHandedOff,
       dolbyVisionProfile: dolbyVisionProfile,
+      targetDolbyVisionProfile: targetDolbyVisionProfile,
+      dolbyVisionCompatId: dolbyVisionCompatId,
       videoGamma: videoGamma,
       colorMatrix: colorMatrix,
       activeSubtitleIsAss: activeSubtitleIsAss,

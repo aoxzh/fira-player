@@ -44,7 +44,10 @@ class _TestCore extends FiraCoreService with FiraLibraryBridgeHooks {
   }
 
   @override
-  Future<FiraPlaybackTarget?> resolvePlayback(int itemId) async =>
+  Future<FiraPlaybackTarget?> resolvePlayback(
+    int itemId, {
+    int? profileId,
+  }) async =>
       playbackTarget;
 
   @override

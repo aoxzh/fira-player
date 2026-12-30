@@ -111,9 +111,15 @@ class _ProfilesPlaybackFakeCore extends FiraCoreService
   }
 
   @override
-  Future<FiraPlaybackTarget?> resolvePlayback(int itemId) async {
-    resolvePlaybackCalls.add((itemId: itemId, profileId: activeProfile.id));
-    return nextAutoTarget?.copyWith(profileId: activeProfile.id);
+  Future<FiraPlaybackTarget?> resolvePlayback(
+    int itemId, {
+    int? profileId,
+  }) async {
+    resolvePlaybackCalls.add((
+      itemId: itemId,
+      profileId: profileId ?? activeProfile.id,
+    ));
+    return nextAutoTarget?.copyWith(profileId: profileId ?? activeProfile.id);
   }
 
   @override
