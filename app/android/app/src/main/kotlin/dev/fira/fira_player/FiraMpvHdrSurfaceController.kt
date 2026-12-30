@@ -2,7 +2,7 @@
 package dev.fira.fira_player
 
 import android.app.Activity
-import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Handler
@@ -25,17 +25,14 @@ import io.flutter.plugin.common.MethodChannel
  * directly to SurfaceFlinger without going through `media_kit_video`'s 8-bit
  * `SurfaceTextureEntry` pipeline.
  *
- * Uses [MediaKitAndroidHelper.newGlobalObjectRef] to hand a JNI global ref of
- * the active [Surface] to `libmpv --wid`, and delays
- * [MediaKitAndroidHelper.deleteGlobalObjectRef] by 5 seconds after surface loss
- * or detach so `libmpv`'s video output thread never dereferences a freed ref.
+ * Delegates exclusive video surface ownership, Flutter overlay Z-order, and
+ * Activity window color mode (`HDR` / `WIDE_COLOR_GAMUT` / `DEFAULT`) to
+ * [FiraVideoSurfaceCoordinator].
  */
 class FiraMpvHdrSurfaceController(
     private val activity: Activity,
-    private val onBeforeAttach: (() -> Unit)? = null,
-    private val shouldRestoreFlutterZOrder: (() -> Boolean)? = null,
-    private val onVideoSurfaceRecreated: (() -> Unit)? = null,
-) : MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
+    private val surfaceCoordinator: FiraVideoSurfaceCoordinator,
+) : MethodChannel.MethodCallHandler, EventChannel.StreamHandler, FiraVideoSurfaceOwner {
 
     companion object {
         private const val TAG = "FiraMpvHdrSurface"
@@ -57,13 +54,54 @@ class FiraMpvHdrSurfaceController(
     private var surfaceHeightPx: Int = 0
     private var attached: Boolean = false
     private var hdrColorModeActive: Boolean = false
-    private var previousColorMode: Int? = null
+
+    init {
+        surfaceCoordinator.registerOwner(this)
+    }
+
+    override val surfaceBackend: FiraVideoSurfaceBackend
+        get() = FiraVideoSurfaceBackend.MPV_HDR
+
+    override val activeVideoSurfaceView: SurfaceView?
+        get() = surfaceView
+
+    override val activeSurfaceContainer: ViewGroup?
+        get() = surfaceContainer
 
     val isAttached: Boolean
         get() = attached
 
-    val activeVideoSurfaceView: SurfaceView?
-        get() = surfaceView
+    override fun onSurfaceOwnershipRevoked() {
+        runOnMain {
+            detachInternal(emitSurfaceDestroyed = true)
+        }
+    }
+
+    override fun onCoordinatorPause(isInPip: Boolean) {
+        // Leave surface lifecycle to SurfaceHolder.Callback.surfaceDestroyed so
+        // PiP and multi-window transitions do not tear down libmpv prematurely.
+        if (!isInPip && attached) {
+            val holderSurface = surfaceView?.holder?.surface
+            if (holderSurface == null || !holderSurface.isValid) {
+                if (currentWidLong != 0L) {
+                    emittedSurfaceReadyForWid = 0L
+                    surfaceWidthPx = 0
+                    surfaceHeightPx = 0
+                    emitEvent(mapOf("type" to "surfaceDestroyed"))
+                    releaseCurrentWid()
+                }
+            }
+        }
+    }
+
+    override fun onCoordinatorPipModeChanged(isInPip: Boolean, newConfig: Configuration?) {
+        // Coordinator already re-asserted Z-order & color mode; keep SurfaceView intact.
+    }
+
+    override fun onCoordinatorConfigurationChanged(newConfig: Configuration) {
+        // Coordinator already re-asserted Z-order & color mode; SurfaceHolder.surfaceChanged
+        // notifies Dart of updated dimensions automatically.
+    }
 
     override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
         eventSink = events
@@ -95,53 +133,38 @@ class FiraMpvHdrSurfaceController(
             "attach" -> runOnMain {
                 result.success(attachInternal())
             }
+
             "detach", "dispose" -> runOnMain {
                 detachInternal(emitSurfaceDestroyed = false)
                 result.success(true)
             }
+
             "setHdrColorMode" -> {
                 val enabled = call.argument<Boolean>("enabled") ?: false
                 runOnMain {
                     result.success(setHdrColorModeInternal(enabled))
                 }
             }
+
+            "setWindowColorMode" -> {
+                val modeName = call.argument<String>("mode")?.trim()?.lowercase().orEmpty()
+                val mode = when (modeName) {
+                    "hdr" -> FiraWindowColorMode.HDR
+                    "wide_color_gamut", "wide" -> FiraWindowColorMode.WIDE_COLOR_GAMUT
+                    else -> FiraWindowColorMode.DEFAULT
+                }
+                runOnMain {
+                    val ok = surfaceCoordinator.setWindowColorMode(FiraVideoSurfaceBackend.MPV_HDR, mode)
+                    hdrColorModeActive = ok && mode == FiraWindowColorMode.HDR
+                    result.success(ok)
+                }
+            }
+
             "getState" -> runOnMain {
                 result.success(buildStateMap())
             }
+
             else -> result.notImplemented()
-        }
-    }
-
-    fun onActivityResume() {
-        if (!attached) return
-        val sv = surfaceView ?: return
-        val container = surfaceContainer ?: return
-        try {
-            applyWindowColorMode()
-            FiraFlutterOverlayHelper.applyVideoSurfaceZOrder(sv)
-            val contentView = activity.findViewById<ViewGroup>(android.R.id.content)
-            if (contentView != null) {
-                FiraFlutterOverlayHelper.ensureFlutterOverlayOnTop(contentView, container)
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "onActivityResume warning: ${t.message}")
-        }
-    }
-
-    fun onActivityPause(isInPip: Boolean) {
-        // Leave surface lifecycle to SurfaceHolder.Callback.surfaceDestroyed so
-        // PiP and multi-window transitions do not tear down libmpv prematurely.
-        if (!isInPip && attached) {
-            val holderSurface = surfaceView?.holder?.surface
-            if (holderSurface == null || !holderSurface.isValid) {
-                if (currentWidLong != 0L) {
-                    emittedSurfaceReadyForWid = 0L
-                    surfaceWidthPx = 0
-                    surfaceHeightPx = 0
-                    emitEvent(mapOf("type" to "surfaceDestroyed"))
-                    releaseCurrentWid()
-                }
-            }
         }
     }
 
@@ -169,24 +192,20 @@ class FiraMpvHdrSurfaceController(
 
     private fun attachInternal(): Map<String, Any?> {
         if (attached && surfaceContainer != null && surfaceView != null) {
-            onActivityResume()
+            surfaceCoordinator.onActivityResume()
             return buildStateMap()
         }
 
         return try {
-            onBeforeAttach?.invoke()
-            val contentView = activity.findViewById<ViewGroup>(android.R.id.content)
-                ?: return buildStateMap()
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                if (previousColorMode == null) {
-                    previousColorMode = activity.window.colorMode
-                }
-                hdrColorModeActive = true
-                applyWindowColorMode()
+            val initialColorMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                FiraWindowColorMode.HDR
             } else {
-                hdrColorModeActive = false
+                FiraWindowColorMode.DEFAULT
             }
+            if (!surfaceCoordinator.acquireBackend(FiraVideoSurfaceBackend.MPV_HDR, initialColorMode)) {
+                return buildStateMap()
+            }
+            hdrColorModeActive = initialColorMode == FiraWindowColorMode.HDR
 
             val container = FrameLayout(activity).apply {
                 layoutParams = ViewGroup.LayoutParams(
@@ -203,17 +222,18 @@ class FiraMpvHdrSurfaceController(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                 )
             }
-            FiraFlutterOverlayHelper.applyVideoSurfaceZOrder(sv)
 
             val holderCallback = object : SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: SurfaceHolder) {
                     if (!attached) return
                     val activeSv = surfaceView ?: return
-                    val activeContainer = surfaceContainer
-                    FiraFlutterOverlayHelper.applyVideoSurfaceZOrder(activeSv)
-                    val rootContent = activity.findViewById<ViewGroup>(android.R.id.content)
-                    if (rootContent != null && activeContainer != null) {
-                        FiraFlutterOverlayHelper.ensureFlutterOverlayOnTop(rootContent, activeContainer)
+                    if (!surfaceCoordinator.onSurfaceCreated(
+                            FiraVideoSurfaceBackend.MPV_HDR,
+                            activeSv,
+                            surfaceContainer,
+                        )
+                    ) {
+                        return
                     }
 
                     val surface = holder.surface
@@ -224,7 +244,6 @@ class FiraMpvHdrSurfaceController(
                     val frame = holder.surfaceFrame
                     surfaceWidthPx = frame?.width()?.takeIf { it > 0 } ?: activeSv.width.coerceAtLeast(0)
                     surfaceHeightPx = frame?.height()?.takeIf { it > 0 } ?: activeSv.height.coerceAtLeast(0)
-                    onVideoSurfaceRecreated?.invoke()
                     emitSurfaceReadyIfPossible()
                 }
 
@@ -235,10 +254,13 @@ class FiraMpvHdrSurfaceController(
                     height: Int,
                 ) {
                     if (!attached) return
-                    val activeContainer = surfaceContainer
-                    val rootContent = activity.findViewById<ViewGroup>(android.R.id.content)
-                    if (rootContent != null && activeContainer != null) {
-                        FiraFlutterOverlayHelper.ensureFlutterOverlayOnTop(rootContent, activeContainer)
+                    if (!surfaceCoordinator.onSurfaceChanged(
+                            FiraVideoSurfaceBackend.MPV_HDR,
+                            surfaceView,
+                            surfaceContainer,
+                        )
+                    ) {
+                        return
                     }
                     if (currentWidLong == 0L) {
                         val surface = holder.surface
@@ -270,23 +292,8 @@ class FiraMpvHdrSurfaceController(
                     emittedSurfaceReadyForWid = 0L
                     surfaceWidthPx = 0
                     surfaceHeightPx = 0
+                    surfaceCoordinator.onSurfaceDestroyed(FiraVideoSurfaceBackend.MPV_HDR)
                     if (!hadActiveWid) return
-                    // Dispatch `surfaceDestroyed` synchronously over EventChannel
-                    // (which crosses JNI directly onto Flutter's Dart UI thread
-                    // without re-entering Android's main looper) so Dart can issue
-                    // libmpv `vo=null`/`wid=0` over FFI immediately.
-                    //
-                    // Main-thread deadlock is impossible because we never block
-                    // Android's main thread (e.g., via CountDownLatch) waiting for
-                    // a Dart->Kotlin MethodChannel ack: `MediaKitAndroidHelper`
-                    // has no direct JNI `vo=null` hook, and Flutter's default
-                    // MethodChannel delivers on `Looper.getMainLooper()`, so
-                    // awaiting it inside `surfaceDestroyed` would deadlock the UI
-                    // thread. Instead, libmpv's Vulkan backend retains its own
-                    // `ANativeWindow` reference (`ANativeWindow_fromSurface`) and
-                    // `releaseCurrentWid()` defers `deleteGlobalObjectRef` by 5s
-                    // (matching `media_kit_video`'s `VideoOutput.onSurfaceCleanup`)
-                    // so `vo=null`/`wid=0` completes cleanly without use-after-free.
                     emitEvent(mapOf("type" to "surfaceDestroyed"))
                     releaseCurrentWid()
                 }
@@ -295,20 +302,19 @@ class FiraMpvHdrSurfaceController(
             sv.holder.addCallback(holderCallback)
             container.addView(sv)
 
-            // Publish view references and attached state BEFORE addView() so a
-            // synchronous SurfaceHolder.Callback.surfaceCreated() does not return
-            // early or miss `onVideoSurfaceRecreated`.
+            // Publish view references and attached state BEFORE attachSurfaceContainer() so a
+            // synchronous SurfaceHolder.Callback.surfaceCreated() does not return early.
             surfaceContainer = container
             surfaceView = sv
             surfaceHolderCallback = holderCallback
             attached = true
 
-            // Insert at index 0 beneath Flutter's transparent FlutterSurfaceView.
-            contentView.addView(container, 0)
-            FiraFlutterOverlayHelper.ensureFlutterOverlayOnTop(contentView, container)
+            if (!surfaceCoordinator.attachSurfaceContainer(FiraVideoSurfaceBackend.MPV_HDR, container, sv)) {
+                detachInternal(emitSurfaceDestroyed = true)
+                return buildStateMap()
+            }
 
-            // Guard against leaking a GlobalRef if addView() already fired
-            // surfaceCreated() synchronously and populated `currentWidLong`.
+            // Guard against leaking a GlobalRef if addView() already fired surfaceCreated() synchronously.
             if (currentWidLong == 0L) {
                 val existingSurface = sv.holder?.surface
                 if (existingSurface != null && existingSurface.isValid) {
@@ -317,7 +323,7 @@ class FiraMpvHdrSurfaceController(
                     surfaceWidthPx = frame?.width()?.takeIf { it > 0 } ?: sv.width.coerceAtLeast(0)
                     surfaceHeightPx = frame?.height()?.takeIf { it > 0 } ?: sv.height.coerceAtLeast(0)
                     if (currentWidLong != 0L) {
-                        onVideoSurfaceRecreated?.invoke()
+                        surfaceCoordinator.notifyVideoSurfaceRecreated(FiraVideoSurfaceBackend.MPV_HDR)
                         emitSurfaceReadyIfPossible()
                     }
                 }
@@ -336,7 +342,7 @@ class FiraMpvHdrSurfaceController(
             surfaceContainer != null ||
             surfaceView != null ||
             currentWidLong != 0L ||
-            previousColorMode != null
+            hdrColorModeActive
         if (!hadState) return
 
         val hadActiveWid = currentWidLong != 0L
@@ -346,9 +352,6 @@ class FiraMpvHdrSurfaceController(
         surfaceHeightPx = 0
         hdrColorModeActive = false
 
-        // When teardown is initiated natively (e.g., Media3 `onBeforeAttach`,
-        // `MainActivity.onDestroy`, or attach failure rollback), notify Dart
-        // before removing the SurfaceView so libmpv executes `vo=null`/`wid=0`.
         if (emitSurfaceDestroyed && hadActiveWid) {
             emitEvent(mapOf("type" to "surfaceDestroyed"))
         }
@@ -369,28 +372,7 @@ class FiraMpvHdrSurfaceController(
         surfaceContainer = null
         surfaceView = null
 
-        val contentView = activity.findViewById<ViewGroup>(android.R.id.content)
-        if (contentView != null) {
-            if (container != null) {
-                try {
-                    contentView.removeView(container)
-                } catch (_: Throwable) {
-                }
-            }
-            if (shouldRestoreFlutterZOrder?.invoke() != false) {
-                FiraFlutterOverlayHelper.restoreFlutterZOrder(contentView)
-            }
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            previousColorMode?.let { prev ->
-                try {
-                    activity.window.colorMode = prev
-                } catch (_: Throwable) {
-                }
-            }
-            previousColorMode = null
-        }
+        surfaceCoordinator.releaseBackend(FiraVideoSurfaceBackend.MPV_HDR, container)
     }
 
     private fun setHdrColorModeInternal(enabled: Boolean): Boolean {
@@ -398,29 +380,10 @@ class FiraMpvHdrSurfaceController(
             hdrColorModeActive = false
             return false
         }
-        return try {
-            if (previousColorMode == null) {
-                previousColorMode = activity.window.colorMode
-            }
-            hdrColorModeActive = enabled
-            applyWindowColorMode()
-            true
-        } catch (t: Throwable) {
-            Log.w(TAG, "setHdrColorMode($enabled) failed", t)
-            false
-        }
-    }
-
-    private fun applyWindowColorMode() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val target = if (hdrColorModeActive) {
-            ActivityInfo.COLOR_MODE_HDR
-        } else {
-            previousColorMode ?: ActivityInfo.COLOR_MODE_DEFAULT
-        }
-        if (activity.window.colorMode != target) {
-            activity.window.colorMode = target
-        }
+        val mode = if (enabled) FiraWindowColorMode.HDR else FiraWindowColorMode.DEFAULT
+        val applied = surfaceCoordinator.setWindowColorMode(FiraVideoSurfaceBackend.MPV_HDR, mode)
+        hdrColorModeActive = applied && enabled
+        return applied
     }
 
     private fun acquireGlobalRef(surface: Surface): Long {
