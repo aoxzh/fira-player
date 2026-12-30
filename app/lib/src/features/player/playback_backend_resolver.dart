@@ -21,6 +21,8 @@ import 'player_engine_types.dart';
 
 export 'playback_backend_types.dart';
 
+part 'playback_backend_escalation.dart';
+
 /// Pure routing helper deciding initial kernel, auto-escalation to Android Media3,
 /// Android Tier 2 HDR10 (with `MpvDoviBuildCapability` gating for DoVi P5), and
 /// macOS/Linux native HDR, plus safe fallback to `libmpv`.
@@ -785,48 +787,19 @@ class FiraPlaybackBackendResolver {
     required String? colorMatrix,
     required bool activeSubtitleIsAss,
     FiraAndroidDisplayCapabilities? androidCapabilities,
-  }) {
-    if (!isAndroid ||
-        isOpticalDisc ||
-        alreadyHandedOff ||
-        activeSubtitleIsAss ||
-        mode != FiraPlaybackBackendMode.auto) {
-      return false;
-    }
-
-    final effectiveDvProfile =
-        (dolbyVisionProfile != null && dolbyVisionProfile > 0)
-        ? dolbyVisionProfile
-        : ((targetDolbyVisionProfile != null && targetDolbyVisionProfile > 0)
-              ? targetDolbyVisionProfile
-              : null);
-    final gamma = (videoGamma ?? '').trim().toLowerCase();
-    final matrix = (colorMatrix ?? '').trim().toLowerCase();
-    final isDv = effectiveDvProfile != null || matrix.contains('dolbyvision');
-    final isPq = gamma == 'pq' || gamma == 'smpte2084';
-    final isHlg = gamma == 'hlg' || gamma == 'arib-std-b67';
-
-    if (!isDv && !isPq && !isHlg) {
-      return false;
-    }
-
-    final caps = androidCapabilities ?? _cachedAndroidCapabilities;
-    if (caps == null || !caps.probed) {
-      return false;
-    }
-
-    if (isDv) {
-      return effectiveDvProfile != null &&
-          caps.supportsNativeDolbyVisionProfile(effectiveDvProfile);
-    }
-
-    if (isHlg) {
-      return caps.supportsNativeHlg || caps.supportsNativeHdr10;
-    }
-
-    // PQ / HDR10 / HDR10+
-    return caps.supportsNativeHdr10;
-  }
+  }) => _shouldAutoEscalateAndroidToMedia3Part(
+    mode: mode,
+    isAndroid: isAndroid,
+    isOpticalDisc: isOpticalDisc,
+    alreadyHandedOff: alreadyHandedOff,
+    dolbyVisionProfile: dolbyVisionProfile,
+    targetDolbyVisionProfile: targetDolbyVisionProfile,
+    dolbyVisionCompatId: dolbyVisionCompatId,
+    videoGamma: videoGamma,
+    colorMatrix: colorMatrix,
+    activeSubtitleIsAss: activeSubtitleIsAss,
+    androidCapabilities: androidCapabilities,
+  );
 
   /// Evaluates whether a live Android `libmpvTexture` session in `auto` mode
   /// should escalate to Tier 2 `androidMpvHdr10`, returning a structured
@@ -847,67 +820,16 @@ class FiraPlaybackBackendResolver {
     bool media3BlockedByOpticalOrAss = false,
     FiraAndroidDisplayCapabilities? androidCapabilities,
     MpvDoviBuildCapability? doviBuildCapability,
-  }) {
-    final effectiveCap = doviBuildCapability ?? MpvDoviCapabilityProbe.cached;
-    if (!isAndroid || alreadyHandedOff || mode != FiraPlaybackBackendMode.auto) {
-      return FiraPlaybackRoutingDecision(
-        kernel: FiraActivePlaybackKernel.libmpvTexture,
-        reason: 'Android Tier 2 escalation ineligible for current mode/platform',
-        doviBuildCapability: effectiveCap,
-      );
-    }
-    final effectiveDvProfile =
-        (dolbyVisionProfile != null && dolbyVisionProfile > 0)
-        ? dolbyVisionProfile
-        : ((targetDolbyVisionProfile != null && targetDolbyVisionProfile > 0)
-              ? targetDolbyVisionProfile
-              : null);
-    if (effectiveDvProfile == null) {
-      return FiraPlaybackRoutingDecision(
-        kernel: FiraActivePlaybackKernel.libmpvTexture,
-        reason: 'No Dolby Vision profile detected for Tier 2 escalation',
-        doviBuildCapability: effectiveCap,
-      );
-    }
-    final caps = androidCapabilities ?? _cachedAndroidCapabilities;
-    if (caps == null || !caps.probed) {
-      return FiraPlaybackRoutingDecision(
-        kernel: FiraActivePlaybackKernel.libmpvTexture,
-        reason: 'Android display capabilities not yet probed',
-        doviBuildCapability: effectiveCap,
-      );
-    }
-    if (!media3BlockedByOpticalOrAss &&
-        caps.supportsNativeDolbyVisionProfile(effectiveDvProfile)) {
-      return FiraPlaybackRoutingDecision(
-        kernel: FiraActivePlaybackKernel.libmpvTexture,
-        reason:
-            'Media3 supports native Dolby Vision P$effectiveDvProfile; skip Tier 2 HDR10 escalation',
-        doviBuildCapability: effectiveCap,
-      );
-    }
-    final hdr10Display =
-        caps.displaySupportsHdr10 || caps.displaySupportsHdr10Plus;
-    if (effectiveDvProfile == 5) {
-      return _resolveAndroidDoviP5MpvHdr10Gate(
-        doviBuildCapability: effectiveCap,
-        hdr10Display: hdr10Display,
-      );
-    }
-    if (hdr10Display) {
-      return FiraPlaybackRoutingDecision(
-        kernel: FiraActivePlaybackKernel.androidMpvHdr10,
-        reason:
-            'Android Tier 2 libmpv HDR10 escalation approved for DV P$effectiveDvProfile base-layer HDR10 output',
-        doviBuildCapability: effectiveCap,
-      );
-    }
-    return FiraPlaybackRoutingDecision(
-      kernel: FiraActivePlaybackKernel.libmpvTexture,
-      reason: 'Android display does not report HDR10/HDR10+ support',
-      doviBuildCapability: effectiveCap,
-    );
-  }
+  }) => _evaluateAndroidMpvHdr10EscalationPart(
+    mode: mode,
+    isAndroid: isAndroid,
+    alreadyHandedOff: alreadyHandedOff,
+    dolbyVisionProfile: dolbyVisionProfile,
+    targetDolbyVisionProfile: targetDolbyVisionProfile,
+    media3BlockedByOpticalOrAss: media3BlockedByOpticalOrAss,
+    androidCapabilities: androidCapabilities,
+    doviBuildCapability: doviBuildCapability,
+  );
 
   /// Resolves whether a live Android `libmpvTexture` session in `auto` mode
   /// should escalate to Tier 2 `androidMpvHdr10` when Media3 lacks native DV
@@ -947,39 +869,17 @@ class FiraPlaybackBackendResolver {
     MpvDoviBuildCapability? doviBuildCapability,
     MethodChannel? capabilitiesChannel,
     Future<MpvDoviBuildCapability> Function()? doviCapabilityProbe,
-  }) async {
-    final caps = isAndroid
-        ? await probeAndroidCapabilities(
-            channel: capabilitiesChannel,
-            isAndroidOverride: true,
-          )
-        : null;
-    MpvDoviBuildCapability? effectiveDoviCap = doviBuildCapability;
-    if (isAndroid && effectiveDoviCap == null) {
-      if (doviCapabilityProbe != null) {
-        try {
-          effectiveDoviCap = await doviCapabilityProbe();
-        } catch (_) {
-          effectiveDoviCap = const MpvDoviBuildCapability.unknown();
-        }
-      } else {
-        effectiveDoviCap = await MpvDoviCapabilityProbe.query(
-          channel: capabilitiesChannel,
-          isAndroidOverride: true,
-        );
-      }
-    }
-    return evaluateAndroidMpvHdr10Escalation(
-      mode: mode,
-      isAndroid: isAndroid,
-      alreadyHandedOff: alreadyHandedOff,
-      dolbyVisionProfile: dolbyVisionProfile,
-      targetDolbyVisionProfile: targetDolbyVisionProfile,
-      media3BlockedByOpticalOrAss: media3BlockedByOpticalOrAss,
-      androidCapabilities: caps,
-      doviBuildCapability: effectiveDoviCap,
-    );
-  }
+  }) => _evaluateAndroidMpvHdr10EscalationAsyncPart(
+    mode: mode,
+    isAndroid: isAndroid,
+    alreadyHandedOff: alreadyHandedOff,
+    dolbyVisionProfile: dolbyVisionProfile,
+    targetDolbyVisionProfile: targetDolbyVisionProfile,
+    media3BlockedByOpticalOrAss: media3BlockedByOpticalOrAss,
+    doviBuildCapability: doviBuildCapability,
+    capabilitiesChannel: capabilitiesChannel,
+    doviCapabilityProbe: doviCapabilityProbe,
+  );
 
   /// Async wrapper that probes Android display capabilities and `libmpv` DoVi
   /// capability manifest before deciding whether to auto-escalate playback to
@@ -1020,34 +920,17 @@ class FiraPlaybackBackendResolver {
     required String? videoGamma,
     required String? colorMatrix,
     required DesktopHdrCapability? desktopCapabilities,
-  }) {
-    if (!isDesktop ||
-        isWindows ||
-        alreadyHandedOff ||
-        mode != FiraPlaybackBackendMode.auto) {
-      return false;
-    }
-    if (desktopCapabilities == null ||
-        !desktopCapabilities.supported ||
-        !desktopCapabilities.active) {
-      return false;
-    }
-    final effectiveDv = (dolbyVisionProfile != null && dolbyVisionProfile > 0)
-        ? dolbyVisionProfile
-        : ((targetDolbyVisionProfile != null && targetDolbyVisionProfile > 0)
-              ? targetDolbyVisionProfile
-              : null);
-    final gamma = (videoGamma ?? '').trim().toLowerCase();
-    final matrix = (colorMatrix ?? '').trim().toLowerCase();
-    final isHdrOrDv =
-        effectiveDv != null ||
-        matrix.contains('dolbyvision') ||
-        gamma == 'pq' ||
-        gamma == 'smpte2084' ||
-        gamma == 'hlg' ||
-        gamma == 'arib-std-b67';
-    return isHdrOrDv;
-  }
+  }) => _shouldAutoEscalateDesktopToNativeHdrPart(
+    mode: mode,
+    isDesktop: isDesktop,
+    isWindows: isWindows,
+    alreadyHandedOff: alreadyHandedOff,
+    dolbyVisionProfile: dolbyVisionProfile,
+    targetDolbyVisionProfile: targetDolbyVisionProfile,
+    videoGamma: videoGamma,
+    colorMatrix: colorMatrix,
+    desktopCapabilities: desktopCapabilities,
+  );
 
   /// Async wrapper that queries macOS EDR / Linux Wayland HDR capability before
   /// deciding whether to auto-escalate a post-open HDR/DV stream to `pcNativeHdrMpv`.
@@ -1062,39 +945,18 @@ class FiraPlaybackBackendResolver {
     required String? colorMatrix,
     Future<DesktopHdrCapability> Function()? desktopHdrProbe,
     MethodChannel? desktopHdrChannel,
-  }) async {
-    if (!isDesktop ||
-        isWindows ||
-        alreadyHandedOff ||
-        mode != FiraPlaybackBackendMode.auto) {
-      return false;
-    }
-    DesktopHdrCapability cap;
-    if (desktopHdrProbe != null) {
-      try {
-        cap = await desktopHdrProbe();
-      } catch (_) {
-        cap = const DesktopHdrCapability();
-      }
-    } else {
-      cap = await PcNativeHdrSurfaceController(
-        channel: desktopHdrChannel,
-        isWindowsOverride: false,
-        isDesktopOverride: true,
-      ).queryHdrCapability();
-    }
-    return shouldAutoEscalateDesktopToNativeHdr(
-      mode: mode,
-      isDesktop: isDesktop,
-      isWindows: isWindows,
-      alreadyHandedOff: alreadyHandedOff,
-      dolbyVisionProfile: dolbyVisionProfile,
-      targetDolbyVisionProfile: targetDolbyVisionProfile,
-      videoGamma: videoGamma,
-      colorMatrix: colorMatrix,
-      desktopCapabilities: cap,
-    );
-  }
+  }) => _shouldAutoEscalateDesktopToNativeHdrAsyncPart(
+    mode: mode,
+    isDesktop: isDesktop,
+    isWindows: isWindows,
+    alreadyHandedOff: alreadyHandedOff,
+    dolbyVisionProfile: dolbyVisionProfile,
+    targetDolbyVisionProfile: targetDolbyVisionProfile,
+    videoGamma: videoGamma,
+    colorMatrix: colorMatrix,
+    desktopHdrProbe: desktopHdrProbe,
+    desktopHdrChannel: desktopHdrChannel,
+  );
 
   /// Async wrapper that probes Android hardware capabilities before deciding
   /// whether to auto-escalate playback to Media3.
@@ -1110,153 +972,17 @@ class FiraPlaybackBackendResolver {
     required String? colorMatrix,
     required bool activeSubtitleIsAss,
     MethodChannel? capabilitiesChannel,
-  }) async {
-    final caps = isAndroid
-        ? await probeAndroidCapabilities(
-            channel: capabilitiesChannel,
-            isAndroidOverride: true,
-          )
-        : null;
-    return shouldAutoEscalateAndroidToMedia3(
-      mode: mode,
-      isAndroid: isAndroid,
-      isOpticalDisc: isOpticalDisc,
-      alreadyHandedOff: alreadyHandedOff,
-      dolbyVisionProfile: dolbyVisionProfile,
-      targetDolbyVisionProfile: targetDolbyVisionProfile,
-      dolbyVisionCompatId: dolbyVisionCompatId,
-      videoGamma: videoGamma,
-      colorMatrix: colorMatrix,
-      activeSubtitleIsAss: activeSubtitleIsAss,
-      androidCapabilities: caps,
-    );
-  }
-}
-
-/// Captures play/pause intent, active audio track, and subtitle state (including
-/// explicit "Subtitles Off" and external URI tracks) before a live kernel handoff
-/// (`libmpv` ↔ `Android Media3`) so track selection never resets on switch or fallback.
-@immutable
-class FiraKernelHandoffPlan {
-  const FiraKernelHandoffPlan({
-    required this.shouldAutoPlay,
-    this.subtitleExplicitlyOff = false,
-    this.preservedSubtitleTrack,
-    this.preservedAudioTrack,
-    this.media3InitialAudioIndex,
-    this.media3InitialSubtitleIndex,
-    this.media3ExternalSubUri,
-  });
-
-  final bool shouldAutoPlay;
-  final bool subtitleExplicitlyOff;
-  final SubtitleTrack? preservedSubtitleTrack;
-  final AudioTrack? preservedAudioTrack;
-  final int? media3InitialAudioIndex;
-  final int? media3InitialSubtitleIndex;
-  final String? media3ExternalSubUri;
-
-  /// True when post-switch track state should supersede auto track preference restoration.
-  bool get overridesAutoTrackPreferences =>
-      subtitleExplicitlyOff ||
-      preservedSubtitleTrack != null ||
-      preservedAudioTrack != null;
-
-  factory FiraKernelHandoffPlan.capture({
-    required bool isPlaying,
-    required bool isBuffering,
-    required bool desiredPlaying,
-    required Track activeTrack,
-    required Tracks availableTracks,
-    required bool userChangedAudio,
-    required bool userChangedSubtitle,
-    SubtitleTrack? explicitPendingSubtitle,
-    int? fallbackInitialAudioIndex,
-    int? fallbackInitialSubtitleIndex,
-  }) {
-    final shouldAutoPlay = resolveBackendSwitchAutoPlay(
-      isPlaying: isPlaying,
-      isBuffering: isBuffering,
-      desiredPlaying: desiredPlaying,
-    );
-
-    final activeSub = activeTrack.subtitle;
-    final activeAudio = activeTrack.audio;
-
-    final subtitleExplicitlyOff =
-        explicitPendingSubtitle?.id == 'no' ||
-        (explicitPendingSubtitle == null &&
-            activeSub.id == 'no' &&
-            (userChangedSubtitle || fallbackInitialSubtitleIndex == -1));
-
-    SubtitleTrack? preservedSubtitle;
-    if (explicitPendingSubtitle != null) {
-      preservedSubtitle = explicitPendingSubtitle;
-    } else if (subtitleExplicitlyOff) {
-      preservedSubtitle = SubtitleTrack.no();
-    } else if (activeSub.id.isNotEmpty &&
-        activeSub.id != 'auto' &&
-        activeSub.id != 'no') {
-      preservedSubtitle = activeSub;
-    }
-
-    final preservedAudio =
-        (activeAudio.id.isNotEmpty &&
-            activeAudio.id != 'auto' &&
-            activeAudio.id != 'no')
-        ? activeAudio
-        : null;
-
-    final selectableAudio = availableTracks.audio
-        .where((t) => t.id.isNotEmpty && t.id != 'auto' && t.id != 'no')
-        .toList(growable: false);
-    final selectableEmbeddedSubs = availableTracks.subtitle
-        .where(
-          (t) =>
-              t.id.isNotEmpty &&
-              t.id != 'auto' &&
-              t.id != 'no' &&
-              !t.uri,
-        )
-        .toList(growable: false);
-
-    int? media3AudioIndex;
-    if (preservedAudio != null) {
-      final idx = selectableAudio.indexWhere((t) => t.id == preservedAudio.id);
-      if (idx >= 0) {
-        media3AudioIndex = idx;
-      }
-    } else if (!userChangedAudio) {
-      media3AudioIndex = fallbackInitialAudioIndex;
-    }
-
-    int? media3SubIndex;
-    String? media3ExtUri;
-    if (subtitleExplicitlyOff) {
-      media3SubIndex = -1;
-    } else if (preservedSubtitle != null) {
-      if (preservedSubtitle.uri) {
-        media3ExtUri = preservedSubtitle.id;
-      } else {
-        final idx = selectableEmbeddedSubs.indexWhere(
-          (t) => t.id == preservedSubtitle!.id,
-        );
-        if (idx >= 0) {
-          media3SubIndex = idx;
-        }
-      }
-    } else if (!userChangedSubtitle) {
-      media3SubIndex = fallbackInitialSubtitleIndex;
-    }
-
-    return FiraKernelHandoffPlan(
-      shouldAutoPlay: shouldAutoPlay,
-      subtitleExplicitlyOff: subtitleExplicitlyOff,
-      preservedSubtitleTrack: preservedSubtitle,
-      preservedAudioTrack: preservedAudio,
-      media3InitialAudioIndex: media3AudioIndex,
-      media3InitialSubtitleIndex: media3SubIndex,
-      media3ExternalSubUri: media3ExtUri,
-    );
-  }
+  }) => _shouldAutoEscalateAndroidToMedia3AsyncPart(
+    mode: mode,
+    isAndroid: isAndroid,
+    isOpticalDisc: isOpticalDisc,
+    alreadyHandedOff: alreadyHandedOff,
+    dolbyVisionProfile: dolbyVisionProfile,
+    targetDolbyVisionProfile: targetDolbyVisionProfile,
+    dolbyVisionCompatId: dolbyVisionCompatId,
+    videoGamma: videoGamma,
+    colorMatrix: colorMatrix,
+    activeSubtitleIsAss: activeSubtitleIsAss,
+    capabilitiesChannel: capabilitiesChannel,
+  );
 }

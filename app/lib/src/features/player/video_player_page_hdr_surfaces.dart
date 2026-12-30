@@ -65,6 +65,67 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
   bool get _usesNativeUnderlay =>
       _isMedia3Active || _isPcNativeHdrActive || _isAndroidMpvHdrActive;
 
+  MpvDoviBuildCapability? get _effectiveDoviBuildCapability =>
+      _hdrSurfaces.doviBuildCapability ??
+      _sessionController.session.backend.doviBuildCapability ??
+      MpvDoviCapabilityProbe.cached;
+
+  FiraPlaybackRoutingDecision? get _activeDoviRoutingDecision =>
+      _sessionController.session.backend.routingDecision;
+
+  DoviP5FixOutcome? get _activeDoviP5FixOutcome =>
+      _sessionController.session.backend.doviP5FixOutcome;
+
+  DoviP5MitigationTier? get _activeDoviP5MitigationTier =>
+      _sessionController.session.backend.activeDoviP5MitigationTier;
+
+  bool? get _isExperimentalDoviCompatibilityAttempt {
+    final decision = _activeDoviRoutingDecision;
+    if (decision == null) return null;
+    if (decision.isExperimentalCompatibilityAttempt) return true;
+    if (decision.doviP5Confidence != DoviP5OutputConfidence.notApplicable) {
+      return false;
+    }
+    return null;
+  }
+
+  Future<MpvDoviBuildCapability?> _ensureDoviBuildCapability() async {
+    final existing = _hdrSurfaces.doviBuildCapability;
+    if (existing != null && existing.manifestPresent) return existing;
+    if (!kIsWeb && Platform.isAndroid) {
+      final probed = await MpvDoviCapabilityProbe.query();
+      _hdrSurfaces.doviBuildCapability = probed;
+      return probed;
+    }
+    return existing ?? MpvDoviCapabilityProbe.cached;
+  }
+
+  void _recordDoviRoutingDecision(
+    FiraPlaybackRoutingDecision decision, {
+    int? sessionGen,
+  }) {
+    if (decision.doviBuildCapability != null) {
+      _hdrSurfaces.doviBuildCapability = decision.doviBuildCapability;
+    }
+    _sessionController.recordRoutingDecision(
+      sessionGen ?? _sessionController.generation,
+      decision,
+    );
+  }
+
+  void _recordDoviP5FixOutcome(
+    DoviP5FixOutcome? outcome, {
+    int? sessionGen,
+  }) {
+    if (outcome?.buildCapability != null) {
+      _hdrSurfaces.doviBuildCapability = outcome!.buildCapability;
+    }
+    _sessionController.recordDoviP5FixOutcome(
+      sessionGen ?? _sessionController.generation,
+      outcome,
+    );
+  }
+
   bool get _hasLiveOrTargetHdrHint {
     if (_telemetryVN.value.dolbyVisionProfile != null ||
         widget.target.dolbyVisionProfile != null) {
@@ -323,7 +384,8 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
       await _disposeAndroidMpvHdrOnly();
       return false;
     }
-    _hdrSurfaces.doviBuildCapability ??= await MpvDoviCapabilityProbe.query();
+    _hdrSurfaces.doviBuildCapability =
+        await _ensureDoviBuildCapability() ?? _hdrSurfaces.doviBuildCapability;
     _update(() => _activeKernel = FiraActivePlaybackKernel.androidMpvHdr10);
     unawaited(
       AppDiagnosticLog.instance.info(

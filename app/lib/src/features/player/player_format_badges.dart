@@ -12,6 +12,9 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
+import 'dovi_p5_mpv_applier.dart';
+import 'mpv_dovi_build_capability.dart';
+import 'playback_backend_types.dart';
 import 'player_dv_badges.dart';
 import 'player_engine.dart';
 
@@ -50,13 +53,19 @@ List<FiraMediaFormatBadge> detectPlayerMediaFormatBadges({
   int? videoHeight,
   String? mediaTitle,
   int? dolbyVisionCompatId,
+  MpvDoviBuildCapability? doviBuildCapability,
+  DoviP5MitigationTier? doviP5MitigationTier,
+  DoviP5FixOutcome? doviP5FixOutcome,
+  FiraPlaybackRoutingDecision? routingDecision,
+  bool? isExperimentalCompatibilityAttempt,
 }) {
   final badges = <FiraMediaFormatBadge>[];
   final w = videoWidth ?? telemetry.videoWidth ?? videoParams.dw ?? 0;
   final h = videoHeight ?? telemetry.videoHeight ?? videoParams.dh ?? 0;
 
   // 1. Dynamic Range: Dolby Vision (+ explicit profile P5/P7/P8.1/P8.4/P10) /
-  //    HDR10 / HLG / SDR + explicit output path (`Native DV` / `HDR10` / `HLG` / `Tone-Mapped SDR`)
+  //    HDR10 / HLG / SDR + explicit output path (`Native DV` / `HDR10` / `HLG` / `Tone-Mapped SDR`
+  //    or granular DoVi P5 mitigation/verification tier badge)
   final gamma = (telemetry.videoGamma ?? videoParams.gamma ?? '').toLowerCase();
   final primaries = (telemetry.videoPrimaries ?? videoParams.primaries ?? '')
       .toLowerCase();
@@ -83,6 +92,11 @@ List<FiraMediaFormatBadge> detectPlayerMediaFormatBadges({
     videoParams: videoParams,
     activeTrack: activeTrack,
     dvProfileLabel: dvProfileLabel,
+    doviBuildCapability: doviBuildCapability,
+    doviP5MitigationTier: doviP5MitigationTier,
+    doviP5FixOutcome: doviP5FixOutcome,
+    routingDecision: routingDecision,
+    isExperimentalCompatibilityAttempt: isExperimentalCompatibilityAttempt,
   );
 
   if (isDv) {
@@ -102,15 +116,22 @@ List<FiraMediaFormatBadge> detectPlayerMediaFormatBadges({
       );
     }
     if (outputPath != null) {
+      final isPlatformNativeBadge =
+          outputPath == 'Native DV' ||
+          outputPath == kDoviP5BadgePlatformNative;
+      final isNeutralOutputBadge =
+          outputPath == 'Tone-Mapped SDR' ||
+          outputPath.startsWith('Unverified') ||
+          outputPath.startsWith('Experimental') ||
+          outputPath.contains('unverified');
       badges.add(
         FiraMediaFormatBadge(
           label: outputPath,
-          tone: outputPath == 'Native DV'
+          tone: isPlatformNativeBadge
               ? FiraFormatBadgeTone.dolbyVision
-              : (outputPath == 'Tone-Mapped SDR' ||
-                      outputPath.startsWith('Unverified')
-                  ? FiraFormatBadgeTone.neutral
-                  : FiraFormatBadgeTone.hdr),
+              : (isNeutralOutputBadge
+                    ? FiraFormatBadgeTone.neutral
+                    : FiraFormatBadgeTone.hdr),
         ),
       );
     }
@@ -313,6 +334,11 @@ class PlayerLiveSpecStrip extends StatelessWidget {
     required this.videoHeight,
     required this.videoParams,
     required this.activeTrack,
+    this.doviBuildCapability,
+    this.doviP5MitigationTier,
+    this.doviP5FixOutcome,
+    this.routingDecision,
+    this.isExperimentalCompatibilityAttempt,
   });
 
   final ValueListenable<FiraLivePlaybackTelemetry> telemetryListenable;
@@ -320,6 +346,11 @@ class PlayerLiveSpecStrip extends StatelessWidget {
   final int? videoHeight;
   final VideoParams videoParams;
   final Track activeTrack;
+  final MpvDoviBuildCapability? doviBuildCapability;
+  final DoviP5MitigationTier? doviP5MitigationTier;
+  final DoviP5FixOutcome? doviP5FixOutcome;
+  final FiraPlaybackRoutingDecision? routingDecision;
+  final bool? isExperimentalCompatibilityAttempt;
 
   static String _shortCodec(String? raw) {
     if (raw == null || raw.trim().isEmpty) return '';
@@ -379,12 +410,21 @@ class PlayerLiveSpecStrip extends StatelessWidget {
           activeTrack: activeTrack,
           videoWidth: videoWidth,
           videoHeight: videoHeight,
+          doviBuildCapability: doviBuildCapability,
+          doviP5MitigationTier: doviP5MitigationTier,
+          doviP5FixOutcome: doviP5FixOutcome,
+          routingDecision: routingDecision,
+          isExperimentalCompatibilityAttempt:
+              isExperimentalCompatibilityAttempt,
         );
         for (final fb in formatBadges) {
           if (fb.tone == FiraFormatBadgeTone.dolbyVision ||
               fb.tone == FiraFormatBadgeTone.hdr ||
               fb.tone == FiraFormatBadgeTone.audioImmersive ||
-              fb.label == 'Tone-Mapped SDR') {
+              fb.label == 'Tone-Mapped SDR' ||
+              fb.label.startsWith('Unverified') ||
+              fb.label.startsWith('Experimental') ||
+              fb.label.contains('libdovi')) {
             if (!pills.any((p) => p.label == fb.label) &&
                 fb.label != '4K UHD') {
               pills.add(fb);

@@ -74,20 +74,40 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         _teardown.isDisposed ||
         !mounted ||
         !_sessionController.isCurrentGeneration(gen);
-    final desired = await FiraPlaybackBackendResolver.resolveInitialKernelAsync(
-      mode: engineSettings.playbackBackendMode,
-      isAndroid: !kIsWeb && Platform.isAndroid,
-      isDesktop: PcNativeHdrSurfaceController.isDesktopPlatform,
-      title: widget.target.title,
-      uri: widget.target.uri,
-      container: widget.target.container,
-      opticalDisc: widget.opticalDisc,
-      externalSubtitles: _mergedExternalSubtitles,
-      dolbyVisionProfile: widget.target.dolbyVisionProfile,
-      dolbyVisionCompatId: widget.target.dolbyVisionCompatId,
-      autoWindowsHdr: engineSettings.autoWindowsHdr,
-    );
+    final doviCap = await _ensureDoviBuildCapability();
     if (isStale()) return false;
+    final decision =
+        await FiraPlaybackBackendResolver.resolveInitialKernelDecisionAsync(
+          mode: engineSettings.playbackBackendMode,
+          isAndroid: !kIsWeb && Platform.isAndroid,
+          isDesktop: PcNativeHdrSurfaceController.isDesktopPlatform,
+          title: widget.target.title,
+          uri: widget.target.uri,
+          container: widget.target.container,
+          opticalDisc: widget.opticalDisc,
+          externalSubtitles: _mergedExternalSubtitles,
+          dolbyVisionProfile: widget.target.dolbyVisionProfile,
+          dolbyVisionCompatId: widget.target.dolbyVisionCompatId,
+          autoWindowsHdr: engineSettings.autoWindowsHdr,
+          doviBuildCapability: doviCap,
+        );
+    if (isStale()) return false;
+    _recordDoviRoutingDecision(decision, sessionGen: gen);
+    if (decision.blockedByMissingLibdoviCapability ||
+        decision.isExperimentalCompatibilityAttempt) {
+      unawaited(
+        AppDiagnosticLog.instance.info(
+          'Player',
+          'DoVi routing decision: kernel=${decision.kernel.name}, '
+              'confidence=${decision.doviP5Confidence.name}, '
+              'tier=${decision.mitigationTier.diagnosticTag}, '
+              'experimental=${decision.isExperimentalCompatibilityAttempt}, '
+              'blockedMissingLibdovi=${decision.blockedByMissingLibdoviCapability} '
+              '(${decision.reason})',
+        ),
+      );
+    }
+    final desired = decision.kernel;
     final isWinAutoHdr = !kIsWeb && Platform.isWindows && engineSettings.autoWindowsHdr;
     if (isWinAutoHdr &&
         (widget.target.dolbyVisionProfile != null ||
@@ -430,15 +450,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
         if (isStale() || !mounted) return;
         _telemetryVN.value = snap;
         if (_startupBadgesVN.value.isEmpty) {
-          final badges = detectPlayerMediaFormatBadges(
-            telemetry: snap,
-            videoParams: _videoParams,
-            activeTrack: _activeTrack,
-            videoWidth: _videoWidth,
-            videoHeight: _videoHeight,
-            mediaTitle: widget.target.title,
-            dolbyVisionCompatId: widget.target.dolbyVisionCompatId,
-          );
+          final badges = _detectCurrentMediaFormatBadges(snap);
           if (badges.isNotEmpty) {
             _startupBadgesVN.value = badges;
             _startupBadgesVisibleVN.value = true;
@@ -495,6 +507,7 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
     FiraActivePlaybackKernel nextKernel, {
     String? reason,
     SubtitleTrack? pendingSubtitleTrack,
+    FiraPlaybackRoutingDecision? routingDecision,
   }) async {
     if (_teardown.isDisposed ||
         !mounted ||
@@ -536,7 +549,11 @@ extension _VideoPlayerNativeBackend on _VideoPlayerPageState {
     final gen = _sessionController.beginKernelSwitch(
       targetKernel: nextKernel,
       reason: reason ?? 'kernel_${nextKernel.name}',
+      routingDecision: routingDecision,
     );
+    if (routingDecision?.doviBuildCapability != null) {
+      _hdrSurfaces.doviBuildCapability = routingDecision!.doviBuildCapability;
+    }
     bool isStale() =>
         _teardown.isDisposed ||
         !mounted ||

@@ -200,6 +200,18 @@ class DoviP5ProbeStepView extends StatelessWidget {
               ),
           ];
 
+    final (String manifestStatusTag, FiraMetaTagTone manifestStatusTone) =
+        cap.hasVerifiedDoviP5Output
+        ? ('Verified DoVi P5', FiraMetaTagTone.success)
+        : (cap.hasRuntimeVerifiedDoviRpu
+              ? ('Runtime RPU', FiraMetaTagTone.accent)
+              : (cap.hasBuildTimeLibdoviPath
+                    ? ('libdovi (build only)', FiraMetaTagTone.neutral)
+                    : (cap.hasLibplaceboDovi
+                          ? ('PL_HAVE_DOVI', FiraMetaTagTone.neutral)
+                          : (cap.schema, FiraMetaTagTone.neutral))));
+    final routingDecision = env.routingDecision;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -210,6 +222,10 @@ class DoviP5ProbeStepView extends StatelessWidget {
               SettingsCardHeader(
                 icon: Icons.alt_route_rounded,
                 title: l10n.doviWizardResolvedRouteTitle,
+                subtitle: routingDecision?.isExperimentalCompatibilityAttempt ==
+                        true
+                    ? routingDecision!.reason
+                    : null,
                 trailing: FiraMetaTag(
                   label: env.resolvedKernel.shortTag,
                   tone:
@@ -257,13 +273,11 @@ class DoviP5ProbeStepView extends StatelessWidget {
               SettingsCardHeader(
                 icon: Icons.memory_rounded,
                 title: l10n.doviWizardManifestSectionTitle,
+                subtitle: cap.statusSummary,
                 trailing: FiraMetaTag(
-                  label: cap.hasVerifiedLibdoviRpu
-                      ? 'libdovi RPU'
-                      : (cap.hasLibplaceboDovi ? 'PL_HAVE_DOVI' : cap.schema),
-                  tone: cap.hasVerifiedLibdoviRpu
-                      ? FiraMetaTagTone.success
-                      : FiraMetaTagTone.neutral,
+                  key: const Key('dovi_wizard_manifest_status_tag'),
+                  label: manifestStatusTag,
+                  tone: manifestStatusTone,
                 ),
               ),
               const SizedBox(height: FiraSpacing.md),

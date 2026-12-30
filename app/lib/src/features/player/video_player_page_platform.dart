@@ -49,6 +49,7 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
       _androidDv5FixApplied = false;
       _v042.doviGpuNextFallbackVerified = false;
       _initialVideoProbeRan = false;
+      _recordDoviP5FixOutcome(null);
       if (ref.read(playerEngineSettingsProvider).hwdecMode !=
           FiraHwdecMode.software) {
         _hwdecWatcher.setSuppressed(false);
@@ -623,6 +624,12 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
                   streamInfo: _playbackStreamInfo,
                   versionLabel: widget.target.title,
                   qualityPreset: _qualityPreset,
+                  doviBuildCapability: _effectiveDoviBuildCapability,
+                  doviP5MitigationTier: _activeDoviP5MitigationTier,
+                  doviP5FixOutcome: _activeDoviP5FixOutcome,
+                  routingDecision: _activeDoviRoutingDecision,
+                  isExperimentalCompatibilityAttempt:
+                      _isExperimentalDoviCompatibilityAttempt,
                   speed: _speedBoostActive ? _boostRate : _speed,
                   volume: _volumeVN.value,
                   position: _positionVN.value,
@@ -728,6 +735,63 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
     _handleHwdecObservation(snapshot.hwdecCurrent, videoReady: (_videoWidth ?? 0) > 0);
   }
 
+  Widget _buildLiveSpecStrip() => PlayerLiveSpecStrip(
+    telemetryListenable: _telemetryVN,
+    videoWidth: _videoWidth,
+    videoHeight: _videoHeight,
+    videoParams: _videoParams,
+    activeTrack: _activeTrack,
+    doviBuildCapability: _effectiveDoviBuildCapability,
+    doviP5MitigationTier: _activeDoviP5MitigationTier,
+    doviP5FixOutcome: _activeDoviP5FixOutcome,
+    routingDecision: _activeDoviRoutingDecision,
+    isExperimentalCompatibilityAttempt: _isExperimentalDoviCompatibilityAttempt,
+  );
+
+  FiraDolbyVisionBadgeInfo _resolveCurrentDolbyVisionBadgeInfo(
+    FiraLivePlaybackTelemetry snapshot,
+  ) {
+    final dvProfileLabel = parseDolbyVisionProfileLabel(
+      dolbyVisionProfile:
+          snapshot.dolbyVisionProfile ?? _activeDoviP5FixOutcome?.resolvedProfile,
+      dolbyVisionCompatId: widget.target.dolbyVisionCompatId,
+      videoCodec: snapshot.videoCodec ?? _activeTrack.video.codec,
+      videoCodecDesc: snapshot.videoCodecDesc,
+      videoTitle: _activeTrack.video.title,
+      colorMatrix: snapshot.colorMatrix ?? _videoParams.colormatrix,
+      videoGamma: snapshot.videoGamma ?? _videoParams.gamma,
+      mediaTitle: widget.target.title,
+    );
+    return resolveDolbyVisionBadgeInfo(
+      telemetry: snapshot,
+      videoParams: _videoParams,
+      activeTrack: _activeTrack,
+      dvProfileLabel: dvProfileLabel,
+      doviBuildCapability: _effectiveDoviBuildCapability,
+      doviP5MitigationTier: _activeDoviP5MitigationTier,
+      doviP5FixOutcome: _activeDoviP5FixOutcome,
+      routingDecision: _activeDoviRoutingDecision,
+      isExperimentalCompatibilityAttempt: _isExperimentalDoviCompatibilityAttempt,
+    );
+  }
+
+  List<FiraMediaFormatBadge> _detectCurrentMediaFormatBadges(
+    FiraLivePlaybackTelemetry snapshot,
+  ) => detectPlayerMediaFormatBadges(
+    telemetry: snapshot,
+    videoParams: _videoParams,
+    activeTrack: _activeTrack,
+    videoWidth: _videoWidth,
+    videoHeight: _videoHeight,
+    mediaTitle: widget.target.title,
+    dolbyVisionCompatId: widget.target.dolbyVisionCompatId,
+    doviBuildCapability: _effectiveDoviBuildCapability,
+    doviP5MitigationTier: _activeDoviP5MitigationTier,
+    doviP5FixOutcome: _activeDoviP5FixOutcome,
+    routingDecision: _activeDoviRoutingDecision,
+    isExperimentalCompatibilityAttempt: _isExperimentalDoviCompatibilityAttempt,
+  );
+
   Future<void> _refreshStartupFormatBadges({int? sessionGen}) async {
     final gen = sessionGen ?? _sessionController.generation;
     if (_teardown.isDisposed ||
@@ -750,15 +814,20 @@ extension _VideoPlayerPlatformWiring on _VideoPlayerPageState {
       unawaited(_configureDesktopRenderApiHdrForCurrentVideo(sessionGen: gen));
     }
     _handleHwdecObservation(snapshot.hwdecCurrent, videoReady: (_videoWidth ?? 0) > 0);
-    final badges = detectPlayerMediaFormatBadges(
-      telemetry: snapshot,
-      videoParams: _videoParams,
-      activeTrack: _activeTrack,
-      videoWidth: _videoWidth,
-      videoHeight: _videoHeight,
-      mediaTitle: widget.target.title,
-      dolbyVisionCompatId: widget.target.dolbyVisionCompatId,
-    );
+    final dvBadgeInfo = _resolveCurrentDolbyVisionBadgeInfo(snapshot);
+    if (dvBadgeInfo.isDolbyVision && dvBadgeInfo.profileLabel == 'P5') {
+      unawaited(
+        AppDiagnosticLog.instance.info(
+          'Player',
+          'DoVi P5 badge resolved: status="${dvBadgeInfo.detailedStatusLabel}", '
+              'tier=${dvBadgeInfo.mitigationTier.diagnosticTag}, '
+              'verification=${dvBadgeInfo.verificationLevel.name}, '
+              'experimental=${dvBadgeInfo.isExperimental}, '
+              'verifiedOutput=${dvBadgeInfo.isVerifiedOutput}',
+        ),
+      );
+    }
+    final badges = _detectCurrentMediaFormatBadges(snapshot);
     if (badges.isEmpty) return;
     _startupBadgesVN.value = badges;
     _startupBadgesVisibleVN.value = true;

@@ -9,6 +9,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../../bridge/fira_core_service.dart';
+import 'dovi_p5_mpv_applier.dart';
 import 'playback_backend_types.dart';
 import 'playback_session.dart';
 import 'player_cinema_drawers.dart';
@@ -93,6 +94,7 @@ class PlaybackSessionController extends ChangeNotifier {
           lifecycleState: PlaybackBackendLifecycleState.opening,
           firstFrameRendered: false,
           clearError: true,
+          clearDoviP5FixOutcome: true,
         ),
         playback: _session.playback.copyWith(clearError: true, completed: false),
       ),
@@ -105,6 +107,7 @@ class PlaybackSessionController extends ChangeNotifier {
     required FiraActivePlaybackKernel targetKernel,
     String reason = 'kernel_switch',
     bool markHandedOff = true,
+    FiraPlaybackRoutingDecision? routingDecision,
   }) {
     if (_disposed) return generation;
     final nextId = _session.id.next(tag: reason);
@@ -117,10 +120,38 @@ class PlaybackSessionController extends ChangeNotifier {
           switchingKernel: true,
           kernelHandedOff: markHandedOff ? true : _session.backend.kernelHandedOff,
           clearError: true,
+          routingDecision: routingDecision,
+          clearDoviP5FixOutcome: true,
         ),
       ),
     );
     return nextId.generation;
+  }
+
+  /// Records the latest backend routing decision (including DoVi P5 confidence,
+  /// capability gating, and experimental compatibility flag) if [gen] is current.
+  bool recordRoutingDecision(int gen, FiraPlaybackRoutingDecision decision) {
+    if (!isCurrentGeneration(gen)) return false;
+    _commit(
+      _session.copyWith(
+        backend: _session.backend.copyWith(routingDecision: decision),
+      ),
+    );
+    return true;
+  }
+
+  /// Records or clears the active post-open DoVi P5 remediation outcome if [gen]
+  /// is still current.
+  bool recordDoviP5FixOutcome(int gen, DoviP5FixOutcome? outcome) {
+    if (!isCurrentGeneration(gen)) return false;
+    _commit(
+      _session.copyWith(
+        backend: outcome == null
+            ? _session.backend.copyWith(clearDoviP5FixOutcome: true)
+            : _session.backend.copyWith(doviP5FixOutcome: outcome),
+      ),
+    );
+    return true;
   }
 
   /// Completes a kernel switch if [gen] is still current.
@@ -232,6 +263,10 @@ class PlaybackSessionController extends ChangeNotifier {
     _commit(
       _session.copyWith(
         id: nextId,
+        backend: _session.backend.copyWith(
+          clearRoutingDecision: true,
+          clearDoviP5FixOutcome: true,
+        ),
         recovery: _session.recovery.copyWith(
           switchingEpisode: true,
           lastRecoveryReason: reason,
@@ -323,6 +358,7 @@ class PlaybackSessionController extends ChangeNotifier {
           lifecycleState: PlaybackBackendLifecycleState.opening,
           firstFrameRendered: false,
           clearError: true,
+          clearDoviP5FixOutcome: true,
         ),
         recovery: _session.recovery.copyWith(
           recoveringFromError: true,

@@ -230,9 +230,9 @@ class DoviP5SelfCheckRunner extends ChangeNotifier {
           (desktopCap.active ||
               (settings.autoWindowsHdr && desktopCap.supported));
 
-      final FiraActivePlaybackKernel resolvedKernel;
+      final FiraPlaybackRoutingDecision routingDecision;
       if (platformInfo.isAndroid && probeAndroidCapabilitiesOverride != null) {
-        resolvedKernel = FiraPlaybackBackendResolver.resolveInitialKernel(
+        routingDecision = FiraPlaybackBackendResolver.resolveInitialKernelDecision(
           mode: settings.playbackBackendMode,
           isAndroid: true,
           isDesktop: false,
@@ -243,10 +243,11 @@ class DoviP5SelfCheckRunner extends ChangeNotifier {
           dolbyVisionProfile: 5,
           dolbyVisionCompatId: 0,
           androidCapabilities: androidCap,
+          doviBuildCapability: mpvCap,
         );
       } else {
-        resolvedKernel =
-            await FiraPlaybackBackendResolver.resolveInitialKernelAsync(
+        routingDecision =
+            await FiraPlaybackBackendResolver.resolveInitialKernelDecisionAsync(
               mode: settings.playbackBackendMode,
               isAndroid: platformInfo.isAndroid,
               isDesktop: platformInfo.isDesktop,
@@ -258,6 +259,8 @@ class DoviP5SelfCheckRunner extends ChangeNotifier {
               dolbyVisionProfile: 5,
               dolbyVisionCompatId: 0,
               autoWindowsHdr: settings.autoWindowsHdr,
+              doviBuildCapability: mpvCap,
+              doviCapabilityProbe: () async => mpvCap,
               windowsNativeHdrAvailable:
                   platformInfo.isWindows ? winNativeHdrAvailable : null,
               windowsNativeHdrProbe: platformInfo.isWindows
@@ -278,7 +281,8 @@ class DoviP5SelfCheckRunner extends ChangeNotifier {
         mpvBuildCapability: mpvCap,
         androidCapabilities: androidCap,
         desktopHdrCapability: desktopCap,
-        resolvedKernel: resolvedKernel,
+        resolvedKernel: routingDecision.kernel,
+        routingDecision: routingDecision,
         engineSettings: settings,
       );
       if (!_disposed) _environment = snapshot;

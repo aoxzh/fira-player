@@ -4,7 +4,10 @@ import 'dart:convert';
 import 'package:fira_player/src/bridge/fira_core_service.dart';
 import 'package:fira_player/src/bridge/fira_library_bridge_ext.dart';
 import 'package:fira_player/src/features/player/android_media3_engine.dart';
+import 'package:fira_player/src/features/player/dovi_p5_fallback_shader.dart';
+import 'package:fira_player/src/features/player/dovi_p5_mpv_applier.dart';
 import 'package:fira_player/src/features/player/external_subtitle_registry.dart';
+import 'package:fira_player/src/features/player/mpv_dovi_build_capability.dart';
 import 'package:fira_player/src/features/player/playback_backend.dart';
 import 'package:fira_player/src/features/player/playback_backend_types.dart';
 import 'package:fira_player/src/features/player/playback_recovery_controller.dart';
@@ -441,6 +444,93 @@ void main() {
         controller.dispose();
       },
     );
+
+    test(
+      'PlaybackSessionController tracks DoVi routing decision & fix outcome with generation guards and clears stale outcomes on kernel/episode switch',
+      () {
+        final controller = PlaybackSessionController.forTarget(
+          target: sampleTarget(),
+        );
+        final gen1 = controller.generation;
+        const buildCap = MpvDoviBuildCapability(
+          schema: 'fira.dovi-capability.v2',
+          manifestPresent: true,
+          buildSupportsDovi: true,
+          buildHasLibdoviSymbols: true,
+          rpuParserAvailable: true,
+        );
+        const gatedDecision = FiraPlaybackRoutingDecision(
+          kernel: FiraActivePlaybackKernel.libmpvTexture,
+          reason: 'missing libdovi',
+          doviP5Confidence:
+              DoviP5OutputConfidence.experimentalCompatibilityAttempt,
+          mitigationTier: DoviP5MitigationTier.unmitigatedFallback,
+          isExperimentalCompatibilityAttempt: true,
+          blockedByMissingLibdoviCapability: true,
+        );
+        expect(controller.recordRoutingDecision(gen1, gatedDecision), isTrue);
+        expect(
+          controller.session.backend.isExperimentalCompatibilityAttempt,
+          isTrue,
+        );
+        expect(
+          controller.session.backend.blockedByMissingLibdoviCapability,
+          isTrue,
+        );
+        expect(
+          controller.session.backend.activeDoviP5MitigationTier,
+          DoviP5MitigationTier.unmitigatedFallback,
+        );
+
+        const shaderOutcome = DoviP5FixOutcome(
+          result: DoviP5FixResult.portableGlslShader,
+          buildCapability: buildCap,
+          resolvedProfile: 5,
+          mitigationTier: DoviP5MitigationTier.experimentalStaticIptPqShader,
+        );
+        expect(controller.recordDoviP5FixOutcome(gen1, shaderOutcome), isTrue);
+        expect(
+          controller.session.backend.activeDoviP5MitigationTier,
+          DoviP5MitigationTier.experimentalStaticIptPqShader,
+        );
+        expect(controller.session.backend.doviBuildCapability, buildCap);
+
+        // Switching kernel clears stale fix outcome and adopts new routing decision
+        const hdr10Decision = FiraPlaybackRoutingDecision(
+          kernel: FiraActivePlaybackKernel.androidMpvHdr10,
+          reason: 'libdovi build path available',
+          doviP5Confidence: DoviP5OutputConfidence.buildTimeLibdoviUnverified,
+          mitigationTier: DoviP5MitigationTier.libplaceboLibdoviReshaping,
+          isExperimentalCompatibilityAttempt: false,
+          doviBuildCapability: buildCap,
+        );
+        final switchGen = controller.beginKernelSwitch(
+          targetKernel: FiraActivePlaybackKernel.androidMpvHdr10,
+          routingDecision: hdr10Decision,
+        );
+        expect(controller.session.backend.doviP5FixOutcome, isNull);
+        expect(
+          controller.session.backend.isExperimentalCompatibilityAttempt,
+          isFalse,
+        );
+        expect(
+          controller.session.backend.activeDoviP5MitigationTier,
+          DoviP5MitigationTier.libplaceboLibdoviReshaping,
+        );
+        // Stale gen1 writes are rejected
+        expect(controller.recordRoutingDecision(gen1, gatedDecision), isFalse);
+        expect(controller.recordDoviP5FixOutcome(gen1, shaderOutcome), isFalse);
+
+        // Episode switch clears both routing decision and fix outcome
+        expect(controller.recordDoviP5FixOutcome(switchGen, shaderOutcome), isTrue);
+        controller.beginEpisodeSwitch(reason: 'next_ep');
+        expect(controller.session.backend.routingDecision, isNull);
+        expect(controller.session.backend.doviP5FixOutcome, isNull);
+        expect(controller.session.backend.activeDoviP5MitigationTier, isNull);
+
+        controller.dispose();
+      },
+    );
   });
 
   group(
@@ -602,6 +692,67 @@ void main() {
           await coordinator.dispose();
           await engine.dispose();
           sessionController.dispose();
+        },
+      );
+
+      test(
+        'Media3 fallback error event parses both raw["errorCode"] and Kotlin raw["code"]',
+        () async {
+          handlers['open'] = (_) => <String, Object?>{
+            'accepted': true,
+            'ok': true,
+            'state': 'opening',
+            'generation': 4,
+          };
+
+          // 1. Kotlin FiraMedia3Controller.kt fallback error payload uses "code"
+          final engine1 = AndroidMedia3Engine(
+            methodChannel: methodChannel,
+            eventChannel: eventChannel,
+          );
+          await engine1.initialize();
+          await engine1.openWithResult(
+            uri: 'http://127.0.0.1:9000/stream/err1',
+            cacheEnabled: false,
+          );
+          final events1 = <Media3LifecycleEvent>[];
+          final sub1 = engine1.lifecycleStateStream.listen(events1.add);
+          engine1.handleEventForTest({
+            'type': 'error',
+            'code': 2001,
+            'message': 'MediaCodec decoder init failed',
+            'generation': 4,
+          });
+          await Future<void>.delayed(Duration.zero);
+          expect(events1.last.state, PlaybackBackendLifecycleState.failed);
+          expect(events1.last.errorCode, '2001');
+          expect(events1.last.errorMessage, 'MediaCodec decoder init failed');
+          await sub1.cancel();
+          await engine1.dispose();
+
+          // 2. Explicit non-empty "errorCode" wins over "code", empty "errorCode" falls back to "code"
+          final engine2 = AndroidMedia3Engine(
+            methodChannel: methodChannel,
+            eventChannel: eventChannel,
+          );
+          await engine2.initialize();
+          await engine2.openWithResult(
+            uri: 'http://127.0.0.1:9000/stream/err2',
+            cacheEnabled: false,
+          );
+          final events2 = <Media3LifecycleEvent>[];
+          final sub2 = engine2.lifecycleStateStream.listen(events2.add);
+          engine2.handleEventForTest({
+            'type': 'error',
+            'errorCode': '   ',
+            'code': 'EXO_CODEC_ERR',
+            'message': 'Codec unsupported',
+            'generation': 4,
+          });
+          await Future<void>.delayed(Duration.zero);
+          expect(events2.last.errorCode, 'EXO_CODEC_ERR');
+          await sub2.cancel();
+          await engine2.dispose();
         },
       );
 

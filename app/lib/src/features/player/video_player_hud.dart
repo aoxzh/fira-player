@@ -6,6 +6,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../../theme/theme.dart';
+import 'dovi_p5_mpv_applier.dart';
+import 'mpv_dovi_build_capability.dart';
+import 'playback_backend_types.dart';
 import 'player_cinema_drawers.dart';
 import 'player_dv_badges.dart';
 import 'player_engine.dart';
@@ -164,6 +167,11 @@ class VideoPlayerStatsHud extends StatelessWidget {
     this.streamInfo,
     this.versionLabel,
     this.qualityPreset,
+    this.doviBuildCapability,
+    this.doviP5MitigationTier,
+    this.doviP5FixOutcome,
+    this.routingDecision,
+    this.isExperimentalCompatibilityAttempt,
     required this.speed,
     required this.volume,
     required this.position,
@@ -185,6 +193,11 @@ class VideoPlayerStatsHud extends StatelessWidget {
   final FiraPlaybackStreamInfo? streamInfo;
   final String? versionLabel;
   final PlayerQualityPreset? qualityPreset;
+  final MpvDoviBuildCapability? doviBuildCapability;
+  final DoviP5MitigationTier? doviP5MitigationTier;
+  final DoviP5FixOutcome? doviP5FixOutcome;
+  final FiraPlaybackRoutingDecision? routingDecision;
+  final bool? isExperimentalCompatibilityAttempt;
   final double speed;
   final double volume;
   final Duration position;
@@ -242,6 +255,12 @@ class VideoPlayerStatsHud extends StatelessWidget {
             videoParams: videoParams ?? const VideoParams(),
             activeTrack: activeTrack,
             dvProfileLabel: dvProfile,
+            doviBuildCapability: doviBuildCapability,
+            doviP5MitigationTier: doviP5MitigationTier,
+            doviP5FixOutcome: doviP5FixOutcome,
+            routingDecision: routingDecision,
+            isExperimentalCompatibilityAttempt:
+                isExperimentalCompatibilityAttempt,
           );
 
     final colorParts = <String>[

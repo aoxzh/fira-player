@@ -42,6 +42,7 @@ import 'danmaku_engine.dart';
 import 'desktop_platform_bridge.dart';
 import 'disc_menu_interactive_layer.dart';
 import 'dovi_p5_fallback_shader.dart';
+import 'dovi_p5_mpv_applier.dart';
 import 'external_subtitle_registry.dart';
 import 'live_thumbnail_preview.dart';
 import 'media_kit_lazy_init.dart';
@@ -877,10 +878,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                           showFullscreenButton: _fullscreen.isSupported,
                           isFullScreen: _fullscreen.isFullScreen,
                           qualityLabel: _qualityPreset == PlayerQualityPreset.original ? null : _qualityPreset.shortLabel,
-                          liveSpecStrip: PlayerLiveSpecStrip(
-                            telemetryListenable: _telemetryVN, videoWidth: _videoWidth, videoHeight: _videoHeight,
-                            videoParams: _videoParams, activeTrack: _activeTrack,
-                          ),
+                          liveSpecStrip: _buildLiveSpecStrip(),
                           onRequestTrickplayFrame: _trickplayLoader,
                           onPreviousEpisode: hasPrev ? _zapPrevious : null, onNextEpisode: hasNext ? _zapNext : null,
                           onOpenRoutes: widget.routes.isNotEmpty && widget.onResolveRouteEpisode != null ? _openRoutesSheet : null,
@@ -949,6 +947,11 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                 autoNextDismissed: _autoNextDismissed,
                 streamInfo: _playbackStreamInfo,
                 qualityPreset: _qualityPreset,
+                doviBuildCapability: _effectiveDoviBuildCapability,
+                doviP5MitigationTier: _activeDoviP5MitigationTier,
+                doviP5FixOutcome: _activeDoviP5FixOutcome,
+                routingDecision: _activeDoviRoutingDecision,
+                isExperimentalCompatibilityAttempt: _isExperimentalDoviCompatibilityAttempt,
                 onRequestTrickplayFrame: _trickplayLoader,
                 onSkipTo: (pos) => unawaited(_backendSeek(pos)),
                 onPlayNextEpisode: queue?.nextIndex != null

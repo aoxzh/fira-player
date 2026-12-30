@@ -16,12 +16,13 @@ import 'package:fira_player/src/features/player/dovi_p5_mpv_applier.dart';
 import 'package:fira_player/src/features/player/mpv_dovi_build_capability.dart';
 import 'package:fira_player/src/features/player/pc_native_hdr_surface.dart';
 import 'package:fira_player/src/features/player/playback_backend_resolver.dart';
-import 'package:fira_player/src/features/player/player_dv_badges.dart';
 import 'package:fira_player/src/features/player/player_engine.dart';
+import 'package:fira_player/src/features/player/player_format_badges.dart';
+import 'package:fira_player/src/features/player/video_player_hud.dart';
 import 'package:fira_player/src/features/player/windows_hdr_chrome_sync.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
 class _FakePlayer extends Fake implements Player {
@@ -1667,6 +1668,172 @@ void main() {
         gatedBadge.detailedStatusLabel,
         'Experimental compatibility attempt (unverified DoVi P5)',
       );
+    });
+
+    test('detectPlayerMediaFormatBadges surfaces DoVi P5 mitigation tiers and preserves P8.1 badges', () {
+      const buildTimeCap = MpvDoviBuildCapability(
+        schema: 'fira.dovi-capability.v2',
+        manifestPresent: true,
+        buildSupportsDovi: true,
+        buildHasLibdoviSymbols: true,
+        rpuParserAvailable: true,
+      );
+      const fullyVerifiedCap = MpvDoviBuildCapability(
+        schema: 'fira.dovi-capability.v2',
+        manifestPresent: true,
+        buildSupportsDovi: true,
+        buildHasLibdoviSymbols: true,
+        rpuParserAvailable: true,
+        rpuRuntimeParsed: true,
+        rpuApplied: true,
+        reshapingVerified: true,
+        pixelOutputVerified: true,
+        hdrOutputVerified: true,
+      );
+
+      final buildOnlyBadges = detectPlayerMediaFormatBadges(
+        telemetry: const FiraLivePlaybackTelemetry(
+          dolbyVisionProfile: 5,
+          voCurrent: 'gpu-next',
+          playbackKernel: 'libmpv HDR10',
+          isNativeHdrOutput: true,
+        ),
+        videoParams: const VideoParams(),
+        activeTrack: const Track(),
+        doviBuildCapability: buildTimeCap,
+        doviP5MitigationTier: DoviP5MitigationTier.libplaceboLibdoviReshaping,
+      );
+      expect(
+        buildOnlyBadges.map((b) => b.label),
+        contains(kDoviP5BadgeBuildLibdoviUnverified),
+      );
+      expect(
+        buildOnlyBadges
+            .firstWhere((b) => b.label == kDoviP5BadgeBuildLibdoviUnverified)
+            .tone,
+        FiraFormatBadgeTone.neutral,
+      );
+
+      final shaderBadges = detectPlayerMediaFormatBadges(
+        telemetry: const FiraLivePlaybackTelemetry(
+          dolbyVisionProfile: 5,
+          voCurrent: 'gpu',
+        ),
+        videoParams: const VideoParams(),
+        activeTrack: const Track(),
+        doviP5FixOutcome: const DoviP5FixOutcome(
+          result: DoviP5FixResult.portableGlslShader,
+          resolvedProfile: 5,
+          mitigationTier: DoviP5MitigationTier.experimentalStaticIptPqShader,
+        ),
+      );
+      expect(
+        shaderBadges.map((b) => b.label),
+        contains(kDoviP5BadgeExperimentalStaticShader),
+      );
+      expect(
+        shaderBadges
+            .firstWhere((b) => b.label == kDoviP5BadgeExperimentalStaticShader)
+            .tone,
+        FiraFormatBadgeTone.neutral,
+      );
+
+      final verifiedBadges = detectPlayerMediaFormatBadges(
+        telemetry: const FiraLivePlaybackTelemetry(
+          dolbyVisionProfile: 5,
+          voCurrent: 'gpu-next',
+          isNativeHdrOutput: true,
+        ),
+        videoParams: const VideoParams(),
+        activeTrack: const Track(),
+        doviBuildCapability: fullyVerifiedCap,
+        doviP5MitigationTier: DoviP5MitigationTier.libplaceboLibdoviReshaping,
+      );
+      expect(
+        verifiedBadges.map((b) => b.label),
+        contains(kDoviP5BadgeVerifiedHdrOutput),
+      );
+      expect(
+        verifiedBadges
+            .firstWhere((b) => b.label == kDoviP5BadgeVerifiedHdrOutput)
+            .tone,
+        FiraFormatBadgeTone.hdr,
+      );
+
+      // Non-P5 DV (P8.1) remains standard HDR10 even when DoVi capability is supplied
+      final p8Badges = detectPlayerMediaFormatBadges(
+        telemetry: const FiraLivePlaybackTelemetry(
+          dolbyVisionProfile: 8,
+          voCurrent: 'gpu-next',
+          isNativeHdrOutput: true,
+        ),
+        videoParams: const VideoParams(),
+        activeTrack: const Track(),
+        dolbyVisionCompatId: 1,
+        doviBuildCapability: buildTimeCap,
+      );
+      expect(p8Badges.map((b) => b.label), containsAll(<String>['P8.1', 'HDR10']));
+    });
+
+    testWidgets('PlayerLiveSpecStrip & VideoPlayerStatsHud surface honest DoVi P5 mitigation badges', (
+      tester,
+    ) async {
+      final telemetryVN = ValueNotifier<FiraLivePlaybackTelemetry>(
+        const FiraLivePlaybackTelemetry(
+          dolbyVisionProfile: 5,
+          voCurrent: 'gpu',
+          videoCodec: 'hevc',
+          videoWidth: 3840,
+          videoHeight: 2160,
+        ),
+      );
+      addTearDown(telemetryVN.dispose);
+      const shaderOutcome = DoviP5FixOutcome(
+        result: DoviP5FixResult.portableGlslShader,
+        resolvedProfile: 5,
+        mitigationTier: DoviP5MitigationTier.experimentalStaticIptPqShader,
+        voCurrent: 'gpu',
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                PlayerLiveSpecStrip(
+                  telemetryListenable: telemetryVN,
+                  videoWidth: 3840,
+                  videoHeight: 2160,
+                  videoParams: const VideoParams(),
+                  activeTrack: const Track(),
+                  doviP5FixOutcome: shaderOutcome,
+                  doviP5MitigationTier: shaderOutcome.mitigationTier,
+                ),
+                VideoPlayerStatsHud(
+                  viaProxy: false,
+                  container: 'mkv',
+                  fileSizeBytes: 1024,
+                  telemetry: telemetryVN.value,
+                  doviP5FixOutcome: shaderOutcome,
+                  doviP5MitigationTier: shaderOutcome.mitigationTier,
+                  speed: 1.0,
+                  volume: 100.0,
+                  position: Duration.zero,
+                  duration: const Duration(minutes: 10),
+                  buffer: Duration.zero,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(kDoviP5BadgeExperimentalStaticShader),
+        findsNWidgets(2),
+      );
+      expect(find.text(kDoviP5BadgeVerifiedHdrOutput), findsNothing);
     });
 
     test('parseDolbyVisionProfileLabel maps (8,1)->P8.1 and (8,4)->P8.4 using compatId', () {

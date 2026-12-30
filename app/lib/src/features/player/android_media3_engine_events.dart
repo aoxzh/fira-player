@@ -455,11 +455,19 @@ extension _AndroidMedia3EngineEventParsing on AndroidMedia3Engine {
         final msg = raw['message']?.toString().trim() ?? 'Media3 playback error';
         if (msg.isNotEmpty) {
           if (_lifecycleState != PlaybackBackendLifecycleState.failed) {
+            final primaryCode = raw['errorCode']?.toString().trim();
+            final fallbackCode = raw['code']?.toString().trim();
+            final resolvedCode =
+                (primaryCode != null && primaryCode.isNotEmpty)
+                ? primaryCode
+                : ((fallbackCode != null && fallbackCode.isNotEmpty)
+                      ? fallbackCode
+                      : null);
             _transitionLifecycle(
               PlaybackBackendLifecycleState.failed,
               generation:
                   (raw['generation'] as num?)?.toInt() ?? _nativeGeneration,
-              errorCode: raw['errorCode']?.toString().trim(),
+              errorCode: resolvedCode,
               errorMessage: msg,
             );
           }
