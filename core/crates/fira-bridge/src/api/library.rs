@@ -25,7 +25,6 @@ pub struct ManualMetadataOverrideDto {
     pub overlay_json: Option<String>,
 }
 
-
 /// 观影统计总览 DTO。
 #[derive(Debug, Clone)]
 pub struct ViewingStatsDto {
@@ -41,7 +40,6 @@ pub struct ViewingStatsDto {
     pub recent_watched: Vec<MediaItemDto>,
 }
 
-
 /// 片单（自定义 / 智能）概览 DTO。
 #[derive(Debug, Clone)]
 pub struct CollectionSummaryDto {
@@ -56,7 +54,6 @@ pub struct CollectionSummaryDto {
     pub updated_at: i64,
 }
 
-
 /// 媒体库健康总览 DTO。
 #[derive(Debug, Clone)]
 pub struct HealthSummaryDto {
@@ -66,7 +63,6 @@ pub struct HealthSummaryDto {
     pub unmatched_metadata_count: u64,
     pub missing_file_count: u64,
 }
-
 
 /// 重复影片版本 DTO。
 #[derive(Debug, Clone)]
@@ -87,7 +83,6 @@ pub struct DuplicateVideoEntryDto {
     pub suggested_keep: bool,
 }
 
-
 /// 重复影片分组 DTO。
 #[derive(Debug, Clone)]
 pub struct DuplicateVideoGroupDto {
@@ -97,7 +92,6 @@ pub struct DuplicateVideoGroupDto {
     pub keep_file_id: i64,
     pub entries: Vec<DuplicateVideoEntryDto>,
 }
-
 
 /// 媒体库健康问题条目 DTO。
 #[derive(Debug, Clone)]
@@ -111,7 +105,6 @@ pub struct HealthIssueItemDto {
     pub path: String,
     pub detail: String,
 }
-
 
 /// 影视条目摘要 DTO。
 #[derive(Debug, Clone)]
@@ -139,7 +132,6 @@ pub struct MediaItemDto {
     pub child_count: u32,
 }
 
-
 /// 媒体流轨道 DTO。
 #[derive(Debug, Clone)]
 pub struct MediaStreamDto {
@@ -156,7 +148,6 @@ pub struct MediaStreamDto {
     pub is_external: bool,
 }
 
-
 /// 条目详情 DTO。
 #[derive(Debug, Clone)]
 pub struct MediaDetailDto {
@@ -167,14 +158,12 @@ pub struct MediaDetailDto {
     pub streams: Vec<MediaStreamDto>,
 }
 
-
 /// 刮削凭据状态 DTO（仅布尔值，不回传明文密钥）。
 #[derive(Debug, Clone)]
 pub struct EnrichConfigStatusDto {
     pub has_tmdb_key: bool,
     pub has_bangumi_token: bool,
 }
-
 
 /// 刮削执行结果统计 DTO。
 #[derive(Debug, Clone)]
@@ -184,7 +173,6 @@ pub struct EnrichStatsDto {
     pub pending_review: u32,
     pub no_match: u32,
 }
-
 
 /// 刮削待人工确认候选条目 DTO。
 #[derive(Debug, Clone)]
@@ -206,7 +194,6 @@ pub struct EnrichCandidateDto {
     pub status: String,
 }
 
-
 /// 实时只读检索返回的单个刮削候选 DTO（TMM/fnOS Fix Match）。
 #[derive(Debug, Clone)]
 pub struct SearchEnrichCandidateDto {
@@ -223,7 +210,6 @@ pub struct SearchEnrichCandidateDto {
     pub confidence: f32,
 }
 
-
 /// 手动应用选中刮削候选的回写结果 DTO。
 #[derive(Debug, Clone)]
 pub struct ApplyEnrichResultDto {
@@ -236,7 +222,6 @@ pub struct ApplyEnrichResultDto {
     pub nfo_written: bool,
     pub nfo_path: Option<String>,
 }
-
 
 /// 影片识别工作台（Match Workbench）条目 DTO。
 #[derive(Debug, Clone)]
@@ -260,7 +245,6 @@ pub struct MatchWorkbenchItemDto {
     pub top_candidate: Option<EnrichCandidateDto>,
 }
 
-
 /// 批量一键智能刮削未识别条目的汇总结果 DTO。
 #[derive(Debug, Clone)]
 pub struct BatchScrapeResultDto {
@@ -270,7 +254,6 @@ pub struct BatchScrapeResultDto {
     pub no_match: u32,
     pub nfo_written: u32,
 }
-
 
 /// 单个条目 TMM `.nfo` + 侧车艺术图导出报告 DTO。
 #[derive(Debug, Clone)]
@@ -283,7 +266,6 @@ pub struct NfoBundleReportDto {
     pub artwork_skipped: u32,
 }
 
-
 /// 批量 TMM `.nfo` 导出报告 DTO。
 #[derive(Debug, Clone)]
 pub struct BatchNfoExportReportDto {
@@ -294,7 +276,6 @@ pub struct BatchNfoExportReportDto {
     pub artwork_written: u32,
     pub errors: Vec<String>,
 }
-
 
 /// 跨设备同步配置 DTO（HTTP 令牌只返回保存状态，不回传明文）。
 #[derive(Debug, Clone)]
@@ -313,7 +294,6 @@ pub struct SyncConfigDto {
     pub last_error: Option<String>,
 }
 
-
 /// 一次跨设备同步结果 DTO。
 #[derive(Debug, Clone)]
 pub struct SyncReportDto {
@@ -324,7 +304,6 @@ pub struct SyncReportDto {
     pub favorites: u64,
     pub settings: u64,
 }
-
 
 /// 获取观影与片库统计总览。
 #[frb]
@@ -347,7 +326,6 @@ pub fn viewing_stats(recent_limit: u32) -> std::result::Result<ViewingStatsDto, 
         recent_watched: s.recent_watched.into_iter().map(to_media_dto).collect(),
     })
 }
-
 
 /// 列出全部片单（自定义与智能）。
 #[frb]
@@ -373,7 +351,6 @@ pub fn list_collections() -> std::result::Result<Vec<CollectionSummaryDto>, Stri
         .collect())
 }
 
-
 /// 创建片单（is_smart=true 时 smart_rules_json 为筛选规则 JSON）。
 #[frb]
 pub fn create_collection(
@@ -390,7 +367,6 @@ pub fn create_collection(
         )
         .map_err(|e| e.to_string())
 }
-
 
 /// 更新片单名称、描述或智能规则。
 #[frb]
@@ -409,7 +385,6 @@ pub fn update_collection(
         .map_err(|e| e.to_string())
 }
 
-
 /// 删除片单。
 #[frb]
 pub fn delete_collection(id: i64) -> std::result::Result<(), String> {
@@ -418,7 +393,6 @@ pub fn delete_collection(id: i64) -> std::result::Result<(), String> {
         .block_on(st.core.delete_collection(id))
         .map_err(|e| e.to_string())
 }
-
 
 /// 向手动片单加入影片。
 #[frb]
@@ -432,7 +406,6 @@ pub fn add_to_collection(collection_id: i64, item_id: i64) -> std::result::Resul
         .map_err(|e| e.to_string())
 }
 
-
 /// 从手动片单移除影片。
 #[frb]
 pub fn remove_from_collection(collection_id: i64, item_id: i64) -> std::result::Result<(), String> {
@@ -445,7 +418,6 @@ pub fn remove_from_collection(collection_id: i64, item_id: i64) -> std::result::
         .map_err(|e| e.to_string())
 }
 
-
 /// 列出片单内影片（智能片单实时求值）。
 #[frb]
 pub fn list_collection_items(collection_id: i64) -> std::result::Result<Vec<MediaItemDto>, String> {
@@ -457,7 +429,6 @@ pub fn list_collection_items(collection_id: i64) -> std::result::Result<Vec<Medi
     Ok(items.into_iter().map(to_media_dto).collect())
 }
 
-
 /// 查询某部影片所属的全部手动片单 ID。
 #[frb]
 pub fn list_item_collection_ids(item_id: i64) -> std::result::Result<Vec<i64>, String> {
@@ -466,7 +437,6 @@ pub fn list_item_collection_ids(item_id: i64) -> std::result::Result<Vec<i64>, S
         .block_on(st.core.list_item_collection_ids(MediaItemId(item_id)))
         .map_err(|e| e.to_string())
 }
-
 
 /// 获取媒体库健康总览。
 #[frb]
@@ -484,7 +454,6 @@ pub fn health_summary() -> std::result::Result<HealthSummaryDto, String> {
         missing_file_count: s.missing_file_count,
     })
 }
-
 
 /// 列出重复影片分组。
 #[frb]
@@ -525,7 +494,6 @@ pub fn health_duplicates() -> std::result::Result<Vec<DuplicateVideoGroupDto>, S
         .collect())
 }
 
-
 /// 按类型列出库健康问题（missing_poster / unmatched_metadata / missing_file / optical_disc）。
 #[frb]
 pub fn health_issues(
@@ -565,7 +533,6 @@ pub fn health_issues(
         .collect())
 }
 
-
 /// 从资料库移除指定文件记录（可选同步删除磁盘/NAS 文件）。
 #[frb]
 pub fn health_remove_file(
@@ -578,7 +545,6 @@ pub fn health_remove_file(
         .map_err(|e| e.to_string())
 }
 
-
 /// 清理所有失效本地文件记录与孤立条目。
 #[frb]
 pub fn health_prune_missing() -> std::result::Result<u64, String> {
@@ -587,7 +553,6 @@ pub fn health_prune_missing() -> std::result::Result<u64, String> {
         .block_on(st.core.health_prune_missing())
         .map_err(|e| e.to_string())
 }
-
 
 /// 获取「继续观看」列表（自动按当前激活家庭档案隔离与分级过滤）。
 #[frb]
@@ -600,7 +565,6 @@ pub fn list_continue_watching(limit: u32) -> std::result::Result<Vec<MediaItemDt
     Ok(items.into_iter().map(to_media_dto).collect())
 }
 
-
 /// 获取 Jellyfin 风格的「接下来观看（Next Up）」下一集正片列表。
 #[frb]
 pub fn list_next_up_episodes(limit: u32) -> std::result::Result<Vec<MediaItemDto>, String> {
@@ -611,7 +575,6 @@ pub fn list_next_up_episodes(limit: u32) -> std::result::Result<Vec<MediaItemDto
         .map_err(|e| e.to_string())?;
     Ok(items.into_iter().map(to_media_dto).collect())
 }
-
 
 /// 获取 Jellyfin 风格的「更多类似内容（More Like This）」本地相似影视推荐。
 #[frb]
@@ -626,7 +589,6 @@ pub fn list_similar_items(
         .map_err(|e| e.to_string())?;
     Ok(items.into_iter().map(to_media_dto).collect())
 }
-
 
 /// 原子批量标记整部剧集或指定季的全部单集为「已看」或「未看」，并写入 HLC 跨设备同步操作。
 #[frb]
@@ -644,7 +606,6 @@ pub fn mark_series_or_season_watched(
         .map_err(|e| e.to_string())
 }
 
-
 /// 显式切换单个条目（电影、单集或整剧）的已看/未看状态（可靠取消已看并清零断点）。
 #[frb]
 pub fn set_item_watched(item_id: i64, watched: bool) -> std::result::Result<(), String> {
@@ -653,7 +614,6 @@ pub fn set_item_watched(item_id: i64, watched: bool) -> std::result::Result<(), 
         .block_on(st.core.set_item_watched(MediaItemId(item_id), watched))
         .map_err(|e| e.to_string())
 }
-
 
 /// 显式切换剧集指定季全部单集的已看/未看状态，返回更新分集数。
 #[frb]
@@ -670,7 +630,6 @@ pub fn set_season_watched(
         )
         .map_err(|e| e.to_string())
 }
-
 
 /// 手动覆盖单部影视条目的元数据（标题/原名/年份/简介/评分/外部 ID 与 overlay_json）并写入跨设备同步队列。
 #[frb]
@@ -717,7 +676,6 @@ pub fn apply_manual_metadata_override(
         .map_err(|e| e.to_string())
 }
 
-
 /// 按类型列出片库条目（`kind` 为空时返回全部顶层电影与剧集）。
 #[frb]
 pub fn list_media(
@@ -733,7 +691,6 @@ pub fn list_media(
         .map_err(|e| e.to_string())?;
     Ok(items.into_iter().map(to_media_dto).collect())
 }
-
 
 /// 获取影视详情（含分集、容器与轨道）。
 #[frb]
@@ -768,7 +725,6 @@ pub fn get_media_detail(item_id: i64) -> std::result::Result<MediaDetailDto, Str
     })
 }
 
-
 /// 多语言全文搜索（拼音 / 简繁 / 假名 / 原名），自动按当前激活家庭档案执行内容分级过滤。
 #[frb]
 pub fn search_media(query: String, limit: u32) -> std::result::Result<Vec<MediaItemDto>, String> {
@@ -779,7 +735,6 @@ pub fn search_media(query: String, limit: u32) -> std::result::Result<Vec<MediaI
         .map_err(|e| e.to_string())?;
     Ok(items.into_iter().map(to_media_dto).collect())
 }
-
 
 /// 按指定家庭档案执行多语言全文搜索（在分页/LIMIT 前强制执行儿童模式与内容分级规则）。
 #[frb]
@@ -796,7 +751,6 @@ pub fn search_media_for_profile(
     Ok(items.into_iter().map(to_media_dto).collect())
 }
 
-
 /// 切换收藏状态。
 #[frb]
 pub fn set_favorite(item_id: i64, favorite: bool) -> std::result::Result<(), String> {
@@ -805,7 +759,6 @@ pub fn set_favorite(item_id: i64, favorite: bool) -> std::result::Result<(), Str
         .block_on(st.core.set_favorite(MediaItemId(item_id), favorite))
         .map_err(|e| e.to_string())
 }
-
 
 /// 读取当前跨设备同步配置。
 #[frb]
@@ -817,7 +770,6 @@ pub fn get_sync_config() -> std::result::Result<SyncConfigDto, String> {
         .map_err(|e| e.to_string())?;
     Ok(to_sync_config_dto(cfg))
 }
-
 
 /// 更新跨设备同步配置（NAS 媒体源或 HTTP 节点；令牌仅写入系统钥匙串）。
 #[frb]
@@ -844,7 +796,6 @@ pub fn configure_sync(
     Ok(to_sync_config_dto(cfg))
 }
 
-
 /// 立即执行一轮跨设备同步（推送本机操作并拉取合并远端改动）。
 #[frb]
 pub fn sync_now() -> std::result::Result<SyncReportDto, String> {
@@ -863,7 +814,6 @@ pub fn sync_now() -> std::result::Result<SyncReportDto, String> {
     })
 }
 
-
 /// 查询刮削凭据配置状态（仅返回是否已配置，绝不回传密钥原文）。
 #[frb]
 pub fn get_enrich_config_status() -> std::result::Result<EnrichConfigStatusDto, String> {
@@ -875,7 +825,6 @@ pub fn get_enrich_config_status() -> std::result::Result<EnrichConfigStatusDto, 
     })
 }
 
-
 /// 写入或清除 TMDB API Key（仅加密保存于系统钥匙串）。
 #[frb]
 pub fn set_tmdb_api_key(api_key: Option<String>) -> std::result::Result<(), String> {
@@ -885,7 +834,6 @@ pub fn set_tmdb_api_key(api_key: Option<String>) -> std::result::Result<(), Stri
         .map_err(|e| e.to_string())
 }
 
-
 /// 写入或清除 Bangumi Token（仅加密保存于系统钥匙串）。
 #[frb]
 pub fn set_bangumi_token(token: Option<String>) -> std::result::Result<(), String> {
@@ -894,7 +842,6 @@ pub fn set_bangumi_token(token: Option<String>) -> std::result::Result<(), Strin
         .set_bangumi_token(token.as_deref())
         .map_err(|e| e.to_string())
 }
-
 
 /// 刮削单个影视条目元数据与海报。
 #[frb]
@@ -912,7 +859,6 @@ pub fn enrich_media_item(item_id: i64) -> std::result::Result<EnrichStatsDto, St
     })
 }
 
-
 /// 批量刮削片库中缺失元数据或海报的条目。
 #[frb]
 pub fn enrich_library(limit: u32) -> std::result::Result<EnrichStatsDto, String> {
@@ -928,7 +874,6 @@ pub fn enrich_library(limit: u32) -> std::result::Result<EnrichStatsDto, String>
         no_match: stats.no_match,
     })
 }
-
 
 /// 列出待人工确认的刮削候选条目。
 #[frb]
@@ -964,7 +909,6 @@ pub fn list_enrich_candidates(limit: u32) -> std::result::Result<Vec<EnrichCandi
         .collect())
 }
 
-
 /// 确认采用或忽略某条待确认候选元数据。
 #[frb]
 pub fn resolve_enrich_candidate(
@@ -976,7 +920,6 @@ pub fn resolve_enrich_candidate(
         .block_on(st.core.resolve_enrich_candidate(candidate_id, accept))
         .map_err(|e| e.to_string())
 }
-
 
 /// 实时只读多提供方刮削候选搜索（不修改数据库，供 Fix Match 界面实时挑选）。
 #[frb]
@@ -1017,7 +960,6 @@ pub fn search_enrich_candidates(
         .collect())
 }
 
-
 /// 手动将用户选中的外部提供方候选绑定至影视条目（支持 Movie <-> Series 重分类、全季分集匹配与 `.nfo` 导出）。
 #[frb]
 pub fn apply_enrich_candidate(
@@ -1056,7 +998,6 @@ pub fn apply_enrich_candidate(
         nfo_path: res.nfo_path,
     })
 }
-
 
 /// 列出未识别、待确认或缺失海报的影视条目，并附带 `smart_parser` 实时预测（供 Match Workbench 使用）。
 #[frb]
@@ -1116,7 +1057,6 @@ pub fn list_unmatched_or_low_confidence_items(
         .collect())
 }
 
-
 /// 一键批量智能刮削未识别条目（自动重解析原始 NAS/网盘路径，可选同步写出 TMM `.nfo`）。
 #[frb]
 pub fn batch_auto_scrape_unmatched(
@@ -1140,7 +1080,6 @@ pub fn batch_auto_scrape_unmatched(
         nfo_written: res.nfo_written,
     })
 }
-
 
 /// 导出单个条目的 TMM/Kodi/fnOS 兼容 `.nfo` 完整包（主 NFO + 可选全集 NFO + 可选侧车 `poster.jpg`/`fanart.jpg`）。
 #[frb]
@@ -1173,7 +1112,6 @@ pub fn write_nfo_bundle_for_item(
     })
 }
 
-
 /// 批量导出 TMM `.nfo` 与侧车艺术图（`item_ids` 为空时按 `source_id` 或全库导出）。
 #[frb]
 pub fn batch_write_nfo(
@@ -1205,7 +1143,6 @@ pub fn batch_write_nfo(
     })
 }
 
-
 fn to_sync_config_dto(cfg: fira_core::SyncConfig) -> SyncConfigDto {
     SyncConfigDto {
         enabled: cfg.enabled,
@@ -1222,7 +1159,6 @@ fn to_sync_config_dto(cfg: fira_core::SyncConfig) -> SyncConfigDto {
         last_error: cfg.last_error,
     }
 }
-
 
 pub(super) fn to_media_dto(m: MediaItemSummary) -> MediaItemDto {
     MediaItemDto {
@@ -1255,7 +1191,6 @@ pub(super) fn to_media_dto(m: MediaItemSummary) -> MediaItemDto {
 // SRC-07/09, OFF-02, Plugin Store Channel)
 // ---------------------------------------------------------------------------
 
-
 /// NFO 侧车写回报告 DTO（ENR-03）。
 #[derive(Debug, Clone)]
 pub struct NfoWriteReportDto {
@@ -1263,7 +1198,6 @@ pub struct NfoWriteReportDto {
     /// `"written"` | `"skipped_existing"`。
     pub outcome: String,
 }
-
 
 /// 片头/片尾/前情提要/预告跳过区间 DTO（ENR-08）。
 #[derive(Debug, Clone)]
@@ -1279,7 +1213,6 @@ pub struct IntroSegmentDto {
     pub updated_at: i64,
 }
 
-
 /// 单部影片演职员条目 DTO（LIB-08）。
 #[derive(Debug, Clone)]
 pub struct ItemCreditDto {
@@ -1293,7 +1226,6 @@ pub struct ItemCreditDto {
     pub position: u32,
 }
 
-
 /// 演职员详情页单条本地关联作品 DTO（LIB-08）。
 #[derive(Debug, Clone)]
 pub struct PersonCreditItemDto {
@@ -1301,7 +1233,6 @@ pub struct PersonCreditItemDto {
     pub role: String,
     pub character_name: Option<String>,
 }
-
 
 /// 演职员详情 DTO（LIB-08）。
 #[derive(Debug, Clone)]
@@ -1316,7 +1247,6 @@ pub struct PersonDetailDto {
     pub credits: Vec<PersonCreditItemDto>,
 }
 
-
 /// 类型标签及关联作品计数 DTO（LIB-06）。
 #[derive(Debug, Clone)]
 pub struct GenreCountDto {
@@ -1324,7 +1254,6 @@ pub struct GenreCountDto {
     pub name: String,
     pub item_count: u64,
 }
-
 
 /// 资料库多维筛选条件 DTO（LIB-06）。
 #[derive(Debug, Clone)]
@@ -1344,7 +1273,6 @@ pub struct LibraryFilterDto {
     pub limit: u32,
     pub offset: u32,
 }
-
 
 /// 多版本影片单版本 DTO（SRC-09）。
 #[derive(Debug, Clone)]
@@ -1372,7 +1300,6 @@ pub struct MediaVersionDto {
     pub dv_compat_id: Option<u8>,
 }
 
-
 /// 显式写回标准 Kodi / Jellyfin / TMM `.nfo` 侧车文件（`overwrite = false` 保护已有文件，ENR-03）。
 #[frb]
 pub fn write_nfo_for_item(
@@ -1393,7 +1320,6 @@ pub fn write_nfo_for_item(
     })
 }
 
-
 /// 获取指定条目的有效片头/片尾/前情提要/预告跳过区间（ENR-08）。
 #[frb]
 pub fn get_intro_segments_for_item(
@@ -1406,7 +1332,6 @@ pub fn get_intro_segments_for_item(
         .map_err(|e| e.to_string())?;
     Ok(list.into_iter().map(to_intro_segment_dto).collect())
 }
-
 
 /// 手动保存单条跳过区间（`source = "manual"`，ENR-08）。
 #[frb]
@@ -1431,7 +1356,6 @@ pub fn save_manual_intro_segment(
     Ok(to_intro_segment_dto(rec))
 }
 
-
 /// 将手动标记的 OP/ED 应用并传播到同剧集同季兄弟单集（ENR-08）。
 #[frb]
 pub fn apply_season_intro_segment(
@@ -1455,7 +1379,6 @@ pub fn apply_season_intro_segment(
     Ok(recs.into_iter().map(to_intro_segment_dto).collect())
 }
 
-
 /// 从 Jellyfin / Emby 媒体服务器同步 `MediaSegments` 跳过区间到本地数据库（ENR-08）。
 #[frb]
 pub fn sync_server_intro_segments(
@@ -1468,7 +1391,6 @@ pub fn sync_server_intro_segments(
         .map_err(|e| e.to_string())?;
     Ok(recs.into_iter().map(to_intro_segment_dto).collect())
 }
-
 
 /// 查询指定影片的演职员列表（LIB-08）。
 #[frb]
@@ -1492,7 +1414,6 @@ pub fn list_item_credits(item_id: i64) -> std::result::Result<Vec<ItemCreditDto>
         })
         .collect())
 }
-
 
 /// 查询演职员详情及其在本机资料库中的全部参演/主创作品（LIB-08）。
 #[frb]
@@ -1526,7 +1447,6 @@ pub fn get_person_detail(person_id: i64) -> std::result::Result<PersonDetailDto,
     })
 }
 
-
 /// 按姓名查找演职员主键 ID（LIB-08）。
 #[frb]
 pub fn find_person_by_name(name: String) -> std::result::Result<Option<i64>, String> {
@@ -1535,7 +1455,6 @@ pub fn find_person_by_name(name: String) -> std::result::Result<Option<i64>, Str
         .block_on(s.core.find_person_by_name(&name))
         .map_err(|e| e.to_string())
 }
-
 
 /// 列出资料库全部类型标签及关联作品数（LIB-06）。
 #[frb]
@@ -1555,7 +1474,6 @@ pub fn list_genres() -> std::result::Result<Vec<GenreCountDto>, String> {
         .collect())
 }
 
-
 /// 多维筛选与排序查询资料库（含独立番剧、类型、年份、HDR、4K、观看状态，LIB-06）。
 #[frb]
 pub fn list_items_filtered(
@@ -1570,7 +1488,6 @@ pub fn list_items_filtered(
     Ok(items.into_iter().map(to_media_dto).collect())
 }
 
-
 /// 列出同一影视条目聚合的全部可用文件版本（SRC-09）。
 #[frb]
 pub fn list_item_versions(item_id: i64) -> std::result::Result<Vec<MediaVersionDto>, String> {
@@ -1581,7 +1498,6 @@ pub fn list_item_versions(item_id: i64) -> std::result::Result<Vec<MediaVersionD
         .map_err(|e| e.to_string())?;
     Ok(list.into_iter().map(to_media_version_dto).collect())
 }
-
 
 /// 按本地/局域网优先或画质优先策略为多版本影片智能选择最佳版本（SRC-09）。
 #[frb]
@@ -1600,7 +1516,6 @@ pub fn select_best_version(
     Ok(best.map(to_media_version_dto))
 }
 
-
 fn to_intro_segment_dto(rec: fira_core::IntroSegmentRecord) -> IntroSegmentDto {
     IntroSegmentDto {
         id: rec.id,
@@ -1613,7 +1528,6 @@ fn to_intro_segment_dto(rec: fira_core::IntroSegmentRecord) -> IntroSegmentDto {
         updated_at: rec.updated_at,
     }
 }
-
 
 fn to_media_version_dto(v: fira_core::MediaVersionEntry) -> MediaVersionDto {
     MediaVersionDto {
@@ -1640,7 +1554,6 @@ fn to_media_version_dto(v: fira_core::MediaVersionEntry) -> MediaVersionDto {
         dv_compat_id: v.dv_compat_id,
     }
 }
-
 
 fn from_library_filter_dto(dto: LibraryFilterDto) -> fira_core::LibraryFilter {
     let kind = match dto.kind.trim().to_ascii_lowercase().as_str() {
@@ -1686,4 +1599,3 @@ fn from_library_filter_dto(dto: LibraryFilterDto) -> fira_core::LibraryFilter {
 // Wave 4 Bridge DTOs & APIs: Blu-ray Disc Menu & .strm, IPTV Live TV & EPG,
 // and Watch Sync / Scrobbler (SCB-01)
 // ---------------------------------------------------------------------------
-

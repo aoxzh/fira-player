@@ -27,7 +27,6 @@ pub struct SourceDto {
     pub last_scan_error: Option<String>,
 }
 
-
 /// 媒体源测速报告 DTO。
 #[derive(Debug, Clone)]
 pub struct SourceSpeedTestDto {
@@ -40,14 +39,12 @@ pub struct SourceSpeedTestDto {
     pub mb_per_sec: f64,
 }
 
-
 /// 服务器共享 / 导出 DTO（SMB 共享或 NFS 导出）。
 #[derive(Debug, Clone)]
 pub struct SourceShareDto {
     pub name: String,
     pub comment: String,
 }
-
 
 /// 远端文件浏览器中的单条视频文件 DTO。
 #[derive(Debug, Clone)]
@@ -59,7 +56,6 @@ pub struct RemoteVideoEntryDto {
     pub imported: bool,
 }
 
-
 /// 远端目录浏览结果 DTO。
 #[derive(Debug, Clone)]
 pub struct SourceListingDto {
@@ -69,7 +65,6 @@ pub struct SourceListingDto {
     pub imported_folders: Vec<String>,
 }
 
-
 /// Home / Away 网络故障转移状态。
 #[derive(Debug, Clone)]
 pub struct NetworkStatusDto {
@@ -78,7 +73,6 @@ pub struct NetworkStatusDto {
     pub current_ssid: Option<String>,
     pub home_ssids: String,
 }
-
 
 /// 局域网发现结果 DTO。
 #[derive(Debug, Clone)]
@@ -92,14 +86,12 @@ pub struct DiscoveredServiceDto {
     pub via: String,
 }
 
-
 /// 扫描结果统计 DTO。
 #[derive(Debug, Clone)]
 pub struct ScanStatsDto {
     pub added: u64,
     pub updated: u64,
 }
-
 
 /// Plex PIN 授权信息 DTO。
 #[derive(Debug, Clone)]
@@ -111,7 +103,6 @@ pub struct PlexPinDto {
     pub expires_in: i64,
 }
 
-
 /// Plex PIN 轮询结果 DTO（不回传明文 token，仅返回钥匙串引用）。
 #[derive(Debug, Clone)]
 pub struct PlexPollDto {
@@ -119,7 +110,6 @@ pub struct PlexPollDto {
     pub expires_in: i64,
     pub credential_ref: Option<String>,
 }
-
 
 /// plex.tv 发现的 Plex Media Server DTO（token 仅存钥匙串，不回传 Dart）。
 #[derive(Debug, Clone)]
@@ -131,7 +121,6 @@ pub struct PlexResourceDto {
     pub credential_ref: String,
 }
 
-
 /// 本机自动发现的常见媒体文件夹 DTO（VLC 风格零配置扫描）。
 #[derive(Debug, Clone)]
 pub struct LocalMediaFolderDto {
@@ -139,7 +128,6 @@ pub struct LocalMediaFolderDto {
     pub label: String,
     pub video_count: u32,
 }
-
 
 /// 自动发现当前设备上的常见视频目录（`Videos` / `Movies` / `Downloads` / Android 媒体目录）
 /// 并返回有界快速统计的视频数量（深度 ≤ 2，耗时 < 200ms）。
@@ -156,7 +144,6 @@ pub fn discover_local_media_folders() -> std::result::Result<Vec<LocalMediaFolde
         .collect())
 }
 
-
 /// 读取 Home / Away 网络故障转移状态。
 #[frb]
 pub fn network_status() -> std::result::Result<NetworkStatusDto, String> {
@@ -172,7 +159,6 @@ pub fn network_status() -> std::result::Result<NetworkStatusDto, String> {
         home_ssids: status.home_ssids,
     })
 }
-
 
 /// 更新平台网络环境（蜂窝/SSID/计费/低电量）并重新判定 Home/Away。
 #[frb]
@@ -210,7 +196,6 @@ pub fn network_set_environment(
     })
 }
 
-
 /// 保存家庭 Wi-Fi SSID 列表与手动外出模式开关。
 #[frb]
 pub fn network_set_preferences(
@@ -229,7 +214,6 @@ pub fn network_set_preferences(
         home_ssids: status.home_ssids,
     })
 }
-
 
 /// 局域网自动发现 NAS（SMB / WebDAV / DLNA）。
 #[frb]
@@ -260,7 +244,6 @@ pub fn discover_lan(timeout_ms: u64) -> std::result::Result<Vec<DiscoveredServic
         })
         .collect())
 }
-
 
 /// 列出全部媒体源。
 #[frb]
@@ -293,7 +276,6 @@ pub fn list_sources() -> std::result::Result<Vec<SourceDto>, String> {
         .collect())
 }
 
-
 /// 设置指定媒体源的扫描模式（`all` / `selected` / `on_demand` / `direct`）。
 #[frb]
 pub fn set_source_scan_mode(source_id: i64, scan_mode: String) -> std::result::Result<(), String> {
@@ -306,7 +288,6 @@ pub fn set_source_scan_mode(source_id: i64, scan_mode: String) -> std::result::R
         .map_err(|e| e.to_string())
 }
 
-
 /// 读取指定媒体源的扫描模式（`all` / `selected` / `on_demand` / `direct`）。
 #[frb]
 pub fn get_source_scan_mode(source_id: i64) -> std::result::Result<String, String> {
@@ -317,7 +298,6 @@ pub fn get_source_scan_mode(source_id: i64) -> std::result::Result<String, Strin
         .map_err(|e| e.to_string())?;
     Ok(mode.as_str().to_string())
 }
-
 
 /// 对指定媒体源执行内置顺序读取测速（默认 8 MiB，上限 32 MiB）。
 #[frb]
@@ -344,7 +324,6 @@ pub fn benchmark_source_speed(
     })
 }
 
-
 /// 向 plex.tv 申请新的 PIN 授权码（Lekis 风格网页 / 扫码登录）。
 #[frb]
 pub fn plex_create_pin() -> std::result::Result<PlexPinDto, String> {
@@ -361,7 +340,6 @@ pub fn plex_create_pin() -> std::result::Result<PlexPinDto, String> {
         expires_in: pin.expires_in,
     })
 }
-
 
 /// 轮询 Plex PIN 授权状态；授权成功后将 token 加密写入系统钥匙串并返回引用。
 #[frb]
@@ -396,7 +374,6 @@ pub fn plex_poll_pin(
         credential_ref,
     })
 }
-
 
 /// 用已授权的 Plex 凭据引用列出用户账号下的 Plex Media Server（每台服务器的访问
 /// token 分别加密存入钥匙串，仅返回凭据引用）。
@@ -450,7 +427,6 @@ pub fn plex_discover_resources(
     Ok(out)
 }
 
-
 /// 登录 Jellyfin / Emby 并将 AccessToken 加密保存到系统钥匙串，返回凭据引用。
 #[frb]
 pub fn server_login(
@@ -476,7 +452,6 @@ pub fn server_login(
         ))
         .map_err(|e| e.to_string())
 }
-
 
 /// 添加媒体源（支持 local / smb / webdav / nfs / sftp）。
 #[frb]
@@ -514,7 +489,6 @@ pub fn add_source(
         .map_err(|e| e.to_string())?;
     Ok(id.0)
 }
-
 
 /// 添加媒体源（支持多地址故障转移，如局域网 + 外网/Tailscale）。
 #[frb]
@@ -557,7 +531,6 @@ pub fn add_source_with_addresses(
         .map_err(|e| e.to_string())?;
     Ok(id.0)
 }
-
 
 /// 修改已保存媒体源的配置并刷新其 VFS 连接缓存。
 #[frb]
@@ -609,7 +582,6 @@ pub fn update_source(
         .map_err(|e| e.to_string())
 }
 
-
 /// 试连媒体源（支持未保存配置与临时密码，20 秒超时）。
 #[frb]
 pub fn test_source(
@@ -634,7 +606,6 @@ pub fn test_source(
         .block_on(st.core.test_source(config, password))
         .map_err(|e| e.to_string())
 }
-
 
 /// 列出服务器上的 SMB 共享 / NFS 导出（支持未保存配置与临时密码，20 秒超时）。
 #[frb]
@@ -667,7 +638,6 @@ pub fn list_shares(
         .collect())
 }
 
-
 /// 浏览未保存媒体源指定目录下的子文件夹与视频文件（20 秒超时）。
 #[frb]
 pub fn browse_source(
@@ -695,7 +665,6 @@ pub fn browse_source(
     Ok(to_source_listing_dto(listing))
 }
 
-
 /// 浏览已保存媒体源的指定目录（复用 VFS 缓存并标注已入库状态）。
 #[frb]
 pub fn browse_saved_source(
@@ -710,7 +679,6 @@ pub fn browse_saved_source(
     Ok(to_source_listing_dto(listing))
 }
 
-
 /// 删除媒体源。
 #[frb]
 pub fn delete_source(source_id: i64) -> std::result::Result<(), String> {
@@ -719,7 +687,6 @@ pub fn delete_source(source_id: i64) -> std::result::Result<(), String> {
         .block_on(st.core.delete_source(SourceId(source_id)))
         .map_err(|e| e.to_string())
 }
-
 
 /// 扫描指定媒体源并更新本地资料库。
 #[frb]
@@ -737,7 +704,6 @@ pub fn scan_source(
         updated: stats.updated,
     })
 }
-
 
 fn build_temp_source_config(
     kind: &str,
@@ -768,7 +734,6 @@ fn build_temp_source_config(
     Ok(cfg)
 }
 
-
 fn to_source_listing_dto(listing: SourceListing) -> SourceListingDto {
     SourceListingDto {
         folders: listing.folders,
@@ -788,7 +753,6 @@ fn to_source_listing_dto(listing: SourceListing) -> SourceListingDto {
     }
 }
 
-
 /// DLNA MediaServer 设备信息 DTO（SRC-07）。
 #[derive(Debug, Clone)]
 pub struct DlnaMediaServerDto {
@@ -799,7 +763,6 @@ pub struct DlnaMediaServerDto {
     pub base_url: String,
     pub content_directory_control_url: String,
 }
-
 
 /// DLNA `ContentDirectory:1` 浏览条目 DTO（SRC-07）。
 #[derive(Debug, Clone)]
@@ -819,7 +782,6 @@ pub struct DlnaBrowseItemDto {
     pub album_art_url: Option<String>,
 }
 
-
 /// DLNA `ContentDirectory:1` 浏览分页 DTO（SRC-07）。
 #[derive(Debug, Clone)]
 pub struct DlnaBrowsePageDto {
@@ -828,7 +790,6 @@ pub struct DlnaBrowsePageDto {
     pub total_matches: u64,
     pub update_id: Option<String>,
 }
-
 
 /// 解析 UPnP DLNA MediaServer 设备描述 XML 并提取 `ContentDirectory:1` 控制端点（SRC-07）。
 #[frb]
@@ -849,7 +810,6 @@ pub fn inspect_dlna_media_server(
         content_directory_control_url: server.content_directory_control_url,
     })
 }
-
 
 /// 浏览 DLNA MediaServer `ContentDirectory:1` 指定容器的子目录与视频列表（SRC-07）。
 #[frb]
@@ -892,4 +852,3 @@ pub fn browse_dlna_media_server(
         update_id: page.update_id,
     })
 }
-

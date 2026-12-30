@@ -110,7 +110,6 @@ impl FiraCore {
             .await
     }
 
-
     /// 按指定档案获取「继续观看」列表（严格隔离进度并执行儿童/分级过滤）。
     pub async fn list_continue_watching_for_profile(
         &self,
@@ -131,7 +130,6 @@ impl FiraCore {
         self.library.list_profile_progress(profile_id, limit).await
     }
 
-
     /// 按指定家庭档案执行多语言全文检索（在分页/LIMIT 前强制执行儿童模式与分级过滤）。
     pub async fn search_media_for_profile(
         &self,
@@ -143,7 +141,6 @@ impl FiraCore {
             .search_media_for_profile(profile_id, query, limit)
             .await
     }
-
 
     /// 按指定家庭档案读取条目详情（强制执行内容分级门禁并返回该档案独立观影进度）。
     pub async fn get_media_detail_for_profile(
@@ -171,5 +168,4 @@ impl FiraCore {
         });
         Ok(saved)
     }
-
 }

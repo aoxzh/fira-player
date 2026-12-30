@@ -1433,7 +1433,6 @@ async fn watched_movie_resumes_at_zero_online_and_from_offline_cache_and_iso() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-
 #[tokio::test]
 async fn scan_and_live_sidecar_subtitles_and_profile_versions_stay_consistent() {
     let base = std::env::temp_dir().join(format!(

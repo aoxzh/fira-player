@@ -8,46 +8,46 @@ pub mod batch_actions;
 pub mod bluray;
 pub mod bookmarks;
 pub mod cast;
+pub mod cast_service;
 pub mod connect;
+pub mod connect_service;
 pub mod custom_libraries;
 pub mod direct_mode;
 pub mod discover;
 pub mod discovery;
 pub mod enrich;
+pub mod enrich_service;
 pub mod iptv;
 pub mod kazumi;
 pub mod lan_push;
 pub mod lan_sync;
+pub mod library_service;
 pub mod local_discovery;
 pub mod media_server;
 pub mod network;
 pub mod nsfw_plugin;
 pub mod offline;
+pub mod offline_service;
 pub mod playback_diagnostics;
+pub mod playback_service;
+pub mod plugin_service;
 pub mod plugins;
+pub mod profile_service;
+pub mod rpc_registry;
+pub mod scan_service;
 pub mod scrobbler;
 pub mod source_browse;
 pub mod source_diagnose;
+pub mod source_service;
 pub mod speed_test;
 pub mod ssrf;
 pub mod stats_rpc;
 pub mod stream_proxy;
 pub mod subtitles_danmaku;
 pub mod sync_engine;
+pub mod sync_service;
 pub mod tmm_nfo;
 pub mod video_playlist;
-pub mod cast_service;
-pub mod connect_service;
-pub mod enrich_service;
-pub mod library_service;
-pub mod offline_service;
-pub mod playback_service;
-pub mod plugin_service;
-pub mod profile_service;
-pub mod rpc_registry;
-pub mod scan_service;
-pub mod source_service;
-pub mod sync_service;
 
 #[cfg(test)]
 mod core_tests;
@@ -121,6 +121,7 @@ pub fn compute_resume_position_ms(
 /// 设置键：当前激活的家庭档案 ID（默认指向 `"owner"` 主档案）。
 pub const SETTING_ACTIVE_PROFILE_ID: &str = "profile.active_id";
 pub use connect::CMD_CONNECT_PLAY_DIRECT;
+pub use enrich_service::EnrichProgressSnapshot;
 pub use fira_media_probe::trickplay::{
     encode_bif, encode_bif_from_frames, BifFrameEntry, BifHeader, BifIndex, TrickplaySheet,
     TrickplaySpriteCue,
@@ -160,6 +161,12 @@ pub use offline::{
     SETTING_OFFLINE_WIFI_ONLY,
 };
 pub use playback_diagnostics::CMD_PLAYBACK_STOP_SESSION;
+pub(crate) use playback_service::{
+    is_strm_path, parse_strm_target, PlaybackStreamRecord, TranscodeOrigin,
+};
+pub use playback_service::{
+    DeliveryContext, DeliveryContextOrigin, PlaybackQualityRequest, PlaybackStreamInfo,
+};
 pub use plugins::{
     parse_glsl_metadata, GalleryPluginView, InstalledPluginInfo, InstalledShaderFile,
     InstalledShaderPack, PluginSettingFieldView, PluginSettingsSnapshot,
@@ -169,6 +176,13 @@ pub use plugins::{
     QUERY_PLUGIN_NSFW_SECRETS_GET, QUERY_PLUGIN_SETTINGS_GET_PREFIX,
     QUERY_PLUGIN_SHADER_PACKS_PREFIX,
 };
+pub use rpc_registry::{
+    LibraryCommand, LibraryQuery, OfflineCommand, OfflineQuery, PlaybackCommand, PlaybackQuery,
+    RpcCommand, RpcEnvelope, RpcErrorCode, RpcErrorDto, RpcQuery, RpcResultQuery,
+    CMD_OFFLINE_RECONCILE_NETWORK, QUERY_PLAYBACK_DELIVERY_CONTEXT_PREFIX, RPC_SCHEMA_VERSION,
+};
+pub(crate) use scan_service::scan_selected_paths_with_report;
+pub use scan_service::{FullScanStats, RescanAllReport, ScanProgressSnapshot};
 pub use scrobbler::{
     ScrobbleProviderReport, ScrobblerConfig, ScrobblerCredentialStatus, TraktPlaybackSyncReport,
     TraktSyncReport, CMD_RESULT_SCROBBLER_SIMKL_SYNC, CMD_SCROBBLER_SIMKL_SYNC,
@@ -179,6 +193,7 @@ pub use scrobbler::{
 };
 pub use source_browse::{SourceListing, SourceVideoEntry};
 pub use source_diagnose::{SourceDiagnoseResult, QUERY_SOURCE_DIAGNOSE_PREFIX};
+pub(crate) use source_service::{is_media_server, join_local_path, validate_source_addresses};
 pub use speed_test::{
     SourceSpeedTestReport, DEFAULT_SPEED_TEST_SAMPLE_BYTES, MAX_SPEED_TEST_SAMPLE_BYTES,
 };
@@ -196,19 +211,6 @@ pub use sync_engine::{
     CMD_SYNC_REPLAY_PENDING, QUERY_SYNC_PENDING_STATS,
 };
 pub use tmm_nfo::{BatchNfoExportReport, NfoBundleReport};
-pub use enrich_service::EnrichProgressSnapshot;
-pub use playback_service::{
-    DeliveryContext, DeliveryContextOrigin, PlaybackQualityRequest, PlaybackStreamInfo,
-};
-pub use rpc_registry::{
-    LibraryCommand, LibraryQuery, OfflineCommand, OfflineQuery, PlaybackCommand, PlaybackQuery,
-    RpcCommand, RpcEnvelope, RpcErrorCode, RpcErrorDto, RpcQuery, RpcResultQuery,
-    CMD_OFFLINE_RECONCILE_NETWORK, QUERY_PLAYBACK_DELIVERY_CONTEXT_PREFIX, RPC_SCHEMA_VERSION,
-};
-pub use scan_service::{FullScanStats, RescanAllReport, ScanProgressSnapshot};
-pub(crate) use playback_service::{is_strm_path, parse_strm_target, PlaybackStreamRecord, TranscodeOrigin};
-pub(crate) use scan_service::scan_selected_paths_with_report;
-pub(crate) use source_service::{is_media_server, join_local_path, validate_source_addresses};
 
 use fira_types::*;
 use fira_vfs::{FailoverNotFoundPolicy, Vfs};
@@ -218,7 +220,6 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 use tokio::sync::broadcast;
-
 
 /// 远端试连 / 共享枚举 / 目录浏览统一超时（20 秒）。
 pub(crate) const REMOTE_OP_TIMEOUT: Duration = Duration::from_secs(20);
@@ -279,8 +280,6 @@ pub(crate) fn extract_progress_label(path: &str) -> String {
         .unwrap_or(trimmed)
         .to_string()
 }
-
-
 
 /// 系统钥匙串凭据存储抽象：明文密钥仅留在系统钥匙串中，核心层按引用读取。
 pub trait CredentialStore: Send + Sync {
@@ -464,7 +463,6 @@ impl FiraCore {
         &self.data_dir
     }
 
-
     /// 影视资料库句柄。
     pub fn library(&self) -> &Library {
         &self.library
@@ -480,7 +478,6 @@ impl FiraCore {
         self.events.subscribe()
     }
 
-
     /// 读取应用设置，并经 [`rpc_registry`] 透明分发 `__fira_query__:*` / `__fira_cmd_result__:*` 内部通道。
     pub async fn get_setting(&self, key: String) -> Result<Option<String>> {
         if let Some(query) = rpc_registry::RpcQuery::parse(&key)? {
@@ -494,8 +491,7 @@ impl FiraCore {
         if let Some(command) = rpc_registry::RpcCommand::parse(&key, &value)? {
             return self.execute_rpc_command(command).await;
         }
-        let is_offline_net_key =
-            key == SETTING_OFFLINE_WIFI_ONLY || key == SETTING_NETWORK_METERED;
+        let is_offline_net_key = key == SETTING_OFFLINE_WIFI_ONLY || key == SETTING_NETWORK_METERED;
         self.library.set_setting(key, value).await?;
         if is_offline_net_key {
             self.reconcile_offline_downloads_for_network().await;

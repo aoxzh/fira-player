@@ -111,7 +111,11 @@ pub(super) struct ConcatPlanItem {
     pub(super) local_end: u64,
 }
 
-pub(super) fn plan_concat_chunks(segments: &[ConcatSegment], start: u64, end: u64) -> Vec<ConcatPlanItem> {
+pub(super) fn plan_concat_chunks(
+    segments: &[ConcatSegment],
+    start: u64,
+    end: u64,
+) -> Vec<ConcatPlanItem> {
     let mut plan = Vec::new();
     let mut cursor = start;
     let stop_exclusive = end.saturating_add(1);

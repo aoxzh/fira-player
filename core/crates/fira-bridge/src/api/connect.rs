@@ -20,7 +20,6 @@ pub struct ConnectSettingsDto {
     pub started: bool,
 }
 
-
 /// 局域网内的一台 Fira Player DTO。
 #[derive(Debug, Clone)]
 pub struct ConnectDeviceDto {
@@ -33,7 +32,6 @@ pub struct ConnectDeviceDto {
     pub connected: bool,
 }
 
-
 /// 远端正在播放的视频信息 DTO。
 #[derive(Debug, Clone)]
 pub struct RemoteMediaInfoDto {
@@ -43,7 +41,6 @@ pub struct RemoteMediaInfoDto {
     pub container: String,
     pub duration_ms: u64,
 }
-
 
 /// 远端播放状态 DTO。
 #[derive(Debug, Clone)]
@@ -57,7 +54,6 @@ pub struct RemoteStateDto {
     pub queue_len: u32,
 }
 
-
 /// 媒体源文件引用 DTO。
 #[derive(Debug, Clone)]
 pub struct FileRefDto {
@@ -65,7 +61,6 @@ pub struct FileRefDto {
     pub addresses: Vec<String>,
     pub path: String,
 }
-
 
 /// 远端队列条目 DTO。
 #[derive(Debug, Clone)]
@@ -79,7 +74,6 @@ pub struct MediaRefDto {
     pub files: Vec<FileRefDto>,
 }
 
-
 /// 队列解析报告 DTO。
 #[derive(Debug, Clone)]
 pub struct QueueReportDto {
@@ -89,7 +83,6 @@ pub struct QueueReportDto {
     pub stream: u32,
     pub skipped: u32,
 }
-
 
 /// Connect 事件 DTO（`kind` 决定哪些字段有值）。
 #[derive(Debug, Clone)]
@@ -105,7 +98,6 @@ pub struct ConnectEventDto {
     pub reason: String,
     pub names: Vec<String>,
 }
-
 
 /// 被控端本机播放器上报的状态 DTO。
 #[derive(Debug, Clone)]
@@ -123,7 +115,6 @@ pub struct ConnectPlaybackReportDto {
     pub queue: Vec<MediaRefDto>,
 }
 
-
 /// 发给本机播放器的远端控制命令 DTO。
 #[derive(Debug, Clone)]
 pub struct LocalCommandDto {
@@ -134,7 +125,6 @@ pub struct LocalCommandDto {
     pub start: Option<u32>,
     pub play: Option<bool>,
 }
-
 
 /// 启动 Connect（监听控制通道 + mDNS 广播/浏览）。重复调用返回已有端口。
 #[frb]
@@ -148,7 +138,6 @@ pub fn connect_start() -> std::result::Result<u16, String> {
         .map_err(|e| e.to_string())
 }
 
-
 /// 停止 Connect 并断开所有连接。
 #[frb]
 pub fn connect_stop() -> std::result::Result<(), String> {
@@ -157,7 +146,6 @@ pub fn connect_stop() -> std::result::Result<(), String> {
         .block_on(st.core.connect_stop())
         .map_err(|e| e.to_string())
 }
-
 
 /// 读取 Connect 设置。
 #[frb]
@@ -169,7 +157,6 @@ pub fn connect_settings() -> std::result::Result<ConnectSettingsDto, String> {
         .map_err(|e| e.to_string())?;
     Ok(to_connect_settings_dto(&st.core, settings))
 }
-
 
 /// 修改 Connect 设置。
 #[frb]
@@ -194,7 +181,6 @@ pub fn connect_set_settings(
     Ok(to_connect_settings_dto(&st.core, settings))
 }
 
-
 /// 当前局域网内（含手动添加）的设备列表。
 #[frb]
 pub fn connect_devices() -> std::result::Result<Vec<ConnectDeviceDto>, String> {
@@ -206,7 +192,6 @@ pub fn connect_devices() -> std::result::Result<Vec<ConnectDeviceDto>, String> {
         .map(to_connect_device_dto)
         .collect())
 }
-
 
 /// 手动按 IP:端口添加设备。
 #[frb]
@@ -222,7 +207,6 @@ pub fn connect_add_device(
     Ok(to_connect_device_dto(device))
 }
 
-
 /// 发起配对；返回 true 表示对方屏幕上会显示 6 位配对码，需要调用 `connect_pair_confirm`。
 #[frb]
 pub fn connect_pair(device_id: String) -> std::result::Result<bool, String> {
@@ -234,7 +218,6 @@ pub fn connect_pair(device_id: String) -> std::result::Result<bool, String> {
     Ok(matches!(start, fira_core::connect::PairStart::NeedsCode))
 }
 
-
 /// 用 6 位配对码完成配对。
 #[frb]
 pub fn connect_pair_confirm(device_id: String, code: String) -> std::result::Result<(), String> {
@@ -243,7 +226,6 @@ pub fn connect_pair_confirm(device_id: String, code: String) -> std::result::Res
         .block_on(st.core.connect_pair_confirm(device_id, code))
         .map_err(|e| e.to_string())
 }
-
 
 /// 取消等待中的配对。
 #[frb]
@@ -254,7 +236,6 @@ pub fn connect_pair_cancel(device_id: String) -> std::result::Result<(), String>
         .map_err(|e| e.to_string())
 }
 
-
 /// 忘记已配对设备。
 #[frb]
 pub fn connect_forget(device_id: String) -> std::result::Result<(), String> {
@@ -264,7 +245,6 @@ pub fn connect_forget(device_id: String) -> std::result::Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-
 /// 断开与指定设备的控制连接（保留配对）。
 #[frb]
 pub fn connect_disconnect(device_id: String) -> std::result::Result<(), String> {
@@ -273,7 +253,6 @@ pub fn connect_disconnect(device_id: String) -> std::result::Result<(), String> 
         .block_on(st.core.connect_disconnect(device_id))
         .map_err(|e| e.to_string())
 }
-
 
 /// 读取远端设备当前播放状态。
 #[frb]
@@ -285,7 +264,6 @@ pub fn connect_remote_state(device_id: String) -> std::result::Result<RemoteStat
         .map_err(|e| e.to_string())?;
     Ok(to_remote_state_dto(state))
 }
-
 
 /// 向远端设备发送播放控制动作。
 #[frb]
@@ -302,7 +280,6 @@ pub fn connect_control(
         .map_err(|e| e.to_string())
 }
 
-
 /// 读取远端设备当前队列的一页。
 #[frb]
 pub fn connect_remote_queue(
@@ -317,7 +294,6 @@ pub fn connect_remote_queue(
         .map_err(|e| e.to_string())?;
     Ok(items.into_iter().map(to_media_ref_dto).collect())
 }
-
 
 /// 让远端设备播放指定片库条目。
 #[frb]
@@ -346,7 +322,6 @@ pub fn connect_play_on(
     })
 }
 
-
 /// 被控端本机播放器上报当前播放状态与队列。
 #[frb]
 pub fn connect_report_state(report: ConnectPlaybackReportDto) -> std::result::Result<(), String> {
@@ -374,7 +349,6 @@ pub fn connect_report_state(report: ConnectPlaybackReportDto) -> std::result::Re
     Ok(())
 }
 
-
 /// 取出并清空待处理的 Connect 事件。
 #[frb]
 pub fn connect_poll_events() -> std::result::Result<Vec<ConnectEventDto>, String> {
@@ -386,7 +360,6 @@ pub fn connect_poll_events() -> std::result::Result<Vec<ConnectEventDto>, String
         .map(to_connect_event_dto)
         .collect())
 }
-
 
 /// 取出并清空待执行的远端控制命令。
 #[frb]
@@ -400,7 +373,6 @@ pub fn connect_poll_commands() -> std::result::Result<Vec<LocalCommandDto>, Stri
         .collect())
 }
 
-
 fn player_state_str(state: fira_core::connect::PlayerState) -> String {
     match state {
         fira_core::connect::PlayerState::Idle => "idle",
@@ -411,7 +383,6 @@ fn player_state_str(state: fira_core::connect::PlayerState) -> String {
     .to_string()
 }
 
-
 fn parse_player_state(state: &str) -> std::result::Result<fira_core::connect::PlayerState, String> {
     match state {
         "idle" => Ok(fira_core::connect::PlayerState::Idle),
@@ -421,7 +392,6 @@ fn parse_player_state(state: &str) -> std::result::Result<fira_core::connect::Pl
         other => Err(format!("unknown player state: {other}")),
     }
 }
-
 
 fn to_connect_settings_dto(
     core: &FiraCore,
@@ -436,7 +406,6 @@ fn to_connect_settings_dto(
     }
 }
 
-
 fn to_connect_device_dto(d: fira_core::connect::ConnectDevice) -> ConnectDeviceDto {
     ConnectDeviceDto {
         device_id: d.device_id,
@@ -448,7 +417,6 @@ fn to_connect_device_dto(d: fira_core::connect::ConnectDevice) -> ConnectDeviceD
         connected: d.connected,
     }
 }
-
 
 fn to_remote_state_dto(s: fira_core::connect::RemoteState) -> RemoteStateDto {
     RemoteStateDto {
@@ -467,7 +435,6 @@ fn to_remote_state_dto(s: fira_core::connect::RemoteState) -> RemoteStateDto {
         queue_len: s.queue_len,
     }
 }
-
 
 fn to_media_ref_dto(m: fira_core::connect::MediaRef) -> MediaRefDto {
     MediaRefDto {
@@ -489,7 +456,6 @@ fn to_media_ref_dto(m: fira_core::connect::MediaRef) -> MediaRefDto {
     }
 }
 
-
 fn from_media_ref_dto(m: MediaRefDto) -> std::result::Result<fira_core::connect::MediaRef, String> {
     Ok(fira_core::connect::MediaRef {
         uid: m.uid,
@@ -509,7 +475,6 @@ fn from_media_ref_dto(m: MediaRefDto) -> std::result::Result<fira_core::connect:
             .collect(),
     })
 }
-
 
 fn parse_control(
     kind: &str,
@@ -576,7 +541,6 @@ fn parse_control(
     }
 }
 
-
 fn to_connect_event_dto(e: fira_core::connect::ConnectEvent) -> ConnectEventDto {
     use fira_core::connect::ConnectEvent as E;
     let mut dto = ConnectEventDto {
@@ -633,7 +597,6 @@ fn to_connect_event_dto(e: fira_core::connect::ConnectEvent) -> ConnectEventDto 
     }
     dto
 }
-
 
 fn to_local_command_dto(c: fira_core::connect::LocalCommand) -> LocalCommandDto {
     use fira_core::connect::LocalCommand as C;
@@ -829,4 +792,3 @@ fn to_local_command_dto(c: fira_core::connect::LocalCommand) -> LocalCommandDto 
         },
     }
 }
-

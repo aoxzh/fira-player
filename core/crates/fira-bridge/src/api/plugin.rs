@@ -27,7 +27,6 @@ pub struct InstalledPluginDto {
     pub load_error: Option<String>,
 }
 
-
 /// 列出全部已安装插件。
 #[frb]
 pub fn plugin_list() -> std::result::Result<Vec<InstalledPluginDto>, String> {
@@ -40,7 +39,6 @@ pub fn plugin_list() -> std::result::Result<Vec<InstalledPluginDto>, String> {
         .collect())
 }
 
-
 /// 从本地文件夹安装插件（需含 plugin.json）。
 #[frb]
 pub fn plugin_install_dir(dir_path: String) -> std::result::Result<InstalledPluginDto, String> {
@@ -51,7 +49,6 @@ pub fn plugin_install_dir(dir_path: String) -> std::result::Result<InstalledPlug
         .map_err(|e| e.to_string())?;
     Ok(to_plugin_dto(info))
 }
-
 
 /// 导入声明式规则 JSON 或 fira://rule/... 分享码。
 #[frb]
@@ -66,7 +63,6 @@ pub fn plugin_import_rule(
     Ok(list.into_iter().map(to_plugin_dto).collect())
 }
 
-
 /// 导出声明式规则分享码。
 #[frb]
 pub fn plugin_export_rule_share_code(plugin_id: String) -> std::result::Result<String, String> {
@@ -75,7 +71,6 @@ pub fn plugin_export_rule_share_code(plugin_id: String) -> std::result::Result<S
         .plugin_export_rule_share_code(&plugin_id)
         .map_err(|e| e.to_string())
 }
-
 
 /// 启用或禁用插件。
 #[frb]
@@ -91,7 +86,6 @@ pub fn plugin_set_enabled(
     Ok(to_plugin_dto(info))
 }
 
-
 /// 卸载插件。
 #[frb]
 pub fn plugin_uninstall(plugin_id: String) -> std::result::Result<(), String> {
@@ -100,7 +94,6 @@ pub fn plugin_uninstall(plugin_id: String) -> std::result::Result<(), String> {
         .plugin_uninstall(&plugin_id)
         .map_err(|e| e.to_string())
 }
-
 
 /// 调用已启用插件的指定能力（返回 JSON 字符串）。
 #[frb]
@@ -114,7 +107,6 @@ pub fn plugin_invoke(
         .block_on(st.core.plugin_invoke(&plugin_id, &capability, &params_json))
         .map_err(|e| e.to_string())
 }
-
 
 pub(super) fn to_plugin_dto(p: fira_core::InstalledPluginInfo) -> InstalledPluginDto {
     InstalledPluginDto {
@@ -134,7 +126,6 @@ pub(super) fn to_plugin_dto(p: fira_core::InstalledPluginInfo) -> InstalledPlugi
     }
 }
 
-
 /// 按分发渠道（`"open_source"` / `"app_store"`）过滤列出可见的已安装插件（PRD 4.8）。
 #[frb]
 pub fn list_plugins_for_channel(
@@ -149,7 +140,6 @@ pub fn list_plugins_for_channel(
         .collect())
 }
 
-
 /// 返回内置 100% 合规的公有领域示例规则 JSON（Internet Archive 公版经典电影，PRD 4.8）。
 #[frb]
 pub fn builtin_public_domain_rule_json() -> String {
@@ -159,7 +149,6 @@ pub fn builtin_public_domain_rule_json() -> String {
 // ---------------------------------------------------------------------------
 // Kazumi Rule Compatibility & Proxied Playback Bridge DTOs & APIs
 // ---------------------------------------------------------------------------
-
 
 /// 已导入的 Kazumi 规则摘要 DTO。
 #[derive(Debug, Clone)]
@@ -182,14 +171,12 @@ pub struct KazumiRuleDto {
     pub user_agent: Option<String>,
 }
 
-
 /// Kazumi 搜索命中的单条番剧/视频 DTO。
 #[derive(Debug, Clone)]
 pub struct KazumiSearchItemDto {
     pub name: String,
     pub url: String,
 }
-
 
 /// 多规则并发搜索中按规则分组的检索结果 DTO。
 #[derive(Debug, Clone)]
@@ -200,7 +187,6 @@ pub struct KazumiRuleSearchGroupDto {
     pub error: Option<String>,
 }
 
-
 /// Kazumi 线路中的单集 DTO。
 #[derive(Debug, Clone)]
 pub struct KazumiEpisodeDto {
@@ -208,14 +194,12 @@ pub struct KazumiEpisodeDto {
     pub url: String,
 }
 
-
 /// Kazumi 详情页单条播放线路 DTO。
 #[derive(Debug, Clone)]
 pub struct KazumiRoadDto {
     pub name: String,
     pub episodes: Vec<KazumiEpisodeDto>,
 }
-
 
 /// Kazumi 单集播放流解析与本机防盗链代理装配结果 DTO。
 #[derive(Debug, Clone)]
@@ -229,7 +213,6 @@ pub struct KazumiPlaybackResolutionDto {
     pub page_url: String,
 }
 
-
 /// 列出全部已导入的 Kazumi 规则。
 #[frb]
 pub fn kazumi_list_rules() -> std::result::Result<Vec<KazumiRuleDto>, String> {
@@ -240,7 +223,6 @@ pub fn kazumi_list_rules() -> std::result::Result<Vec<KazumiRuleDto>, String> {
         .map(to_kazumi_rule_dto)
         .collect())
 }
-
 
 /// 按分发渠道（`"open_source"` / `"app_store"`）列出可见的 Kazumi 规则（商店渠道严格返回空列表）。
 #[frb]
@@ -256,7 +238,6 @@ pub fn kazumi_list_rules_for_channel(
         .collect())
 }
 
-
 /// 导入单条或数组形式的 Kazumi JSON 规则文本并持久化。
 #[frb]
 pub fn kazumi_import_rule_json(
@@ -270,7 +251,6 @@ pub fn kazumi_import_rule_json(
     Ok(imported.into_iter().map(to_kazumi_rule_dto).collect())
 }
 
-
 /// 从用户输入的 HTTP/HTTPS URL 导入单条 Kazumi 规则或仓库 `index.json`。
 #[frb]
 pub fn kazumi_import_from_url(url: String) -> std::result::Result<Vec<KazumiRuleDto>, String> {
@@ -281,7 +261,6 @@ pub fn kazumi_import_from_url(url: String) -> std::result::Result<Vec<KazumiRule
         .map_err(|e| e.to_string())?;
     Ok(imported.into_iter().map(to_kazumi_rule_dto).collect())
 }
-
 
 /// 切换指定 Kazumi 规则的启用状态并持久化。
 #[frb]
@@ -297,7 +276,6 @@ pub fn kazumi_set_rule_enabled(
     Ok(to_kazumi_rule_dto(updated))
 }
 
-
 /// 删除指定已导入的 Kazumi 规则及其本地文件。
 #[frb]
 pub fn kazumi_delete_rule(rule_id: String) -> std::result::Result<bool, String> {
@@ -307,7 +285,6 @@ pub fn kazumi_delete_rule(rule_id: String) -> std::result::Result<bool, String> 
         .map_err(|e| e.to_string())
 }
 
-
 /// 导出指定 Kazumi 规则的标准 JSON 文本。
 #[frb]
 pub fn kazumi_export_rule_json(rule_id: String) -> std::result::Result<String, String> {
@@ -316,7 +293,6 @@ pub fn kazumi_export_rule_json(rule_id: String) -> std::result::Result<String, S
         .kazumi_export_rule_json(&rule_id)
         .map_err(|e| e.to_string())
 }
-
 
 /// 使用单条 Kazumi 规则按关键词搜索。
 #[frb]
@@ -337,7 +313,6 @@ pub fn kazumi_search_rule(
         })
         .collect())
 }
-
 
 /// 并发搜索全部已启用的 Kazumi 规则（按规则分组返回）。
 #[frb]
@@ -367,7 +342,6 @@ pub fn kazumi_search_all(
         .collect())
 }
 
-
 /// 解析番剧详情页的多线路分集列表。
 #[frb]
 pub fn kazumi_fetch_roads(
@@ -394,7 +368,6 @@ pub fn kazumi_fetch_roads(
         })
         .collect())
 }
-
 
 /// 解析单集播放流并自动通过本机回环代理注入 `Referer`/`User-Agent`（或回落 WebView 嗅探）。
 #[frb]
@@ -428,7 +401,6 @@ pub fn resolve_kazumi_playback(
     })
 }
 
-
 fn to_kazumi_rule_dto(stored: fira_core::StoredKazumiRule) -> KazumiRuleDto {
     let referer = (!stored.rule.referer.trim().is_empty()).then_some(stored.rule.referer);
     let user_agent = (!stored.rule.user_agent.trim().is_empty()).then_some(stored.rule.user_agent);
@@ -452,14 +424,12 @@ fn to_kazumi_rule_dto(stored: fira_core::StoredKazumiRule) -> KazumiRuleDto {
     }
 }
 
-
 pub(super) fn parse_distribution_channel(raw: &str) -> fira_core::DistributionChannel {
     match raw.trim().to_ascii_lowercase().as_str() {
         "app_store" | "appstore" | "store" => fira_core::DistributionChannel::AppStore,
         _ => fira_core::DistributionChannel::OpenSource,
     }
 }
-
 
 /// 官方 NSFW 元数据插件配置状态 DTO（默认全部关闭）。
 #[derive(Debug, Clone)]
@@ -476,7 +446,6 @@ pub struct NsfwPluginConfigDto {
     pub has_vault_pin: bool,
 }
 
-
 /// 私有 NSFW 资料库筛选条件 DTO。
 #[derive(Debug, Clone)]
 pub struct NsfwLibraryFilterDto {
@@ -492,14 +461,12 @@ pub struct NsfwLibraryFilterDto {
     pub offset: u32,
 }
 
-
 /// 私有 NSFW 资料库单个分面计数 DTO。
 #[derive(Debug, Clone)]
 pub struct NsfwFacetCountDto {
     pub name: String,
     pub count: u64,
 }
-
 
 /// 私有 NSFW 资料库全部分面统计 DTO。
 #[derive(Debug, Clone)]
@@ -512,7 +479,6 @@ pub struct NsfwFacetsDto {
     pub uncensored_count: u64,
     pub ova_count: u64,
 }
-
 
 /// 单条媒体条目的 NSFW 扩展元数据 DTO。
 #[derive(Debug, Clone)]
@@ -535,7 +501,6 @@ pub struct NsfwItemMetadataDto {
     pub actors: Vec<String>,
 }
 
-
 /// 私有 NSFW 资料库条目 DTO（基础媒体摘要 + 番号/制片商/系列/标签/出演者）。
 #[derive(Debug, Clone)]
 pub struct NsfwMediaItemDto {
@@ -555,7 +520,6 @@ pub struct NsfwMediaItemDto {
     pub extra_tags: Vec<String>,
     pub actors: Vec<String>,
 }
-
 
 /// 用户自建 MetaTube / MHTI 兼容元数据后端单条检索结果 DTO。
 #[derive(Debug, Clone)]
@@ -578,7 +542,6 @@ pub struct CustomNsfwMetadataMatchDto {
     pub cover_url: Option<String>,
 }
 
-
 /// TMDB R18（`include_adult=true`）可见性诊断结果 DTO。
 #[derive(Debug, Clone)]
 pub struct TmdbR18ProbeDto {
@@ -587,7 +550,6 @@ pub struct TmdbR18ProbeDto {
     pub result_count: u32,
     pub message: String,
 }
-
 
 fn to_nsfw_plugin_config_dto(c: fira_core::NsfwPluginConfig) -> NsfwPluginConfigDto {
     NsfwPluginConfigDto {
@@ -603,7 +565,6 @@ fn to_nsfw_plugin_config_dto(c: fira_core::NsfwPluginConfig) -> NsfwPluginConfig
         has_vault_pin: c.has_vault_pin,
     }
 }
-
 
 fn to_nsfw_media_item_dto(m: fira_core::NsfwMediaItem) -> NsfwMediaItemDto {
     NsfwMediaItemDto {
@@ -624,7 +585,6 @@ fn to_nsfw_media_item_dto(m: fira_core::NsfwMediaItem) -> NsfwMediaItemDto {
         actors: m.actors,
     }
 }
-
 
 fn to_nsfw_item_metadata_dto(m: fira_core::NsfwItemMetadata) -> NsfwItemMetadataDto {
     NsfwItemMetadataDto {
@@ -647,7 +607,6 @@ fn to_nsfw_item_metadata_dto(m: fira_core::NsfwItemMetadata) -> NsfwItemMetadata
     }
 }
 
-
 /// 读取官方 NSFW 元数据插件当前配置与启用状态。
 #[frb]
 pub fn get_nsfw_plugin_config() -> std::result::Result<NsfwPluginConfigDto, String> {
@@ -658,7 +617,6 @@ pub fn get_nsfw_plugin_config() -> std::result::Result<NsfwPluginConfigDto, Stri
         .map_err(|e| e.to_string())?;
     Ok(to_nsfw_plugin_config_dto(cfg))
 }
-
 
 /// 启用或禁用官方 NSFW 元数据插件（启用时强制校验非空 `disclaimer_accepted_version`）。
 #[frb]
@@ -676,7 +634,6 @@ pub fn set_nsfw_plugin_enabled(
         .map_err(|e| e.to_string())?;
     Ok(to_nsfw_plugin_config_dto(cfg))
 }
-
 
 /// 更新官方 NSFW 插件设置（TMDB R18、自定义后端 URL、自动右侧裁剪海报、隐私模糊缩略图）。
 #[frb]
@@ -699,7 +656,6 @@ pub fn update_nsfw_plugin_config(
     Ok(to_nsfw_plugin_config_dto(cfg))
 }
 
-
 /// 设置或清除自定义 NSFW 元数据后端的可选 Bearer Token（仅保存于系统加密钥匙串）。
 #[frb]
 pub fn set_nsfw_custom_endpoint_token(token: Option<String>) -> std::result::Result<(), String> {
@@ -708,7 +664,6 @@ pub fn set_nsfw_custom_endpoint_token(token: Option<String>) -> std::result::Res
         .set_nsfw_custom_endpoint_token(token.as_deref())
         .map_err(|e| e.to_string())
 }
-
 
 /// 设置或清除私有库 PIN 码（加盐 SHA-256 持久化），返回设置后是否启用 PIN。
 #[frb]
@@ -719,7 +674,6 @@ pub fn set_nsfw_vault_pin(pin: Option<String>) -> std::result::Result<bool, Stri
         .map_err(|e| e.to_string())
 }
 
-
 /// 校验私有库 PIN 码。
 #[frb]
 pub fn verify_nsfw_vault_pin(pin: String) -> std::result::Result<bool, String> {
@@ -728,7 +682,6 @@ pub fn verify_nsfw_vault_pin(pin: String) -> std::result::Result<bool, String> {
         .block_on(st.core.verify_nsfw_vault_pin(&pin))
         .map_err(|e| e.to_string())
 }
-
 
 /// 查询私有 NSFW 资料库（插件关闭时严格返回空列表）。
 #[frb]
@@ -754,7 +707,6 @@ pub fn list_nsfw_media(
         .map_err(|e| e.to_string())?;
     Ok(items.into_iter().map(to_nsfw_media_item_dto).collect())
 }
-
 
 /// 获取私有 NSFW 资料库演员 / 制片商 / 系列分面与统计计数（插件关闭时严格返回空统计）。
 #[frb]
@@ -796,7 +748,6 @@ pub fn list_nsfw_facets() -> std::result::Result<NsfwFacetsDto, String> {
     })
 }
 
-
 /// 读取单条媒体条目的 NSFW 扩展元数据（插件关闭时返回 `None`）。
 #[frb]
 pub fn get_nsfw_item_metadata(
@@ -810,7 +761,6 @@ pub fn get_nsfw_item_metadata(
     Ok(meta.map(to_nsfw_item_metadata_dto))
 }
 
-
 /// 将单条媒体条目移入或移出私有 NSFW 资料库。
 #[frb]
 pub fn set_item_nsfw(item_id: i64, is_nsfw: bool) -> std::result::Result<(), String> {
@@ -819,7 +769,6 @@ pub fn set_item_nsfw(item_id: i64, is_nsfw: bool) -> std::result::Result<(), Str
         .block_on(st.core.set_item_nsfw(MediaItemId(item_id), is_nsfw))
         .map_err(|e| e.to_string())
 }
-
 
 /// 将整个媒体源及其下条目移入或移出私有 NSFW 资料库，返回受影响条目数。
 #[frb]
@@ -830,7 +779,6 @@ pub fn set_source_nsfw(source_id: i64, is_nsfw: bool) -> std::result::Result<u64
         .map_err(|e| e.to_string())
 }
 
-
 /// 读取媒体源是否已标记为私有 NSFW 资料库源。
 #[frb]
 pub fn get_source_nsfw(source_id: i64) -> std::result::Result<bool, String> {
@@ -839,7 +787,6 @@ pub fn get_source_nsfw(source_id: i64) -> std::result::Result<bool, String> {
         .block_on(st.core.get_source_nsfw(SourceId(source_id)))
         .map_err(|e| e.to_string())
 }
-
 
 /// 从条目的本地横版剧照 / `fanart.jpg` 裁剪右侧 47.2% 竖版海报并返回缓存 WebP 路径。
 #[frb]
@@ -856,7 +803,6 @@ pub fn crop_nsfw_poster_from_fanart(
         .map_err(|e| e.to_string())
 }
 
-
 /// 诊断 TMDB 凭据的 R18（`include_adult=true`）可见性（要求官方 NSFW 插件与 TMDB R18 双开启）。
 #[frb]
 pub fn test_tmdb_r18_visibility() -> std::result::Result<TmdbR18ProbeDto, String> {
@@ -872,7 +818,6 @@ pub fn test_tmdb_r18_visibility() -> std::result::Result<TmdbR18ProbeDto, String
         message: res.message,
     })
 }
-
 
 /// 向用户配置的自建 MetaTube / MHTI 兼容 HTTP 元数据后端检索指定番号或标题。
 #[frb]
@@ -907,7 +852,6 @@ pub fn fetch_custom_nsfw_metadata(
         .collect())
 }
 
-
 /// 列出指定渠道下可见的全部插件（包含默认关闭的官方 NSFW 插件；`app_store` 渠道始终隐藏）。
 #[frb]
 pub fn list_plugins_for_channel_with_official(
@@ -938,4 +882,3 @@ pub fn list_plugins_for_channel_with_official(
         })
         .collect())
 }
-

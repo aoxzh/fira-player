@@ -22,7 +22,6 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
-
 /// 全库自动/手动批量扫库统计（遵循每个源的 [`SourceScanMode`] 策略，`SRC-08`）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FullScanStats {
@@ -37,8 +36,6 @@ pub struct FullScanStats {
     /// 非致命单源错误列表。
     pub errors: Vec<String>,
 }
-
-
 
 /// 实时片源扫描进度快照（写入 `SETTING_PROGRESS_SCAN` 供 UI 在任意时刻无损读取）。
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -75,7 +72,6 @@ pub struct ScanProgressSnapshot {
     pub updated_at_ms: i64,
 }
 
-
 /// 全源重新扫描的完整统计摘要（供 Flutter 桥接层展示扫描与清理反馈）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RescanAllReport {
@@ -92,7 +88,6 @@ pub struct RescanAllReport {
     /// 各失败媒体源的错误摘要列表。
     pub errors: Vec<String>,
 }
-
 
 /// 扫描取消令牌 RAII 守卫：确保扫描正常结束、失败或中途被删除取消时自动从 `active_scans` 摘除。
 pub(crate) struct ActiveScanGuard {
@@ -170,7 +165,6 @@ impl FiraCore {
         self.scan_progress_state.read().ok().and_then(|g| g.clone())
     }
 
-
     pub(crate) async fn publish_scan_progress(&self, mut snapshot: ScanProgressSnapshot) {
         if snapshot.source_index.is_none() || snapshot.source_total.is_none() {
             if let Ok(guard) = self.scan_batch_context.read() {
@@ -191,7 +185,6 @@ impl FiraCore {
                 .await;
         }
     }
-
 
     /// 按各媒体源配置的 [`SourceScanMode`] 执行全库扫描（`SRC-08`）：
     /// - `all`：扫描源根路径下的全部目录；
@@ -1217,7 +1210,6 @@ impl FiraCore {
         Ok(stats)
     }
 
-
     pub(crate) async fn prepare_sidecar_artwork(
         &self,
         config: &SourceConfig,
@@ -1920,7 +1912,6 @@ impl FiraCore {
 
         resolved
     }
-
 }
 
 #[derive(Debug)]
@@ -2210,4 +2201,3 @@ pub(crate) async fn cache_remote_sidecar(
         }
     }
 }
-

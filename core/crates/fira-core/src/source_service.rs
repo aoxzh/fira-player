@@ -29,7 +29,6 @@ impl FiraCore {
     // Jellyfin 对齐能力：Next Up、相似推荐与整季/整剧批量标记已看
     // -----------------------------------------------------------------------
 
-
     /// 拉取并解析 UPnP DLNA MediaServer 设备描述 XML（提取 `ContentDirectory:1` 控制端点）。
     pub async fn inspect_dlna_media_server(
         &self,
@@ -60,7 +59,6 @@ impl FiraCore {
         .await
         .map_err(|_| FiraError::new(ErrorCode::Network, "dlna browse timed out"))?
     }
-
 
     /// 新增媒体源。
     pub async fn add_source(&self, config: SourceConfig) -> Result<SourceId> {
@@ -109,7 +107,6 @@ impl FiraCore {
         let rec = self.library.get_source(id).await?;
         Ok(rec.config.scan_mode())
     }
-
 
     /// 试连未保存或待编辑的媒体源配置（列出 `root_path`，带 20 秒超时）。
     ///
@@ -176,7 +173,6 @@ impl FiraCore {
     // ------------------------------------------------------------------------
     // 家庭用户档案与家长控制（NOD-05）
     // ------------------------------------------------------------------------
-
 
     async fn test_media_server(
         &self,
@@ -331,7 +327,6 @@ impl FiraCore {
         local_discovery::discover_local_media_folders()
     }
 
-
     /// 删除媒体源并原子级联清理其影视库条目、取消进行中的扫描/离线下载并释放 VFS、Direct Mode 与缩略图缓存。
     pub async fn delete_source(&self, id: SourceId) -> Result<()> {
         // 1. 立即通知该源任何进行中的扫描任务取消，防止后台扫库竞态回写已删源条目。
@@ -379,7 +374,6 @@ impl FiraCore {
         Ok(())
     }
 
-
     pub(crate) fn resolve_password(
         &self,
         config: &SourceConfig,
@@ -393,7 +387,6 @@ impl FiraCore {
             _ => None,
         }
     }
-
 
     /// Invalidate all cached VFS handles (across all failover policies) for a source ID.
     pub(crate) fn invalidate_vfs_cache_for_source(&self, id: SourceId) {
@@ -460,7 +453,6 @@ pub(crate) fn is_media_server(kind: SourceKind) -> bool {
     )
 }
 
-
 pub(crate) fn validate_source_config(config: &SourceConfig) -> Result<()> {
     validate_source_addresses(config)?;
     if let Some(raw_mode) = config
@@ -508,4 +500,3 @@ pub(crate) fn join_local_path(base: &str, rel: &str) -> String {
     }
     path.to_string_lossy().to_string()
 }
-

@@ -18,8 +18,7 @@ use fira_library::{
     DEFAULT_OWNER_PROFILE_UID,
 };
 use fira_types::{
-    CoreEvent, LibraryScope, MediaItemId, MediaItemSummary, MediaKind, Result, SourceId,
-    SourceKind,
+    CoreEvent, LibraryScope, MediaItemId, MediaItemSummary, MediaKind, Result, SourceId, SourceKind,
 };
 use fira_vfs::VfsPath;
 use std::path::PathBuf;
@@ -224,7 +223,6 @@ impl FiraCore {
         Ok(())
     }
 
-
     /// 获取 Jellyfin 风格的「接下来观看（Next Up）」分集列表（自动按当前激活家庭档案隔离与分级过滤）。
     pub async fn list_next_up_episodes(&self, limit: u32) -> Result<Vec<MediaItemSummary>> {
         let active = self.get_active_profile().await?;
@@ -354,7 +352,6 @@ impl FiraCore {
     // -----------------------------------------------------------------------
     // DLNA / UPnP MediaServer 浏览（SRC-07）
     // -----------------------------------------------------------------------
-
 
     /// 显式切换单部影视条目（电影、单集或整剧）的已看/未看状态（按当前激活家庭档案隔离；主档案同步回写媒体服务器）。
     pub async fn set_item_watched(&self, item_id: MediaItemId, watched: bool) -> Result<()> {
@@ -671,7 +668,6 @@ impl FiraCore {
         Ok(())
     }
 
-
     /// 按当前激活家庭档案获取「继续观看」列表（严格隔离进度并执行儿童/分级过滤）。
     pub async fn list_continue_watching(&self, limit: u32) -> Result<Vec<MediaItemSummary>> {
         let active = self.get_active_profile().await?;
@@ -679,7 +675,6 @@ impl FiraCore {
             .list_continue_watching_for_profile(active.id, limit)
             .await
     }
-
 
     /// 按当前激活家庭档案执行多语言全文检索（在分页/LIMIT 前强制执行儿童模式与分级过滤）。
     pub async fn search_media(&self, query: &str, limit: u32) -> Result<Vec<MediaItemSummary>> {
@@ -689,7 +684,6 @@ impl FiraCore {
             .await
     }
 
-
     /// 按当前激活家庭档案读取条目详情（强制执行内容分级门禁并返回当前档案独立观影进度）。
     pub async fn get_media_detail(&self, item_id: MediaItemId) -> Result<MediaItemDetail> {
         let active = self.get_active_profile().await?;
@@ -697,7 +691,6 @@ impl FiraCore {
             .get_media_detail_for_profile(item_id, active.id)
             .await
     }
-
 
     /// 获取观影与片库统计总览（按当前激活家庭档案隔离与分级过滤）。
     pub async fn viewing_stats(&self, recent_limit: u32) -> Result<ViewingStats> {
@@ -836,5 +829,4 @@ impl FiraCore {
         }
         Ok(removed)
     }
-
 }

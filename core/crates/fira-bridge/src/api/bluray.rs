@@ -20,7 +20,6 @@ pub struct BlurayChapterDto {
     pub play_item_id: u16,
 }
 
-
 /// 蓝光 `STN_table` 音视频/字幕轨道摘要 DTO。
 #[derive(Debug, Clone)]
 pub struct BlurayStreamSummaryDto {
@@ -28,7 +27,6 @@ pub struct BlurayStreamSummaryDto {
     pub detail: Option<String>,
     pub language: Option<String>,
 }
-
 
 /// 蓝光原盘单条 `.mpls` 播放列表 DTO。
 #[derive(Debug, Clone)]
@@ -45,7 +43,6 @@ pub struct BlurayPlaylistDto {
     pub subtitle_streams: Vec<BlurayStreamSummaryDto>,
 }
 
-
 /// 蓝光原盘完整菜单与版本分类 DTO（Kodi 级主正片 / 加长版 / 花絮菜单）。
 #[derive(Debug, Clone)]
 pub struct BlurayDiscMenuDto {
@@ -58,7 +55,6 @@ pub struct BlurayDiscMenuDto {
     pub alternate_editions: Vec<BlurayPlaylistDto>,
     pub extras: Vec<BlurayPlaylistDto>,
 }
-
 
 /// 蓝光播放列表可执行播放计划 DTO。
 #[derive(Debug, Clone)]
@@ -74,7 +70,6 @@ pub struct BlurayPlaybackPlanDto {
     pub duration_ms: u64,
 }
 
-
 /// 增强型 `.strm` 快捷方式解析与代理装配结果 DTO。
 #[derive(Debug, Clone)]
 pub struct ResolvedStrmPlaybackDto {
@@ -84,7 +79,6 @@ pub struct ResolvedStrmPlaybackDto {
     pub headers: Vec<KeyValueDto>,
     pub kodi_props: Vec<KeyValueDto>,
 }
-
 
 /// 扫描本机蓝光原盘目录并返回 Kodi 级菜单与版本分类。
 #[frb]
@@ -96,7 +90,6 @@ pub fn inspect_bluray_local(dir_path: String) -> std::result::Result<BlurayDiscM
         .map_err(|e| e.to_string())?;
     Ok(to_bluray_disc_menu_dto(menu))
 }
-
 
 /// 扫描文件系统媒体源中的蓝光原盘目录并返回菜单与版本分类。
 #[frb]
@@ -111,7 +104,6 @@ pub fn inspect_bluray_source(
         .map_err(|e| e.to_string())?;
     Ok(to_bluray_disc_menu_dto(menu))
 }
-
 
 /// 为本机蓝光原盘生成可执行播放计划（`playlist_id` 为空时默认选中主正片）。
 #[frb]
@@ -129,7 +121,6 @@ pub fn resolve_bluray_playlist_local(
         .map_err(|e| e.to_string())?;
     Ok(to_bluray_playback_plan_dto(plan))
 }
-
 
 /// 为文件系统媒体源上的蓝光原盘生成播放计划（远端源自动通过回环代理注册多片段 `.m2ts`）。
 #[frb]
@@ -150,7 +141,6 @@ pub fn resolve_bluray_playlist_source(
     Ok(to_bluray_playback_plan_dto(plan))
 }
 
-
 /// 为片库中的蓝光原盘条目切换并解析指定播放列表（支持无缝拼接多片段 `.m2ts`），
 /// 返回可直接交给播放器打开的 [`PlaybackTargetDto`]。
 #[frb]
@@ -168,7 +158,6 @@ pub fn resolve_playback_for_bluray_title(
         .map_err(|e| e.to_string())?;
     Ok(to_playback_target_dto(target))
 }
-
 
 /// 按指定家庭档案为片库中的蓝光原盘条目切换并解析指定播放列表。
 #[frb]
@@ -188,7 +177,6 @@ pub fn resolve_playback_for_bluray_title_for_profile(
         .map_err(|e| e.to_string())?;
     Ok(to_playback_target_dto(target))
 }
-
 
 /// 解析本机增强型 `.strm` 快捷方式文件（含 `#KODIPROP:`/`#EXTVLCOPT:` 与自定义头回环代理）。
 #[frb]
@@ -217,7 +205,6 @@ pub fn resolve_strm_local(
     })
 }
 
-
 fn to_bluray_chapter_dto(c: fira_scanner::BdmvChapter) -> BlurayChapterDto {
     BlurayChapterDto {
         index: c.index,
@@ -227,7 +214,6 @@ fn to_bluray_chapter_dto(c: fira_scanner::BdmvChapter) -> BlurayChapterDto {
         play_item_id: c.play_item_id,
     }
 }
-
 
 fn to_bluray_playlist_dto(p: fira_scanner::BdmvPlaylist) -> BlurayPlaylistDto {
     let segment_count = p.play_items.len() as u32;
@@ -280,7 +266,6 @@ fn to_bluray_playlist_dto(p: fira_scanner::BdmvPlaylist) -> BlurayPlaylistDto {
     }
 }
 
-
 fn to_bluray_disc_menu_dto(m: fira_scanner::BdmvDiscMenu) -> BlurayDiscMenuDto {
     BlurayDiscMenuDto {
         disc_title: m.disc_title,
@@ -298,7 +283,6 @@ fn to_bluray_disc_menu_dto(m: fira_scanner::BdmvDiscMenu) -> BlurayDiscMenuDto {
     }
 }
 
-
 fn to_bluray_playback_plan_dto(p: fira_core::BlurayPlaybackPlan) -> BlurayPlaybackPlanDto {
     BlurayPlaybackPlanDto {
         playlist_id: p.playlist_id,
@@ -312,4 +296,3 @@ fn to_bluray_playback_plan_dto(p: fira_core::BlurayPlaybackPlan) -> BlurayPlayba
         duration_ms: p.duration_ms,
     }
 }
-

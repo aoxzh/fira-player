@@ -12,7 +12,10 @@ impl FiraCore {
     /// Dispatch a typed [`SyncQuery`] to the underlying sync / LAN sync / LAN push subsystems.
     pub(crate) async fn execute_sync_query(&self, query: SyncQuery) -> Result<Option<String>> {
         match query {
-            SyncQuery::PendingStats => self.handle_sync_query(sync_engine::QUERY_SYNC_PENDING_STATS).await,
+            SyncQuery::PendingStats => {
+                self.handle_sync_query(sync_engine::QUERY_SYNC_PENDING_STATS)
+                    .await
+            }
             SyncQuery::LanSync { raw_key } => self.try_handle_lan_sync_query(&raw_key).await,
             SyncQuery::LanPushPoll => self.handle_lan_push_query(lan_push::QUERY_LAN_PUSH_POLL),
         }

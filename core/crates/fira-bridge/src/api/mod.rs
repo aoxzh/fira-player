@@ -73,7 +73,6 @@ pub fn init_core(data_dir: String) -> std::result::Result<u16, String> {
     Ok(port)
 }
 
-
 /// 返回持久化核心诊断日志目录路径（`<data_dir>/logs`，含 `fira-core.log`）。
 #[frb]
 pub fn get_log_dir() -> std::result::Result<String, String> {
@@ -82,7 +81,6 @@ pub fn get_log_dir() -> std::result::Result<String, String> {
     }
     Err("FiraCore is not initialized; call init_core first".to_string())
 }
-
 
 /// 写入加密凭据（密码/Token 仅进系统钥匙串，永不回传 Dart）。
 #[frb]
@@ -93,7 +91,6 @@ pub fn set_credential(credential_ref: String, secret: String) -> std::result::Re
         .map_err(|e| e.to_string())
 }
 
-
 /// 删除凭据。
 #[frb]
 pub fn delete_credential(credential_ref: String) -> std::result::Result<(), String> {
@@ -102,7 +99,6 @@ pub fn delete_credential(credential_ref: String) -> std::result::Result<(), Stri
         .delete(&credential_ref)
         .map_err(|e| e.to_string())
 }
-
 
 /// 读取应用设置。
 #[frb]
@@ -113,7 +109,6 @@ pub fn get_setting(key: String) -> std::result::Result<Option<String>, String> {
         .map_err(|e| e.to_string())
 }
 
-
 /// 写入应用设置（同时支持内部维护命令路由）。
 #[frb]
 pub fn set_setting(key: String, value: String) -> std::result::Result<(), String> {
@@ -123,11 +118,9 @@ pub fn set_setting(key: String, value: String) -> std::result::Result<(), String
         .map_err(|e| e.to_string())
 }
 
-
 /// 通用键值条目 DTO（用于 HTTP 请求头与 `#KODIPROP:` 属性列表）。
 #[derive(Debug, Clone)]
 pub struct KeyValueDto {
     pub key: String,
     pub value: String,
 }
-

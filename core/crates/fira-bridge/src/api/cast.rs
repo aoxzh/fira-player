@@ -18,7 +18,6 @@ pub struct DlnaReceiverStatusDto {
     pub udn: String,
 }
 
-
 /// 可投放设备 DTO。
 #[derive(Debug, Clone)]
 pub struct CastDeviceDto {
@@ -30,7 +29,6 @@ pub struct CastDeviceDto {
     pub port: u16,
     pub location_url: Option<String>,
 }
-
 
 /// 投放会话状态 DTO。
 #[derive(Debug, Clone)]
@@ -47,7 +45,6 @@ pub struct CastPlaybackStateDto {
     pub title: String,
     pub subtitle: String,
 }
-
 
 /// 启动本机 DLNA MediaRenderer 接收端。
 #[frb]
@@ -68,7 +65,6 @@ pub fn dlna_receiver_start(
     })
 }
 
-
 /// 停止本机 DLNA MediaRenderer 接收端。
 #[frb]
 pub fn dlna_receiver_stop() -> std::result::Result<(), String> {
@@ -77,7 +73,6 @@ pub fn dlna_receiver_stop() -> std::result::Result<(), String> {
         .block_on(st.core.dlna_receiver_stop())
         .map_err(|e| e.to_string())
 }
-
 
 /// 查询本机 DLNA MediaRenderer 接收端状态。
 #[frb]
@@ -93,7 +88,6 @@ pub fn dlna_receiver_status() -> std::result::Result<DlnaReceiverStatusDto, Stri
     })
 }
 
-
 /// 扫描局域网里的 Chromecast 与 DLNA 设备。
 #[frb]
 pub fn cast_discover(timeout_ms: u32) -> std::result::Result<Vec<CastDeviceDto>, String> {
@@ -104,7 +98,6 @@ pub fn cast_discover(timeout_ms: u32) -> std::result::Result<Vec<CastDeviceDto>,
         .map_err(|e| e.to_string())?;
     Ok(list.into_iter().map(to_cast_device_dto).collect())
 }
-
 
 /// 把片库条目投放到 Chromecast / DLNA 设备。
 #[frb]
@@ -122,7 +115,6 @@ pub fn cast_play(
     Ok(to_cast_state_dto(state))
 }
 
-
 /// 暂停当前投放。
 #[frb]
 pub fn cast_pause() -> std::result::Result<(), String> {
@@ -131,7 +123,6 @@ pub fn cast_pause() -> std::result::Result<(), String> {
         .block_on(st.core.cast_pause())
         .map_err(|e| e.to_string())
 }
-
 
 /// 恢复当前投放。
 #[frb]
@@ -142,7 +133,6 @@ pub fn cast_resume() -> std::result::Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-
 /// 投放进度跳转（毫秒）。
 #[frb]
 pub fn cast_seek(position_ms: u64) -> std::result::Result<(), String> {
@@ -151,7 +141,6 @@ pub fn cast_seek(position_ms: u64) -> std::result::Result<(), String> {
         .block_on(st.core.cast_seek(position_ms))
         .map_err(|e| e.to_string())
 }
-
 
 /// 设置投放设备音量（0..=1）。
 #[frb]
@@ -162,7 +151,6 @@ pub fn cast_set_volume(volume: f32) -> std::result::Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-
 /// 停止投放。
 #[frb]
 pub fn cast_stop() -> std::result::Result<(), String> {
@@ -171,7 +159,6 @@ pub fn cast_stop() -> std::result::Result<(), String> {
         .block_on(st.core.cast_stop())
         .map_err(|e| e.to_string())
 }
-
 
 /// 查询当前投放状态（无投放返回 None）。
 #[frb]
@@ -184,7 +171,6 @@ pub fn cast_status() -> std::result::Result<Option<CastPlaybackStateDto>, String
     Ok(status.map(to_cast_state_dto))
 }
 
-
 fn cast_kind_str(kind: fira_core::cast::CastKind) -> String {
     match kind {
         fira_core::cast::CastKind::Chromecast => "chromecast",
@@ -193,7 +179,6 @@ fn cast_kind_str(kind: fira_core::cast::CastKind) -> String {
     .to_string()
 }
 
-
 fn parse_cast_kind(kind: &str) -> std::result::Result<fira_core::cast::CastKind, String> {
     match kind {
         "chromecast" => Ok(fira_core::cast::CastKind::Chromecast),
@@ -201,7 +186,6 @@ fn parse_cast_kind(kind: &str) -> std::result::Result<fira_core::cast::CastKind,
         other => Err(format!("unsupported cast kind: {other}")),
     }
 }
-
 
 fn to_cast_device_dto(d: fira_core::cast::CastDevice) -> CastDeviceDto {
     CastDeviceDto {
@@ -214,7 +198,6 @@ fn to_cast_device_dto(d: fira_core::cast::CastDevice) -> CastDeviceDto {
         location_url: d.location_url,
     }
 }
-
 
 fn from_cast_device_dto(
     d: CastDeviceDto,
@@ -229,7 +212,6 @@ fn from_cast_device_dto(
         location_url: d.location_url,
     })
 }
-
 
 fn to_cast_state_dto(s: fira_core::cast::CastPlaybackState) -> CastPlaybackStateDto {
     CastPlaybackStateDto {
@@ -246,4 +228,3 @@ fn to_cast_state_dto(s: fira_core::cast::CastPlaybackState) -> CastPlaybackState
         subtitle: s.subtitle,
     }
 }
-

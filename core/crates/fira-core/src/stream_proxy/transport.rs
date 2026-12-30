@@ -36,7 +36,10 @@ impl ProxyState {
         Ok(self.http_no_redirect_insecure.get_or_init(|| built).clone())
     }
 
-    pub(super) fn client_follow_redirect(&self, allow_insecure_tls: bool) -> Result<reqwest::Client> {
+    pub(super) fn client_follow_redirect(
+        &self,
+        allow_insecure_tls: bool,
+    ) -> Result<reqwest::Client> {
         if !allow_insecure_tls {
             return Ok(self.http_follow_redirect.clone());
         }
@@ -97,7 +100,6 @@ impl axum::serve::Listener for NoDelayTcpListener {
         self.0.local_addr()
     }
 }
-
 
 pub(super) async fn probe_upstream_size(
     client: &reqwest::Client,
@@ -589,4 +591,3 @@ pub(super) fn mime_for_filename(name: &str) -> &'static str {
         _ => "application/octet-stream",
     }
 }
-

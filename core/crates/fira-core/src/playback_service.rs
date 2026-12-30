@@ -8,8 +8,8 @@
 use crate::network::has_remote_address;
 use crate::source_service::{is_media_server, join_local_path};
 use crate::{
-    bluray, compute_resume_position_ms, current_unix_ms, media_server, FiraCore,
-    REMOTE_OP_TIMEOUT, SETTING_ACTIVE_PROFILE_ID,
+    bluray, compute_resume_position_ms, current_unix_ms, media_server, FiraCore, REMOTE_OP_TIMEOUT,
+    SETTING_ACTIVE_PROFILE_ID,
 };
 use fira_library::{
     compute_is_watched, pick_best_version_for_network, MediaItemDetail, OfflineStatus,
@@ -131,7 +131,10 @@ impl PlaybackStreamInfo {
             delivery_mode: self.delivery_mode.clone(),
             source_kind: self.source_kind.clone(),
             via_proxy: is_loopback_uri(&self.uri)
-                || matches!(self.delivery_mode.as_str(), "proxy_stream" | "hls_transcode"),
+                || matches!(
+                    self.delivery_mode.as_str(),
+                    "proxy_stream" | "hls_transcode"
+                ),
             can_transcode: self.transcodable,
             play_session_id: self.play_session_id.clone(),
             media_source_id: self.media_source_id.clone(),
@@ -316,7 +319,8 @@ impl FiraCore {
 
     /// 查询指定播放 URI 的显式 [`DeliveryContext`]（若无已注册会话则返回明确标记为 `LegacyUriFallback` 的回退上下文）。
     pub fn get_playback_delivery_context(&self, uri: &str) -> DeliveryContext {
-        self.get_playback_stream_info(uri).effective_delivery_context()
+        self.get_playback_stream_info(uri)
+            .effective_delivery_context()
     }
 
     /// 查询指定播放 URI 的传输模式、转码能力与码率元数据。
@@ -565,7 +569,6 @@ impl FiraCore {
         }
         Ok(info)
     }
-
 
     /// 直接解析已保存媒体源内任意视频文件的播放目标（免扫库即时串流）：
     /// - 本地源直传绝对路径；
@@ -821,7 +824,6 @@ impl FiraCore {
             external_subtitles,
         })
     }
-
 
     /// 解析单个影视条目的播放地址与外挂字幕：
     /// - 本机 `Local` 源直传绝对路径（零 HTTP 开销）；
@@ -2193,7 +2195,6 @@ impl FiraCore {
         }
         out
     }
-
 }
 
 pub(crate) fn is_strm_path(path: &str) -> bool {
@@ -2224,4 +2225,3 @@ fn strm_proxy_filename(rel_path: &str) -> String {
         format!("{stem}.mkv")
     }
 }
-

@@ -17,8 +17,7 @@ use std::sync::Arc;
 
 #[tokio::test]
 async fn local_browse_update_sidecar_and_direct_playback_work() {
-    let base_tmp =
-        std::env::temp_dir().join(format!("fira_core_nas_test_{}", std::process::id()));
+    let base_tmp = std::env::temp_dir().join(format!("fira_core_nas_test_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base_tmp);
     let data_dir = base_tmp.join("data");
     let media_dir = base_tmp.join("media");
@@ -29,11 +28,11 @@ async fn local_browse_update_sidecar_and_direct_playback_work() {
     std::fs::write(media_dir.join("Clip.mp4"), b"fake-mp4").expect("write mp4");
     // Write a tiny valid 1x1 PNG as sidecar poster
     let png_bytes: &[u8] = &[
-        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
-        0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
-        0x00, 0x90, 0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08,
-        0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D,
-        0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
+        0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63, 0xF8,
+        0xCF, 0xC0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB0, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
     ];
     std::fs::write(movie_dir.join("poster.png"), png_bytes).expect("write poster");
 
@@ -1093,11 +1092,7 @@ async fn scan_selected_paths_continues_past_single_failed_path() {
             &'life0 self,
             path: &'life1 VfsPath,
         ) -> std::pin::Pin<
-            Box<
-                dyn std::future::Future<Output = Result<fira_vfs::FileMeta>>
-                    + Send
-                    + 'async_trait,
-            >,
+            Box<dyn std::future::Future<Output = Result<fira_vfs::FileMeta>> + Send + 'async_trait>,
         >
         where
             'life0: 'async_trait,
@@ -1132,9 +1127,7 @@ async fn scan_selected_paths_continues_past_single_failed_path() {
             &'life0 self,
             path: &'life1 VfsPath,
             data: bytes::Bytes,
-        ) -> std::pin::Pin<
-            Box<dyn std::future::Future<Output = Result<()>> + Send + 'async_trait>,
-        >
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'async_trait>>
         where
             'life0: 'async_trait,
             'life1: 'async_trait,
@@ -1145,9 +1138,7 @@ async fn scan_selected_paths_continues_past_single_failed_path() {
         fn create_dir_all<'life0, 'life1, 'async_trait>(
             &'life0 self,
             path: &'life1 VfsPath,
-        ) -> std::pin::Pin<
-            Box<dyn std::future::Future<Output = Result<()>> + Send + 'async_trait>,
-        >
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'async_trait>>
         where
             'life0: 'async_trait,
             'life1: 'async_trait,
@@ -1884,4 +1875,3 @@ async fn core_clear_watch_progress_clears_resume_without_marking_watched() {
 
     let _ = std::fs::remove_dir_all(&data_dir);
 }
-

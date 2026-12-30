@@ -88,7 +88,10 @@ impl FiraCore {
     }
 
     /// Dispatch a typed [`OfflineQuery`] to [`crate::offline`].
-    pub(crate) async fn execute_offline_query(&self, query: OfflineQuery) -> Result<Option<String>> {
+    pub(crate) async fn execute_offline_query(
+        &self,
+        query: OfflineQuery,
+    ) -> Result<Option<String>> {
         match query {
             OfflineQuery::Storage => {
                 self.try_handle_offline_query(offline::QUERY_OFFLINE_STORAGE)

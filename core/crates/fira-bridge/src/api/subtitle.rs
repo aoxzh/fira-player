@@ -26,7 +26,6 @@ pub struct OnlineSubtitleResultDto {
     pub from_trusted: bool,
 }
 
-
 /// 在线字幕下载结果 DTO（ENR-05）。
 #[derive(Debug, Clone)]
 pub struct OnlineSubtitleDownloadDto {
@@ -38,7 +37,6 @@ pub struct OnlineSubtitleDownloadDto {
     pub remaining_downloads: Option<u64>,
     pub saved_path: Option<String>,
 }
-
 
 /// AI 双语字幕翻译请求 DTO（ENR-06）。
 #[derive(Debug, Clone)]
@@ -57,7 +55,6 @@ pub struct BilingualTranslationRequestDto {
     pub concurrency: Option<u32>,
 }
 
-
 /// AI 双语字幕翻译结果 DTO（ENR-06）。
 #[derive(Debug, Clone)]
 pub struct BilingualTranslationResultDto {
@@ -68,7 +65,6 @@ pub struct BilingualTranslationResultDto {
     pub provider: String,
     pub from_cache: bool,
 }
-
 
 /// 单条弹幕 DTO（ENR-07）。
 #[derive(Debug, Clone)]
@@ -81,7 +77,6 @@ pub struct DanmakuCommentDto {
     pub source: String,
 }
 
-
 /// 弹幕拉取结果 DTO（ENR-07）。
 #[derive(Debug, Clone)]
 pub struct DanmakuFetchResultDto {
@@ -91,7 +86,6 @@ pub struct DanmakuFetchResultDto {
     pub shift_sec: f64,
 }
 
-
 /// 写入或清除 OpenSubtitles API Key（存入系统钥匙串，ENR-05）。
 #[frb]
 pub fn set_opensubtitles_api_key(api_key: Option<String>) -> std::result::Result<(), String> {
@@ -100,7 +94,6 @@ pub fn set_opensubtitles_api_key(api_key: Option<String>) -> std::result::Result
         .set_opensubtitles_api_key(api_key.as_deref())
         .map_err(|e| e.to_string())
 }
-
 
 /// 写入或清除弹弹play 开放平台凭据（存入系统钥匙串，ENR-07）。
 #[frb]
@@ -114,7 +107,6 @@ pub fn set_dandanplay_credentials(
         .map_err(|e| e.to_string())
 }
 
-
 /// 写入或清除 AI 双语字幕翻译 API Key（存入系统钥匙串，ENR-06）。
 #[frb]
 pub fn set_ai_translator_api_key(api_key: Option<String>) -> std::result::Result<(), String> {
@@ -123,7 +115,6 @@ pub fn set_ai_translator_api_key(api_key: Option<String>) -> std::result::Result
         .set_ai_translator_api_key(api_key.as_deref())
         .map_err(|e| e.to_string())
 }
-
 
 /// 在线搜索字幕（支持 OpenSubtitles 64 位头尾哈希匹配与片名/季集检索，ENR-05）。
 #[frb]
@@ -162,7 +153,6 @@ pub fn search_online_subtitles(
     Ok(results.into_iter().map(to_online_subtitle_dto).collect())
 }
 
-
 /// 下载在线字幕候选，可选保存到视频同目录侧车或应用本地字幕缓存（ENR-05）。
 #[frb]
 pub fn download_online_subtitle(
@@ -188,7 +178,6 @@ pub fn download_online_subtitle(
         saved_path: downloaded.saved_path,
     })
 }
-
 
 /// AI 双语字幕翻译（优先命中 SQLite 翻译缓存，ENR-06）。
 #[frb]
@@ -229,7 +218,6 @@ pub fn translate_subtitle_bilingual(
     })
 }
 
-
 /// 拉取影片弹幕（优先本地/VFS 同目录 `.xml`/`.json`，按需回落在线弹弹play，ENR-07）。
 #[frb]
 pub fn fetch_danmaku_for_item(
@@ -266,7 +254,6 @@ pub fn fetch_danmaku_for_item(
     })
 }
 
-
 fn to_online_subtitle_dto(r: fira_enrich::SubtitleSearchResult) -> OnlineSubtitleResultDto {
     OnlineSubtitleResultDto {
         provider: r.provider,
@@ -284,7 +271,6 @@ fn to_online_subtitle_dto(r: fira_enrich::SubtitleSearchResult) -> OnlineSubtitl
         from_trusted: r.from_trusted,
     }
 }
-
 
 fn from_online_subtitle_dto(dto: OnlineSubtitleResultDto) -> fira_enrich::SubtitleSearchResult {
     fira_enrich::SubtitleSearchResult {
@@ -304,7 +290,6 @@ fn from_online_subtitle_dto(dto: OnlineSubtitleResultDto) -> fira_enrich::Subtit
     }
 }
 
-
 fn parse_subtitle_format(raw: &str) -> Option<fira_enrich::SubtitleFormat> {
     match raw
         .trim()
@@ -319,7 +304,6 @@ fn parse_subtitle_format(raw: &str) -> Option<fira_enrich::SubtitleFormat> {
     }
 }
 
-
 fn parse_bilingual_mode(raw: &str) -> fira_enrich::BilingualMode {
     match raw.trim().to_ascii_lowercase().as_str() {
         "bilingual_original_top" | "original_top" => {
@@ -329,4 +313,3 @@ fn parse_bilingual_mode(raw: &str) -> fira_enrich::BilingualMode {
         _ => fira_enrich::BilingualMode::BilingualTranslatedTop,
     }
 }
-

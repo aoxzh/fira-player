@@ -18,7 +18,6 @@ pub struct TraktSyncReportDto {
     pub updated: u32,
 }
 
-
 /// Trakt `/sync/playback` 单条暂停续播条目 DTO。
 #[derive(Debug, Clone)]
 pub struct TraktPlaybackItemDto {
@@ -33,7 +32,6 @@ pub struct TraktPlaybackItemDto {
     pub episode: Option<u32>,
 }
 
-
 /// Trakt `/sync/playback` 续播进度同步报告 DTO。
 #[derive(Debug, Clone)]
 pub struct TraktPlaybackSyncReportDto {
@@ -43,7 +41,6 @@ pub struct TraktPlaybackSyncReportDto {
     pub skipped: u32,
 }
 
-
 /// 外挂字幕播放目标 DTO。
 #[derive(Debug, Clone)]
 pub struct ExternalSubtitleDto {
@@ -52,7 +49,6 @@ pub struct ExternalSubtitleDto {
     pub format: String,
     pub uri: String,
 }
-
 
 /// 最终播放目标 DTO（本机路径或 `127.0.0.1` 回环 Range 代理 URL）。
 #[derive(Debug, Clone)]
@@ -71,7 +67,6 @@ pub struct PlaybackTargetDto {
     pub dolby_vision_compat_id: Option<u8>,
     pub external_subtitles: Vec<ExternalSubtitleDto>,
 }
-
 
 /// 进度条悬停预览单帧 DTO（`.bif` 单帧 JPEG 字节或 WebVTT 雪碧图裁剪坐标）。
 #[derive(Debug, Clone)]
@@ -93,7 +88,6 @@ pub struct TrickplayFrameDto {
     /// 雪碧图裁剪高度（像素）。
     pub h: u32,
 }
-
 
 /// 查询指定影片在 `position_ms` 处的进度条缩略图预览帧（支持 `.bif` 与 WebVTT 雪碧图）。
 #[frb]
@@ -121,7 +115,6 @@ pub fn get_trickplay_frame_for_item(
     }))
 }
 
-
 /// 解析播放目标（本机直传路径，网络源自动签发 `127.0.0.1` 回环 Range 代理 URL）。
 #[frb]
 pub fn resolve_playback(item_id: i64) -> std::result::Result<PlaybackTargetDto, String> {
@@ -132,7 +125,6 @@ pub fn resolve_playback(item_id: i64) -> std::result::Result<PlaybackTargetDto, 
         .map_err(|e| e.to_string())?;
     Ok(to_playback_target_dto(t))
 }
-
 
 /// 按指定家庭档案解析播放目标（遵守内容分级门禁，并读取该档案的独立续播位置）。
 #[frb]
@@ -151,7 +143,6 @@ pub fn resolve_playback_for_profile(
     Ok(to_playback_target_dto(t))
 }
 
-
 /// 为指定影视条目的特定文件版本（`file_id`）解析完整播放目标（含完整路径/代理 URL 与外挂字幕）。
 #[frb]
 pub fn resolve_playback_for_file(
@@ -168,7 +159,6 @@ pub fn resolve_playback_for_file(
         .map_err(|e| e.to_string())?;
     Ok(to_playback_target_dto(t))
 }
-
 
 /// 按指定家庭档案为特定文件版本（`file_id`）解析完整播放目标。
 #[frb]
@@ -189,7 +179,6 @@ pub fn resolve_playback_for_file_and_profile(
     Ok(to_playback_target_dto(t))
 }
 
-
 /// 直接解析已保存媒体源中任意视频文件的播放目标（远端文件浏览器即时串流）。
 #[frb]
 pub fn resolve_remote_file_playback(
@@ -206,7 +195,6 @@ pub fn resolve_remote_file_playback(
         .map_err(|e| e.to_string())?;
     Ok(to_playback_target_dto(t))
 }
-
 
 /// 保存观影进度（自动路由至当前激活家庭档案）。
 #[frb]
@@ -225,7 +213,6 @@ pub fn save_watch_progress(
         }))
         .map_err(|e| e.to_string())
 }
-
 
 /// 按显式捕获的家庭档案 ID 保存观影进度（避免播放途中切换档案时写错归属）。
 #[frb]
@@ -249,7 +236,6 @@ pub fn save_watch_progress_for_profile(
         .map_err(|e| e.to_string())
 }
 
-
 /// 清除单个条目的「继续观看」未看完续播断点（不将其标记为已看）。
 #[frb]
 pub fn clear_watch_progress(item_id: i64) -> std::result::Result<(), String> {
@@ -258,7 +244,6 @@ pub fn clear_watch_progress(item_id: i64) -> std::result::Result<(), String> {
         .block_on(st.core.clear_watch_progress(MediaItemId(item_id)))
         .map_err(|e| e.to_string())
 }
-
 
 pub(super) fn to_playback_target_dto(t: PlaybackTarget) -> PlaybackTargetDto {
     PlaybackTargetDto {
@@ -287,7 +272,6 @@ pub(super) fn to_playback_target_dto(t: PlaybackTarget) -> PlaybackTargetDto {
     }
 }
 
-
 /// IPTV 播放列表记录 DTO。
 #[derive(Debug, Clone)]
 pub struct IptvPlaylistDto {
@@ -298,7 +282,6 @@ pub struct IptvPlaylistDto {
     pub channel_count: u64,
     pub updated_at: i64,
 }
-
 
 /// IPTV 单个频道 DTO。
 #[derive(Debug, Clone)]
@@ -321,7 +304,6 @@ pub struct IptvChannelDto {
     pub is_favorite: bool,
 }
 
-
 /// XMLTV 单条 EPG 节目 DTO。
 #[derive(Debug, Clone)]
 pub struct EpgProgramDto {
@@ -333,7 +315,6 @@ pub struct EpgProgramDto {
     pub categories: Vec<String>,
 }
 
-
 /// 频道当前正在播出与下一档 EPG 节目 DTO。
 #[derive(Debug, Clone)]
 pub struct IptvNowNextDto {
@@ -342,7 +323,6 @@ pub struct IptvNowNextDto {
     pub now: Option<EpgProgramDto>,
     pub next: Option<EpgProgramDto>,
 }
-
 
 /// IPTV 频道播放解析结果 DTO。
 #[derive(Debug, Clone)]
@@ -354,7 +334,6 @@ pub struct IptvPlaybackTargetDto {
     pub headers: Vec<KeyValueDto>,
 }
 
-
 /// Scrobbler 非敏感配置 DTO（`SCB-01`）。
 #[derive(Debug, Clone)]
 pub struct ScrobblerConfigDto {
@@ -364,7 +343,6 @@ pub struct ScrobblerConfigDto {
     pub bangumi_username: Option<String>,
     pub auto_scrobble_threshold_percent: f32,
 }
-
 
 /// Scrobbler 凭据配置状态 DTO（仅布尔值，绝不回传明文令牌）。
 #[derive(Debug, Clone)]
@@ -377,7 +355,6 @@ pub struct ScrobblerCredentialStatusDto {
     pub has_simkl_access_token: bool,
 }
 
-
 /// Trakt.tv OAuth2 Device Code 授权信息 DTO。
 #[derive(Debug, Clone)]
 pub struct TraktDeviceCodeDto {
@@ -388,7 +365,6 @@ pub struct TraktDeviceCodeDto {
     pub interval: u64,
 }
 
-
 /// Trakt.tv Device Code 轮询结果 DTO（成功时令牌仅写入系统钥匙串，不回传 Dart）。
 #[derive(Debug, Clone)]
 pub struct TraktDevicePollDto {
@@ -396,7 +372,6 @@ pub struct TraktDevicePollDto {
     pub status: String,
     pub authorized: bool,
 }
-
 
 /// 单个 Scrobbler 提供方上报结果 DTO。
 #[derive(Debug, Clone)]
@@ -408,7 +383,6 @@ pub struct ScrobbleReportDto {
     pub remote_id: Option<String>,
     pub error: Option<String>,
 }
-
 
 /// 从 M3U/M3U8 文本导入 IPTV 直播源播放列表。
 #[frb]
@@ -425,7 +399,6 @@ pub fn iptv_import_m3u_text(
     Ok(to_iptv_playlist_dto(rec))
 }
 
-
 /// 从 HTTP/HTTPS URL 下载并导入 IPTV M3U/M3U8 播放列表。
 #[frb]
 pub fn iptv_import_m3u_url(
@@ -440,7 +413,6 @@ pub fn iptv_import_m3u_url(
     Ok(to_iptv_playlist_dto(rec))
 }
 
-
 /// 列出全部已导入的 IPTV 播放列表。
 #[frb]
 pub fn iptv_list_playlists() -> std::result::Result<Vec<IptvPlaylistDto>, String> {
@@ -452,7 +424,6 @@ pub fn iptv_list_playlists() -> std::result::Result<Vec<IptvPlaylistDto>, String
         .collect())
 }
 
-
 /// 删除指定 IPTV 播放列表。
 #[frb]
 pub fn iptv_delete_playlist(playlist_id: String) -> std::result::Result<bool, String> {
@@ -461,7 +432,6 @@ pub fn iptv_delete_playlist(playlist_id: String) -> std::result::Result<bool, St
         .iptv_delete_playlist(&playlist_id)
         .map_err(|e| e.to_string())
 }
-
 
 /// 按播放列表、分组、关键词与收藏状态列出 IPTV 频道。
 #[frb]
@@ -484,14 +454,12 @@ pub fn iptv_list_channels(
         .collect())
 }
 
-
 /// 列出指定播放列表（或全部播放列表）的 IPTV 频道分组列表。
 #[frb]
 pub fn iptv_list_groups(playlist_id: Option<String>) -> std::result::Result<Vec<String>, String> {
     let s = state().map_err(|e| e.to_string())?;
     Ok(s.core.iptv_list_groups(playlist_id.as_deref()))
 }
-
 
 /// 切换指定 IPTV 频道的收藏状态，返回切换后的收藏状态。
 #[frb]
@@ -502,7 +470,6 @@ pub fn iptv_toggle_favorite(channel_id: String) -> std::result::Result<bool, Str
         .map_err(|e| e.to_string())
 }
 
-
 /// 加载 XMLTV EPG 文本，返回加载的节目总数。
 #[frb]
 pub fn iptv_load_epg_xml(xml: String) -> std::result::Result<u64, String> {
@@ -510,7 +477,6 @@ pub fn iptv_load_epg_xml(xml: String) -> std::result::Result<u64, String> {
     let count = s.core.iptv_load_epg_xml(&xml).map_err(|e| e.to_string())?;
     Ok(count as u64)
 }
-
 
 /// 从远端 URL 拉取 XMLTV EPG（支持 `.xml` 与 `.xml.gz`），返回加载的节目总数。
 #[frb]
@@ -522,7 +488,6 @@ pub fn iptv_refresh_epg(epg_url: String) -> std::result::Result<u64, String> {
         .map_err(|e| e.to_string())?;
     Ok(count as u64)
 }
-
 
 /// 查询指定 IPTV 频道在某时间点正在播出与下一档 EPG 节目。
 #[frb]
@@ -539,7 +504,6 @@ pub fn iptv_get_now_next(
         next: res.next.map(to_epg_program_dto),
     })
 }
-
 
 /// 解析 IPTV 频道播放地址（带 `User-Agent`/`Referer` 时自动经本机回环代理注入）。
 #[frb]
@@ -564,7 +528,6 @@ pub fn iptv_resolve_playback(
     })
 }
 
-
 /// 读取 Scrobbler 非敏感配置（`SCB-01`）。
 #[frb]
 pub fn get_scrobbler_config() -> std::result::Result<ScrobblerConfigDto, String> {
@@ -572,7 +535,6 @@ pub fn get_scrobbler_config() -> std::result::Result<ScrobblerConfigDto, String>
     let cfg = s.core.get_scrobbler_config().map_err(|e| e.to_string())?;
     Ok(to_scrobbler_config_dto(cfg))
 }
-
 
 /// 保存 Scrobbler 非敏感配置到 `<data_dir>/scrobbler.json`（`SCB-01`）。
 #[frb]
@@ -593,7 +555,6 @@ pub fn save_scrobbler_config(
     Ok(to_scrobbler_config_dto(saved))
 }
 
-
 /// 查询 Trakt / Bangumi / Simkl 凭据配置状态（仅布尔值，不回传明文令牌）。
 #[frb]
 pub fn scrobbler_credential_status() -> std::result::Result<ScrobblerCredentialStatusDto, String> {
@@ -608,7 +569,6 @@ pub fn scrobbler_credential_status() -> std::result::Result<ScrobblerCredentialS
         has_simkl_access_token: st.has_simkl_access_token,
     })
 }
-
 
 /// 写入或清除 Trakt.tv 凭据（仅存入系统加密钥匙串）。
 #[frb]
@@ -627,7 +587,6 @@ pub fn set_trakt_credentials(
         .map_err(|e| e.to_string())
 }
 
-
 /// 写入或清除 Bangumi.tv Personal Access Token（仅存入系统加密钥匙串）。
 #[frb]
 pub fn set_bangumi_scrobbler_token(
@@ -638,7 +597,6 @@ pub fn set_bangumi_scrobbler_token(
         .set_bangumi_scrobbler_token(access_token.as_deref())
         .map_err(|e| e.to_string())
 }
-
 
 /// 写入或清除 Simkl 凭据（仅存入系统加密钥匙串）。
 #[frb]
@@ -651,7 +609,6 @@ pub fn set_simkl_credentials(
         .set_simkl_credentials(client_id.as_deref(), access_token.as_deref())
         .map_err(|e| e.to_string())
 }
-
 
 /// 发起 Trakt.tv OAuth2 Device Code 授权流程。
 #[frb]
@@ -669,7 +626,6 @@ pub fn trakt_request_device_code() -> std::result::Result<TraktDeviceCodeDto, St
         interval: code.interval,
     })
 }
-
 
 /// 轮询 Trakt.tv Device Code 授权状态（授权成功后自动加密保存令牌到钥匙串）。
 #[frb]
@@ -694,7 +650,6 @@ pub fn trakt_poll_device_token(
     })
 }
 
-
 /// 从 Trakt.tv 拉取观影历史并按 TMDB / IMDb ID 双向归并到本地 SQLite（自动处理过期/401 令牌轮换）。
 #[frb]
 pub fn trakt_sync_watched_history(
@@ -711,7 +666,6 @@ pub fn trakt_sync_watched_history(
         updated: report.updated,
     })
 }
-
 
 /// 从 Trakt.tv 拉取 `/sync/playback` 暂停续播条目列表（自动处理令牌刷新）。
 #[frb]
@@ -739,7 +693,6 @@ pub fn trakt_pull_playback_progress(
         .collect())
 }
 
-
 /// 删除 Trakt.tv 上指定 `playback_id` 的续播记录（`DELETE /sync/playback/{id}`）。
 #[frb]
 pub fn trakt_delete_playback_progress(playback_id: u64) -> std::result::Result<(), String> {
@@ -748,7 +701,6 @@ pub fn trakt_delete_playback_progress(playback_id: u64) -> std::result::Result<(
         .block_on(st.core.trakt_delete_playback_progress(playback_id))
         .map_err(|e| e.to_string())
 }
-
 
 /// 从 Trakt.tv 拉取 `/sync/playback` 并按 LWW 规则归并到本地 SQLite 续播进度。
 #[frb]
@@ -767,7 +719,6 @@ pub fn trakt_sync_playback_progress(
         skipped: report.skipped,
     })
 }
-
 
 /// 将条目播放进度同步上报至全部已启用的 Scrobbler 平台（`action`: `"start"` / `"pause"` / `"stop"`）。
 #[frb]
@@ -815,7 +766,6 @@ pub fn scrobble_item_playback(
         .collect())
 }
 
-
 fn to_iptv_playlist_dto(p: fira_core::IptvPlaylistRecord) -> IptvPlaylistDto {
     IptvPlaylistDto {
         id: p.id,
@@ -826,7 +776,6 @@ fn to_iptv_playlist_dto(p: fira_core::IptvPlaylistRecord) -> IptvPlaylistDto {
         updated_at: p.updated_at,
     }
 }
-
 
 fn to_iptv_channel_dto(c: fira_core::IptvChannel) -> IptvChannelDto {
     IptvChannelDto {
@@ -853,7 +802,6 @@ fn to_iptv_channel_dto(c: fira_core::IptvChannel) -> IptvChannelDto {
     }
 }
 
-
 fn to_epg_program_dto(p: fira_core::EpgProgram) -> EpgProgramDto {
     EpgProgramDto {
         channel_id: p.channel_id,
@@ -864,7 +812,6 @@ fn to_epg_program_dto(p: fira_core::EpgProgram) -> EpgProgramDto {
         categories: p.categories,
     }
 }
-
 
 fn to_scrobbler_config_dto(c: fira_core::ScrobblerConfig) -> ScrobblerConfigDto {
     ScrobblerConfigDto {
@@ -880,7 +827,6 @@ fn to_scrobbler_config_dto(c: fira_core::ScrobblerConfig) -> ScrobblerConfigDto 
 // v0.3.0: 媒体服务器零索引直连模式（Direct Mode：Jellyfin / Emby / Plex）
 // ---------------------------------------------------------------------------
 
-
 /// Direct Mode 媒体库 / 分区视图 DTO。
 #[derive(Debug, Clone)]
 pub struct DirectLibraryViewDto {
@@ -891,7 +837,6 @@ pub struct DirectLibraryViewDto {
     pub item_count: Option<u32>,
     pub image_url: Option<String>,
 }
-
 
 /// Direct Mode 列表卡片条目摘要 DTO。
 #[derive(Debug, Clone)]
@@ -921,7 +866,6 @@ pub struct DirectMediaItemDto {
     pub backdrop_url: Option<String>,
 }
 
-
 /// Direct Mode 首页三大聚合中心 DTO（Continue Watching / Next Up / Recently Added）。
 #[derive(Debug, Clone)]
 pub struct DirectHomeSectionsDto {
@@ -929,7 +873,6 @@ pub struct DirectHomeSectionsDto {
     pub next_up: Vec<DirectMediaItemDto>,
     pub recently_added: Vec<DirectMediaItemDto>,
 }
-
 
 /// Direct Mode 分页浏览 / 搜索结果 DTO。
 #[derive(Debug, Clone)]
@@ -941,7 +884,6 @@ pub struct DirectBrowsePageDto {
     pub has_more: bool,
 }
 
-
 /// Direct Mode 演职员 DTO。
 #[derive(Debug, Clone)]
 pub struct DirectPersonDto {
@@ -951,7 +893,6 @@ pub struct DirectPersonDto {
     pub image_url: Option<String>,
 }
 
-
 /// Direct Mode 章节标记 DTO。
 #[derive(Debug, Clone)]
 pub struct DirectChapterDto {
@@ -959,7 +900,6 @@ pub struct DirectChapterDto {
     pub start_ms: u64,
     pub end_ms: Option<u64>,
 }
-
 
 /// Direct Mode 片头 / 片尾跳过区间 DTO。
 #[derive(Debug, Clone)]
@@ -969,7 +909,6 @@ pub struct DirectIntroSegmentDto {
     pub end_ms: u64,
     pub source: String,
 }
-
 
 /// Direct Mode 剧集季度与分集列表 DTO。
 #[derive(Debug, Clone)]
@@ -981,7 +920,6 @@ pub struct DirectSeasonDto {
     pub poster_url: Option<String>,
     pub episodes: Vec<DirectMediaItemDto>,
 }
-
 
 /// Direct Mode 条目完整详情 DTO。
 #[derive(Debug, Clone)]
@@ -1018,7 +956,6 @@ pub struct DirectItemDetailDto {
     pub segments: Vec<DirectIntroSegmentDto>,
 }
 
-
 /// Direct Mode 零入库即时播放会话 DTO（经本机回环 Range/HLS 代理，不含原始凭据）。
 #[derive(Debug, Clone)]
 pub struct PlaybackSessionDto {
@@ -1040,7 +977,6 @@ pub struct PlaybackSessionDto {
     pub chapters: Vec<DirectChapterDto>,
     pub segments: Vec<DirectIntroSegmentDto>,
 }
-
 
 fn to_direct_media_item_dto(it: fira_core::DirectMediaItem) -> DirectMediaItemDto {
     DirectMediaItemDto {
@@ -1070,7 +1006,6 @@ fn to_direct_media_item_dto(it: fira_core::DirectMediaItem) -> DirectMediaItemDt
     }
 }
 
-
 fn to_direct_chapter_dto(c: fira_core::DirectChapter) -> DirectChapterDto {
     DirectChapterDto {
         title: c.title,
@@ -1078,7 +1013,6 @@ fn to_direct_chapter_dto(c: fira_core::DirectChapter) -> DirectChapterDto {
         end_ms: c.end_ms,
     }
 }
-
 
 fn to_direct_segment_dto(s: fira_core::DirectIntroSegment) -> DirectIntroSegmentDto {
     DirectIntroSegmentDto {
@@ -1088,7 +1022,6 @@ fn to_direct_segment_dto(s: fira_core::DirectIntroSegment) -> DirectIntroSegment
         source: s.source,
     }
 }
-
 
 /// 列出 Jellyfin / Emby / Plex 媒体服务器上的实时媒体库 / 分区视图。
 #[frb]
@@ -1112,7 +1045,6 @@ pub fn direct_list_libraries(
         })
         .collect())
 }
-
 
 /// 获取媒体服务器首页实时聚合中心（Continue Watching / Next Up / Recently Added）。
 #[frb]
@@ -1143,7 +1075,6 @@ pub fn direct_get_home_sections(
             .collect(),
     })
 }
-
 
 /// 实时分页浏览媒体库 / 合集 / 播放列表 / 季，或执行服务端搜索、排序与筛选。
 #[frb]
@@ -1184,7 +1115,6 @@ pub fn direct_browse_items(
         has_more: page.has_more,
     })
 }
-
 
 /// 实时获取远端条目的完整元数据、演职员、季/集、媒体流、章节与跳过区间。
 #[frb]
@@ -1279,7 +1209,6 @@ pub fn direct_get_item_detail(
     })
 }
 
-
 /// 零入库即时解析远端条目的本机回环播放会话（Range 直连或 Jellyfin HLS 协商）。
 #[frb]
 pub fn direct_resolve_playback(
@@ -1324,7 +1253,6 @@ pub fn direct_resolve_playback(
     })
 }
 
-
 /// 实时回写 Direct Mode 播放进度（播放中 / 暂停 / 停止）。
 #[frb]
 pub fn direct_report_progress(
@@ -1348,7 +1276,6 @@ pub fn direct_report_progress(
         .map_err(|e| e.to_string())
 }
 
-
 /// 实时切换远端条目的已看 / 未看状态。
 #[frb]
 pub fn direct_set_watched(
@@ -1364,7 +1291,6 @@ pub fn direct_set_watched(
         )
         .map_err(|e| e.to_string())
 }
-
 
 /// 实时切换远端条目的收藏状态。
 #[frb]
@@ -1385,4 +1311,3 @@ pub fn direct_set_favorite(
 // =============================================================================
 // Official NSFW Metadata Plugin (Default-OFF, Peach-Mitao + MHTI)
 // =============================================================================
-

@@ -913,10 +913,9 @@ async fn upstream_subtitle_proxy_transcodes_big5_and_gbk_to_utf8() {
         "1\r\n00:00:01,000 --> 00:00:04,500\r\n歡迎來到影院，這是一段繁體中文電影字幕測試！\r\n";
     let mut big5_raw = b"1\r\n00:00:01,000 --> 00:00:04,500\r\n".to_vec();
     big5_raw.extend_from_slice(&[
-        0xC5, 0x77, 0xAA, 0xEF, 0xA8, 0xD3, 0xA8, 0xEC, 0xBC, 0x76, 0xB0, 0x7C, 0xA1, 0x41,
-        0xB3, 0x6F, 0xAC, 0x4F, 0xA4, 0x40, 0xAC, 0x71, 0xC1, 0x63, 0xC5, 0xE9, 0xA4, 0xA4,
-        0xA4, 0xE5, 0xB9, 0x71, 0xBC, 0x76, 0xA6, 0x72, 0xB9, 0xF5, 0xB4, 0xFA, 0xB8, 0xD5,
-        0xA1, 0x49,
+        0xC5, 0x77, 0xAA, 0xEF, 0xA8, 0xD3, 0xA8, 0xEC, 0xBC, 0x76, 0xB0, 0x7C, 0xA1, 0x41, 0xB3,
+        0x6F, 0xAC, 0x4F, 0xA4, 0x40, 0xAC, 0x71, 0xC1, 0x63, 0xC5, 0xE9, 0xA4, 0xA4, 0xA4, 0xE5,
+        0xB9, 0x71, 0xBC, 0x76, 0xA6, 0x72, 0xB9, 0xF5, 0xB4, 0xFA, 0xB8, 0xD5, 0xA1, 0x49,
     ]);
     big5_raw.extend_from_slice(b"\r\n");
     let big5_bytes: Arc<Vec<u8>> = Arc::new(big5_raw);
@@ -1148,10 +1147,8 @@ async fn upstream_chunked_short_206_responses_satisfy_full_range_and_seeks() {
                             (StatusCode::PARTIAL_CONTENT, Body::from(body)).into_response();
                         resp.headers_mut().insert(
                             header::CONTENT_RANGE,
-                            HeaderValue::from_str(&format!(
-                                "bytes {start}-{chunk_end}/{total}"
-                            ))
-                            .unwrap(),
+                            HeaderValue::from_str(&format!("bytes {start}-{chunk_end}/{total}"))
+                                .unwrap(),
                         );
                         resp.headers_mut()
                             .insert(header::CONTENT_LENGTH, HeaderValue::from(len));
@@ -1188,10 +1185,8 @@ async fn upstream_chunked_short_206_responses_satisfy_full_range_and_seeks() {
                             (StatusCode::PARTIAL_CONTENT, Body::from(body)).into_response();
                         resp.headers_mut().insert(
                             header::CONTENT_RANGE,
-                            HeaderValue::from_str(&format!(
-                                "bytes {start}-{chunk_end}/{total}"
-                            ))
-                            .unwrap(),
+                            HeaderValue::from_str(&format!("bytes {start}-{chunk_end}/{total}"))
+                                .unwrap(),
                         );
                         resp.headers_mut()
                             .insert(header::CONTENT_LENGTH, HeaderValue::from(len));
@@ -1774,11 +1769,7 @@ async fn concat_stream_uses_hot_block_cache_across_segment_boundary() {
             })
         }
 
-        async fn read_range(
-            &self,
-            path: &VfsPath,
-            range: std::ops::Range<u64>,
-        ) -> Result<Bytes> {
+        async fn read_range(&self, path: &VfsPath, range: std::ops::Range<u64>) -> Result<Bytes> {
             self.read_calls.fetch_add(1, Ordering::SeqCst);
             let data = self
                 .files
@@ -2353,11 +2344,7 @@ async fn subtitle_pool_isolation_and_active_stream_pinning_prevent_mid_playback_
         async fn stat(&self, path: &VfsPath) -> Result<fira_vfs::FileMeta> {
             self.inner.stat(path).await
         }
-        async fn read_range(
-            &self,
-            path: &VfsPath,
-            range: std::ops::Range<u64>,
-        ) -> Result<Bytes> {
+        async fn read_range(&self, path: &VfsPath, range: std::ops::Range<u64>) -> Result<Bytes> {
             if self.gate_armed.swap(false, Ordering::AcqRel) {
                 self.first_read_started.notify_one();
                 self.allow_finish.notified().await;

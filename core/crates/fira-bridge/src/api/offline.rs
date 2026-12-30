@@ -25,7 +25,6 @@ pub struct OfflineDownloadDto {
     pub updated_at: i64,
 }
 
-
 /// 离线缓存存储统计 DTO。
 #[derive(Debug, Clone)]
 pub struct OfflineStorageDto {
@@ -34,7 +33,6 @@ pub struct OfflineStorageDto {
     pub completed_count: u64,
     pub active_count: u64,
 }
-
 
 /// 列出全部离线缓存任务。
 #[frb]
@@ -46,7 +44,6 @@ pub fn offline_list() -> std::result::Result<Vec<OfflineDownloadDto>, String> {
         .map_err(|e| e.to_string())?;
     Ok(list.into_iter().map(to_offline_dto).collect())
 }
-
 
 /// 获取离线缓存空间与任务统计。
 #[frb]
@@ -64,7 +61,6 @@ pub fn offline_storage() -> std::result::Result<OfflineStorageDto, String> {
     })
 }
 
-
 /// 设置离线空间配额（MiB，0 表示不限）。
 #[frb]
 pub fn offline_set_quota_mb(quota_mb: u64) -> std::result::Result<OfflineStorageDto, String> {
@@ -81,7 +77,6 @@ pub fn offline_set_quota_mb(quota_mb: u64) -> std::result::Result<OfflineStorage
     })
 }
 
-
 /// 将指定影片加入离线缓存下载队列。
 #[frb]
 pub fn offline_enqueue(item_id: i64) -> std::result::Result<OfflineDownloadDto, String> {
@@ -92,7 +87,6 @@ pub fn offline_enqueue(item_id: i64) -> std::result::Result<OfflineDownloadDto, 
         .map_err(|e| e.to_string())?;
     Ok(to_offline_dto(rec))
 }
-
 
 /// 暂停指定离线下载任务（保留 `.part` 断点文件并标记为 `"paused"`）。
 #[frb]
@@ -105,7 +99,6 @@ pub fn offline_pause(item_id: i64) -> std::result::Result<OfflineDownloadDto, St
     Ok(to_offline_dto(rec))
 }
 
-
 /// 恢复已暂停的离线下载任务（校验 Wi-Fi-only 后从 `.part` 断点续传）。
 #[frb]
 pub fn offline_resume(item_id: i64) -> std::result::Result<OfflineDownloadDto, String> {
@@ -117,7 +110,6 @@ pub fn offline_resume(item_id: i64) -> std::result::Result<OfflineDownloadDto, S
     Ok(to_offline_dto(rec))
 }
 
-
 /// 取消指定离线下载任务。
 #[frb]
 pub fn offline_cancel(item_id: i64) -> std::result::Result<(), String> {
@@ -127,7 +119,6 @@ pub fn offline_cancel(item_id: i64) -> std::result::Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-
 /// 删除离线缓存记录并移除本地文件。
 #[frb]
 pub fn offline_remove(item_id: i64) -> std::result::Result<(), String> {
@@ -136,7 +127,6 @@ pub fn offline_remove(item_id: i64) -> std::result::Result<(), String> {
         .block_on(st.core.offline_remove(MediaItemId(item_id)))
         .map_err(|e| e.to_string())
 }
-
 
 fn to_offline_dto(r: fira_core::OfflineDownloadRecord) -> OfflineDownloadDto {
     OfflineDownloadDto {
@@ -155,7 +145,6 @@ fn to_offline_dto(r: fira_core::OfflineDownloadRecord) -> OfflineDownloadDto {
     }
 }
 
-
 /// 自动清理已看完影片的离线缓存，返回已清理条目 ID 列表（OFF-02）。
 #[frb]
 pub fn auto_clean_watched_downloads() -> std::result::Result<Vec<i64>, String> {
@@ -166,7 +155,6 @@ pub fn auto_clean_watched_downloads() -> std::result::Result<Vec<i64>, String> {
         .map_err(|e| e.to_string())?;
     Ok(removed.into_iter().map(|id| id.0).collect())
 }
-
 
 /// 规划剧集接下来待离线缓存的最多 `count` 集未看单集（OFF-02）。
 #[frb]
@@ -184,4 +172,3 @@ pub fn plan_next_unwatched_episodes(
         .map_err(|e| e.to_string())?;
     Ok(ids.into_iter().map(|id| id.0).collect())
 }
-

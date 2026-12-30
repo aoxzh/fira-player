@@ -37,14 +37,18 @@ pub(super) fn build_block_cache() -> BlockCache {
         .build()
 }
 
-
 /// 判断给定偏移是否属于热块缓存区：
 /// 1. 长度 ≤ 2 MiB 的小范围随机读取；
 /// 2. 文件前 2 MiB（MP4 ftyp/moov、MKV EBML/SeekHead）；
 /// 3. 文件尾 2 MiB（MP4 尾部 moov、MKV 尾部 Cues）；
 /// 4. 任意开放区间 Seek 请求起始处的前 1 MiB（消除快速拖动/重开流时的重复回源）。
 #[inline]
-pub(super) fn is_hot_cache_offset(offset: u64, req_start: u64, total_size: u64, range_len: u64) -> bool {
+pub(super) fn is_hot_cache_offset(
+    offset: u64,
+    req_start: u64,
+    total_size: u64,
+    range_len: u64,
+) -> bool {
     if range_len <= CACHEABLE_RANGE_MAX_BYTES {
         return true;
     }

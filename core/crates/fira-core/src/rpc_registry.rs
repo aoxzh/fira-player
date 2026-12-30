@@ -12,14 +12,13 @@
 //! [`FiraCore::execute_rpc_command`].
 
 use crate::{
-    batch_actions, cast, custom_libraries, lan_push, lan_sync, offline,
-    playback_diagnostics, plugins, scrobbler, source_diagnose, stats_rpc, subtitles_danmaku,
-    sync_engine, video_playlist, FiraCore, PlaybackQualityRequest, CMD_PROFILE_SET_BLOCKED_SOURCES_PREFIX,
-    CMD_PURGE_ORPHANS, CMD_RESCAN_ALL_SOURCES, CMD_RESCAN_SOURCE, CMD_RESET_ALL_DATA,
-    CMD_RESULT_PURGE_ORPHANS, CMD_RESULT_RESCAN_ALL_SOURCES, CMD_RESULT_RESCAN_SOURCE,
-    CMD_SCAN_CANCEL, QUERY_MEDIA_EXTERNAL_IDS_PREFIX, QUERY_MEDIA_OVERLAY_PREFIX,
-    QUERY_PLAYBACK_INFO_PREFIX, QUERY_PLAYBACK_RENEGOTIATE_PREFIX,
-    QUERY_PROFILE_BLOCKED_SOURCES_PREFIX,
+    batch_actions, cast, custom_libraries, lan_push, lan_sync, offline, playback_diagnostics,
+    plugins, scrobbler, source_diagnose, stats_rpc, subtitles_danmaku, sync_engine, video_playlist,
+    FiraCore, PlaybackQualityRequest, CMD_PROFILE_SET_BLOCKED_SOURCES_PREFIX, CMD_PURGE_ORPHANS,
+    CMD_RESCAN_ALL_SOURCES, CMD_RESCAN_SOURCE, CMD_RESET_ALL_DATA, CMD_RESULT_PURGE_ORPHANS,
+    CMD_RESULT_RESCAN_ALL_SOURCES, CMD_RESULT_RESCAN_SOURCE, CMD_SCAN_CANCEL,
+    QUERY_MEDIA_EXTERNAL_IDS_PREFIX, QUERY_MEDIA_OVERLAY_PREFIX, QUERY_PLAYBACK_INFO_PREFIX,
+    QUERY_PLAYBACK_RENEGOTIATE_PREFIX, QUERY_PROFILE_BLOCKED_SOURCES_PREFIX,
 };
 use fira_types::{ErrorCode, FiraError, MediaItemId, Result, SourceId};
 use serde::{Deserialize, Serialize};
@@ -931,7 +930,9 @@ impl RpcQuery {
                 ))
             }
             "playback" => {
-                if let Some(arg) = key.strip_prefix(playback_diagnostics::QUERY_PLAYBACK_PROXY_STATS_PREFIX) {
+                if let Some(arg) =
+                    key.strip_prefix(playback_diagnostics::QUERY_PLAYBACK_PROXY_STATS_PREFIX)
+                {
                     let uri = (!arg.trim().is_empty()).then(|| arg.trim().to_string());
                     return Ok(Self::Playback(PlaybackQuery::ProxyStats { uri }));
                 }
@@ -1554,8 +1555,10 @@ mod tests {
         );
 
         assert_eq!(
-            RpcQuery::parse_strict("__fira_query__:playback:info:http://127.0.0.1:9999/stream/abc/m.mkv")
-                .unwrap(),
+            RpcQuery::parse_strict(
+                "__fira_query__:playback:info:http://127.0.0.1:9999/stream/abc/m.mkv"
+            )
+            .unwrap(),
             RpcQuery::Playback(PlaybackQuery::StreamInfo {
                 uri: "http://127.0.0.1:9999/stream/abc/m.mkv".to_string(),
             })
@@ -1647,7 +1650,8 @@ mod tests {
         let unknown_op = RpcQuery::parse_strict("__fira_query__:playback:bogus").unwrap_err();
         assert_eq!(unknown_op.code, RpcErrorCode::UnknownOperation);
 
-        let bad_payload = RpcQuery::parse_strict("__fira_query__:media:overlay:not_a_num").unwrap_err();
+        let bad_payload =
+            RpcQuery::parse_strict("__fira_query__:media:overlay:not_a_num").unwrap_err();
         assert_eq!(bad_payload.code, RpcErrorCode::InvalidPayload);
 
         let bad_cmd = RpcCommand::parse_strict(CMD_RESCAN_SOURCE, "abc").unwrap_err();

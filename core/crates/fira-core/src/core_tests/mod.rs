@@ -19,10 +19,7 @@ use std::collections::BTreeMap;
 
 #[tokio::test]
 async fn playback_stream_info_distinguishes_explicit_delivery_context_from_legacy_uri_fallback() {
-    let dir = std::env::temp_dir().join(format!(
-        "fira_delivery_ctx_test_{}",
-        uuid::Uuid::new_v4()
-    ));
+    let dir = std::env::temp_dir().join(format!("fira_delivery_ctx_test_{}", uuid::Uuid::new_v4()));
     let media_dir = dir.join("media");
     std::fs::create_dir_all(&media_dir).unwrap();
     let movie_path = media_dir.join("Dune (2021).mkv");
@@ -68,7 +65,10 @@ async fn playback_stream_info_distinguishes_explicit_delivery_context_from_legac
 
     // Querying via frozen zero-FRB delivery_context RPC returns explicit JSON.
     let raw_ctx = core
-        .get_setting(format!("{QUERY_PLAYBACK_DELIVERY_CONTEXT_PREFIX}{}", target.uri))
+        .get_setting(format!(
+            "{QUERY_PLAYBACK_DELIVERY_CONTEXT_PREFIX}{}",
+            target.uri
+        ))
         .await
         .unwrap()
         .expect("delivery context json");
@@ -119,7 +119,10 @@ async fn playback_stream_info_distinguishes_explicit_delivery_context_from_legac
     assert_eq!(inferred.delivery_mode, "direct_play");
     assert_eq!(inferred.source_kind, "unknown");
     let inferred_ctx = inferred.effective_delivery_context();
-    assert_eq!(inferred_ctx.origin, DeliveryContextOrigin::LegacyUriFallback);
+    assert_eq!(
+        inferred_ctx.origin,
+        DeliveryContextOrigin::LegacyUriFallback
+    );
     assert!(inferred_ctx.is_legacy_inferred());
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -178,15 +181,14 @@ async fn vfs_for_scan_vs_vfs_for_playback_enforce_distinct_not_found_failover_po
 
 #[tokio::test]
 async fn typed_rpc_registry_dispatches_via_setting_shims_and_direct_api() {
-    let dir = std::env::temp_dir().join(format!(
-        "fira_rpc_registry_e2e_{}",
-        uuid::Uuid::new_v4()
-    ));
+    let dir = std::env::temp_dir().join(format!("fira_rpc_registry_e2e_{}", uuid::Uuid::new_v4()));
     let core = FiraCore::open(dir.join("data"), None).await.unwrap();
 
     // Direct typed query execution
     let raw_storage = core
-        .execute_rpc_query(RpcQuery::Offline(crate::rpc_registry::OfflineQuery::Storage))
+        .execute_rpc_query(RpcQuery::Offline(
+            crate::rpc_registry::OfflineQuery::Storage,
+        ))
         .await
         .unwrap()
         .expect("storage json");

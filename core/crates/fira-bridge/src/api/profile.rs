@@ -23,7 +23,6 @@ pub struct UserProfileDto {
     pub updated_at: i64,
 }
 
-
 /// 分档案观影进度 DTO。
 #[derive(Debug, Clone)]
 pub struct ProfileWatchProgressDto {
@@ -35,7 +34,6 @@ pub struct ProfileWatchProgressDto {
     pub play_count: u32,
     pub last_played_at: i64,
 }
-
 
 fn to_user_profile_dto(p: fira_core::UserProfile) -> UserProfileDto {
     UserProfileDto {
@@ -51,7 +49,6 @@ fn to_user_profile_dto(p: fira_core::UserProfile) -> UserProfileDto {
     }
 }
 
-
 fn to_profile_watch_progress_dto(p: fira_core::ProfileWatchProgress) -> ProfileWatchProgressDto {
     ProfileWatchProgressDto {
         profile_id: p.profile_id,
@@ -64,7 +61,6 @@ fn to_profile_watch_progress_dto(p: fira_core::ProfileWatchProgress) -> ProfileW
     }
 }
 
-
 /// 列出全部家庭用户档案（默认 `"owner"` 主档案排在最前）。
 #[frb]
 pub fn list_profiles() -> std::result::Result<Vec<UserProfileDto>, String> {
@@ -75,7 +71,6 @@ pub fn list_profiles() -> std::result::Result<Vec<UserProfileDto>, String> {
         .map_err(|e| e.to_string())?;
     Ok(list.into_iter().map(to_user_profile_dto).collect())
 }
-
 
 /// 获取当前激活的家庭用户档案（若未设置或已删除，自动回退到 `"owner"`）。
 #[frb]
@@ -88,7 +83,6 @@ pub fn get_active_profile() -> std::result::Result<UserProfileDto, String> {
     Ok(to_user_profile_dto(profile))
 }
 
-
 /// 切换当前激活的家庭用户档案。
 #[frb]
 pub fn set_active_profile(profile_id: i64) -> std::result::Result<UserProfileDto, String> {
@@ -99,7 +93,6 @@ pub fn set_active_profile(profile_id: i64) -> std::result::Result<UserProfileDto
         .map_err(|e| e.to_string())?;
     Ok(to_user_profile_dto(profile))
 }
-
 
 /// 新建家庭用户档案（含儿童模式、最高内容分级及可选 4+ 位 PIN）。
 #[frb]
@@ -123,7 +116,6 @@ pub fn create_profile(
         .map_err(|e| e.to_string())?;
     Ok(to_user_profile_dto(profile))
 }
-
 
 /// 更新家庭用户档案属性（`clear_max_rating` / `clear_pin` 为 `true` 时清除对应配置）。
 #[frb]
@@ -161,7 +153,6 @@ pub fn update_profile(
     Ok(to_user_profile_dto(profile))
 }
 
-
 /// 删除家庭用户档案（默认 `"owner"` 主档案不可删除）。
 #[frb]
 pub fn delete_profile(profile_id: i64) -> std::result::Result<bool, String> {
@@ -171,7 +162,6 @@ pub fn delete_profile(profile_id: i64) -> std::result::Result<bool, String> {
         .map_err(|e| e.to_string())
 }
 
-
 /// 校验家庭档案的访问 PIN（未设 PIN 时返回 `true`）。
 #[frb]
 pub fn verify_profile_pin(profile_id: i64, pin: String) -> std::result::Result<bool, String> {
@@ -180,7 +170,6 @@ pub fn verify_profile_pin(profile_id: i64, pin: String) -> std::result::Result<b
         .block_on(st.core.verify_profile_pin(profile_id, pin))
         .map_err(|e| e.to_string())
 }
-
 
 /// 按档案列出影视条目（带儿童/分级过滤与独立进度）。
 #[frb]
@@ -203,7 +192,6 @@ pub fn list_media_for_profile(
     Ok(items.into_iter().map(to_media_dto).collect())
 }
 
-
 /// 按档案列出「继续观看」条目（带儿童/分级过滤与独立进度）。
 #[frb]
 pub fn list_continue_watching_for_profile(
@@ -221,7 +209,6 @@ pub fn list_continue_watching_for_profile(
     Ok(items.into_iter().map(to_media_dto).collect())
 }
 
-
 /// 列出指定档案的全部观影进度记录。
 #[frb]
 pub fn list_profile_progress(
@@ -238,7 +225,6 @@ pub fn list_profile_progress(
         .map(to_profile_watch_progress_dto)
         .collect())
 }
-
 
 /// 保存指定档案的观影进度记录。
 #[frb]
@@ -265,4 +251,3 @@ pub fn save_profile_progress(
         .map_err(|e| e.to_string())?;
     Ok(to_profile_watch_progress_dto(saved))
 }
-

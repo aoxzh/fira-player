@@ -161,8 +161,7 @@ fn extended_bridge_end_to_end_flows() {
     let open_rules =
         kazumi_list_rules_for_channel("open_source".into()).expect("kazumi open_source");
     assert_eq!(open_rules.len(), 1);
-    let store_rules =
-        kazumi_list_rules_for_channel("app_store".into()).expect("kazumi app_store");
+    let store_rules = kazumi_list_rules_for_channel("app_store".into()).expect("kazumi app_store");
     assert!(store_rules.is_empty());
 
     let disabled = kazumi_set_rule_enabled(rule_id.clone(), false).expect("kazumi disable");
@@ -246,8 +245,7 @@ https://live.example.invalid/news/index.m3u8\n";
     )
     .expect("set trakt");
     set_bangumi_scrobbler_token(Some("bgm-pat".into())).expect("set bgm");
-    set_simkl_credentials(Some("simkl-cid".into()), Some("simkl-tok".into()))
-        .expect("set simkl");
+    set_simkl_credentials(Some("simkl-cid".into()), Some("simkl-tok".into())).expect("set simkl");
     let cred_st = scrobbler_credential_status().expect("cred status");
     assert!(cred_st.has_trakt_client_id);
     assert!(cred_st.has_trakt_access_token);
@@ -320,8 +318,7 @@ https://live.example.invalid/news/index.m3u8\n";
     assert_eq!(next_up[0].season_no, Some(2));
     assert_eq!(next_up[0].episode_no, Some(1));
 
-    let unmarked =
-        mark_series_or_season_watched(frieren_id, None, false).expect("unmark series");
+    let unmarked = mark_series_or_season_watched(frieren_id, None, false).expect("unmark series");
     assert_eq!(unmarked, 3);
     assert!(list_next_up_episodes(5)
         .expect("next_up after unmark")
@@ -399,8 +396,7 @@ https://live.example.invalid/news/index.m3u8\n";
         }
     });
 
-    set_credential("cred-direct-jf".into(), "bridge-secret-tok".into())
-        .expect("set direct cred");
+    set_credential("cred-direct-jf".into(), "bridge-secret-tok".into()).expect("set direct cred");
     let jf_sid = add_source(
         "jellyfin".into(),
         "Direct JF".into(),

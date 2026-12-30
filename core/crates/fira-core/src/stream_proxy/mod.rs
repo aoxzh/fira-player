@@ -46,8 +46,12 @@ use tokio::net::TcpListener;
 
 use cache::{build_block_cache, try_serve_cached_range};
 use hls::{fetch_and_rewrite_hls, handle_hls_sub};
-use registry::{ActiveStreamGuard, ProxyMetrics, ProxyState, RegisteredStream, StreamBacking, TokenTable};
-use transport::{build_pooled_http_client, passthrough_upstream, upstream_range_response, NoDelayTcpListener};
+use registry::{
+    ActiveStreamGuard, ProxyMetrics, ProxyState, RegisteredStream, StreamBacking, TokenTable,
+};
+use transport::{
+    build_pooled_http_client, passthrough_upstream, upstream_range_response, NoDelayTcpListener,
+};
 use vfs_body::{concat_vfs_body, vfs_body};
 
 /// 仅监听 `127.0.0.1` 随机端口的回环 Range 代理句柄。
@@ -129,7 +133,6 @@ impl LoopbackStreamProxy {
     pub fn local_addr(&self) -> SocketAddr {
         self.addr
     }
-
 }
 
 async fn handle_stream(
@@ -357,4 +360,3 @@ async fn serve_stream_entry(
         .body(body)
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
-

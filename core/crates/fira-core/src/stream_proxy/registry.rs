@@ -158,7 +158,10 @@ impl TokenTable {
         self.map.get(token)
     }
 
-    pub(super) fn touch_and_pin(&mut self, token: &str) -> Option<(RegisteredStream, ActiveStreamGuard)> {
+    pub(super) fn touch_and_pin(
+        &mut self,
+        token: &str,
+    ) -> Option<(RegisteredStream, ActiveStreamGuard)> {
         let now = Instant::now();
         let valid = self.map.get(token).is_some_and(|e| e.is_live(now));
         if !valid {
