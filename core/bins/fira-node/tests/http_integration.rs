@@ -2885,6 +2885,8 @@ async fn proxied_stream_falls_back_to_video_mime_when_upstream_omits_or_sends_oc
             width: None,
             height: None,
             hdr: fira_types::HdrFormat::Sdr,
+            dv_profile: None,
+            dv_compat_id: None,
             bitrate_bps: None,
             streams: vec![],
             chapters: vec![],

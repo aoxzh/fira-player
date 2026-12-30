@@ -1341,7 +1341,7 @@ for required_pl in (
     "-Ddemos=false",
     "-Dshaderc=enabled",
     "-Dlcms=enabled",
-    "sed '/^Libs:/ s|$| -lc++|'",
+    "${SED:-sed} '/^Libs:/ s|$| -lc++|'",
 ):
     if required_pl not in pl_text:
         raise RuntimeError(f"Expected {required_pl!r} in scripts/libplacebo.sh")
