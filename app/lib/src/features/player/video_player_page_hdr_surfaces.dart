@@ -334,23 +334,36 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
     return true;
   }
 
-  Future<void> _verifyAndroidMpvHdr10AfterOpen() async {
+  Future<void> _verifyAndroidMpvHdr10AfterOpen({int? sessionGen}) async {
+    final gen = sessionGen ?? _sessionController.generation;
     final ctrl = _hdrSurfaces.androidMpvHdr;
-    if (ctrl == null || !_isAndroidMpvHdrActive || _teardown.isDisposed) return;
+    if (ctrl == null ||
+        !_isAndroidMpvHdrActive ||
+        _teardown.isDisposed ||
+        !_sessionController.isCurrentGeneration(gen)) {
+      return;
+    }
     final ok = await ctrl.verifyGpuNextActive(_player);
-    if (!ok && !_teardown.isDisposed && mounted) {
+    if (!ok &&
+        !_teardown.isDisposed &&
+        mounted &&
+        _sessionController.isCurrentGeneration(gen)) {
       await _fallbackAndroidMpvHdr10ToTexture(
         reason: 'libmpv SDR fallback (Vulkan gpu-next unavailable)',
+        sessionGen: gen,
       );
     }
   }
 
   Future<void> _fallbackAndroidMpvHdr10ToTexture({
     required String reason,
+    int? sessionGen,
   }) async {
+    final gen = sessionGen ?? _sessionController.generation;
     if (_hdrSurfaces.androidMpvHdrFallbackAttempted ||
         _teardown.isDisposed ||
-        !mounted) {
+        !mounted ||
+        !_sessionController.isCurrentGeneration(gen)) {
       return;
     }
     if (_switchingKernel) {
@@ -369,16 +382,25 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
     String uri,
     Duration pos, {
     List<FiraExternalSubtitle>? externalSubtitles,
-  }) => FiraPlaybackTarget(
-    itemId: widget.target.itemId, itemUid: widget.target.itemUid, title: widget.target.title,
-    subtitle: widget.target.subtitle, uri: uri, viaProxy: widget.target.viaProxy,
-    container: widget.target.container, sizeBytes: widget.target.sizeBytes,
-    resumePositionMs: pos.inMilliseconds, durationMs: widget.target.durationMs,
-    externalSubtitles: externalSubtitles ?? _mergedExternalSubtitles,
-    profileId: widget.target.profileId, fileId: widget.target.fileId,
-    dolbyVisionProfile: widget.target.dolbyVisionProfile,
-    dolbyVisionCompatId: widget.target.dolbyVisionCompatId,
-  );
+    PlaybackDeliveryContext? deliveryContext,
+  }) {
+    final currentDelivery =
+        deliveryContext ?? _sessionController.session.deliveryContext;
+    final nextDelivery = currentDelivery.copyWith(
+      proxyStreamUri: currentDelivery.viaProxy ? uri : currentDelivery.proxyStreamUri,
+    );
+    return FiraPlaybackTarget(
+      itemId: widget.target.itemId, itemUid: widget.target.itemUid, title: widget.target.title,
+      subtitle: widget.target.subtitle, uri: uri, viaProxy: widget.target.viaProxy,
+      container: widget.target.container, sizeBytes: widget.target.sizeBytes,
+      resumePositionMs: pos.inMilliseconds, durationMs: widget.target.durationMs,
+      externalSubtitles: externalSubtitles ?? _mergedExternalSubtitles,
+      profileId: widget.target.profileId, fileId: widget.target.fileId,
+      dolbyVisionProfile: widget.target.dolbyVisionProfile,
+      dolbyVisionCompatId: widget.target.dolbyVisionCompatId,
+      deliveryContext: nextDelivery,
+    );
+  }
 
   FiraPlaybackTarget _buildActiveResumeTarget(Duration pos) =>
       _buildResumeTargetForUri(_activeStreamUri, pos);
@@ -437,12 +459,17 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
   }
 
   void _bindLibmpvStreams() {
-    _subs.add(_player.stream.position.listen((pos) {
-      if (!_isMedia3Active) _onPositionUpdate(pos);
+    final boundPlayer = _player;
+    bool isStalePlayer() =>
+        _teardown.isDisposed || _isMedia3Active || !identical(boundPlayer, _player);
+
+    _subs.add(boundPlayer.stream.position.listen((pos) {
+      if (!isStalePlayer()) _onPositionUpdate(pos);
     }));
-    _subs.add(_player.stream.duration.listen((v) {
-      if (_teardown.isDisposed || _isMedia3Active) return;
+    _subs.add(boundPlayer.stream.duration.listen((v) {
+      if (isStalePlayer()) return;
       _durationVN.value = v;
+      if (v > Duration.zero) _libmpvBackend.notifyPrepared();
       _syncPlatformMediaSession(force: true, duration: v);
       if (_discMenuInteractive && !_discMenuActiveProp) {
         _maybeAutoExitDiscMenuOnDuration(v);
@@ -453,21 +480,24 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
         _syncSkipSegmentsIfChanged(v);
       }
     }));
-    _subs.add(_player.stream.buffer.listen((v) {
-      if (!_teardown.isDisposed && !_isMedia3Active) _bufferVN.value = v;
+    _subs.add(boundPlayer.stream.buffer.listen((v) {
+      if (!isStalePlayer()) _bufferVN.value = v;
     }));
-    _subs.add(_player.stream.log.listen(_handlePlayerLogForBluray));
-    _subs.add(_player.stream.error.listen(_handleMpvStreamError));
-    _subs.add(_player.stream.buffering.listen((v) {
-      if (!_teardown.isDisposed && !_isMedia3Active) {
+    _subs.add(boundPlayer.stream.log.listen((log) {
+      if (!isStalePlayer()) _handlePlayerLogForBluray(log);
+    }));
+    _subs.add(boundPlayer.stream.error.listen((err) {
+      if (!isStalePlayer()) _handleMpvStreamError(err);
+    }));
+    _subs.add(boundPlayer.stream.buffering.listen((v) {
+      if (!isStalePlayer()) {
         _onResilienceBufferingChanged(v, isMedia3: false);
       }
     }));
-    _subs.add(_player.stream.completed.listen((done) {
+    _subs.add(boundPlayer.stream.completed.listen((done) {
       if (done &&
           mounted &&
-          !_teardown.isDisposed &&
-          !_isMedia3Active &&
+          !isStalePlayer() &&
           !_playbackEndedVN.value &&
           !_sleepTimer.handleEpisodeCompleted()) {
         _handlePlaybackCompleted();
@@ -476,16 +506,17 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
 
     void onUi<T>(Stream<T> stream, void Function(T value) apply) =>
         _subs.add(stream.listen((v) {
-          if (mounted && !_teardown.isDisposed && !_isMedia3Active) {
+          if (mounted && !isStalePlayer()) {
             _update(() => apply(v));
           }
         }));
 
-    _subs.add(_player.stream.playing.listen((v) {
-      if (_teardown.isDisposed || _isMedia3Active) return;
+    _subs.add(boundPlayer.stream.playing.listen((v) {
+      if (isStalePlayer()) return;
       final wasPlaying = _playing;
       _playing = v;
       _playingVN.value = v;
+      _libmpvBackend.notifyPlaying(v);
       FiraWakelock.setKeepScreenOn(v);
       _syncAlwaysOnTopPlaybackV042(v);
       if (v && !wasPlaying && _osdVisibleVN.value) _scheduleHideOsd();
@@ -503,10 +534,16 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
         ));
       }
     }));
-    onUi(_player.stream.tracks, _handleLibmpvTracksEvent);
-    onUi(_player.stream.track, (v) => _activeTrack = v);
-    onUi(_player.stream.width, (v) {
+    onUi(boundPlayer.stream.tracks, (nextTracks) {
+      if (hasRealMediaTracks(nextTracks)) _libmpvBackend.notifyPrepared();
+      _handleLibmpvTracksEvent(nextTracks);
+    });
+    onUi(boundPlayer.stream.track, (v) => _activeTrack = v);
+    onUi(boundPlayer.stream.width, (v) {
       _videoWidth = v;
+      if (v != null && v > 0 && (_videoHeight ?? 0) > 0) {
+        _libmpvBackend.notifyFirstFrame(width: v, height: _videoHeight!);
+      }
       if (_shaderPreset != FiraShaderPreset.off ||
           _hasActiveCustomShaderChainV042) {
         unawaited(_applyShaderPreset());
@@ -514,40 +551,43 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
       if (v != null && v > 0) _syncAndroidAutoPip();
       if (v != null && v > 0 && !_startupBadgeShown) {
         _startupBadgeShown = true;
+        final gen = _sessionController.generation;
         unawaited(
           recordFirstFrameRenderSnapshot(_player, _videoParams, v, _videoHeight),
         );
         if (!_initialVideoProbeRan) {
           _initialVideoProbeRan = true;
-          unawaited(_maybeApplyAndroidDolbyVisionProfile5Fix());
+          unawaited(_maybeApplyAndroidDolbyVisionProfile5Fix(sessionGen: gen));
         }
         unawaited(
           Future<void>.delayed(
             const Duration(milliseconds: 650),
-            _refreshStartupFormatBadges,
+            () => _refreshStartupFormatBadges(sessionGen: gen),
           ),
         );
         unawaited(
           Future<void>.delayed(
             const Duration(milliseconds: 500),
-            _maybeApplyAutoFrameRate,
+            () => _maybeApplyAutoFrameRate(sessionGen: gen),
           ),
         );
       }
     });
-    onUi(_player.stream.height, (v) {
+    onUi(boundPlayer.stream.height, (v) {
       _videoHeight = v;
+      if (v != null && v > 0 && (_videoWidth ?? 0) > 0) {
+        _libmpvBackend.notifyFirstFrame(width: _videoWidth!, height: v);
+      }
       if (v != null && v > 0) _syncAndroidAutoPip();
     });
-    onUi(_player.stream.videoParams, (v) {
+    onUi(boundPlayer.stream.videoParams, (v) {
       _videoParams = v;
       if (_isPcNativeHdrActive && _pcNativeHdr?.attachment?.isRenderApi == true) {
         unawaited(_configureDesktopRenderApiHdrForCurrentVideo());
       }
     });
-    _subs.add(_player.stream.volume.listen((v) {
-      if (!_teardown.isDisposed &&
-          !_isMedia3Active &&
+    _subs.add(boundPlayer.stream.volume.listen((v) {
+      if (!isStalePlayer() &&
           _dragMode != FiraDragGestureMode.volume &&
           !_usesAndroidHardwareVolume) {
         _volume = v.clamp(0.0, 200.0);
@@ -557,23 +597,29 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
   }
 
   Future<bool> _switchToAndroidMpvHdr10Live({
+    required int sessionGen,
     required Duration resumePos,
     required bool shouldResumePlayback,
     required PlayerEngineSettings engineSettings,
     required SubtitleStyleConfig subtitleStyle,
     required FiraKernelHandoffPlan handoffPlan,
+    required TrackHandoffSnapshot trackHandoff,
     required String? appLocale,
     String? reason,
   }) async {
+    bool isStale() =>
+        _teardown.isDisposed ||
+        !mounted ||
+        !_sessionController.isCurrentGeneration(sessionGen);
     await _disposeNativeBackends();
-    if (_teardown.isDisposed || !mounted) return false;
+    if (isStale()) return false;
     final recreated = await _recreateLibmpvPlayerForKernelSwitch(
       engineSettings,
       attachTextureController: false,
     );
-    if (!recreated || _teardown.isDisposed || !mounted) return false;
+    if (!recreated || isStale()) return false;
     final ok = await _startAndroidMpvHdr10Surface(engineSettings);
-    if (_teardown.isDisposed || !mounted) return false;
+    if (isStale()) return false;
     if (!ok) {
       await _recreateLibmpvPlayerForKernelSwitch(
         engineSettings,
@@ -581,21 +627,27 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
       );
       return false;
     }
+    _libmpvBackend.kernel = FiraActivePlaybackKernel.androidMpvHdr10;
+    _backendCoordinator.attachBackend(
+      _libmpvBackend,
+      sessionGeneration: sessionGen,
+    );
     final effectivePendingSub = handoffPlan.preservedSubtitleTrack;
     if (handoffPlan.overridesAutoTrackPreferences) {
-      _trackPrefApplied = true;
-      _pendingPostSwitchSubtitle =
-          (effectivePendingSub != null && effectivePendingSub.uri)
-              ? null
-              : effectivePendingSub;
-      _pendingPostSwitchAudio = handoffPlan.preservedAudioTrack;
+      _trackController.setPendingPostSwitchIdentities(
+        audio: trackHandoff.audioIdentity,
+        subtitle: (effectivePendingSub != null && effectivePendingSub.uri)
+            ? null
+            : trackHandoff.subtitleIdentity,
+        suppressAutoPreferenceRestore: true,
+      );
     }
     await openPlayerMediaTarget(
       player: _player,
       target: _buildActiveResumeTarget(resumePos),
       engineSettings: engineSettings,
       autoPlay: shouldResumePlayback,
-      isMounted: () => mounted,
+      isMounted: () => mounted && _sessionController.isCurrentGeneration(sessionGen),
       isDisposed: () => _teardown.isDisposed,
       teardown: _teardown,
       httpHeaders: _activeHttpHeaders,
@@ -608,46 +660,56 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
           handoffPlan.overridesAutoTrackPreferences || !_trackPrefApplied,
       preserveNativeHdrSurfaceProps: true,
     );
-    if (_teardown.isDisposed || !mounted) return true;
+    if (isStale()) return true;
     unawaited(
       _reapplyLibmpvPlaybackStateAfterOpen(
         engineSettings,
         restoreDelaysAndVolume: true,
+        sessionGen: sessionGen,
       ),
     );
     _hdrSurfaces.pendingAndroidMpvHdrVerify = true;
-    unawaited(_onV042MediaOpened(isMedia3: false));
+    unawaited(_onV042MediaOpened(isMedia3: false, sessionGen: sessionGen));
     if (effectivePendingSub != null && effectivePendingSub.uri) {
       try {
         final decision = await _evaluateSubtitleRenderDecision(
           effectivePendingSub,
         );
+        if (isStale()) return true;
         final mountedTrack = await mountSubtitleTrackOnPlayer(
           player: _player,
           track: effectivePendingSub,
           subtitleStyle: subtitleStyle,
           renderDecision: decision,
         );
-        if (mounted && !_teardown.isDisposed) {
+        _externalSubtitleRegistry.markRegistered(
+          effectivePendingSub.id,
+          player: _player,
+        );
+        if (!isStale()) {
           _update(
             () => _activeTrack = _activeTrack.copyWith(subtitle: mountedTrack),
           );
         }
       } catch (_) {}
     }
-    _showTransient(
-      FiraTransientFeedback(
-        icon: Icons.hd_rounded,
-        label: reason ?? 'libmpv · HDR10',
-        accentColor: FiraPalette.darkFlameGold,
-      ),
-    );
+    if (!isStale()) {
+      _showTransient(
+        FiraTransientFeedback(
+          icon: Icons.hd_rounded,
+          label: reason ?? 'libmpv · HDR10',
+          accentColor: FiraPalette.darkFlameGold,
+        ),
+      );
+    }
     return true;
   }
 
   /// Replaces `_player` cleanly when switching between `libmpvTexture` and
   /// `androidMpvHdr10` or macOS/Linux `render_api` so `VideoController` never
-  /// collides with a native `SurfaceView` `wid` or `mpv_render_context`.
+  /// collides with a native `SurfaceView` `wid` or `mpv_render_context`, and
+  /// immediately rebinds [_externalSubtitleRegistry] to the fresh [Player]
+  /// instance so `sub-add` is never skipped (Review #1).
   Future<bool> _recreateLibmpvPlayerForKernelSwitch(
     PlayerEngineSettings engineSettings, {
     required bool attachTextureController,
@@ -668,6 +730,7 @@ extension _VideoPlayerHdrSurfaces on _VideoPlayerPageState {
       return false;
     }
     _player = nextPlayer;
+    _externalSubtitleRegistry.resetForNewPlayer(player: nextPlayer);
     _hdrSurfaces.switchableControl?.replacePlayer(nextPlayer);
     _hdrSurfaces.playerGenerationVN.value++;
     _bindLibmpvStreams();

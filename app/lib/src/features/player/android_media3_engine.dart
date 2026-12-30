@@ -3,106 +3,31 @@
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show immutable;
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
 import '../../rust/api.dart' as rust_api;
+import 'playback_session.dart' show PlaybackBackendLifecycleState;
 import 'player_engine_types.dart';
 import 'player_pro_controls.dart';
 import 'player_subtitle_lifecycle.dart';
 import 'player_video_dsp.dart';
 import 'subtitle_style_sheet.dart';
+import 'track_identity.dart';
 
+export 'playback_session.dart' show PlaybackBackendLifecycleState;
 export 'player_video_dsp.dart'
     show FiraMedia3DspAction, FiraMedia3DspCapabilities, FiraMedia3DspPolicyResult,
         FiraMedia3ScreenshotResult, evaluateMedia3VideoDspPolicy,
         resolveMedia3EffectiveMirror;
+export 'track_identity.dart'
+    show StableTrackIdentity, TrackMediaKind, TrackSelectionResult,
+        TrackSelectionStatus;
 
 part 'android_media3_engine_events.dart';
-
-/// Resolves whether a live backend switch (`libmpv <-> Media3` or fallback)
-/// preserves active playback (`true`) or stays paused (`false`).
-bool resolveBackendSwitchAutoPlay({
-  required bool isPlaying,
-  required bool isBuffering,
-  bool? desiredPlaying,
-}) => isPlaying || (isBuffering && (desiredPlaying ?? true));
-
-/// One-shot coordinator that applies detail-page pre-selected audio/subtitle
-/// tracks on Android Media3 when the first valid tracks event arrives.
-class Media3InitialTrackApplier {
-  Media3InitialTrackApplier({this.initialAudioIndex, this.initialSubtitleIndex})
-    : _audioApplied = initialAudioIndex == null,
-      _subtitleApplied = initialSubtitleIndex == null;
-
-  final int? initialAudioIndex;
-  final int? initialSubtitleIndex;
-  bool _audioApplied;
-  bool _subtitleApplied;
-  String? _lastTrackSignature;
-  int _sameTrackSignatureCount = 0;
-
-  bool get isAudioPending => !_audioApplied;
-  bool get isSubtitlePending => !_subtitleApplied;
-  void markUserAudioChanged() => _audioApplied = true;
-  void markUserSubtitleChanged() => _subtitleApplied = true;
-
-  ({AudioTrack? audio, SubtitleTrack? subtitle}) resolvePendingForTracks(Tracks tracks) {
-    if ((_audioApplied && _subtitleApplied) || !hasRealMediaTracks(tracks)) {
-      return (audio: null, subtitle: null);
-    }
-    final selectableAudio = tracks.audio
-        .where((t) => t.id.isNotEmpty && t.id != 'auto' && t.id != 'no')
-        .toList(growable: false);
-    final selectableSubs = tracks.subtitle
-        .where((t) => t.id.isNotEmpty && t.id != 'auto' && t.id != 'no')
-        .toList(growable: false);
-    final signature = [
-      ...selectableAudio.map((t) => '${t.id}:${t.language}:${t.codec}'),
-      ...selectableSubs.map((t) => '${t.id}:${t.language}:${t.codec}'),
-    ].join('|');
-    if (signature == _lastTrackSignature) {
-      _sameTrackSignatureCount++;
-    } else {
-      _lastTrackSignature = signature;
-      _sameTrackSignatureCount = 1;
-    }
-    final snapshotStable = _sameTrackSignatureCount >= 2;
-
-    AudioTrack? audioToApply;
-    if (!_audioApplied && selectableAudio.isNotEmpty) {
-      final idx = initialAudioIndex!;
-      // Keep the request pending when Media3 has only emitted a partial track
-      // list. A later onTracksChanged event may contain the requested stream.
-      if (idx >= 0 && idx < selectableAudio.length) {
-        _audioApplied = true;
-        audioToApply = selectableAudio[idx];
-      } else if (snapshotStable && selectableAudio.isNotEmpty) {
-        _audioApplied = true;
-      }
-    }
-    SubtitleTrack? subtitleToApply;
-    if (!_subtitleApplied) {
-      final idx = initialSubtitleIndex!;
-      if (idx == -1) {
-        _subtitleApplied = true;
-        subtitleToApply = SubtitleTrack.no();
-      } else if (selectableSubs.isNotEmpty) {
-        // As with audio, do not consume a valid preference when the first
-        // track snapshot is incomplete and the requested index is not present.
-        if (idx >= 0 && idx < selectableSubs.length) {
-          _subtitleApplied = true;
-          subtitleToApply = selectableSubs[idx];
-        } else if (snapshotStable && selectableSubs.isNotEmpty) {
-          _subtitleApplied = true;
-        }
-      }
-    }
-    return (audio: audioToApply, subtitle: subtitleToApply);
-  }
-}
 
 /// Persisted setting keys shared with StorageCacheSettingsCard.
 const String _kMedia3PlaybackCacheEnabledKey = 'playback.cache_enabled';
@@ -149,6 +74,9 @@ class AndroidMedia3Engine {
   final _telemetryCtrl = StreamController<FiraLivePlaybackTelemetry>.broadcast();
   final _chaptersCtrl = StreamController<List<FiraPlayerChapter>>.broadcast();
   final _errorCtrl = StreamController<String>.broadcast();
+  final _lifecycleCtrl = StreamController<Media3LifecycleEvent>.broadcast();
+  final _trackConfirmCtrl =
+      StreamController<Media3TrackSelectionConfirmation>.broadcast();
 
   Stream<Duration> get positionStream => _positionCtrl.stream;
   Stream<Duration> get durationStream => _durationCtrl.stream;
@@ -164,9 +92,18 @@ class AndroidMedia3Engine {
   Stream<FiraLivePlaybackTelemetry> get telemetryStream => _telemetryCtrl.stream;
   Stream<List<FiraPlayerChapter>> get chaptersStream => _chaptersCtrl.stream;
   Stream<String> get errorStream => _errorCtrl.stream;
+  Stream<Media3LifecycleEvent> get lifecycleStateStream => _lifecycleCtrl.stream;
+  Stream<Media3TrackSelectionConfirmation> get trackSelectionConfirmationStream =>
+      _trackConfirmCtrl.stream;
 
   int _openGeneration = 0;
+  int _nativeGeneration = 0;
+  PlaybackBackendLifecycleState _lifecycleState =
+      PlaybackBackendLifecycleState.created;
+  bool _firstFrameRendered = false;
   final Map<String, String> _externalSubtitleUrisById = <String, String>{};
+  final Map<String, StableTrackIdentity> _trackIdentitiesById =
+      <String, StableTrackIdentity>{};
   Duration _lastPosition = Duration.zero;
   Duration _lastDuration = Duration.zero;
   bool _lastPlaying = false;
@@ -181,6 +118,16 @@ class AndroidMedia3Engine {
     playbackKernel: 'Media3',
     isNativeHdrOutput: false,
   );
+
+  PlaybackBackendLifecycleState get lifecycleState => _lifecycleState;
+  int get nativeGeneration => _nativeGeneration;
+  bool get isFirstFrameRendered => _firstFrameRendered;
+  bool get isReadyForPlayback =>
+      _lifecycleState.isUsable || _firstFrameRendered;
+  Map<String, StableTrackIdentity> get trackIdentitiesById =>
+      Map<String, StableTrackIdentity>.unmodifiable(_trackIdentitiesById);
+  StableTrackIdentity? identityForTrackId(String id) =>
+      _trackIdentitiesById[id];
 
   /// Resolves the external subtitle URI for [track] when it represents either a
   /// URI-backed `SubtitleTrack` or a Media3 track ID mapped from native tracks.
@@ -263,46 +210,16 @@ class AndroidMedia3Engine {
     return null;
   }
 
-  /// Resolves whether a direct HTTPS [uri] belongs to a configured source with
-  /// `allowInsecureTls` enabled. Local files, HTTP, and `127.0.0.1` loopback proxy
-  /// streams always return `false`.
   static Future<bool> resolveAllowInsecureTls({
     required FiraCoreService core,
     required String uri,
     int? directSourceId,
-  }) async {
-    final parsed = Uri.tryParse(uri.trim());
-    if (parsed == null || parsed.scheme.toLowerCase() != 'https') {
-      return false;
-    }
-    final host = parsed.host.trim().toLowerCase();
-    if (host.isEmpty || host == '127.0.0.1' || host == 'localhost') {
-      return false;
-    }
-    try {
-      final sources = await core.listSources();
-      if (directSourceId != null && directSourceId > 0) {
-        for (final s in sources) {
-          if (s.id == directSourceId) return s.allowInsecureTls;
-        }
-      }
-      for (final s in sources) {
-        if (!s.allowInsecureTls) continue;
-        for (final rawAddr in s.addresses) {
-          final addr = rawAddr.trim();
-          final srcHost =
-              (Uri.tryParse(addr)?.host ?? addr).trim().toLowerCase();
-          if (srcHost.isNotEmpty && srcHost == host) {
-            return true;
-          }
-        }
-      }
-    } catch (_) {}
-    return false;
-  }
+  }) => _resolveAllowInsecureTlsImpl(
+    core: core,
+    uri: uri,
+    directSourceId: directSourceId,
+  );
 
-  /// Fetches Rust-probed Direct Mode chapters & intro/outro segments for Media3
-  /// playback so Skip Intro / Skip Outro and seekbar chapter ticks work on Android HDR/DV.
   static Future<
     ({List<FiraPlayerChapter> chapters, List<FiraIntroSegment> segments})
   >
@@ -310,43 +227,11 @@ class AndroidMedia3Engine {
     required FiraCoreService core,
     required int sourceId,
     required String remoteId,
-  }) async {
-    try {
-      final detail = await core.directGetItemDetail(sourceId, remoteId);
-      final chapters = <FiraPlayerChapter>[
-        for (var i = 0; i < detail.chapters.length; i++)
-          FiraPlayerChapter(
-            index: i,
-            title: detail.chapters[i].title.trim().isNotEmpty
-                ? detail.chapters[i].title.trim()
-                : 'Chapter ${i + 1}',
-            start: Duration(
-              milliseconds: detail.chapters[i].startMs.clamp(0, 1 << 40),
-            ),
-          ),
-      ]..sort((a, b) => a.start.compareTo(b.start));
-
-      final segments = <FiraIntroSegment>[
-        for (var i = 0; i < detail.segments.length; i++)
-          FiraIntroSegment(
-            id: -(i + 1),
-            itemStableId: 'direct:$sourceId:$remoteId',
-            kind: detail.segments[i].kind,
-            startMs: detail.segments[i].startMs,
-            endMs: detail.segments[i].endMs,
-            source: detail.segments[i].source,
-            confidence: 0.95,
-            updatedAt: 0,
-          ),
-      ];
-      return (chapters: chapters, segments: segments);
-    } catch (_) {
-      return (
-        chapters: const <FiraPlayerChapter>[],
-        segments: const <FiraIntroSegment>[],
-      );
-    }
-  }
+  }) => _loadDirectChaptersAndSegmentsImpl(
+    core: core,
+    sourceId: sourceId,
+    remoteId: remoteId,
+  );
 
   /// Resolves disk-cache settings from persisted app preferences when the caller
   /// does not explicitly pass [cacheEnabled] / [cacheMaxBytes].
@@ -415,10 +300,10 @@ class AndroidMedia3Engine {
 
   /// Opens a media URI (local file or HTTP/HTTPS proxy stream) in Media3 ExoPlayer.
   ///
-  /// When [cacheEnabled] or [cacheMaxBytes] are omitted, falls back to persisted
-  /// `playback.cache_enabled` and `playback.cache_max_gb` settings (safe no-op
-  /// fallback when preferences are unavailable in tests).
-  Future<bool> open({
+  /// Returning `accepted == true` ONLY indicates ExoPlayer entered `opening`
+  /// (`prepare()` scheduled) — NOT that a video frame has rendered! Callers
+  /// must observe [lifecycleStateStream] for `firstFrame` / `playing` / `failed`.
+  Future<Media3OpenResult> openWithResult({
     required String uri,
     Map<String, String>? httpHeaders,
     Duration? start,
@@ -431,14 +316,32 @@ class AndroidMedia3Engine {
     String? selectedExternalSubUri,
     int? initialAudioIndex,
     int? initialSubtitleIndex,
+    StableTrackIdentity? initialAudioIdentity,
+    StableTrackIdentity? initialSubtitleIdentity,
   }) async {
-    if (!isInitialized) return false;
+    if (!isInitialized) {
+      return Media3OpenResult(
+        accepted: false,
+        state: PlaybackBackendLifecycleState.failed,
+        generation: _nativeGeneration,
+        errorCode: 'NOT_INITIALIZED',
+        errorMessage: 'Media3 engine is not initialized',
+      );
+    }
     final openGen = ++_openGeneration;
     final cacheCfg = await _resolveDiskCacheConfig(
       cacheEnabled: cacheEnabled,
       cacheMaxBytes: cacheMaxBytes,
     );
-    if (!isInitialized || openGen != _openGeneration) return false;
+    if (!isInitialized || openGen != _openGeneration) {
+      return Media3OpenResult(
+        accepted: false,
+        state: PlaybackBackendLifecycleState.failed,
+        generation: _nativeGeneration,
+        errorCode: 'SUPERSEDED',
+        errorMessage: 'Media3 open superseded before invoke',
+      );
+    }
 
     final prevPosition = _lastPosition;
     final prevDuration = _lastDuration;
@@ -448,8 +351,14 @@ class AndroidMedia3Engine {
     final prevActiveTrack = _lastActiveTrack;
     final prevChapters = _lastChapters;
     final prevTelemetry = _lastTelemetry;
+    final prevLifecycle = _lifecycleState;
+    final prevFirstFrame = _firstFrameRendered;
+    final prevNativeGen = _nativeGeneration;
     final prevExternalSubUris = Map<String, String>.from(
       _externalSubtitleUrisById,
+    );
+    final prevTrackIdentities = Map<String, StableTrackIdentity>.from(
+      _trackIdentitiesById,
     );
 
     void restorePreviousState() {
@@ -461,9 +370,15 @@ class AndroidMedia3Engine {
       _lastActiveTrack = prevActiveTrack;
       _lastChapters = prevChapters;
       _lastTelemetry = prevTelemetry;
+      _lifecycleState = prevLifecycle;
+      _firstFrameRendered = prevFirstFrame;
+      _nativeGeneration = prevNativeGen;
       _externalSubtitleUrisById
         ..clear()
         ..addAll(prevExternalSubUris);
+      _trackIdentitiesById
+        ..clear()
+        ..addAll(prevTrackIdentities);
     }
 
     try {
@@ -477,13 +392,16 @@ class AndroidMedia3Engine {
       _lastTracks = const Tracks();
       _lastActiveTrack = const Track();
       _lastChapters = const [];
+      _firstFrameRendered = false;
+      _lifecycleState = PlaybackBackendLifecycleState.opening;
       _externalSubtitleUrisById.clear();
+      _trackIdentitiesById.clear();
       _lastTelemetry = const FiraLivePlaybackTelemetry(
         playbackKernel: 'Media3',
         isNativeHdrOutput: false,
       );
       final cleanSelectedSubUri = selectedExternalSubUri?.trim();
-      final ok = await _method.invokeMethod<bool>('open', {
+      final raw = await _method.invokeMethod<dynamic>('open', {
         'uri': uri,
         'headers': httpHeaders ?? const <String, String>{},
         'startPositionMs': start?.inMilliseconds ?? 0,
@@ -499,6 +417,11 @@ class AndroidMedia3Engine {
           'selectedExternalSubUri': cleanSelectedSubUri,
         'initialAudioIndex': ?initialAudioIndex,
         'initialSubtitleIndex': ?initialSubtitleIndex,
+        if (initialAudioIdentity != null)
+          'initialAudioIdentity': initialAudioIdentity.toMethodChannelHintMap(),
+        if (initialSubtitleIdentity != null)
+          'initialSubtitleIdentity':
+              initialSubtitleIdentity.toMethodChannelHintMap(),
         'externalSubtitles': [
           for (final s in externalSubtitles)
             {
@@ -509,20 +432,104 @@ class AndroidMedia3Engine {
             },
         ],
       });
-      if (openGen != _openGeneration) return false;
-      if (ok == true) {
+      if (openGen != _openGeneration) {
+        return Media3OpenResult(
+          accepted: false,
+          state: PlaybackBackendLifecycleState.failed,
+          generation: _nativeGeneration,
+          errorCode: 'SUPERSEDED',
+          errorMessage: 'Media3 open superseded while in flight',
+        );
+      }
+      final result = Media3OpenResult.fromChannelResponse(
+        raw,
+        fallbackGeneration: openGen,
+      );
+      if (result.accepted) {
         _lastPlayWhenReady = autoPlay;
-        return true;
+        if (result.generation > _nativeGeneration) {
+          _nativeGeneration = result.generation;
+        }
+        // Only transition to `opening` here unless native already reported a
+        // later lifecycle event while `open` was awaiting.
+        if (_lifecycleState == PlaybackBackendLifecycleState.created) {
+          _transitionLifecycle(
+            result.state,
+            generation: _nativeGeneration,
+          );
+        } else if (!_firstFrameRendered &&
+            _lifecycleState == PlaybackBackendLifecycleState.opening) {
+          _emitLifecycleEvent(
+            Media3LifecycleEvent(
+              state: PlaybackBackendLifecycleState.opening,
+              previousState: prevLifecycle,
+              generation: _nativeGeneration,
+              timestampMs: DateTime.now().millisecondsSinceEpoch,
+            ),
+          );
+        }
+        return result;
       }
       restorePreviousState();
-      return false;
-    } catch (_) {
+      _transitionLifecycle(
+        PlaybackBackendLifecycleState.failed,
+        generation: result.generation,
+        errorCode: result.errorCode,
+        errorMessage: result.errorMessage,
+      );
+      return result;
+    } catch (e) {
       if (openGen == _openGeneration) {
         restorePreviousState();
+        _transitionLifecycle(
+          PlaybackBackendLifecycleState.failed,
+          generation: openGen,
+          errorCode: 'OPEN_EXCEPTION',
+          errorMessage: e.toString(),
+        );
       }
-      return false;
+      return Media3OpenResult(
+        accepted: false,
+        state: PlaybackBackendLifecycleState.failed,
+        generation: openGen,
+        errorCode: 'OPEN_EXCEPTION',
+        errorMessage: e.toString(),
+      );
     }
   }
+
+  /// Backward-compatible wrapper around [openWithResult] returning `accepted`.
+  Future<bool> open({
+    required String uri,
+    Map<String, String>? httpHeaders,
+    Duration? start,
+    bool autoPlay = true,
+    List<FiraExternalSubtitle> externalSubtitles = const [],
+    bool? cacheEnabled,
+    int? cacheMaxBytes,
+    bool allowInsecureTls = false,
+    FiraAudioPassthroughMode? audioPassthroughMode,
+    String? selectedExternalSubUri,
+    int? initialAudioIndex,
+    int? initialSubtitleIndex,
+    StableTrackIdentity? initialAudioIdentity,
+    StableTrackIdentity? initialSubtitleIdentity,
+  }) async => (await openWithResult(
+    uri: uri,
+    httpHeaders: httpHeaders,
+    start: start,
+    autoPlay: autoPlay,
+    externalSubtitles: externalSubtitles,
+    cacheEnabled: cacheEnabled,
+    cacheMaxBytes: cacheMaxBytes,
+    allowInsecureTls: allowInsecureTls,
+    audioPassthroughMode: audioPassthroughMode,
+    selectedExternalSubUri: selectedExternalSubUri,
+    initialAudioIndex: initialAudioIndex,
+    initialSubtitleIndex: initialSubtitleIndex,
+    initialAudioIdentity: initialAudioIdentity,
+    initialSubtitleIdentity: initialSubtitleIdentity,
+  )).accepted;
 
   Future<void> play() async {
     if (!isInitialized) return;
@@ -754,107 +761,185 @@ class AndroidMedia3Engine {
   /// Captures PNG screenshot bytes from Media3 `SurfaceView` (`null` on error/DRM).
   Future<Uint8List?> captureScreenshot() async => (await captureScreenshotResult()).bytes;
 
-  Future<void> selectAudioTrack(AudioTrack track) async {
-    if (!isInitialized) return;
+  Future<TrackSelectionResult> selectAudioTrack(
+    AudioTrack track, {
+    StableTrackIdentity? identity,
+  }) async {
+    if (!isInitialized) {
+      return TrackSelectionResult.backendRejected(
+        trackId: track.id,
+        requestedTrackId: track.id,
+        reason: 'Media3 engine is not initialized',
+        generation: _nativeGeneration,
+      );
+    }
     try {
-      await _method.invokeMethod<void>('selectAudioTrack', {'id': track.id});
-    } catch (_) {}
+      final hints =
+          (identity ?? _trackIdentitiesById[track.id])?.toMethodChannelHintMap();
+      final raw = await _method.invokeMethod<dynamic>('selectAudioTrack', {
+        'id': track.id,
+        if (track.language != null) 'language': track.language,
+        if (track.title != null) 'title': track.title,
+        if (track.codec != null) 'codec': track.codec,
+        if (track.channelscount != null) 'channelCount': track.channelscount,
+        ...?hints,
+      });
+      return TrackSelectionResult.fromChannelResponse(
+        raw,
+        requestedTrackId: track.id,
+        fallbackGeneration: _nativeGeneration,
+      );
+    } on MissingPluginException catch (e) {
+      return TrackSelectionResult.unsupported(
+        trackId: track.id,
+        requestedTrackId: track.id,
+        reason: e.message ?? 'MissingPluginException',
+        generation: _nativeGeneration,
+      );
+    } on PlatformException catch (e) {
+      return TrackSelectionResult.backendRejected(
+        trackId: track.id,
+        requestedTrackId: track.id,
+        reason: e.message ?? e.code,
+        generation: _nativeGeneration,
+      );
+    } catch (e) {
+      return TrackSelectionResult.backendRejected(
+        trackId: track.id,
+        requestedTrackId: track.id,
+        reason: e.toString(),
+        generation: _nativeGeneration,
+      );
+    }
   }
 
-  Future<void> selectSubtitleTrack(SubtitleTrack track) async {
-    if (!isInitialized) return;
+  Future<TrackSelectionResult> selectSubtitleTrack(
+    SubtitleTrack track, {
+    StableTrackIdentity? identity,
+  }) async {
+    if (!isInitialized) {
+      return TrackSelectionResult.backendRejected(
+        trackId: track.id,
+        requestedTrackId: track.id,
+        reason: 'Media3 engine is not initialized',
+        generation: _nativeGeneration,
+      );
+    }
     try {
-      await _method.invokeMethod<void>('selectSubtitleTrack', {
+      final hints =
+          (identity ?? _trackIdentitiesById[track.id])?.toMethodChannelHintMap();
+      final raw = await _method.invokeMethod<dynamic>('selectSubtitleTrack', {
         'id': track.id,
         if (track.uri) 'uri': track.id,
         if (track.title != null) 'title': track.title,
         if (track.language != null) 'language': track.language,
+        if (track.codec != null) 'codec': track.codec,
+        ...?hints,
       });
-    } catch (_) {}
+      return TrackSelectionResult.fromChannelResponse(
+        raw,
+        requestedTrackId: track.id,
+        fallbackGeneration: _nativeGeneration,
+      );
+    } on MissingPluginException catch (e) {
+      return TrackSelectionResult.unsupported(
+        trackId: track.id,
+        requestedTrackId: track.id,
+        reason: e.message ?? 'MissingPluginException',
+        generation: _nativeGeneration,
+      );
+    } on PlatformException catch (e) {
+      return TrackSelectionResult.backendRejected(
+        trackId: track.id,
+        requestedTrackId: track.id,
+        reason: e.message ?? e.code,
+        generation: _nativeGeneration,
+      );
+    } catch (e) {
+      return TrackSelectionResult.backendRejected(
+        trackId: track.id,
+        requestedTrackId: track.id,
+        reason: e.toString(),
+        generation: _nativeGeneration,
+      );
+    }
   }
 
   /// Mounts an external subtitle URI at runtime via Media3 `MergingMediaSource`
-  /// while preserving playback position and play/pause state.
-  Future<bool> setExternalSubtitle({
+  /// and returns a structured [TrackSelectionResult].
+  Future<TrackSelectionResult> setExternalSubtitleWithResult({
     required String uri,
     String? title,
     String? language,
     String? format,
   }) async {
-    if (!isInitialized || uri.trim().isEmpty) return false;
+    final trimmed = uri.trim();
+    if (!isInitialized || trimmed.isEmpty) {
+      return TrackSelectionResult.backendRejected(
+        trackId: trimmed.isEmpty ? null : trimmed,
+        requestedTrackId: trimmed.isEmpty ? null : trimmed,
+        reason: !isInitialized
+            ? 'Media3 engine is not initialized'
+            : 'External subtitle URI is empty',
+        generation: _nativeGeneration,
+      );
+    }
     try {
-      final ok = await _method.invokeMethod<bool>('setExternalSubtitle', {
-        'uri': uri.trim(),
+      final raw = await _method.invokeMethod<dynamic>('setExternalSubtitle', {
+        'uri': trimmed,
         if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
         if (language != null && language.trim().isNotEmpty)
           'language': language.trim(),
         if (format != null && format.trim().isNotEmpty) 'format': format.trim(),
       });
-      return ok == true;
-    } catch (_) {
-      return false;
+      return TrackSelectionResult.fromChannelResponse(
+        raw,
+        requestedTrackId: trimmed,
+        fallbackGeneration: _nativeGeneration,
+      );
+    } on MissingPluginException catch (e) {
+      return TrackSelectionResult.unsupported(
+        trackId: trimmed,
+        requestedTrackId: trimmed,
+        reason: e.message ?? 'MissingPluginException',
+        generation: _nativeGeneration,
+      );
+    } on PlatformException catch (e) {
+      return TrackSelectionResult.backendRejected(
+        trackId: trimmed,
+        requestedTrackId: trimmed,
+        reason: e.message ?? e.code,
+        generation: _nativeGeneration,
+      );
+    } catch (e) {
+      return TrackSelectionResult.backendRejected(
+        trackId: trimmed,
+        requestedTrackId: trimmed,
+        reason: e.toString(),
+        generation: _nativeGeneration,
+      );
     }
   }
+
+  /// Backward-compatible wrapper around [setExternalSubtitleWithResult].
+  Future<bool> setExternalSubtitle({
+    required String uri,
+    String? title,
+    String? language,
+    String? format,
+  }) async => (await setExternalSubtitleWithResult(
+    uri: uri,
+    title: title,
+    language: language,
+    format: format,
+  )).isSelected;
 
   /// Builds the native `setSubtitleStyle` payload mapping all [SubtitleStyleConfig]
   /// properties plus optional [hdrBrightness] dimming (`0.25`–`1.0`) for OLED HDR/DV.
   static Map<String, Object?> buildSubtitleStylePayload(
     SubtitleStyleConfig style, {
     double hdrBrightness = 1.0,
-  }) {
-    final safe = style.sanitized();
-    final dim = hdrBrightness.isFinite ? hdrBrightness.clamp(0.25, 1.0) : 1.0;
-
-    final effectiveSize = (safe.fontSize * safe.subScale).clamp(
-      16.0,
-      SubtitleStyleConfig.maxEffectiveFontSize,
-    );
-    final fontSizeSp = (effectiveSize * 0.55).clamp(12.0, 44.0);
-
-    final baseColor = safe.colorPreset.color;
-    final r = (baseColor.r * 255.0 * dim).round().clamp(0, 255);
-    final g = (baseColor.g * 255.0 * dim).round().clamp(0, 255);
-    final b = (baseColor.b * 255.0 * dim).round().clamp(0, 255);
-    final foregroundColor = (0xFF << 24) | (r << 16) | (g << 8) | b;
-
-    final bgAlpha = (safe.bgOpacity.clamp(0.0, 0.8) * 255.0).round().clamp(
-      0,
-      255,
-    );
-    final backgroundColor = bgAlpha == 0 ? 0x00000000 : (bgAlpha << 24);
-
-    final String edgeType;
-    if (safe.outlineWidth > 0.1) {
-      edgeType = 'outline';
-    } else if (safe.shadowOffset > 0.1) {
-      edgeType = 'dropShadow';
-    } else {
-      edgeType = 'none';
-    }
-
-    final bottomPaddingFraction = ((100 - safe.verticalPos) / 100.0).clamp(
-      0.02,
-      0.25,
-    );
-
-    return <String, Object?>{
-      'fontSizeSp': fontSizeSp,
-      'fontScale': safe.subScale,
-      'bold': safe.bold,
-      'fontFamily': safe.fontFamily,
-      'foregroundColor': foregroundColor,
-      'backgroundColor': backgroundColor,
-      'bgOpacity': safe.bgOpacity,
-      'windowColor': 0x00000000,
-      'edgeType': edgeType,
-      'edgeColor': 0xFF000000,
-      'outlineWidth': safe.outlineWidth,
-      'shadowOffset': safe.shadowOffset,
-      'bottomPaddingFraction': bottomPaddingFraction,
-      'hdrBrightness': dim,
-      'applyEmbeddedStyles': safe.assOverride == SubtitleAssOverrideMode.no,
-    };
-  }
+  }) => _buildSubtitleStylePayloadImpl(style, hdrBrightness: hdrBrightness);
 
   Future<void> applySubtitleStyle(
     SubtitleStyleConfig style, {
@@ -878,6 +963,10 @@ class AndroidMedia3Engine {
 
   Future<void> dispose() async {
     if (_disposed) return;
+    _transitionLifecycle(
+      PlaybackBackendLifecycleState.disposing,
+      generation: _nativeGeneration,
+    );
     _disposed = true;
     _initialized = false;
     await _eventSub?.cancel();
@@ -889,6 +978,7 @@ class AndroidMedia3Engine {
       _completedCtrl.close(), _widthCtrl.close(), _heightCtrl.close(),
       _tracksCtrl.close(), _activeTrackCtrl.close(), _telemetryCtrl.close(),
       _chaptersCtrl.close(), _errorCtrl.close(),
+      _lifecycleCtrl.close(), _trackConfirmCtrl.close(),
     ]);
   }
 

@@ -33,6 +33,62 @@ bool resolvePlayStateAfterToggle({
   required bool desiredPlaying,
 }) => !(isPlaying || (isBuffering && desiredPlaying));
 
+extension _VideoPlayerSessionAccessors on _VideoPlayerPageState {
+  FiraActivePlaybackKernel get _activeKernel =>
+      _sessionController.session.backend.activeKernel;
+  set _activeKernel(FiraActivePlaybackKernel next) {
+    if (next.isMpvKernel) {
+      _libmpvBackend.kernel = next;
+    }
+    _sessionController.updateBackendState(
+      _sessionController.generation,
+      (s) => s.copyWith(activeKernel: next),
+    );
+  }
+
+  bool get _androidKernelHandedOff =>
+      _sessionController.session.backend.kernelHandedOff;
+  set _androidKernelHandedOff(bool value) => _sessionController
+      .updateBackendState(
+        _sessionController.generation,
+        (s) => s.copyWith(kernelHandedOff: value),
+      );
+
+  bool get _switchingKernel =>
+      _sessionController.session.backend.switchingKernel;
+
+  bool get _checkingDv5Fix => _sessionController.session.backend.checkingDv5Fix;
+  set _checkingDv5Fix(bool value) => _sessionController.updateBackendState(
+    _sessionController.generation,
+    (s) => s.copyWith(checkingDv5Fix: value),
+  );
+
+  bool get _switchingEpisode =>
+      _sessionController.session.recovery.switchingEpisode;
+  bool get _switchingQuality =>
+      _sessionController.session.recovery.switchingQuality;
+  bool get _handingOffToReplacement =>
+      _sessionController.session.recovery.handingOffToReplacement;
+
+  bool get _desiredPlaying => _sessionController.session.intent.desiredPlaying;
+  set _desiredPlaying(bool value) => _sessionController.updateIntent(
+    _sessionController.generation,
+    (i) => i.copyWith(desiredPlaying: value),
+  );
+
+  String get _activeStreamUri => _sessionController.session.intent.activeUri;
+  Map<String, String>? get _activeHttpHeaders =>
+      _sessionController.session.intent.httpHeaders;
+  FiraPlaybackStreamInfo? get _playbackStreamInfo =>
+      _sessionController.session.streamInfo;
+  PlayerQualityPreset get _qualityPreset =>
+      _sessionController.session.intent.qualityPreset;
+  bool get _trackPrefApplied => _trackController.trackPrefApplied;
+  bool get _userChangedAudioTrack => _trackController.userChangedAudioTrack;
+  bool get _userChangedSubtitleTrack =>
+      _trackController.userChangedSubtitleTrack;
+}
+
 extension _VideoPlayerBackendSync on _VideoPlayerPageState {
   LiveThumbnailPreviewController _buildLiveThumbController(String uri) {
     final platform = _player.platform;
@@ -188,8 +244,15 @@ extension _VideoPlayerBackendSync on _VideoPlayerPageState {
   Future<void> _reapplyLibmpvPlaybackStateAfterOpen(
     PlayerEngineSettings engineSettings, {
     bool restoreDelaysAndVolume = false,
+    int? sessionGen,
   }) async {
-    if (_teardown.isDisposed || !mounted || _isMedia3Active) return;
+    final gen = sessionGen ?? _sessionController.generation;
+    if (_teardown.isDisposed ||
+        !mounted ||
+        _isMedia3Active ||
+        !_sessionController.isCurrentGeneration(gen)) {
+      return;
+    }
     if ((_speed - 1.0).abs() > 0.01) {
       unawaited(_player.setRate(_speed));
     }
@@ -227,32 +290,22 @@ extension _VideoPlayerBackendSync on _VideoPlayerPageState {
         ),
       );
     }
+    unawaited(_attachHwdecCurrentObserver());
     if (_secondarySubId != null && _secondarySubId!.isNotEmpty) {
       unawaited(
-        DualSubtitleMpvControls.setSecondaryTrack(_player, _secondarySubId),
+        _externalSubtitleRegistry.rebindAndResync(
+          player: _player,
+          externalSubtitles: _mergedExternalSubtitles,
+          existingTracks: _tracks.subtitle,
+          secondarySubtitleId: _secondarySubId,
+          secondarySubPos: _secondarySubPos,
+          secondarySubDelaySec: _secondarySubDelaySec,
+          secondaryAssOverride: _v042.secondarySubAssOverride,
+        ),
       );
-      unawaited(
-        DualSubtitleMpvControls.setSecondaryPosition(_player, _secondarySubPos),
-      );
-      if (_secondarySubDelaySec.abs() > 0.001) {
-        unawaited(
-          DualSubtitleMpvControls.setSecondaryDelay(
-            _player,
-            _secondarySubDelaySec,
-          ),
-        );
-      }
-      if (_v042.secondarySubAssOverride != FiraSecondarySubAssOverride.no) {
-        unawaited(
-          DualSubtitleMpvControls.setSecondaryAssOverride(
-            _player,
-            _v042.secondarySubAssOverride,
-          ),
-        );
-      }
+    } else {
+      unawaited(_preRegisterExternalSubtitlesOnMpv());
     }
-    unawaited(_attachHwdecCurrentObserver());
-    unawaited(_preRegisterExternalSubtitlesOnMpv());
   }
 
   List<FiraSkipSegment> _computeSkipSegments([Duration? durationOverride]) {
@@ -272,25 +325,36 @@ extension _VideoPlayerBackendSync on _VideoPlayerPageState {
     );
   }
 
-  Future<void> _loadSeriesSkipPreferences() async {
+  Future<void> _loadSeriesSkipPreferences({int? sessionGen}) async {
+    final gen = sessionGen ?? _sessionController.generation;
     final seriesKey = resolveSeriesSkipKey(
       target: widget.target,
       queue: widget.queue,
     );
     if (seriesKey == null || _teardown.isDisposed) return;
     final pref = await SeriesSkipPreference.load(_core, seriesKey);
-    if (!mounted || _teardown.isDisposed) return;
+    if (!mounted ||
+        _teardown.isDisposed ||
+        !_sessionController.isCurrentGeneration(gen)) {
+      return;
+    }
     _update(() {
       _seriesSkipPref = pref;
       _skipSegments = _computeSkipSegments();
     });
   }
 
-  Future<void> _loadPersistedIntros() async {
+  Future<void> _loadPersistedIntros({int? sessionGen}) async {
+    final gen = sessionGen ?? _sessionController.generation;
     if (widget.target.itemId <= 0 || _teardown.isDisposed) return;
     try {
       final list = await _core.getIntroSegmentsForItem(widget.target.itemId);
-      if (!mounted || _teardown.isDisposed || list.isEmpty) return;
+      if (!mounted ||
+          _teardown.isDisposed ||
+          !_sessionController.isCurrentGeneration(gen) ||
+          list.isEmpty) {
+        return;
+      }
       _update(() {
         _persistedIntros = list;
         _skipSegments = _computeSkipSegments();
@@ -298,8 +362,13 @@ extension _VideoPlayerBackendSync on _VideoPlayerPageState {
     } catch (_) {}
   }
 
-  Future<void> _loadMedia3ChaptersAndSegments() async {
-    if (!mounted || _teardown.isDisposed) return;
+  Future<void> _loadMedia3ChaptersAndSegments({int? sessionGen}) async {
+    final gen = sessionGen ?? _sessionController.generation;
+    if (!mounted ||
+        _teardown.isDisposed ||
+        !_sessionController.isCurrentGeneration(gen)) {
+      return;
+    }
 
     // 1. Blu-ray playlist metadata chapters already available in widget.blurayMenu.
     final bluray = widget.blurayMenu;
@@ -332,7 +401,11 @@ extension _VideoPlayerBackendSync on _VideoPlayerPageState {
         sourceId: directRef.sourceId,
         remoteId: directRef.remoteId,
       );
-      if (!mounted || _teardown.isDisposed) return;
+      if (!mounted ||
+          _teardown.isDisposed ||
+          !_sessionController.isCurrentGeneration(gen)) {
+        return;
+      }
       if (loaded.chapters.isNotEmpty || loaded.segments.isNotEmpty) {
         _update(() {
           if (loaded.chapters.isNotEmpty) {
@@ -347,15 +420,308 @@ extension _VideoPlayerBackendSync on _VideoPlayerPageState {
     }
   }
 
-  Future<void> _loadChaptersDelayed() async {
+  Future<void> _loadChaptersDelayed({int? sessionGen}) async {
+    final gen = sessionGen ?? _sessionController.generation;
     await Future<void>.delayed(const Duration(milliseconds: 900));
-    if (!mounted || _teardown.isDisposed) return;
+    if (!mounted ||
+        _teardown.isDisposed ||
+        !_sessionController.isCurrentGeneration(gen)) {
+      return;
+    }
     final list = await MpvEngineConfigurator.queryChapters(_player);
-    if (mounted && !_teardown.isDisposed && list.isNotEmpty) {
+    if (mounted &&
+        !_teardown.isDisposed &&
+        _sessionController.isCurrentGeneration(gen) &&
+        list.isNotEmpty) {
       _update(() {
         _chapters = list;
         _skipSegments = _computeSkipSegments();
       });
+    }
+  }
+
+  void _onBackendFirstFrame(PlaybackLifecycleEvent event) {
+    if (_teardown.isDisposed || !mounted) return;
+    if (event.kernel == FiraActivePlaybackKernel.androidMedia3) {
+      unawaited(
+        AppDiagnosticLog.instance.info(
+          'Player',
+          'Android Media3 first frame confirmed (gen=${event.generation}, ${event.videoWidth ?? 0}x${event.videoHeight ?? 0})',
+        ),
+      );
+    }
+  }
+
+  void _onBackendLifecycleFailed(PlaybackLifecycleEvent event) {
+    if (_teardown.isDisposed ||
+        !mounted ||
+        _switchingKernel ||
+        _switchingEpisode ||
+        _handingOffToReplacement) {
+      return;
+    }
+    if (event.kernel == FiraActivePlaybackKernel.androidMedia3 &&
+        _isMedia3Active) {
+      final msg =
+          event.errorMessage ?? event.errorCode ?? 'Media3 lifecycle failure';
+      unawaited(
+        AppDiagnosticLog.instance.warn(
+          'Player',
+          'Media3 lifecycle failed (gen=${event.generation}, $msg) — falling back to libmpv',
+        ),
+      );
+      unawaited(
+        _switchPlaybackKernelLive(
+          FiraActivePlaybackKernel.libmpvTexture,
+          reason: 'libmpv fallback',
+        ),
+      );
+    }
+  }
+
+  void _initControllerIfTextureKernel(PlayerEngineSettings settings) {
+    final initial = FiraPlaybackBackendResolver.resolveInitialKernel(
+      mode: settings.playbackBackendMode,
+      isAndroid: !kIsWeb && Platform.isAndroid,
+      isDesktop: PcNativeHdrSurfaceController.isDesktopPlatform,
+      title: widget.target.title,
+      uri: widget.target.uri,
+      container: widget.target.container,
+      opticalDisc: widget.opticalDisc,
+      externalSubtitles: widget.target.externalSubtitles,
+      dolbyVisionProfile: widget.target.dolbyVisionProfile,
+      dolbyVisionCompatId: widget.target.dolbyVisionCompatId,
+    );
+    if (initial == FiraActivePlaybackKernel.libmpvTexture) {
+      _ensureTextureVideoController(settings);
+    }
+  }
+
+  VideoController _ensureTextureVideoController(PlayerEngineSettings settings) {
+    ensureMediaKitInitialized();
+    return _controller ??= VideoController(
+      _player,
+      configuration: MpvEngineConfigurator.createVideoControllerConfiguration(
+        settings,
+      ),
+    );
+  }
+
+  Future<void> _backendPlay() async {
+    if (_teardown.isDisposed) return;
+    await _backendCoordinator.play();
+  }
+
+  Future<void> _backendPause() async {
+    if (_teardown.isDisposed) return;
+    await _backendCoordinator.pause();
+  }
+
+  Future<void> _backendPlayOrPause() async {
+    if (_teardown.isDisposed) return;
+    final shouldPause = _playing || (_bufferingVN.value && _desiredPlaying);
+    await (shouldPause ? _backendCoordinator.pause() : _backendCoordinator.play());
+  }
+
+  Future<void> _backendSeek(Duration pos) async {
+    if (_teardown.isDisposed) return;
+    _recoveryController.notifySeekStarted();
+    await _backendCoordinator.seek(pos);
+  }
+
+  Future<void> _backendSetRate(double rate) async {
+    if (_teardown.isDisposed) return;
+    await _backendCoordinator.setRate(rate);
+  }
+
+  Future<void> _backendSetVolume(double vol) async {
+    if (_teardown.isDisposed) return;
+    await _backendCoordinator.setVolume(vol);
+    if (_isMedia3Active &&
+        (_androidMedia3!.lastAudioEnhance.nightModeDrc !=
+                _audioEnhance.nightModeDrc ||
+            _androidMedia3!.lastAudioEnhance.voiceBoost !=
+                _audioEnhance.voiceBoost)) {
+      await _androidMedia3!.setAudioEnhance(_audioEnhance);
+    }
+  }
+
+  void _backendSyncBoxFit(FiraVideoFit fit) {
+    if (_teardown.isDisposed) return;
+    unawaited(
+      _backendCoordinator.setVideoTransform(
+        PlaybackVideoTransformPolicy(boxFit: fit),
+      ),
+    );
+  }
+
+  Future<void> _backendSetZoom(double scale) async {
+    if (_teardown.isDisposed) return;
+    await _backendCoordinator.setVideoTransform(
+      PlaybackVideoTransformPolicy(zoom: scale),
+    );
+  }
+
+  void _backendApplySubtitleStyle(SubtitleStyleConfig style) {
+    if (_isMedia3Active) {
+      unawaited(_backendCoordinator.applySubtitleStyle(style));
+    }
+  }
+
+  Future<void> _backendSyncAspectRatio(FiraAspectRatioPreset preset) async {
+    if (!_isMedia3Active) return;
+    await _backendCoordinator.setVideoTransform(
+      PlaybackVideoTransformPolicy(
+        aspectRatio: preset,
+        boxFit: preset == FiraAspectRatioPreset.auto ? _videoFit : null,
+      ),
+    );
+    if (_isMedia3Active) {
+      final settings = ref.read(playerEngineSettingsProvider);
+      await _backendCoordinator.setAudioPolicy(
+        PlaybackAudioPolicy(
+          passthroughMode: settings.effectiveAudioPassthroughMode,
+          channelMode: settings.audioChannelMode,
+          pitchCorrection: settings.audioPitchCorrection,
+          enhance: _audioEnhance,
+          audioDelaySec: _audioDelaySec,
+          subDelaySec: _subDelaySec,
+        ),
+      );
+    }
+  }
+
+  int? _currentAudioIndexForReopen() {
+    final tracks = _tracks.audio
+        .where((t) => t.id.isNotEmpty && t.id != 'auto' && t.id != 'no')
+        .toList(growable: false);
+    final id = _activeTrack.audio.id;
+    final index = tracks.indexWhere((track) => track.id == id);
+    return index >= 0 ? index : null;
+  }
+
+  int? _currentSubtitleIndexForReopen() {
+    if (_activeTrack.subtitle.id == 'no') return -1;
+    final tracks = _tracks.subtitle
+        .where((t) => t.id.isNotEmpty && t.id != 'auto' && t.id != 'no')
+        .toList(growable: false);
+    final id = _activeTrack.subtitle.id;
+    final index = tracks.indexWhere((track) => track.id == id);
+    return index >= 0 ? index : null;
+  }
+
+  Future<bool> _reopenActiveStreamForQuality({
+    required String uri,
+    required Duration startPosition,
+    required bool autoPlay,
+    required PlayerEngineSettings engineSettings,
+    int? sessionGen,
+    Map<String, String>? httpHeaders,
+    bool overrideHttpHeaders = false,
+    List<FiraExternalSubtitle>? externalSubtitles,
+    PlaybackDeliveryContext? deliveryContext,
+  }) async {
+    final gen = sessionGen ?? _sessionController.generation;
+    bool isStale() =>
+        _teardown.isDisposed ||
+        !mounted ||
+        !_sessionController.isCurrentGeneration(gen);
+    if (isStale()) return false;
+    _resetTrackRestoreState(clearPostSwitchTracks: true, clearDv5Flags: true);
+    final effectiveHeaders =
+        overrideHttpHeaders ? httpHeaders : (httpHeaders ?? _activeHttpHeaders);
+    final reopenHandoff = _trackController.captureHandoffIdentities(
+      activeTrack: _activeTrack,
+      availableTracks: _tracks,
+      knownIdentities: _androidMedia3?.trackIdentitiesById,
+      activeExternalSubUri:
+          _androidMedia3?.externalSubtitleUriForTrack(_activeTrack.subtitle),
+    );
+    if (_isMedia3Active) {
+      final allowInsecure = await AndroidMedia3Engine.resolveAllowInsecureTls(
+        core: _core, uri: uri, directSourceId: _directMediaRef?.sourceId,
+      );
+      if (isStale() || !_isMedia3Active) return false;
+      final selectedExtSubUri = _androidMedia3!.externalSubtitleUriForTrack(
+        _activeTrack.subtitle,
+      );
+      final openRes = await _androidMedia3!.openWithResult(
+        uri: uri,
+        httpHeaders: effectiveHeaders,
+        start: startPosition,
+        autoPlay: autoPlay,
+        externalSubtitles: externalSubtitles ?? _mergedExternalSubtitles,
+        cacheEnabled: engineSettings.diskCacheEnabled,
+        cacheMaxBytes: engineSettings.diskCacheMaxGb * 1024 * 1024 * 1024,
+        allowInsecureTls: allowInsecure,
+        audioPassthroughMode: engineSettings.effectiveAudioPassthroughMode,
+        initialAudioIndex: _currentAudioIndexForReopen(),
+        initialSubtitleIndex: selectedExtSubUri != null
+            ? null
+            : _currentSubtitleIndexForReopen(),
+        initialAudioIdentity: reopenHandoff.audioIdentity,
+        initialSubtitleIdentity:
+            selectedExtSubUri != null ? null : reopenHandoff.subtitleIdentity,
+        selectedExternalSubUri: selectedExtSubUri,
+      );
+      if (isStale()) return false;
+      _backendCoordinator.rebindGeneration(gen);
+      return openRes.accepted;
+    }
+    _externalSubtitleRegistry.clearForMediaReopen();
+    final opened = await openPlayerMediaTarget(
+      player: _player,
+      target: _buildResumeTargetForUri(
+        uri,
+        startPosition,
+        externalSubtitles: externalSubtitles,
+        deliveryContext: deliveryContext,
+      ),
+      engineSettings: engineSettings,
+      autoPlay: autoPlay,
+      isMounted: () => mounted && _sessionController.isCurrentGeneration(gen),
+      isDisposed: () => _teardown.isDisposed,
+      teardown: _teardown,
+      httpHeaders: effectiveHeaders,
+      opticalDisc: widget.opticalDisc,
+      bluraySettings: ref.read(blurayMenuSettingsProvider),
+      subtitleStyle: ref.read(subtitleStyleConfigProvider),
+      startFromBeginning: false,
+      deferExternalSubtitleMount: true,
+      preserveNativeHdrSurfaceProps: _isAndroidMpvHdrActive,
+      preservePcNativeHdrSurfaceProps: _isPcNativeHdrActive,
+      preserveAdrenoHdrComputePeak: _isPcNativeHdrAdreno,
+    );
+    if (!opened || isStale()) return false;
+    _backendCoordinator.rebindGeneration(gen);
+    unawaited(
+      _reapplyLibmpvPlaybackStateAfterOpen(
+        engineSettings,
+        restoreDelaysAndVolume: true,
+        sessionGen: gen,
+      ),
+    );
+    return true;
+  }
+
+  void _cancelMedia3Subs() {
+    for (final s in _media3Subs) {
+      unawaited(s.cancel());
+    }
+    _media3Subs.clear();
+  }
+
+  Future<void> _disposeAndroidMedia3Only() async {
+    _cancelMedia3Subs();
+    final backend = _media3Backend;
+    _media3Backend = null;
+    if (backend != null) {
+      await backend.dispose();
+    }
+    final m3 = _androidMedia3;
+    _androidMedia3 = null;
+    if (m3 != null) {
+      await m3.dispose();
     }
   }
 }

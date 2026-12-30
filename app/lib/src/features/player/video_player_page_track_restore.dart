@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
-// External subtitle merging, track preference persistence/restore, and subtitle
-// mounting helpers split out of `video_player_page_platform.dart`.
+// External subtitle merging, confirmed backend audio/subtitle track selection
+// (Review #2), and generation-guarded track preference persistence/restore
+// delegating to [PlaybackTrackController] & [ExternalSubtitleRegistry].
 
 part of 'video_player_page.dart';
 
@@ -19,8 +20,11 @@ extension _VideoPlayerTrackRestore on _VideoPlayerPageState {
     return out;
   }
 
-  Future<bool> _restoreTrackPreferences(Tracks tracks) async {
-    final gen = _trackRestoreGen;
+  Future<bool> _restoreTrackPreferences(
+    Tracks tracks, {
+    int? sessionGen,
+  }) async {
+    final gen = sessionGen ?? _sessionController.generation;
     final capturedPlayer = _player;
     bool isStale() =>
         _teardown.isDisposed ||
@@ -28,7 +32,7 @@ extension _VideoPlayerTrackRestore on _VideoPlayerPageState {
         _isMedia3Active ||
         _switchingKernel ||
         _switchingEpisode ||
-        gen != _trackRestoreGen ||
+        !_sessionController.isCurrentGeneration(gen) ||
         !identical(capturedPlayer, _player);
 
     if (isStale()) return true;
@@ -52,8 +56,6 @@ extension _VideoPlayerTrackRestore on _VideoPlayerPageState {
         _downloadedSubs = discovered.downloaded;
         _sidecarSubs = discovered.sidecarsAndTarget;
       }
-      // If the user manually picked both tracks while disk/DB I/O was in flight,
-      // do not clobber their choices.
       if (_userChangedAudioTrack && _userChangedSubtitleTrack) {
         unawaited(_preRegisterExternalSubtitlesOnMpv());
         return true;
@@ -69,12 +71,14 @@ extension _VideoPlayerTrackRestore on _VideoPlayerPageState {
         itemUid: widget.target.itemUid,
         seriesOrItemKey: memKey,
         tracks: effectiveTracks,
-        initialAudioIndex: _userChangedAudioTrack ? null : widget.initialAudioIndex,
+        initialAudioIndex:
+            _userChangedAudioTrack ? null : widget.initialAudioIndex,
         initialSubtitleIndex:
             _userChangedSubtitleTrack ? null : widget.initialSubtitleIndex,
         engineSettings: ref.read(playerEngineSettingsProvider),
         appLocale: appLocale,
-        downloadedSubtitles: _userChangedSubtitleTrack ? const [] : _downloadedSubs,
+        downloadedSubtitles:
+            _userChangedSubtitleTrack ? const [] : _downloadedSubs,
         sidecarsAndTargetSubtitles:
             _userChangedSubtitleTrack ? const [] : _sidecarSubs,
         subtitleStyle: subtitleStyle,
@@ -84,6 +88,7 @@ extension _VideoPlayerTrackRestore on _VideoPlayerPageState {
         },
         onSubtitleApplied: (applied) {
           if (!isStale() && !_userChangedSubtitleTrack) {
+            if (applied.uri) _markExternalSubtitleRegistered(applied.id);
             _update(() => _activeTrack = _activeTrack.copyWith(subtitle: applied));
           }
         },
@@ -119,19 +124,133 @@ extension _VideoPlayerTrackRestore on _VideoPlayerPageState {
     );
   }
 
-  Future<void> _selectSubtitleTrack(SubtitleTrack track, {bool persistPref = true}) async {
-    if (_teardown.isDisposed) return;
-    if (persistPref) { _userChangedSubtitleTrack = true; _media3InitialTrackApplier?.markUserSubtitleChanged(); }
+  /// Selects an audio track through [PlaybackTrackController] and ONLY updates
+  /// `_activeTrack` and persists preference when the backend confirms
+  /// `TrackSelectionResult.isSelected == true` (Review #2).
+  Future<TrackSelectionResult> _selectAudioTrack(
+    AudioTrack track, {
+    bool persistPref = true,
+  }) async {
+    final gen = _sessionController.generation;
+    final backend = _backendCoordinator.activeBackend;
+    if (_teardown.isDisposed || backend == null) {
+      return TrackSelectionResult.backendRejected(
+        trackId: track.id,
+        requestedTrackId: track.id,
+        reason: 'No active backend',
+        generation: gen,
+      );
+    }
+    final identity =
+        _androidMedia3?.identityForTrackId(track.id) ??
+        StableTrackIdentity.fromAudioTrack(track);
+    return _trackController.selectAudioTrack(
+      track: track,
+      backend: backend,
+      sessionGeneration: gen,
+      readActiveTrack: () => _activeTrack,
+      commitActiveTrack: (next) => _update(() => _activeTrack = next),
+      onPersistPreference: persistPref ? _saveTrackPreferences : null,
+      onSelectionFailed: _reportTrackSelectionFailure,
+      userInitiated: persistPref,
+      identity: identity,
+    );
+  }
+
+  void _reportTrackSelectionFailure(TrackSelectionResult result) {
+    if (!mounted || _teardown.isDisposed) return;
+    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+    final label = switch (result.status) {
+      TrackSelectionStatus.trackNotFound =>
+        zh ? '未找到目标轨道，已保持原轨道' : 'Track not found — kept previous track',
+      TrackSelectionStatus.unsupported =>
+        zh ? '当前内核不支持该轨道' : 'Track unsupported on active backend',
+      TrackSelectionStatus.backendRejected =>
+        zh ? '轨道切换失败，已保持原轨道' : 'Track switch rejected by backend',
+      TrackSelectionStatus.selected => '',
+    };
+    if (label.isEmpty) return;
+    _showTransient(
+      FiraTransientFeedback(
+        icon: Icons.error_outline_rounded,
+        label: label,
+        accentColor: FiraPalette.darkFlameGold,
+      ),
+    );
+  }
+
+  /// Selects a subtitle track and ONLY commits `_activeTrack` + persists user
+  /// preferences when the backend confirms `TrackSelectionResult.isSelected` (Review #2).
+  Future<TrackSelectionResult> _selectSubtitleTrack(
+    SubtitleTrack track, {
+    bool persistPref = true,
+  }) async {
+    final gen = _sessionController.generation;
+    if (_teardown.isDisposed) {
+      return TrackSelectionResult.backendRejected(
+        trackId: track.id,
+        requestedTrackId: track.id,
+        reason: 'Player disposed',
+        generation: gen,
+      );
+    }
     if (_isMedia3Active) {
-      final switchedToLibmpv = await _backendSelectSubtitleTrack(track);
-      if (switchedToLibmpv || !mounted || _teardown.isDisposed) return;
-      _update(() => _activeTrack = _activeTrack.copyWith(subtitle: track));
-      if (persistPref) _saveTrackPreferences();
-      return;
+      final identity =
+          _androidMedia3?.identityForTrackId(track.id) ??
+          StableTrackIdentity.fromSubtitleTrack(
+            track,
+            externalUriOverride:
+                _androidMedia3?.externalSubtitleUriForTrack(track),
+          );
+      final result = await _backendSelectSubtitleTrack(
+        track,
+        identity: identity,
+      );
+      if (result.triggeredKernelSwitch ||
+          !mounted ||
+          _teardown.isDisposed ||
+          !_sessionController.isCurrentGeneration(gen)) {
+        return result;
+      }
+      if (result.isSelected) {
+        if (persistPref) _trackController.markUserSubtitleChanged();
+        _update(() => _activeTrack = _activeTrack.copyWith(subtitle: track));
+        if (persistPref) _saveTrackPreferences();
+      } else {
+        unawaited(
+          AppDiagnosticLog.instance.warn(
+            'Subtitle',
+            'Media3 subtitle selection rejected (${result.status.wireValue}, id=${track.id}): ${result.reason ?? 'unknown'}',
+          ),
+        );
+        _reportTrackSelectionFailure(result);
+      }
+      return result;
     }
     try {
       final decision = await _evaluateSubtitleRenderDecision(track);
-      if (_teardown.isDisposed) return;
+      if (_teardown.isDisposed ||
+          !_sessionController.isCurrentGeneration(gen)) {
+        return TrackSelectionResult.backendRejected(
+          trackId: track.id,
+          requestedTrackId: track.id,
+          reason: 'Session superseded',
+          generation: gen,
+        );
+      }
+      if (decision.pgsUnsupportedWarning) {
+        if (mounted && !_teardown.isDisposed) {
+          _update(
+            () => _activeTrack = _activeTrack.copyWith(subtitle: SubtitleTrack.no()),
+          );
+        }
+        return TrackSelectionResult.unsupported(
+          trackId: track.id,
+          requestedTrackId: track.id,
+          reason: 'PGS bitmap subtitle unsupported on current libmpv build',
+          generation: gen,
+        );
+      }
       final mountedTrack = await mountSubtitleTrackOnPlayer(
         player: _player,
         track: track,
@@ -140,26 +259,47 @@ extension _VideoPlayerTrackRestore on _VideoPlayerPageState {
         existingTracks: _tracks.subtitle,
         renderDecision: decision,
       );
-      if (decision.pgsUnsupportedWarning) {
-        if (mounted && !_teardown.isDisposed) {
-          _update(
-            () => _activeTrack = _activeTrack.copyWith(subtitle: SubtitleTrack.no()),
-          );
-        }
-        return;
+      if (!_sessionController.isCurrentGeneration(gen) || _teardown.isDisposed) {
+        return TrackSelectionResult.backendRejected(
+          trackId: track.id,
+          requestedTrackId: track.id,
+          reason: 'Session superseded after mount',
+          generation: gen,
+        );
       }
       if (track.uri) _markExternalSubtitleRegistered(track.id);
       if (mountedTrack.uri) _markExternalSubtitleRegistered(mountedTrack.id);
-      if (!mounted || _teardown.isDisposed) return;
+      if (!mounted || _teardown.isDisposed) {
+        return TrackSelectionResult.backendRejected(
+          trackId: track.id,
+          requestedTrackId: track.id,
+          reason: 'Widget unmounted',
+          generation: gen,
+        );
+      }
+      if (persistPref) _trackController.markUserSubtitleChanged();
       _update(() => _activeTrack = _activeTrack.copyWith(subtitle: mountedTrack));
       if (persistPref) _saveTrackPreferences();
+      return TrackSelectionResult.selected(
+        trackId: mountedTrack.id,
+        requestedTrackId: track.id,
+        generation: gen,
+      );
     } catch (e) {
-      unawaited(AppDiagnosticLog.instance.error('Subtitle', 'Failed to mount subtitle', e));
+      unawaited(
+        AppDiagnosticLog.instance.error('Subtitle', 'Failed to mount subtitle', e),
+      );
       if (mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
           SnackBar(content: Text('$e')),
         );
       }
+      return TrackSelectionResult.backendRejected(
+        trackId: track.id,
+        requestedTrackId: track.id,
+        reason: e.toString(),
+        generation: gen,
+      );
     }
   }
 
@@ -169,6 +309,7 @@ extension _VideoPlayerTrackRestore on _VideoPlayerPageState {
     FiraOnlineSubtitleResult source,
     FiraOnlineSubtitleDownload download,
   ) async {
+    final gen = _sessionController.generation;
     final style = ref.read(subtitleStyleConfigProvider);
     final resolvedPath = track.uri ? track.id : (savedPath ?? '');
     if (resolvedPath.isNotEmpty) {
@@ -188,6 +329,9 @@ extension _VideoPlayerTrackRestore on _VideoPlayerPageState {
           record: rec,
         );
       }
+      if (!_sessionController.isCurrentGeneration(gen) || _teardown.isDisposed) {
+        return;
+      }
       final extSub = rec.toExternalSubtitle();
       _downloadedSubs = [
         extSub,
@@ -198,16 +342,27 @@ extension _VideoPlayerTrackRestore on _VideoPlayerPageState {
 
     SubtitleTrack mountedTrack;
     if (_isMedia3Active) {
-      final switchedToLibmpv = await _backendSelectSubtitleTrack(track);
+      final result = await _backendSelectSubtitleTrack(track);
       mountedTrack = track;
-      if (!mounted || _teardown.isDisposed) return;
-      if (!switchedToLibmpv) {
+      if (!mounted ||
+          _teardown.isDisposed ||
+          !_sessionController.isCurrentGeneration(gen)) {
+        return;
+      }
+      if (!result.triggeredKernelSwitch) {
+        if (!result.isSelected) {
+          _reportTrackSelectionFailure(result);
+          return;
+        }
         _update(() => _activeTrack = _activeTrack.copyWith(subtitle: mountedTrack));
         _saveTrackPreferences();
       }
     } else {
       final decision = await _evaluateSubtitleRenderDecision(track);
-      if (_teardown.isDisposed) return;
+      if (_teardown.isDisposed ||
+          !_sessionController.isCurrentGeneration(gen)) {
+        return;
+      }
       mountedTrack = await mountSubtitleTrackOnPlayer(
         player: _player,
         track: track,
@@ -227,7 +382,11 @@ extension _VideoPlayerTrackRestore on _VideoPlayerPageState {
       if (track.uri) _markExternalSubtitleRegistered(track.id);
       if (mountedTrack.uri) _markExternalSubtitleRegistered(mountedTrack.id);
       unawaited(_preRegisterExternalSubtitlesOnMpv());
-      if (!mounted || _teardown.isDisposed) return;
+      if (!mounted ||
+          _teardown.isDisposed ||
+          !_sessionController.isCurrentGeneration(gen)) {
+        return;
+      }
       _update(() => _activeTrack = _activeTrack.copyWith(subtitle: mountedTrack));
       _saveTrackPreferences();
     }

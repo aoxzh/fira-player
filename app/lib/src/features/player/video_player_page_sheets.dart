@@ -155,13 +155,18 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   Future<bool> _playQueuedEpisode(int nextIndex) async {
     final queue = _queue;
     if (queue == null || _switchingEpisode || _teardown.isDisposed || nextIndex < 0 || nextIndex >= queue.items.length) return false;
-    _switchingEpisode = true; _autoNextTimer?.cancel();
+    final gen = _sessionController.beginEpisodeSwitch(reason: 'queue_ep_$nextIndex');
+    _autoNextTimer?.cancel();
     final nextItem = queue.items[nextIndex];
     final nextMediaId = nextItem.id;
     try {
       final prefetchedFuture = _nextEpisodePrefetch.takeFor(nextIndex: nextIndex, nextMediaId: nextMediaId);
       await _persistProgress();
-      if (_teardown.isDisposed || !mounted) { _nextEpisodePrefetch.cancelAndClear(); return false; }
+      if (_teardown.isDisposed || !mounted || !_sessionController.isCurrentGeneration(gen)) {
+        _nextEpisodePrefetch.cancelAndClear();
+        _sessionController.finishEpisodeSwitch(gen);
+        return false;
+      }
       FiraPlaybackTarget? target;
       Map<String, String>? nextHeaders = _activeHttpHeaders;
       final prefetched = await prefetchedFuture;
@@ -185,8 +190,11 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
           nextHeaders = null;
         }
       }
-      if (target == null || !mounted || _teardown.isDisposed) { _switchingEpisode = false; return false; }
-      _handingOffToReplacement = true;
+      if (target == null || !mounted || _teardown.isDisposed || !_sessionController.isCurrentGeneration(gen)) {
+        _sessionController.finishEpisodeSwitch(gen);
+        return false;
+      }
+      _sessionController.markHandingOffToReplacement();
       _stopAndSilenceSync();
       await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
         builder: (_) => VideoPlayerPage(
@@ -203,7 +211,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       return true;
     } catch (_) {
       _nextEpisodePrefetch.cancelAndClear();
-      _switchingEpisode = false;
+      _sessionController.finishEpisodeSwitch(gen);
       return false;
     }
   }
@@ -313,13 +321,19 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   }
 
   Future<void> _refreshTelemetry() async {
+    final gen = _sessionController.generation;
     if (!mounted || !_showStatsHud) return;
-    unawaited(_refreshProxyDiagnosticsV042());
+    unawaited(_refreshProxyDiagnosticsV042(sessionGen: gen));
     if (_isMedia3Active) return;
     final snapshot = _decorateLibmpvTelemetry(
       await MpvEngineConfigurator.queryTelemetry(_player),
     );
-    if (mounted && _showStatsHud && !_isMedia3Active) _telemetryVN.value = snapshot;
+    if (mounted &&
+        _showStatsHud &&
+        !_isMedia3Active &&
+        _sessionController.isCurrentGeneration(gen)) {
+      _telemetryVN.value = snapshot;
+    }
   }
 
   void _onConnectTick() {
@@ -375,7 +389,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
           onSendText: _handleRemoteText,
           onOpenQueueTarget: (next, autoPlay) async {
             if (!mounted) return;
-            _handingOffToReplacement = true;
+            _sessionController.markHandingOffToReplacement();
             _stopAndSilenceSync();
             await Navigator.of(context).pushReplacement(
               MaterialPageRoute<void>(builder: (_) => VideoPlayerPage(
@@ -398,15 +412,22 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     if (realTracks.isEmpty) return;
     final currentIdx = realTracks.indexWhere((t) => t.id == _activeTrack.audio.id);
     final next = realTracks[(currentIdx + 1) % realTracks.length];
-    _userChangedAudioTrack = true; _media3InitialTrackApplier?.markUserAudioChanged();
-    _update(() => _activeTrack = _activeTrack.copyWith(audio: next));
-    _saveTrackPreferences();
-    unawaited(_backendSelectAudioTrack(next));
-    _showTransient(FiraTransientFeedback(
-      icon: Icons.audiotrack_rounded,
-      label: next.title ?? next.language ?? next.id,
-      accentColor: FiraPalette.darkCinemaCyan,
-    ));
+    final gen = _sessionController.generation;
+    unawaited(
+      _selectAudioTrack(next).then((res) {
+        if (!res.isSelected ||
+            !mounted ||
+            _teardown.isDisposed ||
+            !_sessionController.isCurrentGeneration(gen)) {
+          return;
+        }
+        _showTransient(FiraTransientFeedback(
+          icon: Icons.audiotrack_rounded,
+          label: next.title ?? next.language ?? next.id,
+          accentColor: FiraPalette.darkCinemaCyan,
+        ));
+      }),
+    );
   }
 
   void _cycleSubtitleTrackFromRemote() {
@@ -675,9 +696,19 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
     context, current: _qualityPreset, canTranscode: _playbackStreamInfo?.transcodable ?? false,
     streamInfo: _playbackStreamInfo, onSelected: (p) => unawaited(_applyQualityPreset(p)),
   ));
-  Future<void> _loadPlaybackStreamInfo() async {
-    final queried = await queryPlaybackStreamInfo(core: _core, uri: _activeStreamUri);
-    if (mounted && !_teardown.isDisposed) _update(() => _playbackStreamInfo = queried ?? FiraPlaybackStreamInfo.fallbackForTarget(widget.target));
+  Future<void> _loadPlaybackStreamInfo({int? sessionGen}) async {
+    final gen = sessionGen ?? _sessionController.generation;
+    final resolved = await resolvePlaybackStreamInfo(
+      core: _core,
+      target: widget.target,
+      activeUri: _activeStreamUri,
+      deliveryContext: _sessionController.session.deliveryContext,
+    );
+    if (mounted &&
+        !_teardown.isDisposed &&
+        _sessionController.isCurrentGeneration(gen)) {
+      _update(() => _sessionController.updateStreamInfo(gen, resolved));
+    }
   }
 
   void _openDanmakuSheet() => _openModalWithOsdHold(showPlayerDanmakuModal(
@@ -793,11 +824,11 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   Future<void> _switchBlurayPlaylist(BlurayPlaylistItem playlist) async {
     final resolver = widget.onResolveBlurayPlaylist;
     if (resolver == null || _switchingEpisode || _teardown.isDisposed) return;
-    _switchingEpisode = true;
+    final gen = _sessionController.beginEpisodeSwitch(reason: 'bluray_pl_${playlist.playlistId}');
     try {
       final nextTarget = await resolver(playlist);
-      if (nextTarget == null || !mounted || _teardown.isDisposed) {
-        _switchingEpisode = false;
+      if (nextTarget == null || !mounted || _teardown.isDisposed || !_sessionController.isCurrentGeneration(gen)) {
+        _sessionController.finishEpisodeSwitch(gen);
         return;
       }
       unawaited(AppDiagnosticLog.instance.info(
@@ -815,7 +846,7 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
               playlists: prevMenu.playlists,
               activePlaylistId: playlist.playlistId,
             );
-      _handingOffToReplacement = true;
+      _sessionController.markHandingOffToReplacement();
       _stopAndSilenceSync();
       await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
         builder: (_) => VideoPlayerPage(
@@ -833,21 +864,27 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
       ));
     } catch (e) {
       unawaited(AppDiagnosticLog.instance.error('Player', 'Blu-ray title switch failed', e));
-      _switchingEpisode = false;
+      _sessionController.finishEpisodeSwitch(gen);
     }
   }
 
   Future<void> _switchRouteEpisode(int routeIdx, int epIdx) async {
     final resolver = widget.onResolveRouteEpisode;
     if (resolver == null || _switchingEpisode || _teardown.isDisposed) return;
-    _switchingEpisode = true;
+    final gen = _sessionController.beginEpisodeSwitch(reason: 'route_${routeIdx}_$epIdx');
     _nextEpisodePrefetch.cancelAndClear();
     try {
       await _persistProgress();
-      if (_teardown.isDisposed || !mounted) return;
+      if (_teardown.isDisposed || !mounted || !_sessionController.isCurrentGeneration(gen)) {
+        _sessionController.finishEpisodeSwitch(gen);
+        return;
+      }
       final resolved = await resolver(routeIdx, epIdx);
-      if (resolved == null || !mounted || _teardown.isDisposed) { _switchingEpisode = false; return; }
-      _handingOffToReplacement = true;
+      if (resolved == null || !mounted || _teardown.isDisposed || !_sessionController.isCurrentGeneration(gen)) {
+        _sessionController.finishEpisodeSwitch(gen);
+        return;
+      }
+      _sessionController.markHandingOffToReplacement();
       _stopAndSilenceSync();
       final nextQueue = buildPlayerRouteQueue(
         episodes: widget.routes[routeIdx].episodes, baseUid: resolved.$1.itemUid, currentIndex: epIdx,
@@ -864,129 +901,58 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
         ),
       ));
     } catch (_) {
-      _switchingEpisode = false;
+      _sessionController.finishEpisodeSwitch(gen);
     }
   }
 
   Future<void> _applyQualityPreset(PlayerQualityPreset preset) async {
     if (preset == _qualityPreset || _switchingQuality || _teardown.isDisposed) return;
-    _switchingQuality = true;
+    final currentDelivery = _sessionController.session.deliveryContext;
+    final currentUri = _activeStreamUri;
+    final currentInfo = _playbackStreamInfo;
+    final gen = _sessionController.beginQualitySwitch(requestedPreset: preset);
     try {
       final shouldResume = resolveBackendSwitchAutoPlay(
         isPlaying: _playing, isBuffering: _bufferingVN.value,
         desiredPlaying: _isMedia3Active ? (_androidMedia3?.playWhenReady ?? _desiredPlaying) : _desiredPlaying,
       );
       final settings = await PlayerEngineSettings.resolveWithDiskCacheSettings(_core, ref.read(playerEngineSettingsProvider));
+      if (!_sessionController.isCurrentGeneration(gen) || _teardown.isDisposed || !mounted) return;
       final res = await executePlayerQualitySwitch(
-        currentPreset: _qualityPreset, requestedPreset: preset, currentUri: _activeStreamUri,
-        currentStreamInfo: _playbackStreamInfo, resumePosition: _positionVN.value, shouldResumePlayback: shouldResume,
-        renegotiate: (uri, p) => renegotiatePlaybackQuality(core: _core, uri: uri, preset: p),
+        currentPreset: _qualityPreset, requestedPreset: preset, currentUri: currentUri,
+        currentStreamInfo: currentInfo, currentDeliveryContext: currentDelivery,
+        resumePosition: _positionVN.value, shouldResumePlayback: shouldResume,
+        renegotiate: (uri, p) => renegotiatePlaybackQuality(
+          core: _core, uri: uri, preset: p, deliveryContext: currentDelivery,
+        ),
         openStream: ({required uri, required startPosition, required autoPlay}) =>
-            _reopenActiveStreamForQuality(uri: uri, startPosition: startPosition, autoPlay: autoPlay, engineSettings: settings),
+            _reopenActiveStreamForQuality(
+              uri: uri, startPosition: startPosition, autoPlay: autoPlay,
+              engineSettings: settings, sessionGen: gen, deliveryContext: currentDelivery,
+            ),
       );
-      if (await _teardown.abortIfDisposed() || !mounted) return;
+      if (await _teardown.abortIfDisposed() || !mounted || !_sessionController.isCurrentGeneration(gen)) return;
       if (res.succeeded) {
-        _v042.stallDowngradeGuard.markDowngradeHandled();
-        _v042.stallDowngradeGuard.notifySeek();
+        _recoveryController.markDowngradeHandled();
+        _recoveryController.notifySeekStarted();
         _swapLiveThumbControllerForUri(res.activeUri);
-        _update(() { _qualityPreset = res.activePreset; _activeStreamUri = res.activeUri; _playbackStreamInfo = res.streamInfo; _desiredPlaying = shouldResume; });
+        _update(() {
+          _sessionController.commitQualitySwitch(
+            gen,
+            preset: res.activePreset,
+            activeUri: res.activeUri,
+            streamInfo: res.streamInfo,
+            deliveryContext: res.deliveryContext,
+            desiredPlaying: shouldResume,
+          );
+        });
         _showTransient(FiraTransientFeedback(icon: Icons.high_quality_rounded, label: res.activePreset.shortLabel, accentColor: FiraPalette.darkCinemaCyan));
       } else {
         final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
         _showTransient(FiraTransientFeedback(icon: Icons.error_outline_rounded, label: zh ? '画质切换失败，已保持原画质' : 'Quality switch failed', accentColor: FiraPalette.darkFlameGold));
       }
-    } finally { _switchingQuality = false; }
-  }
-
-  Future<void> _attachDiscMenuActiveObserver() async {
-    final prev = _unobserveDiscMenuActive;
-    if (prev != null) await prev();
-    if (_teardown.isDisposed || !mounted) return;
-    _unobserveDiscMenuActive = await MpvInteractiveDiscNav.observeDiscMenuActive(
-      _player,
-      _onDiscMenuActiveChanged,
-    );
-  }
-
-  void _handlePlayerLogForBluray(PlayerLog log) {
-    if (_teardown.isDisposed || !mounted) return;
-    final alert = classifyMpvBlurayLog(log.prefix, log.text);
-    if (alert == null || _lastBlurayAlert?.kind == alert.kind) return;
-    _lastBlurayAlert = alert;
-    unawaited(AppDiagnosticLog.instance.warn('BlurayMenu', '${alert.kind.name}: ${alert.rawMessage}'));
-    final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-    _showTransient(FiraTransientFeedback(
-      icon: Icons.album_rounded, label: alert.title(zh),
-      subtitle: alert.detail(zh), accentColor: FiraPalette.darkFlameGold,
-    ));
-  }
-
-  Future<void> _fallbackFromNativeDiscMenu(String fallbackUri) async {
-    if (_teardown.isDisposed || !mounted) return;
-    _update(() => _discMenuInteractive = false);
-    _playbackErrorVN.value = null;
-    try {
-      await _player.open(
-        Media(fallbackUri, httpHeaders: _activeHttpHeaders),
-        play: true,
-      );
-      if (!mounted || _teardown.isDisposed) return;
-      final l10n = AppLocalizations.of(context);
-      final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-      final reason = _lastBlurayAlert?.title(zh);
-      _showTransient(FiraTransientFeedback(
-        icon: Icons.album_rounded,
-        label: reason ?? l10n.playerDiscFallbackTitle,
-        subtitle: _lastBlurayAlert?.detail(zh) ?? l10n.playerDiscFallbackSubtitle,
-        accentColor: FiraPalette.darkFlameGold,
-      ));
-    } catch (_) {}
-  }
-
-  Future<void> _openOrToggleInteractiveDiscMenu({bool popup = false}) async {
-    final disc = widget.opticalDisc;
-    final lowerUri = widget.target.uri.toLowerCase();
-    final isNativeDisc = lowerUri.startsWith('bd://') || lowerUri.startsWith('dvd://');
-    if (disc == null && !isNativeDisc) return;
-
-    if (isNativeDisc || _discMenuInteractive) {
-      if (mounted) {
-        _osdVisibleVN.value = false;
-        _update(() {
-          _discMenuInteractive = true;
-          _discMenuPinned = true;
-        });
-      }
-      await MpvInteractiveDiscNav.sendCommand(
-        _player,
-        popup ? BlurayDiscNavCommand.popup : BlurayDiscNavCommand.menu,
-      );
-      return;
-    }
-    if (disc != null) {
-      _discFallbackAttempted = false;
-      _lastBlurayAlert = null;
-      _videoWidth = null;
-      _videoHeight = null;
-      _playbackErrorVN.value = null;
-      final bdSettings = ref.read(blurayMenuSettingsProvider);
-      await BlurayRuntimeManager.instance.syncWithSettings(bdSettings);
-      final menuCfg = disc.copyWith(
-        interactiveMenu: true,
-        regionCode: bdSettings.regionCode,
-        bypassUoRestrictions: bdSettings.bypassUoRestrictions,
-        keyFilePath: bdSettings.keyFilePath,
-      );
-      await MpvInteractiveDiscNav.configureOpticalDiscDevice(_player, menuCfg);
-      if (mounted) {
-        _osdVisibleVN.value = false;
-        _update(() {
-          _discMenuInteractive = true;
-          _discMenuPinned = true;
-        });
-      }
-      await _attachDiscMenuActiveObserver();
-      await _player.open(Media(menuCfg.mpvUri), play: true);
+    } finally {
+      _sessionController.finishQualitySwitch(gen);
     }
   }
 }

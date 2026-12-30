@@ -33,11 +33,6 @@ class _V042PlayerState {
   ProviderSubscription<FiraCustomShaderChain>? customShaderChainSub;
   ProviderSubscription<bool>? shaderStudioEnabledSub;
 
-  final DirectLinkExpiryRefreshGuard directLinkRefreshGuard =
-      DirectLinkExpiryRefreshGuard();
-  final StreamStallDowngradeGuard stallDowngradeGuard =
-      StreamStallDowngradeGuard();
-  Timer? stallCheckTimer;
   Timer? doviGpuNextVerifyTimer;
   bool? pgsDecoderSupported;
   bool doviGpuNextFallbackVerified = false;
@@ -139,8 +134,6 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
   }
 
   void _disposeV042Session({required bool handoff}) {
-    _v042.stallCheckTimer?.cancel();
-    _v042.stallCheckTimer = null;
     _v042.doviGpuNextVerifyTimer?.cancel();
     _v042.doviGpuNextVerifyTimer = null;
     final osdListener = _v042.osdVisibilityCleanupListener;
@@ -168,16 +161,29 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
     _v042.pointerOverOsdVN.dispose();
     if (!handoff) {
       unawaited(_v042.alwaysOnTop.restoreIfNeeded());
-      if (widget.target.viaProxy &&
-          _activeStreamUri.startsWith('http://127.0.0.1:')) {
-        unawaited(_core.setSetting(_kReleaseProxyTokenCmd, _activeStreamUri));
+      final delivery = _sessionController.session.deliveryContext;
+      final proxyReleaseUri = delivery.releasableProxyUri ??
+          ((widget.target.viaProxy &&
+                  _activeStreamUri.startsWith('http://127.0.0.1:'))
+              ? _activeStreamUri
+              : null);
+      if (proxyReleaseUri != null && proxyReleaseUri.isNotEmpty) {
+        unawaited(_core.setSetting(_kReleaseProxyTokenCmd, proxyReleaseUri));
       }
     }
   }
 
-  Future<void> _refreshProxyDiagnosticsV042() async {
-    if (!mounted || _teardown.isDisposed || !_showStatsHud) return;
-    if (!widget.target.viaProxy &&
+  Future<void> _refreshProxyDiagnosticsV042({int? sessionGen}) async {
+    final gen = sessionGen ?? _sessionController.generation;
+    if (!mounted ||
+        _teardown.isDisposed ||
+        !_showStatsHud ||
+        !_sessionController.isCurrentGeneration(gen)) {
+      return;
+    }
+    final delivery = _sessionController.session.deliveryContext;
+    if (!delivery.viaProxy &&
+        !widget.target.viaProxy &&
         !_activeStreamUri.startsWith('http://127.0.0.1:')) {
       if (_v042.proxyDiagnosticsVN.value != null) {
         _v042.proxyDiagnosticsVN.value = null;
@@ -188,7 +194,12 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
       final raw = await _core.getSetting(
         '$_kProxyStatsQueryPrefix$_activeStreamUri',
       );
-      if (!mounted || _teardown.isDisposed || !_showStatsHud) return;
+      if (!mounted ||
+          _teardown.isDisposed ||
+          !_showStatsHud ||
+          !_sessionController.isCurrentGeneration(gen)) {
+        return;
+      }
       _v042.proxyDiagnosticsVN.value = FiraProxyDiagnostics.tryFromJson(raw);
     } catch (_) {}
   }
@@ -289,12 +300,21 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
     }
   }
 
-  Future<void> _onV042MediaOpened({required bool isMedia3}) async {
-    if (_teardown.isDisposed || !mounted) return;
+  Future<void> _onV042MediaOpened({
+    required bool isMedia3,
+    int? sessionGen,
+  }) async {
+    final gen = sessionGen ?? _sessionController.generation;
+    if (_teardown.isDisposed ||
+        !mounted ||
+        !_sessionController.isCurrentGeneration(gen)) {
+      return;
+    }
     final settings = ref.read(playerEngineSettingsProvider);
     if (isMedia3) {
       await _syncMedia3AudioSettingsV042(settings);
       await _androidMedia3?.queryCapabilities();
+      if (!_sessionController.isCurrentGeneration(gen)) return;
       if (!_videoTransform.isIdentity) {
         final mirror = resolveMedia3EffectiveMirror(_videoTransform);
         await _androidMedia3?.setVideoMirror(
@@ -324,6 +344,7 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
       videoWidth: _videoWidth,
       videoHeight: _videoHeight,
     );
+    if (!_sessionController.isCurrentGeneration(gen)) return;
     if (_v042.subtitleEncoding != FiraSubtitleEncoding.auto) {
       await applyMpvSubtitleEncoding(_player, _v042.subtitleEncoding);
     }
@@ -335,7 +356,7 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
       );
     }
     unawaited(_probePgsDecoderSupportOnce());
-    unawaited(_refreshMpvEditionsDelayedV042());
+    unawaited(_refreshMpvEditionsDelayedV042(sessionGen: gen));
     if (MpvAudioDeviceController.isDesktopSupported()) {
       unawaited(_refreshDesktopAudioDevicesV042());
     }
@@ -351,11 +372,20 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
     );
   }
 
-  Future<void> _refreshMpvEditionsDelayedV042() async {
+  Future<void> _refreshMpvEditionsDelayedV042({int? sessionGen}) async {
+    final gen = sessionGen ?? _sessionController.generation;
     await Future<void>.delayed(const Duration(milliseconds: 950));
-    if (!mounted || _teardown.isDisposed || _isMedia3Active) return;
+    if (!mounted ||
+        _teardown.isDisposed ||
+        _isMedia3Active ||
+        !_sessionController.isCurrentGeneration(gen)) {
+      return;
+    }
     final list = await MpvEditionController.queryEditions(_player);
-    if (mounted && !_teardown.isDisposed && list.length > 1) {
+    if (mounted &&
+        !_teardown.isDisposed &&
+        _sessionController.isCurrentGeneration(gen) &&
+        list.length > 1) {
       _update(() => _v042.editions = list);
     }
   }
@@ -873,17 +903,19 @@ extension _VideoPlayerV042 on _VideoPlayerPageState {
           unawaited(_applyShaderPreset(customPath: _customShaderPath));
         },
         onSelectAudioTrack: (t) {
-          _userChangedAudioTrack = true;
-          _media3InitialTrackApplier?.markUserAudioChanged();
-          _update(() => _activeTrack = _activeTrack.copyWith(audio: t));
-          _saveTrackPreferences();
+          final gen = _sessionController.generation;
           unawaited(
-            _backendSelectAudioTrack(t).then(
-              (_) => Future<void>.delayed(
-                const Duration(milliseconds: 250),
-                _refreshStartupFormatBadges,
-              ),
-            ),
+            _selectAudioTrack(t).then((res) {
+              if (!res.isSelected || !_sessionController.isCurrentGeneration(gen)) {
+                return;
+              }
+              unawaited(
+                Future<void>.delayed(
+                  const Duration(milliseconds: 250),
+                  () => _refreshStartupFormatBadges(sessionGen: gen),
+                ),
+              );
+            }),
           );
         },
         onAudioDelayChanged: _setAudioDelaySec,

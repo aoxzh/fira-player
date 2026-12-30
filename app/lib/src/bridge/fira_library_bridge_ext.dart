@@ -1508,6 +1508,333 @@ class FiraDirectItemDetail {
       );
 }
 
+const Set<String> _kTranscodableDirectSourceKinds = <String>{
+  'jellyfin',
+  'emby',
+  'plex',
+  'fnos',
+};
+
+String? _extractDirectSourceKind(String itemUid) {
+  final trimmed = itemUid.trim();
+  if (!trimmed.startsWith('direct:')) return null;
+  final match = RegExp(r'^direct:([^:]+):(\d+):(.+)$').firstMatch(trimmed);
+  if (match == null) return null;
+  final kind = match.group(1)?.trim().toLowerCase();
+  return (kind == null || kind.isEmpty) ? null : kind;
+}
+
+/// Extracts an opaque loopback stream proxy credential/session token from [uri]
+/// when present (e.g. `http://127.0.0.1:<port>/stream/<token>` or `?token=...`).
+String? extractLoopbackProxyCredentialToken(String uri) {
+  final parsed = Uri.tryParse(uri.trim());
+  if (parsed == null) return null;
+  final host = parsed.host.trim().toLowerCase();
+  if (host != '127.0.0.1' && host != 'localhost' && host != '::1') {
+    return null;
+  }
+  final queryToken =
+      parsed.queryParameters['token']?.trim() ??
+      parsed.queryParameters['credential']?.trim();
+  if (queryToken != null && queryToken.isNotEmpty) {
+    return queryToken;
+  }
+  final segs = parsed.pathSegments;
+  for (var i = 0; i < segs.length - 1; i++) {
+    final seg = segs[i].toLowerCase();
+    if (seg == 'stream' || seg == 'hls' || seg == 'proxy' || seg == 'sub') {
+      final candidate = segs[i + 1].trim();
+      if (candidate.isNotEmpty) return candidate;
+    }
+  }
+  return null;
+}
+
+/// Explicit playback delivery and session context carried on [FiraPlaybackTarget]
+/// and [PlaybackSession] so quality negotiation, proxy token release, and direct
+/// playback stop reporting never have to guess session semantics from URIs.
+@immutable
+class PlaybackDeliveryContext {
+  const PlaybackDeliveryContext({
+    required this.deliveryMode,
+    this.sourceKind = '',
+    this.playSessionId,
+    this.mediaSourceId,
+    this.sourceId,
+    this.remoteId,
+    this.canTranscode = false,
+    this.viaProxy = false,
+    this.proxyCredentialToken,
+    this.proxyStreamUri,
+    this.isLegacyUriInferred = false,
+    this.container = '',
+    this.versionLabel,
+    this.sourceBitrateBps,
+    this.requestedBitrateBps,
+    this.actualBitrateBps,
+    this.requestedMaxHeight,
+  });
+
+  /// `"direct_play"` | `"hls_transcode"` | `"local_file"` | `"proxy_stream"`.
+  final String deliveryMode;
+  final String sourceKind;
+  final String? playSessionId;
+  final String? mediaSourceId;
+  final int? sourceId;
+  final String? remoteId;
+  final bool canTranscode;
+  final bool viaProxy;
+  final String? proxyCredentialToken;
+  final String? proxyStreamUri;
+
+  /// `true` ONLY when this context was synthesized via legacy URI guessing
+  /// rather than explicit session resolution.
+  final bool isLegacyUriInferred;
+  final String container;
+  final String? versionLabel;
+  final int? sourceBitrateBps;
+  final int? requestedBitrateBps;
+  final int? actualBitrateBps;
+  final int? requestedMaxHeight;
+
+  bool get isExplicit => !isLegacyUriInferred;
+  bool get isTranscoding => deliveryMode == 'hls_transcode';
+  bool get isDirectModeSession =>
+      sourceId != null &&
+      sourceId! > 0 &&
+      (remoteId?.trim().isNotEmpty ?? false);
+
+  /// Target URI/token key for releasing an active loopback proxy token on stop.
+  String? get releasableProxyUri {
+    if (!viaProxy) return null;
+    final candidate = proxyStreamUri?.trim();
+    if (candidate != null && candidate.isNotEmpty) return candidate;
+    return null;
+  }
+
+  factory PlaybackDeliveryContext.fromDirectSession(
+    FiraDirectPlaybackSession session,
+  ) {
+    final normalizedMode = session.deliveryMode.trim().isEmpty
+        ? 'direct_play'
+        : session.deliveryMode.trim();
+    final inferredKind =
+        (session.sourceKind?.trim().isNotEmpty ?? false)
+            ? session.sourceKind!.trim().toLowerCase()
+            : (_extractDirectSourceKind(session.itemUid) ?? 'direct');
+    final canTranscode =
+        session.canTranscode ??
+        (normalizedMode == 'hls_transcode' ||
+            _kTranscodableDirectSourceKinds.contains(inferredKind));
+    final token =
+        (session.proxyCredentialToken?.trim().isNotEmpty ?? false)
+            ? session.proxyCredentialToken!.trim()
+            : (session.viaProxy
+                  ? extractLoopbackProxyCredentialToken(session.uri)
+                  : null);
+    return PlaybackDeliveryContext(
+      deliveryMode: normalizedMode,
+      sourceKind: inferredKind,
+      playSessionId: session.playSessionId?.trim().isNotEmpty == true
+          ? session.playSessionId!.trim()
+          : null,
+      mediaSourceId: session.mediaSourceId?.trim().isNotEmpty == true
+          ? session.mediaSourceId!.trim()
+          : null,
+      sourceId: session.sourceId > 0 ? session.sourceId : null,
+      remoteId: session.remoteId.trim().isNotEmpty
+          ? session.remoteId.trim()
+          : null,
+      canTranscode: canTranscode,
+      viaProxy: session.viaProxy,
+      proxyCredentialToken: token,
+      proxyStreamUri: session.viaProxy ? session.uri : null,
+      isLegacyUriInferred: false,
+      container: session.container,
+      versionLabel: session.title.trim().isEmpty ? null : session.title.trim(),
+    );
+  }
+
+  factory PlaybackDeliveryContext.fromLocalFile(
+    String pathOrUri, {
+    String container = '',
+    String? versionLabel,
+  }) {
+    final lower = pathOrUri.trim().toLowerCase();
+    final isRemoteHttp =
+        lower.startsWith('http://') || lower.startsWith('https://');
+    return PlaybackDeliveryContext(
+      deliveryMode: isRemoteHttp ? 'direct_play' : 'local_file',
+      sourceKind: isRemoteHttp ? 'http' : 'local',
+      canTranscode: false,
+      viaProxy: false,
+      isLegacyUriInferred: false,
+      container: container,
+      versionLabel: versionLabel?.trim().isEmpty ?? true
+          ? null
+          : versionLabel!.trim(),
+    );
+  }
+
+  factory PlaybackDeliveryContext.fromLegacyTarget(FiraPlaybackTarget target) {
+    final existing = target.deliveryContext;
+    if (existing != null) return existing;
+    final token = target.viaProxy
+        ? extractLoopbackProxyCredentialToken(target.uri)
+        : null;
+    final inferredKind = _extractDirectSourceKind(target.itemUid) ?? '';
+    return PlaybackDeliveryContext(
+      deliveryMode: target.viaProxy ? 'proxy_stream' : 'local_file',
+      sourceKind: inferredKind,
+      canTranscode: false,
+      viaProxy: target.viaProxy,
+      proxyCredentialToken: token,
+      proxyStreamUri: target.viaProxy ? target.uri : null,
+      isLegacyUriInferred: true,
+      container: target.container,
+      versionLabel: target.title.trim().isEmpty ? null : target.title.trim(),
+    );
+  }
+
+  PlaybackDeliveryContext copyWith({
+    String? deliveryMode,
+    String? sourceKind,
+    String? playSessionId,
+    String? mediaSourceId,
+    int? sourceId,
+    String? remoteId,
+    bool? canTranscode,
+    bool? viaProxy,
+    String? proxyCredentialToken,
+    String? proxyStreamUri,
+    bool? isLegacyUriInferred,
+    String? container,
+    String? versionLabel,
+    int? sourceBitrateBps,
+    int? requestedBitrateBps,
+    int? actualBitrateBps,
+    int? requestedMaxHeight,
+  }) => PlaybackDeliveryContext(
+    deliveryMode: deliveryMode ?? this.deliveryMode,
+    sourceKind: sourceKind ?? this.sourceKind,
+    playSessionId: playSessionId ?? this.playSessionId,
+    mediaSourceId: mediaSourceId ?? this.mediaSourceId,
+    sourceId: sourceId ?? this.sourceId,
+    remoteId: remoteId ?? this.remoteId,
+    canTranscode: canTranscode ?? this.canTranscode,
+    viaProxy: viaProxy ?? this.viaProxy,
+    proxyCredentialToken: proxyCredentialToken ?? this.proxyCredentialToken,
+    proxyStreamUri: proxyStreamUri ?? this.proxyStreamUri,
+    isLegacyUriInferred: isLegacyUriInferred ?? this.isLegacyUriInferred,
+    container: container ?? this.container,
+    versionLabel: versionLabel ?? this.versionLabel,
+    sourceBitrateBps: sourceBitrateBps ?? this.sourceBitrateBps,
+    requestedBitrateBps: requestedBitrateBps ?? this.requestedBitrateBps,
+    actualBitrateBps: actualBitrateBps ?? this.actualBitrateBps,
+    requestedMaxHeight: requestedMaxHeight ?? this.requestedMaxHeight,
+  );
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'delivery_mode': deliveryMode,
+    'source_kind': sourceKind,
+    'play_session_id': ?playSessionId,
+    'media_source_id': ?mediaSourceId,
+    'source_id': ?sourceId,
+    'remote_id': ?remoteId,
+    'can_transcode': canTranscode,
+    'via_proxy': viaProxy,
+    'proxy_credential_token': ?proxyCredentialToken,
+    'proxy_stream_uri': ?proxyStreamUri,
+    'is_legacy_uri_inferred': isLegacyUriInferred,
+    if (container.isNotEmpty) 'container': container,
+    'version_label': ?versionLabel,
+    'source_bitrate_bps': ?sourceBitrateBps,
+    'requested_bitrate_bps': ?requestedBitrateBps,
+    'actual_bitrate_bps': ?actualBitrateBps,
+    'requested_max_height': ?requestedMaxHeight,
+  };
+
+  factory PlaybackDeliveryContext.fromJson(Map<String, dynamic> json) {
+    String? optStr(dynamic raw) {
+      final s = raw?.toString().trim();
+      return (s == null || s.isEmpty) ? null : s;
+    }
+
+    int? optInt(dynamic raw) {
+      if (raw is int) return raw > 0 ? raw : null;
+      if (raw is num) {
+        final v = raw.round();
+        return v > 0 ? v : null;
+      }
+      return null;
+    }
+
+    return PlaybackDeliveryContext(
+      deliveryMode: optStr(json['delivery_mode']) ?? 'proxy_stream',
+      sourceKind: optStr(json['source_kind']) ?? '',
+      playSessionId: optStr(json['play_session_id']),
+      mediaSourceId: optStr(json['media_source_id']),
+      sourceId: optInt(json['source_id']),
+      remoteId: optStr(json['remote_id']),
+      canTranscode:
+          json['can_transcode'] == true || json['transcodable'] == true,
+      viaProxy: json['via_proxy'] == true,
+      proxyCredentialToken: optStr(json['proxy_credential_token']),
+      proxyStreamUri: optStr(json['proxy_stream_uri']),
+      isLegacyUriInferred: json['is_legacy_uri_inferred'] == true,
+      container: optStr(json['container']) ?? '',
+      versionLabel: optStr(json['version_label']),
+      sourceBitrateBps: optInt(json['source_bitrate_bps']),
+      requestedBitrateBps: optInt(json['requested_bitrate_bps']),
+      actualBitrateBps: optInt(json['actual_bitrate_bps']),
+      requestedMaxHeight: optInt(json['requested_max_height']),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlaybackDeliveryContext &&
+          other.deliveryMode == deliveryMode &&
+          other.sourceKind == sourceKind &&
+          other.playSessionId == playSessionId &&
+          other.mediaSourceId == mediaSourceId &&
+          other.sourceId == sourceId &&
+          other.remoteId == remoteId &&
+          other.canTranscode == canTranscode &&
+          other.viaProxy == viaProxy &&
+          other.proxyCredentialToken == proxyCredentialToken &&
+          other.proxyStreamUri == proxyStreamUri &&
+          other.isLegacyUriInferred == isLegacyUriInferred &&
+          other.container == container &&
+          other.versionLabel == versionLabel &&
+          other.sourceBitrateBps == sourceBitrateBps &&
+          other.requestedBitrateBps == requestedBitrateBps &&
+          other.actualBitrateBps == actualBitrateBps &&
+          other.requestedMaxHeight == requestedMaxHeight;
+
+  @override
+  int get hashCode => Object.hash(
+    deliveryMode,
+    sourceKind,
+    playSessionId,
+    mediaSourceId,
+    sourceId,
+    remoteId,
+    canTranscode,
+    viaProxy,
+    proxyCredentialToken,
+    proxyStreamUri,
+    isLegacyUriInferred,
+    container,
+    versionLabel,
+    sourceBitrateBps,
+    requestedBitrateBps,
+    actualBitrateBps,
+    requestedMaxHeight,
+  );
+}
+
 /// Resolved Direct Mode playback session (loopback Range/HLS proxy, zero SQLite item).
 @immutable
 class FiraDirectPlaybackSession {
@@ -1526,6 +1853,9 @@ class FiraDirectPlaybackSession {
     this.deliveryMode = 'direct_play',
     this.playSessionId,
     this.mediaSourceId,
+    this.sourceKind,
+    this.canTranscode,
+    this.proxyCredentialToken,
     this.externalSubtitles = const [],
     this.chapters = const [],
     this.segments = const [],
@@ -1547,11 +1877,21 @@ class FiraDirectPlaybackSession {
   final String deliveryMode;
   final String? playSessionId;
   final String? mediaSourceId;
+  final String? sourceKind;
+  final bool? canTranscode;
+  final String? proxyCredentialToken;
   final List<FiraExternalSubtitle> externalSubtitles;
   final List<FiraDirectChapter> chapters;
   final List<FiraDirectIntroSegment> segments;
 
-  /// Converts to [FiraPlaybackTarget] (`itemId = 0`) for direct player launch.
+  /// Builds an explicit [PlaybackDeliveryContext] preserving all Direct Mode
+  /// session metadata without relying on URI guessing.
+  PlaybackDeliveryContext toDeliveryContext() =>
+      PlaybackDeliveryContext.fromDirectSession(this);
+
+  /// Converts to [FiraPlaybackTarget] (`itemId = 0`) for direct player launch,
+  /// preserving [deliveryMode], [playSessionId], [mediaSourceId], and proxy
+  /// metadata via [FiraPlaybackTarget.deliveryContext].
   FiraPlaybackTarget toPlaybackTarget() => FiraPlaybackTarget(
     itemId: 0,
     itemUid: itemUid,
@@ -1564,6 +1904,7 @@ class FiraDirectPlaybackSession {
     resumePositionMs: resumePositionMs,
     durationMs: durationMs,
     externalSubtitles: externalSubtitles,
+    deliveryContext: toDeliveryContext(),
   );
 
   factory FiraDirectPlaybackSession.fromDto(rust_api.PlaybackSessionDto dto) =>

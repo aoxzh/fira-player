@@ -18,6 +18,8 @@ import 'fira_library_bridge_ext.dart';
 import 'fira_media_extra_metadata.dart' show kFiraQueryMediaOverlayPrefix;
 import 'fira_rpc_v056_models.dart';
 
+export 'fira_library_bridge_ext.dart'
+    show PlaybackDeliveryContext, extractLoopbackProxyCredentialToken;
 export 'fira_rpc_v056_models.dart';
 
 /// 单影片可选多版本文件条目（如 4K Remux 与 1080p，来自 `listItemVersions`）。
@@ -1282,6 +1284,7 @@ class FiraPlaybackTarget {
     this.fileId,
     this.dolbyVisionProfile,
     this.dolbyVisionCompatId,
+    this.deliveryContext,
   });
 
   final int itemId;
@@ -1308,6 +1311,10 @@ class FiraPlaybackTarget {
   /// 容器探测得到的杜比视界基础层兼容 ID（如 0=P5、1=HDR10/P8.1、4=HLG/P8.4、6=P7），未知为 `null`。
   final int? dolbyVisionCompatId;
 
+  /// Explicit delivery/session context (Direct Mode `playSessionId`,
+  /// `mediaSourceId`, `deliveryMode`, proxy credential token, transcodability).
+  final PlaybackDeliveryContext? deliveryContext;
+
   FiraPlaybackTarget copyWith({
     int? resumePositionMs,
     int? profileId,
@@ -1315,6 +1322,7 @@ class FiraPlaybackTarget {
     String? subtitle,
     int? dolbyVisionProfile,
     int? dolbyVisionCompatId,
+    PlaybackDeliveryContext? deliveryContext,
   }) => FiraPlaybackTarget(
     itemId: itemId,
     itemUid: itemUid,
@@ -1331,6 +1339,7 @@ class FiraPlaybackTarget {
     fileId: fileId ?? this.fileId,
     dolbyVisionProfile: dolbyVisionProfile ?? this.dolbyVisionProfile,
     dolbyVisionCompatId: dolbyVisionCompatId ?? this.dolbyVisionCompatId,
+    deliveryContext: deliveryContext ?? this.deliveryContext,
   );
 
   factory FiraPlaybackTarget.directFile(String path) {
@@ -1346,6 +1355,11 @@ class FiraPlaybackTarget {
       sizeBytes: 0,
       resumePositionMs: 0,
       durationMs: 0,
+      deliveryContext: PlaybackDeliveryContext.fromLocalFile(
+        path,
+        container: ext,
+        versionLabel: name,
+      ),
     );
   }
 

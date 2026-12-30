@@ -11,15 +11,12 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
       widget.target.itemUid.isNotEmpty ? widget.target.itemUid : widget.target.uri;
 
   void _resetPlaybackRecoveryState({bool resetDirectLinkBudget = false}) {
-    _errorSelfHeal.reset();
+    _recoveryController.reset(
+      mediaKey: _resilienceMediaKey,
+      resetDirectLinkBudget: resetDirectLinkBudget,
+    );
     _playbackErrorVN.value = null;
     _playbackEndedVN.value = false;
-    _v042.stallCheckTimer?.cancel();
-    _v042.stallCheckTimer = null;
-    _v042.stallDowngradeGuard.notifySeek();
-    if (resetDirectLinkBudget) {
-      _v042.directLinkRefreshGuard.reset(_resilienceMediaKey);
-    }
   }
 
   void _handleMpvStreamError(String rawError) {
@@ -37,8 +34,10 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
       unawaited(_fallbackFromNativeDiscMenu(fallbackUri));
       return;
     }
-    if (DirectLinkExpiryRefreshGuard.isExpiryError(errorMessage: msg) &&
-        !_v042.directLinkRefreshGuard.isExhausted(_resilienceMediaKey)) {
+    if (_recoveryController.canAttemptDirectLinkRefresh(
+      mediaKey: _resilienceMediaKey,
+      errorMessage: msg,
+    )) {
       unawaited(_trySilentDirectLinkExpiryRefresh(msg));
       return;
     }
@@ -47,7 +46,7 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
 
   void _surfaceMpvError(String msg) {
     if (_teardown.isDisposed || _isMedia3Active) return;
-    final nextErr = _errorSelfHeal.onError(
+    final nextErr = _recoveryController.evaluateMpvError(
       msg,
       activelyRendering:
           _playing &&
@@ -82,6 +81,7 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
       bool hasExplicitHeaders,
       Map<String, String>? httpHeaders,
       List<FiraExternalSubtitle>? externalSubtitles,
+      PlaybackDeliveryContext? deliveryContext,
     })?
   >
   _resolveFreshDirectStreamUrl() async {
@@ -109,6 +109,7 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
           hasExplicitHeaders: false,
           httpHeaders: null,
           externalSubtitles: resolved?.externalSubtitles,
+          deliveryContext: resolved?.deliveryContext,
         );
       }
     }
@@ -126,6 +127,7 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
             hasExplicitHeaders: false,
             httpHeaders: null,
             externalSubtitles: session.externalSubtitles,
+            deliveryContext: session.toDeliveryContext(),
           );
         }
       } catch (_) {}
@@ -142,6 +144,7 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
           hasExplicitHeaders: true,
           httpHeaders: resolved?.$2,
           externalSubtitles: resolved?.$1.externalSubtitles,
+          deliveryContext: resolved?.$1.deliveryContext,
         );
       }
     }
@@ -154,6 +157,7 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
           hasExplicitHeaders: true,
           httpHeaders: resolved?.$2,
           externalSubtitles: resolved?.$1.externalSubtitles,
+          deliveryContext: resolved?.$1.deliveryContext,
         );
       }
     }
@@ -162,6 +166,7 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
         core: _core,
         uri: _activeStreamUri,
         preset: _qualityPreset,
+        deliveryContext: _sessionController.session.deliveryContext,
       );
       final uri = info?.uri.trim();
       if (uri != null && uri.isNotEmpty) {
@@ -170,6 +175,11 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
           hasExplicitHeaders: false,
           httpHeaders: null,
           externalSubtitles: null,
+          deliveryContext: info?.toDeliveryContext(
+            viaProxy: _sessionController.session.deliveryContext.viaProxy,
+            proxyCredentialToken:
+                _sessionController.session.deliveryContext.proxyCredentialToken,
+          ),
         );
       }
     }
@@ -177,94 +187,115 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
   }
 
   Future<void> _trySilentDirectLinkExpiryRefresh(String errorMsg) async {
-    ({
-      String uri,
-      bool hasExplicitHeaders,
-      Map<String, String>? httpHeaders,
-      List<FiraExternalSubtitle>? externalSubtitles,
-    })? refreshedTarget;
-    final res = await _v042.directLinkRefreshGuard.tryRefresh(
-      mediaKey: _resilienceMediaKey,
-      errorMessage: errorMsg,
-      refreshLink: () async {
-        final resolved = await _resolveFreshDirectStreamUrl();
-        refreshedTarget = resolved;
-        return resolved?.uri;
-      },
-    );
-    if (_teardown.isDisposed || !mounted) return;
-    if (res.status == DirectLinkRefreshStatus.inFlight) return;
-    if (!res.didRefresh) {
-      _surfaceMpvError(errorMsg);
-      return;
-    }
-
-    final refreshedUrl = res.refreshedUrl!;
-    final hasExplicitHeaders = refreshedTarget?.hasExplicitHeaders ?? false;
-    final refreshedHeaders = hasExplicitHeaders
-        ? refreshedTarget?.httpHeaders
-        : _activeHttpHeaders;
-    final refreshedExternalSubtitles = _mergeRefreshedExternalSubtitles(
-      refreshedTarget?.externalSubtitles,
-    );
-    unawaited(
-      AppDiagnosticLog.instance.info(
-        'Player',
-        'Expired direct link refreshed (HTTP ${res.statusCode ?? '?'}); reopening stream',
-      ),
-    );
-    final settings = await PlayerEngineSettings.resolveWithDiskCacheSettings(
-      _core,
-      ref.read(playerEngineSettingsProvider),
-    );
-    if (_teardown.isDisposed || !mounted) return;
-    final reopened = await _reopenActiveStreamForQuality(
-      uri: refreshedUrl,
-      startPosition: _positionVN.value,
-      autoPlay: _desiredPlaying,
-      engineSettings: settings,
-      httpHeaders: refreshedHeaders,
-      overrideHttpHeaders: hasExplicitHeaders,
-      externalSubtitles: refreshedExternalSubtitles,
-    );
-    if (!reopened) {
-      if (mounted && !_teardown.isDisposed) {
+    final gen = _sessionController.beginDirectLinkRefresh();
+    try {
+      ({
+        String uri,
+        bool hasExplicitHeaders,
+        Map<String, String>? httpHeaders,
+        List<FiraExternalSubtitle>? externalSubtitles,
+        PlaybackDeliveryContext? deliveryContext,
+      })? refreshedTarget;
+      final guarded = await _recoveryController.tryRefreshDirectLink(
+        sessionGeneration: gen,
+        mediaKey: _resilienceMediaKey,
+        errorMessage: errorMsg,
+        refreshLink: () async {
+          final resolved = await _resolveFreshDirectStreamUrl();
+          refreshedTarget = resolved;
+          return resolved?.uri;
+        },
+      );
+      if (guarded.stale || _teardown.isDisposed || !mounted) return;
+      if (guarded.inFlight) return;
+      final res = guarded.result;
+      if (res == null || !guarded.didRefresh) {
         _surfaceMpvError(errorMsg);
+        return;
       }
-      return;
-    }
-    _activeStreamUri = refreshedUrl;
-    _activeHttpHeaders = refreshedHeaders;
-    final extraSubs = refreshedTarget?.externalSubtitles;
-    if (extraSubs != null && extraSubs.isNotEmpty) {
-      final seen = <String>{
-        for (final s in _sidecarSubs)
-          if (s.uri.trim().isNotEmpty) s.uri.trim().toLowerCase(),
-      };
-      _sidecarSubs = [
-        ..._sidecarSubs,
-        for (final s in extraSubs)
-          if (s.uri.trim().isNotEmpty && seen.add(s.uri.trim().toLowerCase())) s,
-      ];
-    }
-    final prevThumb = _liveThumbController;
-    final platform = _player.platform;
-    _liveThumbController = LiveThumbnailPreviewController(
-      uri: refreshedUrl,
-      httpHeaders: _activeHttpHeaders,
-      libmpvPath: platform is NativePlayer ? platform.nativeLibraryPath : null,
-    );
-    unawaited(prevThumb.dispose());
-    _resetPlaybackRecoveryState();
-    if (mounted && !_teardown.isDisposed) {
-      final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-      _showTransient(
-        FiraTransientFeedback(
-          icon: Icons.refresh_rounded,
-          label: zh ? '直链已自动刷新' : 'Stream link refreshed',
-          accentColor: FiraPalette.darkCinemaCyan,
+
+      final refreshedUrl = res.refreshedUrl!;
+      final hasExplicitHeaders = refreshedTarget?.hasExplicitHeaders ?? false;
+      final refreshedHeaders = hasExplicitHeaders
+          ? refreshedTarget?.httpHeaders
+          : _activeHttpHeaders;
+      final refreshedExternalSubtitles = _mergeRefreshedExternalSubtitles(
+        refreshedTarget?.externalSubtitles,
+      );
+      unawaited(
+        AppDiagnosticLog.instance.info(
+          'Player',
+          'Expired direct link refreshed (HTTP ${res.statusCode ?? '?'}); reopening stream',
         ),
       );
+      final settings = await PlayerEngineSettings.resolveWithDiskCacheSettings(
+        _core,
+        ref.read(playerEngineSettingsProvider),
+      );
+      if (_teardown.isDisposed ||
+          !mounted ||
+          !_sessionController.isCurrentGeneration(gen)) {
+        return;
+      }
+      final reopened = await _reopenActiveStreamForQuality(
+        uri: refreshedUrl,
+        startPosition: _positionVN.value,
+        autoPlay: _desiredPlaying,
+        engineSettings: settings,
+        sessionGen: gen,
+        httpHeaders: refreshedHeaders,
+        overrideHttpHeaders: hasExplicitHeaders,
+        externalSubtitles: refreshedExternalSubtitles,
+        deliveryContext: refreshedTarget?.deliveryContext,
+      );
+      if (!reopened || !_sessionController.isCurrentGeneration(gen)) {
+        if (mounted &&
+            !_teardown.isDisposed &&
+            _sessionController.isCurrentGeneration(gen)) {
+          _surfaceMpvError(errorMsg);
+        }
+        return;
+      }
+      _sessionController.commitDirectLinkRefresh(
+        gen,
+        refreshedUri: refreshedUrl,
+        httpHeaders: refreshedHeaders,
+        overrideHttpHeaders: hasExplicitHeaders,
+        deliveryContext: refreshedTarget?.deliveryContext,
+      );
+      final extraSubs = refreshedTarget?.externalSubtitles;
+      if (extraSubs != null && extraSubs.isNotEmpty) {
+        final seen = <String>{
+          for (final s in _sidecarSubs)
+            if (s.uri.trim().isNotEmpty) s.uri.trim().toLowerCase(),
+        };
+        _sidecarSubs = [
+          ..._sidecarSubs,
+          for (final s in extraSubs)
+            if (s.uri.trim().isNotEmpty && seen.add(s.uri.trim().toLowerCase())) s,
+        ];
+      }
+      final prevThumb = _liveThumbController;
+      final platform = _player.platform;
+      _liveThumbController = LiveThumbnailPreviewController(
+        uri: refreshedUrl,
+        httpHeaders: _activeHttpHeaders,
+        libmpvPath: platform is NativePlayer ? platform.nativeLibraryPath : null,
+      );
+      unawaited(prevThumb.dispose());
+      _resetPlaybackRecoveryState();
+      if (mounted && !_teardown.isDisposed) {
+        final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
+        _showTransient(
+          FiraTransientFeedback(
+            icon: Icons.refresh_rounded,
+            label: zh ? '直链已自动刷新' : 'Stream link refreshed',
+            accentColor: FiraPalette.darkCinemaCyan,
+          ),
+        );
+      }
+    } finally {
+      _sessionController.finishDirectLinkRefresh(gen);
     }
   }
 
@@ -286,32 +317,17 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
   }) {
     if (_teardown.isDisposed) return;
     _bufferingVN.value = buffering;
-    if (!isMedia3) {
-      _errorSelfHeal.notifyBufferingChanged(buffering);
-    }
-    final bitrateKbps = _currentEstimatedBitrateKbps();
-    final decision = _v042.stallDowngradeGuard.onBufferingChanged(
+    final gen = _sessionController.generation;
+    final decision = _recoveryController.onBufferingChanged(
+      sessionGeneration: gen,
       buffering: buffering,
-      isPlaying: _playing || _desiredPlaying,
-      currentBitrateKbps: bitrateKbps,
+      isMedia3: isMedia3,
+      isPlayingOrDesired: _playing || _desiredPlaying,
+      estimateBitrateKbps: _currentEstimatedBitrateKbps,
+      isStillBuffering: () =>
+          !_teardown.isDisposed && mounted && _bufferingVN.value,
+      onDelayedDowngrade: _presentStallDowngradeSuggestion,
     );
-    _v042.stallCheckTimer?.cancel();
-    _v042.stallCheckTimer = null;
-    if (buffering && (_playing || _desiredPlaying)) {
-      _v042.stallCheckTimer = Timer(
-        _v042.stallDowngradeGuard.minStallDuration +
-            const Duration(milliseconds: 150),
-        () {
-          if (_teardown.isDisposed || !mounted || !_bufferingVN.value) return;
-          final active = _v042.stallDowngradeGuard.checkActiveStall(
-            currentBitrateKbps: _currentEstimatedBitrateKbps(),
-          );
-          if (active.shouldDowngrade) {
-            _presentStallDowngradeSuggestion(active);
-          }
-        },
-      );
-    }
     if (decision.shouldDowngrade) {
       _presentStallDowngradeSuggestion(decision);
     }
@@ -325,7 +341,7 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
       suggestedBitrateKbps: decision.suggestedBitrateKbps,
     );
     if (nextPreset == null) return;
-    _v042.stallDowngradeGuard.markDowngradeHandled();
+    _recoveryController.markDowngradeHandled();
 
     final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
     final prompt = zh
@@ -467,16 +483,18 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
         if (!_v042.doviGpuNextFallbackVerified &&
             settings.enableDoviP5ShaderFallback) {
           _v042.doviGpuNextFallbackVerified = true;
+          final gen = _sessionController.generation;
           _v042.doviGpuNextVerifyTimer?.cancel();
           _v042.doviGpuNextVerifyTimer = Timer(
             const Duration(milliseconds: 700),
-            () => unawaited(_verifyDoviGpuNextOrAttachPortableShader()),
+            () => unawaited(_verifyDoviGpuNextOrAttachPortableShader(sessionGen: gen)),
           );
         }
+        final badgeGen = _sessionController.generation;
         unawaited(
           Future<void>.delayed(
             const Duration(milliseconds: 450),
-            _refreshStartupFormatBadges,
+            () => _refreshStartupFormatBadges(sessionGen: badgeGen),
           ),
         );
         return;
@@ -503,18 +521,24 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
             ),
           );
         }
+        final badgeGen = _sessionController.generation;
         unawaited(
           Future<void>.delayed(
             const Duration(milliseconds: 450),
-            _refreshStartupFormatBadges,
+            () => _refreshStartupFormatBadges(sessionGen: badgeGen),
           ),
         );
         return;
     }
   }
 
-  Future<void> _verifyDoviGpuNextOrAttachPortableShader() async {
-    if (_teardown.isDisposed || !mounted || _isMedia3Active || _switchingKernel) {
+  Future<void> _verifyDoviGpuNextOrAttachPortableShader({int? sessionGen}) async {
+    final gen = sessionGen ?? _sessionController.generation;
+    if (_teardown.isDisposed ||
+        !mounted ||
+        _isMedia3Active ||
+        _switchingKernel ||
+        !_sessionController.isCurrentGeneration(gen)) {
       return;
     }
     final settings = ref.read(playerEngineSettingsProvider);
@@ -523,7 +547,10 @@ extension _VideoPlayerResilience on _VideoPlayerPageState {
       _player,
       settings: settings,
     );
-    if (attached && mounted && !_teardown.isDisposed) {
+    if (attached &&
+        mounted &&
+        !_teardown.isDisposed &&
+        _sessionController.isCurrentGeneration(gen)) {
       unawaited(
         AppDiagnosticLog.instance.info(
           'Player',
