@@ -10,7 +10,6 @@
 
 use crate::stream_proxy::ProxyDiagnosticsSnapshot;
 use crate::FiraCore;
-use fira_types::{FiraError, Result};
 
 /// Zero-FRB `get_setting` query prefix returning live [`ProxyDiagnosticsSnapshot`] JSON.
 pub const QUERY_PLAYBACK_PROXY_STATS_PREFIX: &str = "__fira_query__:playback:proxy_stats:";
@@ -33,51 +32,6 @@ impl FiraCore {
         let released = self.proxy.release_stream_url(uri);
         self.spawn_stop_transcode_session_for_uri(uri, None);
         released
-    }
-
-    pub(crate) fn try_handle_proxy_diagnostics_query(&self, key: &str) -> Result<Option<String>> {
-        let Some(arg) = key.strip_prefix(QUERY_PLAYBACK_PROXY_STATS_PREFIX) else {
-            return Ok(None);
-        };
-        let uri = (!arg.trim().is_empty()).then_some(arg.trim());
-        let snap = self.proxy_diagnostics_snapshot(uri);
-        let json = serde_json::to_string(&snap)
-            .map_err(|e| FiraError::internal(format!("encode proxy diagnostics snapshot: {e}")))?;
-        Ok(Some(json))
-    }
-
-    pub(crate) fn try_handle_playback_maintenance_cmd(
-        &self,
-        key: &str,
-        value: &str,
-    ) -> Result<bool> {
-        if key == CMD_PLAYBACK_RELEASE_TOKEN {
-            let _ = self.release_proxy_stream_url(value);
-            return Ok(true);
-        }
-        if key == CMD_PLAYBACK_STOP_SESSION {
-            let trimmed = value.trim();
-            let (uri, position_ms) = if trimmed.starts_with('{') {
-                let parsed: serde_json::Value = serde_json::from_str(trimmed).map_err(|e| {
-                    FiraError::invalid(format!("invalid playback stop_session json: {e}"))
-                })?;
-                let u = parsed
-                    .get("uri")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                let pos = parsed.get("position_ms").and_then(|v| v.as_u64());
-                (u, pos)
-            } else {
-                (trimmed.to_string(), None)
-            };
-            if !uri.is_empty() {
-                let _ = self.proxy.release_stream_url(&uri);
-                self.spawn_stop_transcode_session_for_uri(&uri, position_ms);
-            }
-            return Ok(true);
-        }
-        Ok(false)
     }
 }
 

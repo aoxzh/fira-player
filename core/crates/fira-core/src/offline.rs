@@ -888,7 +888,7 @@ impl FiraCore {
                         })
                     } else if source.config.kind.is_filesystem() {
                         if let (Ok(vfs), Some(vpath)) = (
-                            self.vfs_for_source(&source.config),
+                            self.vfs_for_playback(&source.config),
                             VfsPath::parse(rel_path),
                         ) {
                             vfs.read_range(&vpath, 0..4096)
@@ -1018,7 +1018,7 @@ impl FiraCore {
                     && !rel_path.to_ascii_lowercase().ends_with(".strm")
                 {
                     if let (Ok(vfs), Some(vpath)) = (
-                        self.vfs_for_source(&source.config),
+                        self.vfs_for_playback(&source.config),
                         VfsPath::parse(rel_path),
                     ) {
                         return DownloadSource::Vfs { vfs, path: vpath };

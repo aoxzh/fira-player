@@ -245,7 +245,7 @@ impl FiraCore {
                 .await;
         }
 
-        let vfs = self.vfs_for_source(&source.config)?;
+        let vfs = self.vfs_for_playback(&source.config)?;
         let raw_vpath = parse_rel_or_root(rel_path)?;
         if is_disc_iso_path(raw_vpath.as_str()) {
             let iso_vfs: Arc<dyn Vfs> = Arc::new(IsoVfs::open(vfs, raw_vpath).await?);
@@ -467,7 +467,7 @@ impl FiraCore {
                 "Remote ISO streaming is only supported on filesystem sources",
             ));
         }
-        let vfs = self.vfs_for_source(&source.config)?;
+        let vfs = self.vfs_for_playback(&source.config)?;
         let iso_vpath = parse_rel_or_root(rel_path)?;
         if iso_vpath.is_root() {
             return Err(FiraError::invalid("ISO file path cannot be empty"));
@@ -616,7 +616,7 @@ impl FiraCore {
                     }
                 }
             }
-        } else if let Ok(vfs) = self.vfs_for_source(&source.config) {
+        } else if let Ok(vfs) = self.vfs_for_playback(&source.config) {
             for s in streams.iter().filter(|s| s.is_external) {
                 if let Some(ref sp) = s.external_path {
                     seen_sub_paths.insert(sp.replace('\\', "/").to_ascii_lowercase());
