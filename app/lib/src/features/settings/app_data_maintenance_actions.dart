@@ -11,10 +11,13 @@ import 'package:path_provider/path_provider.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
 import '../../bridge/fira_official_plugins_provider.dart';
+import '../../bridge/fira_yt_download_rpc_ext.dart';
 import '../../shared/locale_text.dart';
 import '../../theme/theme.dart';
 import '../../theme/theme_settings.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
+import '../downloads/offline_web_download_manager.dart';
+import '../downloads/web_sniffer_store.dart';
 import '../library/library_state.dart';
 import '../nsfw/nsfw_online_store.dart';
 import '../nsfw/nsfw_surfsave_store.dart';
@@ -23,6 +26,7 @@ import '../nsfw/nsfw_surfsave_store.dart';
 const List<String> kLocalAppDataEntries = <String>[
   'fira_kazumi',
   'fira_nsfw_online',
+  kOfflineWebDataDirName,
   'fira_iptv',
   'iptv',
   'fira_community_sources.json',
@@ -382,6 +386,11 @@ Future<bool> confirmAndResetAllAppData(
               .clearAllDownloads();
         } catch (_) {}
       }
+      try {
+        await ref
+            .read(offlineWebDownloadManagerProvider.notifier)
+            .clearAllDownloads(skipDisk: supportDirProvider != null);
+      } catch (_) {}
       await clearLocalDartAppData(supportDirProvider: supportDirProvider);
       try {
         PaintingBinding.instance.imageCache
@@ -392,12 +401,19 @@ Future<bool> confirmAndResetAllAppData(
 
     // Reset official modular plugin states, vault lock, and appearance defaults.
     ref.read(nsfwVaultUnlockedProvider.notifier).lock();
+    ref.read(offlineWebOriginCookieJarProvider).clear();
     ref.read(themeModeProvider.notifier).set(ThemeMode.dark);
     ref.read(oledBlackProvider.notifier).set(false);
     ref
       ..invalidate(officialOnlineAnimePluginProvider)
       ..invalidate(officialIptvPluginProvider)
+      ..invalidate(officialYtDownloadPluginProvider)
       ..invalidate(officialNsfwPluginConfigProvider)
+      ..invalidate(offlineWebOriginCookieJarProvider)
+      ..invalidate(offlineWebSnifferStoreProvider)
+      ..invalidate(offlineWebDownloadManagerProvider)
+      ..invalidate(ytDownloadStatusProvider)
+      ..invalidate(ytDownloadTasksProvider)
       ..invalidate(surfSaveStoreProvider)
       ..invalidate(nsfwOnlineLibraryProvider)
       ..invalidate(nsfwDownloadManagerProvider)

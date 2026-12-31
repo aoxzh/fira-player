@@ -619,9 +619,13 @@ void main() {
       expect(state.bookmarks.map((b) => b.url), ['https://new.example/2']);
     });
 
-    test('NsfwSurfSaveTab applies setUserAgent on active WebView2 when toggling UA', () {
-      final src = File(
+    test('NsfwSurfSaveTab delegates to WebSnifferWorkspace which applies setUserAgent on active WebView2 when toggling UA', () {
+      final tabSrc = File(
         'lib/src/features/nsfw/nsfw_surfsave_tab.dart',
+      ).readAsStringSync();
+      expect(tabSrc, contains('WebSnifferWorkspace'));
+      final src = File(
+        'lib/src/features/downloads/web_sniffer_workspace.dart',
       ).readAsStringSync();
       expect(src, contains('_toggleUserAgent'));
       expect(src, contains('await wv.setUserAgent('));

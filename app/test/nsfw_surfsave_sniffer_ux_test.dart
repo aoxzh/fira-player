@@ -336,8 +336,10 @@ void main() {
       expect(js, contains('pageUrl: location.href'));
     });
 
-    test('NsfwSurfSaveTab lazily initializes WebView only on explicit navigation, guards concurrent init, and safely releases without setState on dispose', () {
-      final src = File('lib/src/features/nsfw/nsfw_surfsave_tab.dart').readAsStringSync();
+    test('NsfwSurfSaveTab delegates to WebSnifferWorkspace which lazily initializes WebView only on explicit navigation, guards concurrent init, and safely releases without setState on dispose', () {
+      final tabSrc = File('lib/src/features/nsfw/nsfw_surfsave_tab.dart').readAsStringSync();
+      expect(tabSrc, contains('WebSnifferWorkspace'));
+      final src = File('lib/src/features/downloads/web_sniffer_workspace.dart').readAsStringSync();
       expect(src, isNot(contains('void initState')));
       expect(src, contains('await _ensureWindowsWebView(prefs);'));
       expect(src, contains('_winWebViewInitFuture ??='));

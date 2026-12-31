@@ -17,8 +17,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../downloads/web_hls_downloader.dart';
+import '../downloads/web_ssrf_guard.dart';
 import 'nsfw_online_store.dart';
-import 'nsfw_surfsave_engine.dart';
+import 'nsfw_surfsave_session.dart';
 
 enum NsfwDownloadStatus {
   queued('queued'),
@@ -203,36 +205,7 @@ class NsfwDownloadTask {
 }
 
 /// Handle passed to [NsfwDownloadTransport] allowing pause/cancel interruption.
-class NsfwDownloadCancelHandle {
-  final CancelToken dioToken = CancelToken();
-  bool _cancelled = false;
-  bool _paused = false;
-  final List<VoidCallback> _listeners = [];
-
-  bool get isCancelled => _cancelled;
-  bool get isPaused => _paused;
-  bool get isStopped => _cancelled || _paused;
-
-  void addListener(VoidCallback cb) => _listeners.add(cb);
-
-  void pause() {
-    if (_paused || _cancelled) return;
-    _paused = true;
-    if (!dioToken.isCancelled) dioToken.cancel('paused');
-    for (final cb in List<VoidCallback>.from(_listeners)) {
-      cb();
-    }
-  }
-
-  void cancel() {
-    if (_cancelled) return;
-    _cancelled = true;
-    if (!dioToken.isCancelled) dioToken.cancel('cancelled');
-    for (final cb in List<VoidCallback>.from(_listeners)) {
-      cb();
-    }
-  }
-}
+typedef NsfwDownloadCancelHandle = WebDownloadCancelHandle;
 
 /// Streaming download transport callback (mockable for deterministic tests).
 /// Writes bytes into [partFile] and invokes [onProgress] as bytes arrive.
@@ -246,7 +219,8 @@ typedef NsfwDownloadTransport = Future<void> Function({
 });
 
 /// Default Dio streaming transport supporting `.part` resume via HTTP Range
-/// and manual SSRF-guarded redirect traversal.
+/// and manual SSRF-guarded redirect traversal (delegates to shared
+/// `defaultWebDownloadTransport` while mapping failures to `NsfwSourceFailure`).
 Future<void> defaultNsfwDownloadTransport({
   required Uri uri,
   required File partFile,
@@ -256,233 +230,18 @@ Future<void> defaultNsfwDownloadTransport({
   required void Function(int receivedBytes, int totalBytes) onProgress,
   Dio? dio,
 }) async {
-  var currentUri = NsfwSsrfGuard.validateUri(uri, allowLan: allowLan);
-  final lowerUri = currentUri.toString().toLowerCase();
-  final baseHeaders = <String, String>{
-    'User-Agent': SurfSaveMediaSniffer.desktopUserAgent,
-    'Accept': '*/*',
-    'Accept-Language': 'en-US,en;q=0.9',
-    ...headers,
-  };
-  final isHlsByHint =
-      lowerUri.contains('.m3u8') ||
-      lowerUri.contains('format=m3u8') ||
-      partFile.path.toLowerCase().endsWith('.ts.part');
-  if (isHlsByHint) {
-    await SurfSaveHlsDownloader.downloadHlsToPartFile(
-      playlistUrl: currentUri.toString(),
+  try {
+    await defaultWebDownloadTransport(
+      uri: uri,
       partFile: partFile,
-      headers: baseHeaders,
+      headers: headers,
       allowLan: allowLan,
-      cancelToken: cancelHandle.dioToken,
+      cancelHandle: cancelHandle,
       onProgress: onProgress,
       dio: dio,
     );
-    return;
-  }
-  var existingBytes = partFile.existsSync() ? partFile.lengthSync() : 0;
-  final client =
-      dio ??
-      Dio(
-        BaseOptions(
-          connectTimeout: const Duration(seconds: 20),
-          receiveTimeout: const Duration(minutes: 10),
-          followRedirects: false,
-          responseType: ResponseType.stream,
-          validateStatus: (_) => true,
-        ),
-      );
-  try {
-    final headerVariants = <Map<String, String>>[
-      baseHeaders,
-      if (baseHeaders.keys.any((k) => k.toLowerCase() == 'origin'))
-        SurfSaveHlsDownloader.stripHeadersCaseInsensitive(
-          baseHeaders,
-          const {'origin'},
-        ),
-      if (baseHeaders.keys.any((k) => k.toLowerCase() == 'referer'))
-        SurfSaveHlsDownloader.stripHeadersCaseInsensitive(
-          baseHeaders,
-          const {'origin', 'referer'},
-        ),
-    ];
-
-    Response<ResponseBody>? finalRes;
-    Uri finalRequestUri = currentUri;
-    Map<String, String> winningHeaders = baseHeaders;
-    NsfwSourceFailure? lastFailure;
-
-    outer:
-    for (var variantIdx = 0; variantIdx < headerVariants.length; variantIdx++) {
-      for (var allowRange = existingBytes > 0 ? 1 : 0; allowRange >= 0; allowRange--) {
-        final useRange = allowRange == 1 && existingBytes > 0;
-        var hopUri = currentUri;
-        var activeHeaders = <String, String>{
-          ...headerVariants[variantIdx],
-          if (useRange) 'Range': 'bytes=$existingBytes-',
-        };
-        var retryWithoutRange = false;
-        var retryNextHeaderVariant = false;
-
-        for (var hop = 0; hop <= kNsfwMaxRedirects; hop++) {
-          NsfwSsrfGuard.validateUri(hopUri, allowLan: allowLan);
-          final res = await client.getUri<ResponseBody>(
-            hopUri,
-            cancelToken: cancelHandle.dioToken,
-            options: Options(
-              headers: activeHeaders,
-              responseType: ResponseType.stream,
-              followRedirects: false,
-              validateStatus: (_) => true,
-            ),
-          );
-          final status = res.statusCode ?? 0;
-          if (status == 301 ||
-              status == 302 ||
-              status == 303 ||
-              status == 307 ||
-              status == 308) {
-            final sub = res.data?.stream.listen((_) {}, onError: (_) {});
-            await sub?.cancel();
-            final loc = res.headers.value(HttpHeaders.locationHeader)?.trim();
-            if (loc == null || loc.isEmpty) {
-              throw NsfwSourceFailure(
-                code: NsfwSourceFailureCode.network,
-                message: 'Redirect ($status) missing Location header.',
-                statusCode: status,
-                host: hopUri.host,
-              );
-            }
-            if (hop == kNsfwMaxRedirects) {
-              throw NsfwSourceFailure(
-                code: NsfwSourceFailureCode.network,
-                message: 'Too many redirects (>$kNsfwMaxRedirects).',
-                statusCode: status,
-                host: hopUri.host,
-              );
-            }
-            final nextUri = hopUri.resolve(loc);
-            NsfwSsrfGuard.validateUri(nextUri, allowLan: allowLan);
-            activeHeaders = NsfwSsrfGuard.sanitizeHeadersForRedirect(
-              fromUri: hopUri,
-              toUri: nextUri,
-              headers: activeHeaders,
-            );
-            hopUri = nextUri;
-            continue;
-          }
-
-          if (status != 200 && status != 206) {
-            final sub = res.data?.stream.listen((_) {}, onError: (_) {});
-            await sub?.cancel();
-            lastFailure = NsfwHttpClient.classifyHttpStatus(
-              status,
-              host: hopUri.host,
-            );
-            if (useRange && (status == 416 || status == 403)) {
-              existingBytes = 0;
-              retryWithoutRange = true;
-              break;
-            }
-            if (status == 403 && variantIdx < headerVariants.length - 1) {
-              retryNextHeaderVariant = true;
-              break;
-            }
-            throw lastFailure;
-          }
-
-          final ct = (res.headers.value(Headers.contentTypeHeader) ?? '')
-              .toLowerCase();
-          if (ct.contains('mpegurl') ||
-              ct.contains('m3u8') ||
-              hopUri.toString().toLowerCase().contains('.m3u8')) {
-            final sub = res.data?.stream.listen((_) {}, onError: (_) {});
-            await sub?.cancel();
-            await SurfSaveHlsDownloader.downloadHlsToPartFile(
-              playlistUrl: hopUri.toString(),
-              partFile: partFile,
-              headers: activeHeaders,
-              allowLan: allowLan,
-              cancelToken: cancelHandle.dioToken,
-              onProgress: onProgress,
-              dio: client,
-            );
-            return;
-          }
-          if (ct.contains('text/html')) {
-            final sub = res.data?.stream.listen((_) {}, onError: (_) {});
-            await sub?.cancel();
-            lastFailure = NsfwSourceFailure(
-              code: NsfwSourceFailureCode.cloudflareChallenge,
-              message:
-                  'Server returned HTML instead of video stream on ${hopUri.host}.',
-              statusCode: status,
-              host: hopUri.host,
-              challengeUrl: hopUri.toString(),
-            );
-            if (variantIdx < headerVariants.length - 1) {
-              retryNextHeaderVariant = true;
-              break;
-            }
-            throw lastFailure;
-          }
-
-          finalRes = res;
-          finalRequestUri = hopUri;
-          winningHeaders = activeHeaders;
-          break outer;
-        }
-        if (retryNextHeaderVariant) break;
-        if (!retryWithoutRange) break;
-      }
-    }
-
-    if (finalRes == null) {
-      throw lastFailure ??
-          NsfwSourceFailure(
-            code: NsfwSourceFailureCode.network,
-            message: 'Exhausted redirect hops.',
-            host: finalRequestUri.host,
-          );
-    }
-    // Keep winningHeaders referenced cleanly for future diagnostics.
-    assert(winningHeaders.isNotEmpty || winningHeaders.isEmpty);
-
-    final status = finalRes.statusCode ?? 0;
-    final body = finalRes.data;
-    if (body == null) {
-      throw const NsfwSourceFailure(
-        code: NsfwSourceFailureCode.network,
-        message: 'Empty download response stream.',
-      );
-    }
-
-    final isPartial = status == 206 && existingBytes > 0;
-    final startOffset = isPartial ? existingBytes : 0;
-    final contentLen =
-        int.tryParse(
-          finalRes.headers.value(Headers.contentLengthHeader) ?? '',
-        ) ??
-        0;
-    final totalBytes = contentLen > 0 ? startOffset + contentLen : 0;
-
-    final sink = partFile.openWrite(
-      mode: isPartial ? FileMode.append : FileMode.write,
-    );
-    var received = startOffset;
-    try {
-      await for (final chunk in body.stream) {
-        if (cancelHandle.isStopped) break;
-        sink.add(chunk);
-        received += chunk.length;
-        onProgress(received, totalBytes);
-      }
-      await sink.flush();
-    } finally {
-      await sink.close();
-    }
-  } finally {
-    if (dio == null) client.close();
+  } on WebRequestFailure catch (e) {
+    throw mapWebFailureToNsfw(e);
   }
 }
 

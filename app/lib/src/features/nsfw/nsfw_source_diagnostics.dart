@@ -8,92 +8,29 @@
 
 import 'package:material_ui/material_ui.dart';
 
+import '../downloads/web_ssrf_guard.dart';
 import 'nsfw_online_models.dart';
 
 /// Passive detector for Cloudflare / anti-bot human verification pages and
-/// Cloudflare origin-outage status codes (HTTP 520–530).
+/// Cloudflare origin-outage status codes (delegates to shared `WebCfDetector`).
 abstract final class NsfwCfDetector {
-  static const List<String> _strongBodyMarkers = <String>[
-    'cdn-cgi/challenge-platform',
-    'cdn-cgi/l/chk_jschl',
-    '_cf_chl_opt',
-    'window._cf_chl',
-    'cf-chl-bypass',
-    'cf-chl-widget',
-    'challenges.cloudflare.com/turnstile',
-    'cf-turnstile',
-    'attention required! | cloudflare',
-    'checking your browser before accessing',
-    '<title>just a moment...',
-    '<title>just a moment',
-  ];
+  static String? findHeaderIgnoreCase(
+    Map<String, String> headers,
+    String key,
+  ) => WebCfDetector.findHeaderIgnoreCase(headers, key);
 
-  static const List<String> _contextualBodyMarkers = <String>[
-    'just a moment',
-    'enable javascript and cookies to continue',
-    'verify you are human',
-    'ddos protection by cloudflare',
-    'cloudflare ray id',
-    'performance & security by cloudflare',
-    'human verification',
-  ];
-
-  /// Case-insensitive lookup in a flat HTTP header map.
-  static String? findHeaderIgnoreCase(Map<String, String> headers, String key) {
-    final target = key.trim().toLowerCase();
-    for (final e in headers.entries) {
-      if (e.key.trim().toLowerCase() == target) return e.value;
-    }
-    return null;
-  }
-
-  /// True for Cloudflare origin-down / unreachable status codes (`520..530`),
-  /// which indicate the remote origin server is broken (NOT a human check).
   static bool isCloudflareOriginOutageStatus(int? statusCode) =>
-      statusCode != null && statusCode >= 520 && statusCode <= 530;
+      WebCfDetector.isCloudflareOriginOutageStatus(statusCode);
 
-  /// Returns true when the HTTP response represents a Cloudflare or anti-bot
-  /// human-verification interstitial that the user can complete interactively
-  /// in the built-in browser.
   static bool isCloudflareChallenge({
     int? statusCode,
     Map<String, String> headers = const {},
     String? body,
-  }) {
-    // 520-530 are origin server outage errors, not interactive human checks.
-    if (isCloudflareOriginOutageStatus(statusCode)) return false;
-
-    final cfMitigated = findHeaderIgnoreCase(
-      headers,
-      'cf-mitigated',
-    )?.toLowerCase();
-    if (cfMitigated != null && cfMitigated.contains('challenge')) {
-      return true;
-    }
-
-    final lowerBody = (body ?? '').toLowerCase();
-    if (lowerBody.isEmpty) return false;
-
-    // Strong Cloudflare challenge markers in HTML (even on HTTP 200/403/503).
-    for (final marker in _strongBodyMarkers) {
-      if (lowerBody.contains(marker)) return true;
-    }
-
-    // Contextual markers paired with 403/503/429 or Cloudflare response headers.
-    final server = findHeaderIgnoreCase(headers, 'server')?.toLowerCase() ?? '';
-    final hasCfHeader =
-        server.contains('cloudflare') ||
-        findHeaderIgnoreCase(headers, 'cf-ray') != null;
-    final isChallengeStatus =
-        statusCode == 403 || statusCode == 503 || statusCode == 429;
-    if (isChallengeStatus || hasCfHeader) {
-      for (final marker in _contextualBodyMarkers) {
-        if (lowerBody.contains(marker)) return true;
-      }
-    }
-
-    return false;
-  }
+  }) => WebCfDetector.isCloudflareChallenge(
+    statusCode: statusCode,
+    headers: headers,
+    body: body,
+  );
 }
 
 /// Structured, user-facing attribution for an NSFW online source or website failure.

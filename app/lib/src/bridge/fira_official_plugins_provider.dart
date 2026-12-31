@@ -7,7 +7,8 @@
 // 3. Custom GLSL Shader Studio — `plugins.official_shader_studio_enabled` (App Store SAFE)
 // 4. Online Anime (Kazumi JSON rule engine) — `plugins.official_online_anime_enabled`
 // 5. IPTV Live TV (M3U/M3U8 & XMLTV EPG) — `plugins.official_iptv_enabled`
-// 6. NSFW Online Metadata & Private Vault (Peach-Mitao + MHTI) — managed by Rust core
+// 6. yt-download (yt-dlp Offline Downloader) — `plugins.official_yt_download_enabled`
+// 7. NSFW Online Metadata & Private Vault (Peach-Mitao + MHTI) — managed by Rust core
 
 import 'dart:async';
 
@@ -34,6 +35,10 @@ const String kOfficialOnlineAnimePluginSettingKey =
 
 /// Persisted SQLite setting key for the Official IPTV Live TV plugin.
 const String kOfficialIptvPluginSettingKey = 'plugins.official_iptv_enabled';
+
+/// Persisted SQLite setting key for the optional built-in `yt-download` (`yt-dlp`) plugin.
+const String kOfficialYtDownloadPluginSettingKey =
+    'plugins.official_yt_download_enabled';
 
 /// Version token recorded when the user accepts the 18+ NSFW compliance disclaimer.
 const String kOfficialNsfwDisclaimerVersion = 'v1.0-2026';
@@ -377,6 +382,61 @@ class OfficialShaderStudioPluginNotifier extends Notifier<bool> {
             enabled ? 'true' : 'false',
           );
     } catch (_) {}
+  }
+
+  Future<void> set(bool enabled) => setEnabled(enabled);
+}
+
+/// Optional built-in `yt-download` (`yt-dlp`) plugin toggle — strictly OFF by default.
+final officialYtDownloadPluginProvider =
+    NotifierProvider<OfficialYtDownloadPluginNotifier, bool>(
+      OfficialYtDownloadPluginNotifier.new,
+    );
+
+class OfficialYtDownloadPluginNotifier extends Notifier<bool> {
+  bool _loaded = false;
+  bool _disposed = false;
+  int _revision = 0;
+
+  @override
+  bool build() {
+    _disposed = false;
+    ref.onDispose(() => _disposed = true);
+    if (!_loaded) {
+      _loaded = true;
+      unawaited(_hydrate(_revision));
+    }
+    return false;
+  }
+
+  Future<void> _hydrate(int expectedRevision) async {
+    try {
+      final saved = await ref
+          .read(firaCoreProvider)
+          .getSetting(kOfficialYtDownloadPluginSettingKey);
+      if (_disposed || _revision != expectedRevision) return;
+      if (saved == 'true' || saved == '1') {
+        state = true;
+      } else if (saved == 'false' || saved == '0') {
+        state = false;
+      }
+    } catch (_) {}
+  }
+
+  Future<void> setEnabled(bool enabled) async {
+    _revision++;
+    state = enabled;
+    try {
+      await ref
+          .read(firaCoreProvider)
+          .setSetting(
+            kOfficialYtDownloadPluginSettingKey,
+            enabled ? 'true' : 'false',
+          );
+    } catch (_) {}
+    if (!_disposed) {
+      ref.read(libraryRefreshTickProvider.notifier).bump();
+    }
   }
 
   Future<void> set(bool enabled) => setEnabled(enabled);

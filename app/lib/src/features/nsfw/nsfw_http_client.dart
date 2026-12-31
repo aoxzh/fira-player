@@ -15,9 +15,11 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 
+import '../downloads/web_ssrf_guard.dart';
 import 'nsfw_online_models.dart';
 import 'nsfw_source_diagnostics.dart';
-import 'nsfw_surfsave_session.dart' show SurfSaveOriginCookieJar;
+import 'nsfw_surfsave_session.dart'
+    show SurfSaveOriginCookieJar, mapWebFailureToNsfw;
 
 /// Maximum allowed HTTP response body size (5 MiB).
 const int kNsfwMaxResponseBytes = 5 * 1024 * 1024;
@@ -59,173 +61,37 @@ typedef NsfwHttpMethodFetcher = Future<NsfwHttpResponse> Function(
   bool allowLan,
 });
 
-/// Validates URLs against SSRF, credential-leak, and LAN-boundary rules.
+/// Validates URLs against SSRF, credential-leak, and LAN-boundary rules
+/// (delegates to shared `WebSsrfGuard` while preserving `NsfwSourceFailure`).
 abstract final class NsfwSsrfGuard {
   /// Validates [uri] synchronously and throws [NsfwSourceFailure]
   /// (`NsfwSourceFailureCode.ssrfBlocked`) if disallowed.
   static Uri validateUri(Uri uri, {bool allowLan = false}) {
-    final scheme = uri.scheme.toLowerCase();
-    if (scheme != 'http' && scheme != 'https') {
-      throw NsfwSourceFailure(
-        code: NsfwSourceFailureCode.ssrfBlocked,
-        message: 'Unsupported scheme "$scheme" (only http/https allowed).',
-        host: uri.host,
-      );
+    try {
+      return WebSsrfGuard.validateUri(uri, allowLan: allowLan);
+    } on WebRequestFailure catch (e) {
+      throw mapWebFailureToNsfw(e);
     }
-    if (uri.userInfo.isNotEmpty) {
-      throw NsfwSourceFailure(
-        code: NsfwSourceFailureCode.ssrfBlocked,
-        message: 'Embedded URL credentials (userinfo) are forbidden.',
-        host: uri.host,
-      );
-    }
-    final host = uri.host.trim().toLowerCase();
-    if (host.isEmpty) {
-      throw NsfwSourceFailure(
-        code: NsfwSourceFailureCode.ssrfBlocked,
-        message: 'URL host is empty.',
-      );
-    }
-
-    // Always block link-local metadata & unspecified addresses regardless of allowLan.
-    if (isAlwaysBlockedHost(host)) {
-      throw NsfwSourceFailure(
-        code: NsfwSourceFailureCode.ssrfBlocked,
-        message: 'Host "$host" is blocked by SSRF metadata/unspecified guard.',
-        host: host,
-      );
-    }
-
-    // Block loopback and RFC1918 / local hosts unless `allowLan` is enabled.
-    if (!allowLan && isPrivateOrLoopbackHost(host)) {
-      throw NsfwSourceFailure(
-        code: NsfwSourceFailureCode.ssrfBlocked,
-        message:
-            'Host "$host" is a LAN/loopback address; enable "Allow LAN" on this source to permit it.',
-        host: host,
-      );
-    }
-
-    return uri;
   }
 
   /// Validates a raw URL string and returns the parsed [Uri].
   static Uri parseAndValidate(String rawUrl, {bool allowLan = false}) {
-    final trimmed = rawUrl.trim();
-    final parsed = Uri.tryParse(trimmed);
-    if (parsed == null || !parsed.hasScheme) {
-      throw NsfwSourceFailure(
-        code: NsfwSourceFailureCode.ssrfBlocked,
-        message: 'Invalid URL "$trimmed".',
-      );
+    try {
+      return WebSsrfGuard.parseAndValidate(rawUrl, allowLan: allowLan);
+    } on WebRequestFailure catch (e) {
+      throw mapWebFailureToNsfw(e);
     }
-    return validateUri(parsed, allowLan: allowLan);
   }
 
   /// Returns true for link-local metadata (`169.254.0.0/16`, `fe80::/10`),
   /// unspecified (`0.0.0.0`, `::`), or cloud metadata hostnames.
-  static bool isAlwaysBlockedHost(String rawHost) {
-    final host = _stripBrackets(rawHost.trim().toLowerCase());
-    if (host == '0.0.0.0' ||
-        host == '::' ||
-        host == '0:0:0:0:0:0:0:0' ||
-        host == 'metadata.google.internal' ||
-        host == 'metadata.goog') {
-      return true;
-    }
-    final ip = InternetAddress.tryParse(host);
-    if (ip != null) {
-      return _isAlwaysBlockedAddress(ip);
-    }
-    return false;
-  }
+  static bool isAlwaysBlockedHost(String rawHost) =>
+      WebSsrfGuard.isAlwaysBlockedHost(rawHost);
 
   /// Returns true for loopback, RFC1918 private networks, CGNAT, ULA IPv6,
   /// `localhost`, or `.local` mDNS hostnames.
-  static bool isPrivateOrLoopbackHost(String rawHost) {
-    final host = _stripBrackets(rawHost.trim().toLowerCase());
-    if (host == 'localhost' ||
-        host.endsWith('.localhost') ||
-        host.endsWith('.local')) {
-      return true;
-    }
-    final ip = InternetAddress.tryParse(host);
-    if (ip != null) {
-      return _isPrivateOrLoopbackAddress(ip);
-    }
-    return false;
-  }
-
-  static bool _isAlwaysBlockedAddress(InternetAddress ip) {
-    final bytes = ip.rawAddress;
-    if (ip.type == InternetAddressType.IPv4 && bytes.length == 4) {
-      final a = bytes[0];
-      final b = bytes[1];
-      // 0.0.0.0/8 (unspecified / "this host")
-      if (a == 0) return true;
-      // 169.254.0.0/16 (link-local / cloud metadata)
-      if (a == 169 && b == 254) return true;
-      // 224.0.0.0/4 multicast & 240.0.0.0/4 reserved
-      if (a >= 224) return true;
-      return false;
-    }
-    if (ip.type == InternetAddressType.IPv6 && bytes.length == 16) {
-      final allZero = bytes.every((b) => b == 0);
-      if (allZero) return true;
-      // fe80::/10 link-local
-      if (bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80) return true;
-      // ff00::/8 multicast
-      if (bytes[0] == 0xff) return true;
-      // IPv4-mapped IPv6 ::ffff:a.b.c.d
-      final isV4Mapped =
-          bytes.sublist(0, 10).every((b) => b == 0) &&
-          bytes[10] == 0xff &&
-          bytes[11] == 0xff;
-      if (isV4Mapped) {
-        final v4 = InternetAddress.fromRawAddress(
-          bytes.sublist(12, 16),
-          type: InternetAddressType.IPv4,
-        );
-        return _isAlwaysBlockedAddress(v4);
-      }
-    }
-    return false;
-  }
-
-  static bool _isPrivateOrLoopbackAddress(InternetAddress ip) {
-    final bytes = ip.rawAddress;
-    if (ip.type == InternetAddressType.IPv4 && bytes.length == 4) {
-      final a = bytes[0];
-      final b = bytes[1];
-      if (a == 127) return true; // 127.0.0.0/8 loopback
-      if (a == 10) return true; // 10.0.0.0/8 private
-      if (a == 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
-      if (a == 192 && b == 168) return true; // 192.168.0.0/16
-      if (a == 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
-      return false;
-    }
-    if (ip.type == InternetAddressType.IPv6 && bytes.length == 16) {
-      // ::1 loopback
-      final isLoopback =
-          bytes.sublist(0, 15).every((b) => b == 0) && bytes[15] == 1;
-      if (isLoopback) return true;
-      // fc00::/7 Unique Local Address (ULA)
-      if ((bytes[0] & 0xfe) == 0xfc) return true;
-      // IPv4-mapped IPv6
-      final isV4Mapped =
-          bytes.sublist(0, 10).every((b) => b == 0) &&
-          bytes[10] == 0xff &&
-          bytes[11] == 0xff;
-      if (isV4Mapped) {
-        final v4 = InternetAddress.fromRawAddress(
-          bytes.sublist(12, 16),
-          type: InternetAddressType.IPv4,
-        );
-        return _isPrivateOrLoopbackAddress(v4);
-      }
-    }
-    return false;
-  }
+  static bool isPrivateOrLoopbackHost(String rawHost) =>
+      WebSsrfGuard.isPrivateOrLoopbackHost(rawHost);
 
   /// Strips sensitive credential headers when redirecting across origin boundaries.
   static Map<String, String> sanitizeHeadersForRedirect({
@@ -233,29 +99,15 @@ abstract final class NsfwSsrfGuard {
     required Uri toUri,
     required Map<String, String> headers,
     Set<String> extraSecretHeaderNames = const {},
-  }) {
-    final sameOrigin =
-        fromUri.scheme.toLowerCase() == toUri.scheme.toLowerCase() &&
-        fromUri.host.toLowerCase() == toUri.host.toLowerCase() &&
-        fromUri.port == toUri.port;
-    if (sameOrigin) return Map<String, String>.from(headers);
-
-    final blocked = {
+  }) => WebSsrfGuard.sanitizeHeadersForRedirect(
+    fromUri: fromUri,
+    toUri: toUri,
+    headers: headers,
+    extraSecretHeaderNames: {
       ...kSensitiveNsfwHeaderNames,
-      for (final h in extraSecretHeaderNames) h.trim().toLowerCase(),
-    };
-    final out = <String, String>{};
-    for (final e in headers.entries) {
-      if (blocked.contains(e.key.trim().toLowerCase())) continue;
-      out[e.key] = e.value;
-    }
-    return out;
-  }
-
-  static String _stripBrackets(String host) =>
-      (host.startsWith('[') && host.endsWith(']'))
-      ? host.substring(1, host.length - 1)
-      : host;
+      ...extraSecretHeaderNames,
+    },
+  );
 }
 
 /// Shared bounded `dio` HTTP client with SSRF validation, host-scoped secret

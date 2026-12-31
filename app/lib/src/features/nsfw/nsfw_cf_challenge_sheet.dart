@@ -9,7 +9,6 @@
 //   (`document.cookie`) and User-Agent ONLY after the user taps "Done, Retry".
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show immutable, kIsWeb;
@@ -19,11 +18,18 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_windows/webview_windows.dart';
 
 import '../../theme/theme.dart';
+import '../downloads/web_ssrf_guard.dart';
 import 'nsfw_http_client.dart';
 import 'nsfw_l10n.dart';
 import 'nsfw_surfsave_engine.dart';
 import 'nsfw_surfsave_session.dart';
 import 'nsfw_ux_l10n.dart';
+
+export '../downloads/web_ssrf_guard.dart'
+    show
+        decodeWebViewJsString,
+        formatMobileWebViewCookies,
+        mergeWebViewCookieHeaders;
 
 /// Result returned when the user closes [showNsfwCfChallengeSheet].
 @immutable
@@ -64,60 +70,6 @@ typedef NsfwCfWebViewBuilder = Widget Function(
 /// Optional test seam for reading cookies/UA when the user taps "Done, Retry".
 typedef NsfwCfCookieReader = Future<({String? cookie, String? userAgent})>
     Function(String currentUrl);
-
-/// Safely unquotes string values returned by WebView JS execution bridges
-/// (`webview_windows` / `webview_flutter` often return JSON-encoded strings).
-String? decodeWebViewJsString(Object? raw) {
-  if (raw == null) return null;
-  var text = raw.toString().trim();
-  if (text.isEmpty || text == 'null' || text == 'undefined') return null;
-  if (text.length >= 2 &&
-      ((text.startsWith('"') && text.endsWith('"')) ||
-          (text.startsWith("'") && text.endsWith("'")))) {
-    try {
-      final decoded = jsonDecode(text);
-      if (decoded is String) text = decoded.trim();
-    } catch (_) {
-      text = text.substring(1, text.length - 1).trim();
-    }
-  }
-  return text.isEmpty ? null : text;
-}
-
-/// Formats native `webview_flutter` [WebViewCookie] entries (including
-/// `HttpOnly` cookies such as `cf_clearance`) into an HTTP `Cookie` header.
-String? formatMobileWebViewCookies(Iterable<WebViewCookie> cookies) {
-  final pairs = <String, String>{};
-  for (final c in cookies) {
-    final name = c.name.trim();
-    if (name.isEmpty) continue;
-    pairs[name] = c.value.trim();
-  }
-  if (pairs.isEmpty) return null;
-  return pairs.entries.map((e) => '${e.key}=${e.value}').join('; ');
-}
-
-/// Merges multiple `Cookie` header strings (e.g. JS `document.cookie` followed
-/// by native WebView cookie-manager results containing `HttpOnly`
-/// `cf_clearance`), letting later authoritative sources override duplicate keys.
-String? mergeWebViewCookieHeaders(Iterable<String?> headers) {
-  final merged = <String, String>{};
-  for (final raw in headers) {
-    final trimmed = raw?.trim() ?? '';
-    if (trimmed.isEmpty) continue;
-    for (final segment in trimmed.split(';')) {
-      final pair = segment.trim();
-      if (pair.isEmpty) continue;
-      final eq = pair.indexOf('=');
-      if (eq <= 0) continue;
-      final key = pair.substring(0, eq).trim();
-      final val = pair.substring(eq + 1).trim();
-      if (key.isNotEmpty) merged[key] = val;
-    }
-  }
-  if (merged.isEmpty) return null;
-  return merged.entries.map((e) => '${e.key}=${e.value}').join('; ');
-}
 
 /// Opens a visible, user-interactive built-in browser modal so the user can
 /// manually complete Cloudflare / anti-bot human verification and hand off
