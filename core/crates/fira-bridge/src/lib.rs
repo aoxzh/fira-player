@@ -16,6 +16,7 @@ pub(crate) mod credentials;
 mod frb_generated;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) mod frb_handler;
+pub(crate) mod global_hotkeys;
 pub(crate) mod logger;
 
 use fira_core::FiraCore;

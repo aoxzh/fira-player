@@ -475,13 +475,23 @@ impl FiraCore {
                 .register_upstream_hls_with_tls(negotiated.url, negotiated.headers, insecure_tls)
                 .await?
         } else {
+            let cache_key = (origin.file_size > 0).then(|| {
+                format!(
+                    "srv:s{}:{}:{}:{}",
+                    origin.source_id.0,
+                    origin.remote_id,
+                    negotiated.media_source_id.as_deref().unwrap_or(""),
+                    origin.file_size
+                )
+            });
             self.proxy
-                .register_upstream_video_with_tls(
+                .register_upstream_video_with_tls_cached(
                     negotiated.url,
                     negotiated.headers,
                     (origin.file_size > 0).then_some(origin.file_size),
                     Some(format!("video.{eff_container}")),
                     insecure_tls,
+                    cache_key,
                 )
                 .await?
         };
@@ -757,9 +767,18 @@ impl FiraCore {
             let meta = tokio::time::timeout(REMOTE_OP_TIMEOUT, vfs.stat(&vpath))
                 .await
                 .map_err(|_| FiraError::new(ErrorCode::Network, "remote file stat timed out"))??;
+            let cache_key = (meta.size > 0).then(|| {
+                format!(
+                    "vfs:s{}:{}:{}:{}",
+                    source_id.0,
+                    vpath.as_str(),
+                    meta.size,
+                    meta.mtime_ms
+                )
+            });
             let url = self
                 .proxy
-                .register_video(vfs.clone(), vpath.clone(), Some(meta.size))
+                .register_video_cached(vfs.clone(), vpath.clone(), Some(meta.size), cache_key)
                 .await?;
             (url, true, meta.size, Some(vfs))
         };
@@ -1379,13 +1398,23 @@ impl FiraCore {
                             .register_upstream_hls_with_tls(url, headers, insecure_tls)
                             .await?
                     } else {
+                        let cache_key = (file_size > 0).then(|| {
+                            format!(
+                                "srv:s{}:{}:{}:{}",
+                                source_id.0,
+                                rel_path,
+                                media_source_id.as_deref().unwrap_or(""),
+                                file_size
+                            )
+                        });
                         self.proxy
-                            .register_upstream_video_with_tls(
+                            .register_upstream_video_with_tls_cached(
                                 url,
                                 headers,
                                 size_hint,
                                 Some(format!("video.{eff_container}")),
                                 insecure_tls,
+                                cache_key,
                             )
                             .await?
                     };
@@ -1513,14 +1542,18 @@ impl FiraCore {
                     } else {
                         eff_container
                     };
+                    let eff_cache_size = size_hint.unwrap_or(file_size);
+                    let cache_key = (eff_cache_size > 0)
+                        .then(|| format!("srv:s{}:{rel_path}::{eff_cache_size}", source_id.0));
                     let stream_url = self
                         .proxy
-                        .register_upstream_video_with_tls(
+                        .register_upstream_video_with_tls_cached(
                             url,
                             headers,
                             size_hint,
                             Some(format!("video.{eff_container}")),
                             insecure_tls,
+                            cache_key,
                         )
                         .await?;
                     for s in streams.iter().filter(|s| s.is_external) {
@@ -1681,8 +1714,24 @@ impl FiraCore {
                         .await?
                 }
             } else {
+                let mtime_ms = self
+                    .library
+                    .get_file_mtime_ms(source_id, &rel_path)
+                    .await
+                    .ok()
+                    .flatten()
+                    .unwrap_or(0);
+                let cache_key = (file_size > 0).then(|| {
+                    format!(
+                        "vfs:s{}:{}:{}:{}",
+                        source_id.0,
+                        vpath.as_str(),
+                        file_size,
+                        mtime_ms
+                    )
+                });
                 self.proxy
-                    .register_video(vfs.clone(), vpath, Some(file_size))
+                    .register_video_cached(vfs.clone(), vpath, Some(file_size), cache_key)
                     .await?
             };
             let mut subs = Vec::new();

@@ -14,8 +14,8 @@ use crate::{
 use fira_library::{
     CollectionSummary, CreditInput, DuplicateVideoGroup, GenreCount, HealthIssueItem,
     HealthIssueKind, HealthSummary, ItemCredit, LibraryFilter, LibraryHealthReport,
-    ManualMetadataOverride, MediaItemDetail, MediaVersionEntry, PersonDetail, ViewingStats,
-    DEFAULT_OWNER_PROFILE_UID,
+    ManualMetadataOverride, MediaItemDetail, MediaVersionEntry, PersonDetail, PersonSearchItem,
+    ViewingStats, DEFAULT_OWNER_PROFILE_UID,
 };
 use fira_types::{
     CoreEvent, LibraryScope, MediaItemId, MediaItemSummary, MediaKind, Result, SourceId, SourceKind,
@@ -190,6 +190,9 @@ impl FiraCore {
         // 5. 事务性清空数据库全部用户表（保留迁移表与默认 Owner 档案）。
         self.library.reset_all_data().await?;
 
+        // 5b. 清空 L1 内存与 L2 持久化磁盘播放块缓存（包含活跃引脚目录）。
+        let _ = self.proxy.clear_disk_cache(true).await;
+
         // 6. 清理 data_dir 下磁盘缓存目录与外围配置文件（不动已打开的 SQLite 数据库文件）。
         for sub_dir in [
             "artwork",
@@ -292,6 +295,22 @@ impl FiraCore {
     /// 按姓名规范化查找演职员主键 ID（`LIB-08`）。
     pub async fn find_person_by_name(&self, name: &str) -> Result<Option<i64>> {
         self.library.find_person_by_name(name).await
+    }
+
+    /// 按关键字模糊检索多位演职员（简繁 OpenCC 归一、原名匹配、字面转义并遵循家庭档案门禁）。
+    pub async fn search_persons_for_profile(
+        &self,
+        query: &str,
+        limit: usize,
+        profile_id: Option<i64>,
+    ) -> Result<Vec<PersonSearchItem>> {
+        let effective_profile_id = match profile_id {
+            Some(pid) => Some(pid),
+            None => self.get_active_profile().await.ok().map(|p| p.id),
+        };
+        self.library
+            .search_persons_for_profile(query, limit, effective_profile_id)
+            .await
     }
 
     /// 列出资料库中对当前激活家庭档案可见的全部类型标签及数量（`LIB-06`）。

@@ -699,6 +699,8 @@ async fn concat_vfs_body_propagates_unexpected_eof_on_early_segment_truncation()
         32,
         "eof_test".to_string(),
         build_block_cache(),
+        None,
+        None,
         Arc::new(ProxyMetrics::default()),
         ActiveStreamGuard::acquire(
             Arc::new(AtomicUsize::new(0)),
@@ -2494,6 +2496,427 @@ async fn subtitle_pool_isolation_and_active_stream_pinning_prevent_mid_playback_
         .unwrap();
     assert_eq!(proxy.active_token_count(), 2);
     assert!(!proxy.is_token_live(&active_url));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[derive(Clone)]
+struct CountingMemoryVfs {
+    data: Arc<Vec<u8>>,
+    reads: Arc<AtomicUsize>,
+    delay: Duration,
+}
+
+#[async_trait::async_trait]
+impl Vfs for CountingMemoryVfs {
+    fn kind(&self) -> fira_types::SourceKind {
+        fira_types::SourceKind::WebDav
+    }
+
+    fn capabilities(&self) -> fira_vfs::VfsCapabilities {
+        fira_vfs::VfsCapabilities {
+            writable: false,
+            watch: false,
+            reliable_dir_mtime: true,
+            suggested_concurrency: 8,
+        }
+    }
+
+    async fn list_dir(&self, _path: &VfsPath) -> fira_types::Result<Vec<fira_vfs::DirEntry>> {
+        Ok(vec![])
+    }
+
+    async fn stat(&self, _path: &VfsPath) -> fira_types::Result<fira_vfs::FileMeta> {
+        Ok(fira_vfs::FileMeta {
+            kind: fira_vfs::EntryKind::File,
+            size: self.data.len() as u64,
+            mtime_ms: 1_700_000_000_000,
+        })
+    }
+
+    async fn read_range(
+        &self,
+        _path: &VfsPath,
+        range: std::ops::Range<u64>,
+    ) -> fira_types::Result<Bytes> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        if !self.delay.is_zero() {
+            tokio::time::sleep(self.delay).await;
+        }
+        let s = (range.start as usize).min(self.data.len());
+        let e = (range.end as usize).min(self.data.len());
+        Ok(Bytes::copy_from_slice(&self.data[s..e]))
+    }
+
+    async fn write_atomic(&self, _path: &VfsPath, _data: Bytes) -> fira_types::Result<()> {
+        Err(FiraError::unsupported("read-only"))
+    }
+
+    async fn create_dir_all(&self, _path: &VfsPath) -> fira_types::Result<()> {
+        Err(FiraError::unsupported("read-only"))
+    }
+}
+
+#[tokio::test]
+async fn disk_cache_cross_session_hit_for_vfs_and_http_without_refetching_l3() {
+    let dir = std::env::temp_dir().join(format!("fira_disk_cross_{}", uuid::Uuid::new_v4()));
+    let cache_dir = dir.join("playback_cache");
+    let size = (DISK_BLOCK_SIZE as usize) * 2;
+    let payload: Arc<Vec<u8>> = Arc::new((0..size).map(|i| ((i * 31) % 251) as u8).collect());
+    let vfs_reads = Arc::new(AtomicUsize::new(0));
+    let vfs: Arc<dyn Vfs> = Arc::new(CountingMemoryVfs {
+        data: Arc::clone(&payload),
+        reads: Arc::clone(&vfs_reads),
+        delay: Duration::ZERO,
+    });
+    let vfs_key = "vfs:s1:/movies/cross.mkv:2097152:100".to_string();
+
+    // Session 1: populate block 0 in L2 disk cache via VFS.
+    let proxy1 = LoopbackStreamProxy::start_with_cache_dir(cache_dir.clone())
+        .await
+        .unwrap();
+    let url1 = proxy1
+        .register_video_cached(
+            Arc::clone(&vfs),
+            VfsPath::parse("cross.mkv").unwrap(),
+            Some(size as u64),
+            Some(vfs_key.clone()),
+        )
+        .await
+        .unwrap();
+    let client = reqwest::Client::new();
+    let resp1 = client
+        .get(&url1)
+        .header(header::RANGE, "bytes=0-1048575")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp1.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        resp1.bytes().await.unwrap().as_ref(),
+        &payload[..DISK_BLOCK_SIZE as usize]
+    );
+    // Give lookahead prefetch a brief moment to settle, then shut down session 1.
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    let reads_after_s1 = vfs_reads.load(Ordering::SeqCst);
+    assert!(reads_after_s1 >= 1);
+    drop(proxy1);
+
+    // Session 2: brand new proxy instance + brand new token, same stable cache_key.
+    let proxy2 = LoopbackStreamProxy::start_with_cache_dir(cache_dir.clone())
+        .await
+        .unwrap();
+    let url2 = proxy2
+        .register_video_cached(
+            Arc::clone(&vfs),
+            VfsPath::parse("cross.mkv").unwrap(),
+            Some(size as u64),
+            Some(vfs_key),
+        )
+        .await
+        .unwrap();
+    let resp2 = client
+        .get(&url2)
+        .header(header::RANGE, "bytes=0-1048575")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp2.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        resp2.bytes().await.unwrap().as_ref(),
+        &payload[..DISK_BLOCK_SIZE as usize]
+    );
+    assert_eq!(
+        vfs_reads.load(Ordering::SeqCst),
+        reads_after_s1,
+        "session 2 must hit L2 disk cache without calling VFS"
+    );
+    assert!(proxy2.disk_cache_stats().disk_hits >= 1);
+
+    // Corrupt block 0 on disk and cold-clear L1 -> L2 detects hash64 mismatch, auto-evicts, & falls back to L3.
+    let key_hash = disk_cache::hash_cache_key("vfs:s1:/movies/cross.mkv:2097152:100");
+    let blk0_path = cache_dir.join(&key_hash).join("b_00000000.blk");
+    let mut raw = std::fs::read(&blk0_path).unwrap();
+    raw[24 + 7] ^= 0xFF;
+    std::fs::write(&blk0_path, raw).unwrap();
+    proxy2.state.block_cache.invalidate_all();
+    proxy2.state.block_cache.run_pending_tasks();
+    let url3 = proxy2
+        .register_video_cached(
+            Arc::clone(&vfs),
+            VfsPath::parse("cross.mkv").unwrap(),
+            Some(size as u64),
+            Some("vfs:s1:/movies/cross.mkv:2097152:100".to_string()),
+        )
+        .await
+        .unwrap();
+    let resp3 = client
+        .get(&url3)
+        .header(header::RANGE, "bytes=0-1048575")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp3.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        resp3.bytes().await.unwrap().as_ref(),
+        &payload[..DISK_BLOCK_SIZE as usize]
+    );
+    assert!(proxy2.disk_cache_stats().integrity_failures >= 1);
+    assert!(vfs_reads.load(Ordering::SeqCst) > reads_after_s1);
+
+    // Also verify HTTP upstream cross-session L2 hit and size==0 / HLS bypass.
+    let http_hits = Arc::new(AtomicUsize::new(0));
+    let up_payload = Arc::clone(&payload);
+    let up_hits = Arc::clone(&http_hits);
+    let app = Router::new().route(
+        "/video.mkv",
+        get(move |headers: HeaderMap| {
+            let p = Arc::clone(&up_payload);
+            let h = Arc::clone(&up_hits);
+            async move {
+                h.fetch_add(1, Ordering::SeqCst);
+                let total = p.len() as u64;
+                if let Some((s, e)) = headers
+                    .get(header::RANGE)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|r| parse_byte_range(r, total))
+                {
+                    let slice = p[s as usize..=e as usize].to_vec();
+                    let len = slice.len();
+                    let mut resp = (StatusCode::PARTIAL_CONTENT, Body::from(slice)).into_response();
+                    resp.headers_mut().insert(
+                        header::CONTENT_RANGE,
+                        HeaderValue::from_str(&format!("bytes {s}-{e}/{total}")).unwrap(),
+                    );
+                    resp.headers_mut().insert(
+                        header::CONTENT_LENGTH,
+                        HeaderValue::from_str(&len.to_string()).unwrap(),
+                    );
+                    return resp;
+                }
+                (StatusCode::OK, Body::from(p.as_ref().clone())).into_response()
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let up_addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let up_url = format!("http://127.0.0.1:{}/video.mkv", up_addr.port());
+    let srv_key = "srv:s2:item1:ms1:2097152".to_string();
+
+    let hu1 = proxy2
+        .register_upstream_video_with_tls_cached(
+            up_url.clone(),
+            vec![],
+            Some(size as u64),
+            Some("video.mkv".to_string()),
+            false,
+            Some(srv_key.clone()),
+        )
+        .await
+        .unwrap();
+    let hr1 = client
+        .get(&hu1)
+        .header(header::RANGE, "bytes=0-1048575")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(hr1.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        hr1.bytes().await.unwrap().as_ref(),
+        &payload[..DISK_BLOCK_SIZE as usize]
+    );
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    let http_after_s1 = http_hits.load(Ordering::SeqCst);
+    assert!(http_after_s1 >= 1);
+    drop(proxy2);
+
+    let proxy3 = LoopbackStreamProxy::start_with_cache_dir(cache_dir.clone())
+        .await
+        .unwrap();
+    let hu2 = proxy3
+        .register_upstream_video_with_tls_cached(
+            up_url.clone(),
+            vec![],
+            Some(size as u64),
+            Some("video.mkv".to_string()),
+            false,
+            Some(srv_key),
+        )
+        .await
+        .unwrap();
+    let hr2 = client
+        .get(&hu2)
+        .header(header::RANGE, "bytes=0-1048575")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(hr2.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        hr2.bytes().await.unwrap().as_ref(),
+        &payload[..DISK_BLOCK_SIZE as usize]
+    );
+    assert_eq!(http_hits.load(Ordering::SeqCst), http_after_s1);
+
+    // Registering with cache_key: None (e.g. .strm / live) or HLS must never create new disk cache entries.
+    let entries_before = proxy3.disk_cache_stats().entry_count;
+    let live_url = proxy3
+        .register_upstream_video_with_tls_cached(
+            up_url,
+            vec![],
+            Some(size as u64),
+            Some("strm.mkv".to_string()),
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    let lr = client
+        .get(&live_url)
+        .header(header::RANGE, "bytes=0-1023")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(lr.status(), StatusCode::PARTIAL_CONTENT);
+    let _ = lr.bytes().await.unwrap();
+    assert_eq!(proxy3.disk_cache_stats().entry_count, entries_before);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn disk_cache_metered_cap_halts_prefetch_while_direct_reads_succeed() {
+    let dir = std::env::temp_dir().join(format!("fira_disk_metered_{}", uuid::Uuid::new_v4()));
+    let cache_dir = dir.join("playback_cache");
+    let blocks = 6usize;
+    let size = (DISK_BLOCK_SIZE as usize) * blocks;
+    let payload: Arc<Vec<u8>> = Arc::new((0..size).map(|i| (i % 253) as u8).collect());
+    let vfs: Arc<dyn Vfs> = Arc::new(CountingMemoryVfs {
+        data: Arc::clone(&payload),
+        reads: Arc::new(AtomicUsize::new(0)),
+        delay: Duration::ZERO,
+    });
+
+    let proxy = LoopbackStreamProxy::start_with_cache_dir(cache_dir)
+        .await
+        .unwrap();
+    let patch = DiskCacheConfigPatch {
+        cellular_cap_bytes: Some(DISK_BLOCK_SIZE * 2),
+        metered_active: Some(true),
+        reset_metered_counters: Some(true),
+        ..Default::default()
+    };
+    proxy.apply_disk_cache_config(&patch).await;
+
+    let url = proxy
+        .register_video_cached(
+            vfs,
+            VfsPath::parse("metered.mkv").unwrap(),
+            Some(size as u64),
+            Some("vfs:s9:/metered.mkv:6291456:1".to_string()),
+        )
+        .await
+        .unwrap();
+
+    let client = reqwest::Client::new();
+    // On-demand read of block 0 succeeds and triggers lookahead prefetch capped at 2 MiB (blocks 1 & 2).
+    let r0 = client
+        .get(&url)
+        .header(header::RANGE, "bytes=0-1048575")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r0.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        r0.bytes().await.unwrap().as_ref(),
+        &payload[..DISK_BLOCK_SIZE as usize]
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let stats = proxy.disk_cache_stats();
+    assert!(stats.cellular_cap_reached);
+    assert_eq!(stats.metered_prefetch_bytes_used, DISK_BLOCK_SIZE * 2);
+    assert_eq!(stats.metered_direct_bytes_used, DISK_BLOCK_SIZE);
+    assert_eq!(proxy.disk_cache().unwrap().effective_pipeline_depth(4), 1);
+
+    // On-demand read of block 5 (beyond prefetch cap) still succeeds seamlessly.
+    let s5 = (DISK_BLOCK_SIZE as usize) * 5;
+    let r5 = client
+        .get(&url)
+        .header(header::RANGE, format!("bytes={s5}-{}", size - 1))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r5.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(r5.bytes().await.unwrap().as_ref(), &payload[s5..size]);
+    assert_eq!(
+        proxy.disk_cache_stats().metered_direct_bytes_used,
+        DISK_BLOCK_SIZE * 2
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn disk_cache_singleflight_deduplicates_concurrent_l3_fetches() {
+    let dir = std::env::temp_dir().join(format!("fira_disk_sf_{}", uuid::Uuid::new_v4()));
+    let cache_dir = dir.join("playback_cache");
+    let size = DISK_BLOCK_SIZE as usize;
+    let payload: Arc<Vec<u8>> = Arc::new((0..size).map(|i| (i % 199) as u8).collect());
+    let reads = Arc::new(AtomicUsize::new(0));
+    let vfs: Arc<dyn Vfs> = Arc::new(CountingMemoryVfs {
+        data: Arc::clone(&payload),
+        reads: Arc::clone(&reads),
+        delay: Duration::from_millis(80),
+    });
+
+    let proxy = LoopbackStreamProxy::start_with_cache_dir(cache_dir)
+        .await
+        .unwrap();
+    let url = proxy
+        .register_video_cached(
+            vfs,
+            VfsPath::parse("sf.mkv").unwrap(),
+            Some(size as u64),
+            Some("vfs:s3:/sf.mkv:1048576:1".to_string()),
+        )
+        .await
+        .unwrap();
+
+    let client = reqwest::Client::new();
+    let (a, b) = tokio::join!(
+        async {
+            client
+                .get(&url)
+                .header(header::RANGE, "bytes=0-1048575")
+                .send()
+                .await
+                .unwrap()
+                .bytes()
+                .await
+                .unwrap()
+        },
+        async {
+            client
+                .get(&url)
+                .header(header::RANGE, "bytes=0-1048575")
+                .send()
+                .await
+                .unwrap()
+                .bytes()
+                .await
+                .unwrap()
+        },
+    );
+    assert_eq!(a.as_ref(), payload.as_slice());
+    assert_eq!(b.as_ref(), payload.as_slice());
+    assert_eq!(
+        reads.load(Ordering::SeqCst),
+        1,
+        "singleflight must coalesce concurrent misses for the same block"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

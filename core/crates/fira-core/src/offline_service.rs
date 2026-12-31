@@ -9,7 +9,7 @@ use crate::network::{
     SETTING_MANUAL_AWAY,
 };
 use crate::rpc_registry::{OfflineCommand, OfflineQuery};
-use crate::{offline, FiraCore};
+use crate::{offline, FiraCore, SETTING_NETWORK_METERED};
 use fira_types::Result;
 use std::sync::atomic::Ordering;
 
@@ -52,8 +52,29 @@ impl FiraCore {
             *guard = env;
         }
         let status = self.network_status().await?;
+        self.sync_proxy_metered_from_env_and_setting().await;
         self.reconcile_offline_downloads_for_network().await;
         Ok(status)
+    }
+
+    pub(crate) async fn sync_proxy_metered_from_env_and_setting(&self) {
+        let env_metered = self
+            .network_env
+            .read()
+            .map(|e| e.is_cellular_or_metered())
+            .unwrap_or(false);
+        let setting_metered = self
+            .library
+            .get_setting(SETTING_NETWORK_METERED.to_string())
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|v| {
+                let trimmed = v.trim();
+                trimmed.eq_ignore_ascii_case("true") || trimmed == "1"
+            });
+        self.proxy
+            .set_disk_cache_metered(env_metered || setting_metered, false);
     }
 
     /// 更新家庭 Wi-Fi SSID 列表与手动外出模式开关。

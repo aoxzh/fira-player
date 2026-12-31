@@ -149,6 +149,16 @@ impl FiraCore {
         dir_path: &Path,
         playlist_id: Option<u32>,
     ) -> Result<BlurayPlaybackPlan> {
+        self.resolve_bluray_playlist_local_with_source(dir_path, playlist_id, None)
+            .await
+    }
+
+    async fn resolve_bluray_playlist_local_with_source(
+        &self,
+        dir_path: &Path,
+        playlist_id: Option<u32>,
+        source_id: Option<SourceId>,
+    ) -> Result<BlurayPlaybackPlan> {
         let (disc_root, _) = normalize_local_bdmv_root(dir_path)?;
         let menu = self.inspect_bluray_local(&disc_root).await?;
         let selected = pick_playlist_from_menu(&menu, playlist_id)?;
@@ -172,14 +182,20 @@ impl FiraCore {
         } else {
             let local_vfs: Arc<dyn Vfs> = Arc::new(LocalVfs::new(&disc_root)?);
             let mut concat_segments = Vec::with_capacity(selected.play_items.len());
+            let mut seg_paths = Vec::with_capacity(selected.play_items.len());
+            let mut total_size = 0u64;
             for item in &selected.play_items {
-                let clip_vpath = VfsPath::parse(&format!("BDMV/STREAM/{}", item.clip_file_name))
-                    .ok_or_else(|| {
-                        FiraError::invalid(format!("invalid clip name: {}", item.clip_file_name))
-                    })?;
+                let rel_clip = format!("BDMV/STREAM/{}", item.clip_file_name);
+                let clip_vpath = VfsPath::parse(&rel_clip).ok_or_else(|| {
+                    FiraError::invalid(format!("invalid clip name: {}", item.clip_file_name))
+                })?;
                 let size_hint = std::fs::metadata(stream_dir.join(&item.clip_file_name))
                     .ok()
                     .map(|m| m.len());
+                if let Some(sz) = size_hint {
+                    total_size = total_size.saturating_add(sz);
+                }
+                seg_paths.push(rel_clip);
                 concat_segments.push((clip_vpath, size_hint));
             }
             let stream_name = format!(
@@ -190,9 +206,18 @@ impl FiraCore {
                     .or_else(|| selected.name.strip_suffix(".MPLS"))
                     .unwrap_or(&selected.name)
             );
+            let cache_key = (total_size > 0).then(|| {
+                let sid = source_id.map(|s| s.0).unwrap_or(0);
+                format!("concat:s{sid}:{}:{total_size}", seg_paths.join("|"))
+            });
             let concat_url = self
                 .proxy
-                .register_concat_video(local_vfs, concat_segments, Some(stream_name))
+                .register_concat_video_cached(
+                    local_vfs,
+                    concat_segments,
+                    Some(stream_name),
+                    cache_key,
+                )
                 .await?;
             (concat_url, true)
         };
@@ -241,7 +266,7 @@ impl FiraCore {
                 PathBuf::from(crate::join_local_path(base, rel_path))
             };
             return self
-                .resolve_bluray_playlist_local(&full_dir, playlist_id)
+                .resolve_bluray_playlist_local_with_source(&full_dir, playlist_id, Some(source_id))
                 .await;
         }
 
@@ -250,11 +275,17 @@ impl FiraCore {
         if is_disc_iso_path(raw_vpath.as_str()) {
             let iso_vfs: Arc<dyn Vfs> = Arc::new(IsoVfs::open(vfs, raw_vpath).await?);
             return self
-                .resolve_bluray_playlist_in_vfs(iso_vfs, &VfsPath::root(), playlist_id, true)
+                .resolve_bluray_playlist_in_vfs(
+                    iso_vfs,
+                    &VfsPath::root(),
+                    playlist_id,
+                    true,
+                    Some(source_id),
+                )
                 .await;
         }
         let root_vpath = normalize_vfs_bdmv_root(&raw_vpath);
-        self.resolve_bluray_playlist_in_vfs(vfs, &root_vpath, playlist_id, false)
+        self.resolve_bluray_playlist_in_vfs(vfs, &root_vpath, playlist_id, false, Some(source_id))
             .await
     }
 
@@ -264,6 +295,7 @@ impl FiraCore {
         root_vpath: &VfsPath,
         playlist_id: Option<u32>,
         force_concat: bool,
+        source_id: Option<SourceId>,
     ) -> Result<BlurayPlaybackPlan> {
         let menu = inspect_bdmv_disc(vfs.as_ref(), root_vpath).await?;
         let selected = pick_playlist_from_menu(&menu, playlist_id)?;
@@ -286,15 +318,27 @@ impl FiraCore {
         let stream_dir = bdmv_dir.join("STREAM");
 
         let mut concat_segments = Vec::with_capacity(selected.play_items.len());
+        let mut mtimes = Vec::with_capacity(selected.play_items.len());
+        let mut total_size = 0u64;
         for item in &selected.play_items {
             let clip_vpath = stream_dir.join(&item.clip_file_name);
             let meta = vfs.stat(&clip_vpath).await?;
+            total_size = total_size.saturating_add(meta.size);
+            mtimes.push(meta.mtime_ms);
             concat_segments.push((clip_vpath, Some(meta.size)));
         }
 
         let (playable_uri, segment_urls) = if !force_concat && concat_segments.len() == 1 {
             let (clip_vpath, size) = concat_segments.remove(0);
-            let proxied = self.proxy.register_video(vfs, clip_vpath, size).await?;
+            let mtime_ms = mtimes.first().copied().unwrap_or(0);
+            let cache_key = size.filter(|&s| s > 0).and_then(|s| {
+                source_id
+                    .map(|sid| format!("vfs:s{}:{}:{s}:{mtime_ms}", sid.0, clip_vpath.as_str()))
+            });
+            let proxied = self
+                .proxy
+                .register_video_cached(vfs, clip_vpath, size, cache_key)
+                .await?;
             (proxied.clone(), vec![proxied])
         } else {
             let stream_name = format!(
@@ -309,9 +353,16 @@ impl FiraCore {
                 .iter()
                 .map(|(p, _)| p.as_str().to_string())
                 .collect();
+            let cache_key = (total_size > 0)
+                .then(|| {
+                    source_id.map(|sid| {
+                        format!("concat:s{}:{}:{total_size}", sid.0, clip_paths.join("|"))
+                    })
+                })
+                .flatten();
             let concat_uri = self
                 .proxy
-                .register_concat_video(vfs, concat_segments, Some(stream_name))
+                .register_concat_video_cached(vfs, concat_segments, Some(stream_name), cache_key)
                 .await?;
             let descriptors = clip_paths
                 .into_iter()
@@ -342,6 +393,18 @@ impl FiraCore {
         iso_path: VfsPath,
         playlist_id: Option<u32>,
     ) -> Result<RemoteIsoPlaybackPlan> {
+        self.prepare_remote_disc_playback_with_source(backing_vfs, iso_path, playlist_id, None)
+            .await
+    }
+
+    async fn prepare_remote_disc_playback_with_source(
+        &self,
+        backing_vfs: Arc<dyn Vfs>,
+        iso_path: VfsPath,
+        playlist_id: Option<u32>,
+        source_id: Option<SourceId>,
+    ) -> Result<RemoteIsoPlaybackPlan> {
+        let iso_label = iso_path.as_str().to_string();
         let iso_vfs = Arc::new(IsoVfs::open(backing_vfs, iso_path).await?);
         let fs_label = match iso_vfs.fs_kind() {
             IsoFilesystemKind::Udf => "udf",
@@ -379,9 +442,25 @@ impl FiraCore {
                             .or_else(|| selected.name.strip_suffix(".MPLS"))
                             .unwrap_or(&selected.name)
                     );
+                    let cache_key = (total_bytes > 0)
+                        .then(|| {
+                            source_id.map(|sid| {
+                                format!(
+                                    "concat:s{}:{iso_label}:{}:{total_bytes}",
+                                    sid.0,
+                                    clip_paths.join("|")
+                                )
+                            })
+                        })
+                        .flatten();
                     let playable_uri = self
                         .proxy
-                        .register_concat_video(vfs_dyn, concat_segments, Some(stream_name))
+                        .register_concat_video_cached(
+                            vfs_dyn,
+                            concat_segments,
+                            Some(stream_name),
+                            cache_key,
+                        )
                         .await?;
                     let segment_urls = clip_paths
                         .into_iter()
@@ -426,9 +505,25 @@ impl FiraCore {
                 total_bytes = total_bytes.saturating_add(size);
             }
             let stream_name = format!("{title_label}.vob");
+            let cache_key = (total_bytes > 0)
+                .then(|| {
+                    source_id.map(|sid| {
+                        format!(
+                            "concat:s{}:{iso_label}:{}:{total_bytes}",
+                            sid.0,
+                            vob_paths.join("|")
+                        )
+                    })
+                })
+                .flatten();
             let playable_uri = self
                 .proxy
-                .register_concat_video(vfs_dyn, concat_segments, Some(stream_name))
+                .register_concat_video_cached(
+                    vfs_dyn,
+                    concat_segments,
+                    Some(stream_name),
+                    cache_key,
+                )
                 .await?;
             let segment_urls = vob_paths
                 .into_iter()
@@ -472,7 +567,7 @@ impl FiraCore {
         if iso_vpath.is_root() {
             return Err(FiraError::invalid("ISO file path cannot be empty"));
         }
-        self.prepare_remote_disc_playback(vfs, iso_vpath, playlist_id)
+        self.prepare_remote_disc_playback_with_source(vfs, iso_vpath, playlist_id, Some(source_id))
             .await
     }
 

@@ -16,6 +16,7 @@
 //! 请求头并转发 Range，本机 `libmpv` 始终只看到无凭据的 `127.0.0.1` URL。
 
 mod cache;
+pub mod disk_cache;
 mod hls;
 mod range;
 mod registry;
@@ -26,6 +27,16 @@ mod vfs_body;
 #[cfg(test)]
 mod tests;
 
+pub use disk_cache::{
+    DiskBlockCache, DiskCacheClearReport, DiskCacheConfigPatch, DiskCacheConfigSnapshot,
+    DiskCacheStatsSnapshot, CMD_PLAYBACK_CACHE_CLEAR, CMD_PLAYBACK_CACHE_SET_CONFIG,
+    CMD_PLAYBACK_CACHE_SET_METERED, CMD_RESULT_PLAYBACK_CACHE_CLEAR,
+    CMD_RESULT_PLAYBACK_CACHE_CLEAR_PREFIX, DEFAULT_CACHE_MAX_BYTES, DEFAULT_CACHE_MAX_GB,
+    DEFAULT_CELLULAR_CAP_BYTES, DEFAULT_CELLULAR_CAP_MB, DISK_BLOCK_SIZE, MAX_CACHE_MAX_BYTES,
+    MAX_CELLULAR_CAP_BYTES, MIN_CACHE_MAX_BYTES, QUERY_PLAYBACK_CACHE_CONFIG,
+    QUERY_PLAYBACK_CACHE_STATS, QUOTA_OPTIONS_GB, SETTING_PLAYBACK_CACHE_CELLULAR_CAP_MB,
+    SETTING_PLAYBACK_CACHE_ENABLED, SETTING_PLAYBACK_CACHE_MAX_GB,
+};
 pub use range::parse_byte_range;
 pub use registry::{
     ProxyDiagnosticsSnapshot, MAX_IMAGE_PROXY_TOKENS, MAX_PROXY_TOKENS, MAX_SUBTITLE_PROXY_TOKENS,
@@ -40,6 +51,7 @@ use axum::Router;
 use fira_types::Result;
 use ring::rand::SystemRandom;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::net::TcpListener;
@@ -50,7 +62,8 @@ use registry::{
     ActiveStreamGuard, ProxyMetrics, ProxyState, RegisteredStream, StreamBacking, TokenTable,
 };
 use transport::{
-    build_pooled_http_client, passthrough_upstream, upstream_range_response, NoDelayTcpListener,
+    build_pooled_http_client, passthrough_upstream, upstream_cached_range_response,
+    upstream_range_response, NoDelayTcpListener, HTTP_PREFETCH_SLOTS,
 };
 use vfs_body::{concat_vfs_body, vfs_body};
 
@@ -63,13 +76,30 @@ pub struct LoopbackStreamProxy {
 }
 
 impl LoopbackStreamProxy {
-    /// 启动回环代理服务器（绑定 `127.0.0.1:0`，不对外网暴露）。
+    /// 启动回环代理服务器（绑定 `127.0.0.1:0`，不对外网暴露，仅内存 L1 缓存）。
     pub async fn start() -> Result<Self> {
-        Self::start_with_max_tokens(MAX_PROXY_TOKENS).await
+        Self::start_with_options(MAX_PROXY_TOKENS, None).await
+    }
+
+    /// 启动回环代理服务器并挂载跨会话持久化 1 MiB 磁盘块缓存目录。
+    pub async fn start_with_cache_dir(cache_dir: PathBuf) -> Result<Self> {
+        Self::start_with_options(MAX_PROXY_TOKENS, Some(cache_dir)).await
     }
 
     /// 启动回环代理服务器并指定令牌表最大 LRU 容量。
+    #[cfg(test)]
     pub(crate) async fn start_with_max_tokens(max_tokens: usize) -> Result<Self> {
+        Self::start_with_options(max_tokens, None).await
+    }
+
+    pub(crate) async fn start_with_options(
+        max_tokens: usize,
+        cache_dir: Option<PathBuf>,
+    ) -> Result<Self> {
+        let disk_cache = match cache_dir {
+            Some(dir) => Some(DiskBlockCache::open(dir).await?),
+            None => None,
+        };
         let listener = NoDelayTcpListener(TcpListener::bind("127.0.0.1:0").await?);
         let addr = listener.0.local_addr()?;
         let state = ProxyState {
@@ -81,6 +111,7 @@ impl LoopbackStreamProxy {
                 MAX_IMAGE_PROXY_TOKENS,
             ))),
             block_cache: build_block_cache(),
+            disk_cache,
             metrics: Arc::new(ProxyMetrics::default()),
             rng: Arc::new(SystemRandom::new()),
             http_no_redirect: build_pooled_http_client(reqwest::redirect::Policy::none(), false)?,
@@ -281,12 +312,51 @@ async fn serve_stream_entry(
             .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
     }
 
+    let l1_key = entry.l1_cache_key(&token).to_string();
+    let cache_key_hash = entry.cache_key_hash.clone();
+
     if let StreamBacking::Http {
         client,
         url,
         headers: upstream_headers,
     } = entry.backing
     {
+        if let (Some(dc), Some(kh)) = (state.disk_cache.as_ref(), cache_key_hash.as_ref()) {
+            if dc.is_enabled() && total_size > 0 {
+                if let Some(cached_bytes) = try_serve_cached_range(
+                    &state.block_cache,
+                    &state.metrics,
+                    &l1_key,
+                    start,
+                    end,
+                    content_len,
+                ) {
+                    return builder
+                        .body(Body::from(cached_bytes))
+                        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+                }
+                return upstream_cached_range_response(
+                    client,
+                    url,
+                    upstream_headers,
+                    entry.content_type,
+                    status == StatusCode::PARTIAL_CONTENT,
+                    start,
+                    end,
+                    total_size,
+                    l1_key,
+                    state.block_cache.clone(),
+                    Arc::clone(dc),
+                    kh.clone(),
+                    Arc::clone(&state.metrics),
+                    guard,
+                )
+                .await;
+            }
+        }
+        let prefetch_slots = state.disk_cache.as_ref().map_or(HTTP_PREFETCH_SLOTS, |dc| {
+            dc.effective_pipeline_depth(HTTP_PREFETCH_SLOTS)
+        });
         return upstream_range_response(
             client,
             url,
@@ -296,6 +366,7 @@ async fn serve_stream_entry(
             start,
             end,
             total_size,
+            prefetch_slots,
             guard,
         )
         .await;
@@ -305,7 +376,7 @@ async fn serve_stream_entry(
         if let Some(cached_bytes) = try_serve_cached_range(
             &state.block_cache,
             &state.metrics,
-            &token,
+            &l1_key,
             start,
             end,
             content_len,
@@ -323,8 +394,10 @@ async fn serve_stream_entry(
             start,
             end,
             total_size,
-            token,
+            l1_key,
             state.block_cache.clone(),
+            state.disk_cache.clone(),
+            cache_key_hash,
             Arc::clone(&state.metrics),
             guard,
         ),
@@ -334,8 +407,10 @@ async fn serve_stream_entry(
             start,
             end,
             total_size,
-            token,
+            l1_key,
             state.block_cache.clone(),
+            state.disk_cache.clone(),
+            cache_key_hash,
             Arc::clone(&state.metrics),
             guard,
         ),

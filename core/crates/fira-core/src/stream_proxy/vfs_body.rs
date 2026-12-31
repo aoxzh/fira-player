@@ -4,7 +4,10 @@
 
 //! Pipelined VFS and multi-segment concat streaming HTTP bodies.
 
-use super::cache::BlockCache;
+use super::cache::{populate_l1_from_disk_block, BlockCache};
+use super::disk_cache::{
+    expected_block_len, DiskBlockCache, DISK_BLOCK_SIZE, PREFETCH_AHEAD_BLOCKS,
+};
 use super::range::{plan_concat_chunks, plan_vfs_chunks, VfsPlanItem};
 use super::registry::{ActiveStreamGuard, ConcatSegment, ProxyMetrics};
 use axum::body::Body;
@@ -70,21 +73,46 @@ pub(super) fn vfs_body(
     start: u64,
     end: u64,
     total_size: u64,
-    token: String,
+    l1_key: String,
     block_cache: BlockCache,
+    disk_cache: Option<Arc<DiskBlockCache>>,
+    cache_key_hash: Option<String>,
     metrics: Arc<ProxyMetrics>,
     guard: ActiveStreamGuard,
 ) -> Body {
+    if let (Some(dc), Some(kh)) = (disk_cache.as_ref(), cache_key_hash.as_ref()) {
+        if dc.is_enabled() && total_size > 0 {
+            return vfs_disk_cached_body(
+                vfs,
+                path,
+                start,
+                end,
+                total_size,
+                l1_key,
+                block_cache,
+                Arc::clone(dc),
+                kh.clone(),
+                metrics,
+                guard,
+            );
+        }
+    }
+    let pipeline_depth = disk_cache.as_ref().map_or(VFS_PIPELINE_DEPTH, |dc| {
+        dc.effective_pipeline_depth(VFS_PIPELINE_DEPTH)
+    });
+    let prefetch_slots = disk_cache.as_ref().map_or(PREFETCH_SLOTS, |dc| {
+        dc.effective_pipeline_depth(PREFETCH_SLOTS)
+    });
     let plan = plan_vfs_chunks(start, end, total_size);
     // 启动并发流水线预读任务：
     // - 文件首尾各 2 MiB 与 Seek 起始 1 MiB 始终命中/填充无锁 `moka` 热块缓存；
     // - 顺序大流按 2 MiB（桌面）/ 1 MiB（移动）分块，通过 `buffered(VFS_PIPELINE_DEPTH)` 保持 3–4 路在途并发。
-    let (tx, rx) = mpsc::channel::<std::result::Result<Bytes, std::io::Error>>(PREFETCH_SLOTS);
+    let (tx, rx) = mpsc::channel::<std::result::Result<Bytes, std::io::Error>>(prefetch_slots);
     tokio::spawn(async move {
         let mut pipelined = futures_util::stream::iter(plan.into_iter().map(|item| {
             let vfs = Arc::clone(&vfs);
             let path = path.clone();
-            let token = token.clone();
+            let l1_key = l1_key.clone();
             let block_cache = block_cache.clone();
             let metrics = Arc::clone(&metrics);
             async move {
@@ -96,7 +124,7 @@ pub(super) fn vfs_body(
                         slice_start,
                         slice_len,
                     } => {
-                        let key = (token, block_idx);
+                        let key = (l1_key, block_idx);
                         let expected_block_len = block_end.saturating_sub(block_start);
                         let block = if let Some(hit) = block_cache.get(&key) {
                             metrics.cache_hits.fetch_add(1, Ordering::Relaxed);
@@ -135,7 +163,7 @@ pub(super) fn vfs_body(
                 }
             }
         }))
-        .buffered(VFS_PIPELINE_DEPTH);
+        .buffered(pipeline_depth);
 
         loop {
             let next_item = tokio::select! {
@@ -268,18 +296,43 @@ pub(super) fn concat_vfs_body(
     start: u64,
     end: u64,
     total_size: u64,
-    token: String,
+    l1_key: String,
     block_cache: BlockCache,
+    disk_cache: Option<Arc<DiskBlockCache>>,
+    cache_key_hash: Option<String>,
     metrics: Arc<ProxyMetrics>,
     guard: ActiveStreamGuard,
 ) -> Body {
+    if let (Some(dc), Some(kh)) = (disk_cache.as_ref(), cache_key_hash.as_ref()) {
+        if dc.is_enabled() && total_size > 0 {
+            return concat_disk_cached_body(
+                vfs,
+                segments,
+                start,
+                end,
+                total_size,
+                l1_key,
+                block_cache,
+                Arc::clone(dc),
+                kh.clone(),
+                metrics,
+                guard,
+            );
+        }
+    }
+    let pipeline_depth = disk_cache.as_ref().map_or(VFS_PIPELINE_DEPTH, |dc| {
+        dc.effective_pipeline_depth(VFS_PIPELINE_DEPTH)
+    });
+    let prefetch_slots = disk_cache.as_ref().map_or(PREFETCH_SLOTS, |dc| {
+        dc.effective_pipeline_depth(PREFETCH_SLOTS)
+    });
     let plan = plan_vfs_chunks(start, end, total_size);
-    let (tx, rx) = mpsc::channel::<std::result::Result<Bytes, std::io::Error>>(PREFETCH_SLOTS);
+    let (tx, rx) = mpsc::channel::<std::result::Result<Bytes, std::io::Error>>(prefetch_slots);
     tokio::spawn(async move {
         let mut pipelined = futures_util::stream::iter(plan.into_iter().map(|item| {
             let vfs = Arc::clone(&vfs);
             let segments = Arc::clone(&segments);
-            let token = token.clone();
+            let l1_key = l1_key.clone();
             let block_cache = block_cache.clone();
             let metrics = Arc::clone(&metrics);
             async move {
@@ -291,7 +344,7 @@ pub(super) fn concat_vfs_body(
                         slice_start,
                         slice_len,
                     } => {
-                        let key = (token, block_idx);
+                        let key = (l1_key, block_idx);
                         let expected_block_len = block_end.saturating_sub(block_start);
                         let block = if let Some(hit) = block_cache.get(&key) {
                             metrics.cache_hits.fetch_add(1, Ordering::Relaxed);
@@ -333,7 +386,7 @@ pub(super) fn concat_vfs_body(
                 }
             }
         }))
-        .buffered(VFS_PIPELINE_DEPTH);
+        .buffered(pipeline_depth);
 
         loop {
             let next_item = tokio::select! {
@@ -372,6 +425,397 @@ pub(super) fn concat_vfs_body(
                 }
             }
         }
+    });
+
+    let stream = futures_util::stream::unfold((rx, guard), |(mut rx, guard)| async move {
+        rx.recv().await.map(|item| (item, (rx, guard)))
+    });
+    Body::from_stream(stream)
+}
+
+async fn fetch_vfs_disk_block(
+    disk_cache: &Arc<DiskBlockCache>,
+    key_hash: &str,
+    block_idx: u64,
+    total_size: u64,
+    clear_gen: u64,
+    vfs: &Arc<dyn Vfs>,
+    path: &VfsPath,
+) -> std::result::Result<Bytes, std::io::Error> {
+    if let Some(hit) = disk_cache.read_block(key_hash, block_idx, total_size).await {
+        return Ok(hit);
+    }
+    let sf_guard = disk_cache.acquire_singleflight(key_hash, block_idx).await;
+    if sf_guard.is_none() {
+        if let Some(hit) = disk_cache.read_block(key_hash, block_idx, total_size).await {
+            return Ok(hit);
+        }
+    }
+    let b_start = block_idx.saturating_mul(DISK_BLOCK_SIZE);
+    let b_end = b_start.saturating_add(DISK_BLOCK_SIZE).min(total_size);
+    let want_len = expected_block_len(block_idx, total_size);
+    let fetched = read_full_range(vfs, path, b_start, b_end)
+        .await
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    disk_cache.record_metered_direct(fetched.len() as u64);
+    if want_len > 0 && (fetched.len() as u64) == want_len {
+        disk_cache
+            .write_block(key_hash, block_idx, total_size, fetched.clone(), clear_gen)
+            .await;
+    }
+    drop(sf_guard);
+    Ok(fetched)
+}
+
+fn spawn_vfs_lookahead_prefetch(
+    disk_cache: Arc<DiskBlockCache>,
+    key_hash: String,
+    start_block: u64,
+    total_size: u64,
+    clear_gen: u64,
+    vfs: Arc<dyn Vfs>,
+    path: VfsPath,
+) {
+    if total_size == 0 || !disk_cache.is_enabled() || disk_cache.is_metered_prefetch_halted() {
+        return;
+    }
+    let file_last_block = (total_size - 1) / DISK_BLOCK_SIZE;
+    if start_block > file_last_block {
+        return;
+    }
+    let stop_block = start_block
+        .saturating_add(PREFETCH_AHEAD_BLOCKS.saturating_sub(1))
+        .min(file_last_block);
+    tokio::spawn(async move {
+        for b in start_block..=stop_block {
+            if !disk_cache.is_enabled() || disk_cache.clear_generation() != clear_gen {
+                break;
+            }
+            if disk_cache.contains_block(&key_hash, b) {
+                continue;
+            }
+            let want_len = expected_block_len(b, total_size);
+            if want_len == 0 {
+                break;
+            }
+            let Some(sf_guard) = disk_cache.acquire_singleflight(&key_hash, b).await else {
+                continue;
+            };
+            if disk_cache.contains_block(&key_hash, b) {
+                drop(sf_guard);
+                continue;
+            }
+            if !disk_cache.reserve_metered_prefetch(want_len) {
+                drop(sf_guard);
+                break;
+            }
+            let b_start = b.saturating_mul(DISK_BLOCK_SIZE);
+            let b_end = b_start.saturating_add(want_len);
+            if let Ok(fetched) = read_full_range(&vfs, &path, b_start, b_end).await {
+                if (fetched.len() as u64) == want_len {
+                    disk_cache
+                        .write_block(&key_hash, b, total_size, fetched, clear_gen)
+                        .await;
+                }
+            } else {
+                drop(sf_guard);
+                break;
+            }
+            drop(sf_guard);
+        }
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn vfs_disk_cached_body(
+    vfs: Arc<dyn Vfs>,
+    path: VfsPath,
+    start: u64,
+    end: u64,
+    total_size: u64,
+    l1_key: String,
+    block_cache: BlockCache,
+    disk_cache: Arc<DiskBlockCache>,
+    key_hash: String,
+    metrics: Arc<ProxyMetrics>,
+    guard: ActiveStreamGuard,
+) -> Body {
+    let first_block = start / DISK_BLOCK_SIZE;
+    let last_block = end / DISK_BLOCK_SIZE;
+    let range_len = end.saturating_sub(start).saturating_add(1);
+    let clear_gen = disk_cache.clear_generation();
+    let slots = disk_cache.effective_pipeline_depth(PREFETCH_SLOTS);
+    let pin = disk_cache.pin_stream(&key_hash, total_size, first_block);
+
+    spawn_vfs_lookahead_prefetch(
+        Arc::clone(&disk_cache),
+        key_hash.clone(),
+        last_block.saturating_add(1),
+        total_size,
+        clear_gen,
+        Arc::clone(&vfs),
+        path.clone(),
+    );
+
+    let (tx, rx) = mpsc::channel::<std::result::Result<Bytes, std::io::Error>>(slots);
+    tokio::spawn(async move {
+        let stop_exclusive = end.saturating_add(1);
+        for block_idx in first_block..=last_block {
+            if tx.is_closed() {
+                break;
+            }
+            pin.set_cursor_block(block_idx);
+            match fetch_vfs_disk_block(
+                &disk_cache,
+                &key_hash,
+                block_idx,
+                total_size,
+                clear_gen,
+                &vfs,
+                &path,
+            )
+            .await
+            {
+                Ok(block) => {
+                    populate_l1_from_disk_block(
+                        &block_cache,
+                        &l1_key,
+                        block_idx,
+                        &block,
+                        total_size,
+                        start,
+                        range_len,
+                    );
+                    let b_start = block_idx.saturating_mul(DISK_BLOCK_SIZE);
+                    let b_end = b_start.saturating_add(block.len() as u64);
+                    let seg_start = start.max(b_start);
+                    let seg_end = stop_exclusive.min(b_end);
+                    if seg_end <= seg_start {
+                        break;
+                    }
+                    let local_s = usize::try_from(seg_start.saturating_sub(b_start)).unwrap_or(0);
+                    let local_e = usize::try_from(seg_end.saturating_sub(b_start))
+                        .unwrap_or(block.len())
+                        .min(block.len());
+                    let slice = block.slice(local_s..local_e);
+                    let n = slice.len() as u64;
+                    if tx.send(Ok(slice)).await.is_err() {
+                        break;
+                    }
+                    metrics.bytes_served.fetch_add(n, Ordering::Relaxed);
+                }
+                Err(err) => {
+                    metrics.read_errors.fetch_add(1, Ordering::Relaxed);
+                    let _ = tx.send(Err(err)).await;
+                    break;
+                }
+            }
+        }
+        drop(pin);
+    });
+
+    let stream = futures_util::stream::unfold((rx, guard), |(mut rx, guard)| async move {
+        rx.recv().await.map(|item| (item, (rx, guard)))
+    });
+    Body::from_stream(stream)
+}
+
+async fn fetch_concat_disk_block(
+    disk_cache: &Arc<DiskBlockCache>,
+    key_hash: &str,
+    block_idx: u64,
+    total_size: u64,
+    clear_gen: u64,
+    vfs: &Arc<dyn Vfs>,
+    segments: &[ConcatSegment],
+) -> std::result::Result<Bytes, (Option<Bytes>, std::io::Error)> {
+    if let Some(hit) = disk_cache.read_block(key_hash, block_idx, total_size).await {
+        return Ok(hit);
+    }
+    let sf_guard = disk_cache.acquire_singleflight(key_hash, block_idx).await;
+    if sf_guard.is_none() {
+        if let Some(hit) = disk_cache.read_block(key_hash, block_idx, total_size).await {
+            return Ok(hit);
+        }
+    }
+    let b_start = block_idx.saturating_mul(DISK_BLOCK_SIZE);
+    let b_end = b_start.saturating_add(DISK_BLOCK_SIZE).min(total_size);
+    let want_len = expected_block_len(block_idx, total_size);
+    let fetched = read_concat_full_range(vfs, segments, b_start, b_end).await?;
+    disk_cache.record_metered_direct(fetched.len() as u64);
+    if want_len > 0 && (fetched.len() as u64) == want_len {
+        disk_cache
+            .write_block(key_hash, block_idx, total_size, fetched.clone(), clear_gen)
+            .await;
+    }
+    drop(sf_guard);
+    Ok(fetched)
+}
+
+fn spawn_concat_lookahead_prefetch(
+    disk_cache: Arc<DiskBlockCache>,
+    key_hash: String,
+    start_block: u64,
+    total_size: u64,
+    clear_gen: u64,
+    vfs: Arc<dyn Vfs>,
+    segments: Arc<[ConcatSegment]>,
+) {
+    if total_size == 0 || !disk_cache.is_enabled() || disk_cache.is_metered_prefetch_halted() {
+        return;
+    }
+    let file_last_block = (total_size - 1) / DISK_BLOCK_SIZE;
+    if start_block > file_last_block {
+        return;
+    }
+    let stop_block = start_block
+        .saturating_add(PREFETCH_AHEAD_BLOCKS.saturating_sub(1))
+        .min(file_last_block);
+    tokio::spawn(async move {
+        for b in start_block..=stop_block {
+            if !disk_cache.is_enabled() || disk_cache.clear_generation() != clear_gen {
+                break;
+            }
+            if disk_cache.contains_block(&key_hash, b) {
+                continue;
+            }
+            let want_len = expected_block_len(b, total_size);
+            if want_len == 0 {
+                break;
+            }
+            let Some(sf_guard) = disk_cache.acquire_singleflight(&key_hash, b).await else {
+                continue;
+            };
+            if disk_cache.contains_block(&key_hash, b) {
+                drop(sf_guard);
+                continue;
+            }
+            if !disk_cache.reserve_metered_prefetch(want_len) {
+                drop(sf_guard);
+                break;
+            }
+            let b_start = b.saturating_mul(DISK_BLOCK_SIZE);
+            let b_end = b_start.saturating_add(want_len);
+            if let Ok(fetched) = read_concat_full_range(&vfs, &segments, b_start, b_end).await {
+                if (fetched.len() as u64) == want_len {
+                    disk_cache
+                        .write_block(&key_hash, b, total_size, fetched, clear_gen)
+                        .await;
+                }
+            } else {
+                drop(sf_guard);
+                break;
+            }
+            drop(sf_guard);
+        }
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn concat_disk_cached_body(
+    vfs: Arc<dyn Vfs>,
+    segments: Arc<[ConcatSegment]>,
+    start: u64,
+    end: u64,
+    total_size: u64,
+    l1_key: String,
+    block_cache: BlockCache,
+    disk_cache: Arc<DiskBlockCache>,
+    key_hash: String,
+    metrics: Arc<ProxyMetrics>,
+    guard: ActiveStreamGuard,
+) -> Body {
+    let first_block = start / DISK_BLOCK_SIZE;
+    let last_block = end / DISK_BLOCK_SIZE;
+    let range_len = end.saturating_sub(start).saturating_add(1);
+    let clear_gen = disk_cache.clear_generation();
+    let slots = disk_cache.effective_pipeline_depth(PREFETCH_SLOTS);
+    let pin = disk_cache.pin_stream(&key_hash, total_size, first_block);
+
+    spawn_concat_lookahead_prefetch(
+        Arc::clone(&disk_cache),
+        key_hash.clone(),
+        last_block.saturating_add(1),
+        total_size,
+        clear_gen,
+        Arc::clone(&vfs),
+        Arc::clone(&segments),
+    );
+
+    let (tx, rx) = mpsc::channel::<std::result::Result<Bytes, std::io::Error>>(slots);
+    tokio::spawn(async move {
+        let stop_exclusive = end.saturating_add(1);
+        for block_idx in first_block..=last_block {
+            if tx.is_closed() {
+                break;
+            }
+            pin.set_cursor_block(block_idx);
+            match fetch_concat_disk_block(
+                &disk_cache,
+                &key_hash,
+                block_idx,
+                total_size,
+                clear_gen,
+                &vfs,
+                &segments,
+            )
+            .await
+            {
+                Ok(block) => {
+                    populate_l1_from_disk_block(
+                        &block_cache,
+                        &l1_key,
+                        block_idx,
+                        &block,
+                        total_size,
+                        start,
+                        range_len,
+                    );
+                    let b_start = block_idx.saturating_mul(DISK_BLOCK_SIZE);
+                    let b_end = b_start.saturating_add(block.len() as u64);
+                    let seg_start = start.max(b_start);
+                    let seg_end = stop_exclusive.min(b_end);
+                    if seg_end <= seg_start {
+                        break;
+                    }
+                    let local_s = usize::try_from(seg_start.saturating_sub(b_start)).unwrap_or(0);
+                    let local_e = usize::try_from(seg_end.saturating_sub(b_start))
+                        .unwrap_or(block.len())
+                        .min(block.len());
+                    let slice = block.slice(local_s..local_e);
+                    let n = slice.len() as u64;
+                    if tx.send(Ok(slice)).await.is_err() {
+                        break;
+                    }
+                    metrics.bytes_served.fetch_add(n, Ordering::Relaxed);
+                }
+                Err((partial, err)) => {
+                    if let Some(prefix) = partial {
+                        let b_start = block_idx.saturating_mul(DISK_BLOCK_SIZE);
+                        let b_end = b_start.saturating_add(prefix.len() as u64);
+                        let seg_start = start.max(b_start);
+                        let seg_end = stop_exclusive.min(b_end);
+                        if seg_end > seg_start {
+                            let local_s =
+                                usize::try_from(seg_start.saturating_sub(b_start)).unwrap_or(0);
+                            let local_e = usize::try_from(seg_end.saturating_sub(b_start))
+                                .unwrap_or(prefix.len())
+                                .min(prefix.len());
+                            let slice = prefix.slice(local_s..local_e);
+                            let n = slice.len() as u64;
+                            if tx.send(Ok(slice)).await.is_err() {
+                                break;
+                            }
+                            metrics.bytes_served.fetch_add(n, Ordering::Relaxed);
+                        }
+                    }
+                    metrics.read_errors.fetch_add(1, Ordering::Relaxed);
+                    let _ = tx.send(Err(err)).await;
+                    break;
+                }
+            }
+        }
+        drop(pin);
     });
 
     let stream = futures_util::stream::unfold((rx, guard), |(mut rx, guard)| async move {

@@ -33,7 +33,7 @@ pub use bookmarks::{VideoBookmark, VideoBookmarkWithMedia};
 pub use collections::{CollectionSummary, SmartCollectionRules};
 pub use credits::{
     CreditInput, CreditRole, GenreCount, ItemCredit, LibraryFilter, LibraryKindFilter,
-    LibrarySortBy, PersonCreditItem, PersonDetail, WatchedStateFilter,
+    LibrarySortBy, PersonCreditItem, PersonDetail, PersonSearchItem, WatchedStateFilter,
 };
 pub use custom_libraries::{
     normalize_folder_path, CustomLibraryFolder, CustomLibraryFolderInput, CustomLibraryInput,
@@ -684,6 +684,21 @@ impl Library {
         self.read(move |conn| {
             load_source_by_id_in_db(conn, id)?
                 .ok_or_else(|| FiraError::not_found(format!("source {id} not found")))
+        })
+        .await
+    }
+
+    /// 读取指定媒体源内相对路径文件的修改时间（Unix 毫秒，未入库时返回 `None`）。
+    pub async fn get_file_mtime_ms(&self, source_id: SourceId, path: &str) -> Result<Option<i64>> {
+        let owned = path.to_string();
+        self.read(move |conn| {
+            conn.query_row(
+                "SELECT mtime_ms FROM media_file WHERE source_id = ?1 AND path = ?2 LIMIT 1",
+                params![source_id.0, owned],
+                |r| r.get(0),
+            )
+            .optional()
+            .db()
         })
         .await
     }

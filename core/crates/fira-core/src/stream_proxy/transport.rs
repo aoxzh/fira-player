@@ -4,9 +4,15 @@
 
 //! Upstream HTTP transport, pooled reqwest clients, range continuation, and TCP listener tuning.
 
+use super::cache::{populate_l1_from_disk_block, BlockCache};
+use super::disk_cache::{
+    expected_block_len, DiskBlockCache, DISK_BLOCK_SIZE, PREFETCH_AHEAD_BLOCKS,
+};
 use super::hls::looks_like_hls_url;
 use super::range::parse_content_range;
-use super::registry::{ActiveStreamGuard, ProxyState, RegisteredStream, StreamBacking};
+use super::registry::{
+    ActiveStreamGuard, ProxyMetrics, ProxyState, RegisteredStream, StreamBacking,
+};
 use axum::body::Body;
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -14,6 +20,8 @@ use bytes::Bytes;
 use fira_types::{FiraError, Result};
 use futures_util::StreamExt;
 use std::net::SocketAddr;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
@@ -178,6 +186,7 @@ pub(super) async fn upstream_range_response(
     start: u64,
     end: u64,
     total_size: u64,
+    prefetch_slots: usize,
     guard: ActiveStreamGuard,
 ) -> Response {
     let mut req = client
@@ -291,10 +300,382 @@ pub(super) async fn upstream_range_response(
         first_is_full_ok,
         start,
         eff_end,
+        prefetch_slots,
         guard,
     );
     builder
         .body(body)
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+enum UpstreamBlockError {
+    Status(StatusCode),
+    Io(std::io::Error),
+}
+
+async fn fetch_http_block_exact(
+    client: &reqwest::Client,
+    url: &str,
+    headers: &[(String, String)],
+    b_start: u64,
+    b_end_excl: u64,
+) -> std::result::Result<Bytes, UpstreamBlockError> {
+    if b_end_excl <= b_start {
+        return Ok(Bytes::new());
+    }
+    let want = b_end_excl.saturating_sub(b_start);
+    let mut out = Vec::with_capacity(usize::try_from(want).unwrap_or(0));
+    let mut cursor = b_start;
+    let inclusive_end = b_end_excl.saturating_sub(1);
+
+    while cursor < b_end_excl {
+        let mut req = client
+            .get(url)
+            .header(header::RANGE, format!("bytes={cursor}-{inclusive_end}"));
+        for (name, value) in headers {
+            req = req.header(name, value);
+        }
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| UpstreamBlockError::Io(std::io::Error::other(e)))?;
+        let status = resp.status();
+        if !(status.is_success() || status == StatusCode::PARTIAL_CONTENT) {
+            let mapped = match status {
+                StatusCode::NOT_FOUND => StatusCode::NOT_FOUND,
+                StatusCode::RANGE_NOT_SATISFIABLE => StatusCode::RANGE_NOT_SATISFIABLE,
+                StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::GONE => status,
+                _ => StatusCode::BAD_GATEWAY,
+            };
+            return Err(UpstreamBlockError::Status(mapped));
+        }
+        if status == StatusCode::OK && cursor > 0 {
+            return Err(UpstreamBlockError::Status(StatusCode::BAD_GATEWAY));
+        }
+        if status == StatusCode::PARTIAL_CONTENT {
+            if let Some(raw_cr) = resp
+                .headers()
+                .get(header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok())
+            {
+                let Some((u_start, _, _)) = parse_content_range(raw_cr) else {
+                    return Err(UpstreamBlockError::Status(StatusCode::BAD_GATEWAY));
+                };
+                if u_start != cursor {
+                    return Err(UpstreamBlockError::Status(StatusCode::BAD_GATEWAY));
+                }
+            }
+        }
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| UpstreamBlockError::Io(std::io::Error::other(e)))?;
+        if bytes.is_empty() {
+            return Err(UpstreamBlockError::Io(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "upstream HTTP block ended early",
+            )));
+        }
+        let remaining = usize::try_from(b_end_excl.saturating_sub(cursor)).unwrap_or(bytes.len());
+        let take = bytes.len().min(remaining);
+        out.extend_from_slice(&bytes[..take]);
+        cursor = cursor.saturating_add(take as u64);
+        if status == StatusCode::OK {
+            break;
+        }
+    }
+    Ok(Bytes::from(out))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn fetch_http_disk_block(
+    disk_cache: &Arc<DiskBlockCache>,
+    key_hash: &str,
+    block_idx: u64,
+    total_size: u64,
+    clear_gen: u64,
+    client: &reqwest::Client,
+    url: &str,
+    headers: &[(String, String)],
+) -> std::result::Result<Bytes, UpstreamBlockError> {
+    if let Some(hit) = disk_cache.read_block(key_hash, block_idx, total_size).await {
+        return Ok(hit);
+    }
+    let sf_guard = disk_cache.acquire_singleflight(key_hash, block_idx).await;
+    if sf_guard.is_none() {
+        if let Some(hit) = disk_cache.read_block(key_hash, block_idx, total_size).await {
+            return Ok(hit);
+        }
+    }
+    let b_start = block_idx.saturating_mul(DISK_BLOCK_SIZE);
+    let want_len = expected_block_len(block_idx, total_size);
+    let b_end_excl = b_start.saturating_add(want_len);
+    let fetched = fetch_http_block_exact(client, url, headers, b_start, b_end_excl).await?;
+    disk_cache.record_metered_direct(fetched.len() as u64);
+    if want_len > 0 && (fetched.len() as u64) == want_len {
+        disk_cache
+            .write_block(key_hash, block_idx, total_size, fetched.clone(), clear_gen)
+            .await;
+    }
+    drop(sf_guard);
+    Ok(fetched)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_http_lookahead_prefetch(
+    disk_cache: Arc<DiskBlockCache>,
+    key_hash: String,
+    start_block: u64,
+    total_size: u64,
+    clear_gen: u64,
+    client: reqwest::Client,
+    url: String,
+    headers: Vec<(String, String)>,
+) {
+    if total_size == 0 || !disk_cache.is_enabled() || disk_cache.is_metered_prefetch_halted() {
+        return;
+    }
+    let file_last_block = (total_size - 1) / DISK_BLOCK_SIZE;
+    if start_block > file_last_block {
+        return;
+    }
+    let stop_block = start_block
+        .saturating_add(PREFETCH_AHEAD_BLOCKS.saturating_sub(1))
+        .min(file_last_block);
+    tokio::spawn(async move {
+        for b in start_block..=stop_block {
+            if !disk_cache.is_enabled() || disk_cache.clear_generation() != clear_gen {
+                break;
+            }
+            if disk_cache.contains_block(&key_hash, b) {
+                continue;
+            }
+            let want_len = expected_block_len(b, total_size);
+            if want_len == 0 {
+                break;
+            }
+            let Some(sf_guard) = disk_cache.acquire_singleflight(&key_hash, b).await else {
+                continue;
+            };
+            if disk_cache.contains_block(&key_hash, b) {
+                drop(sf_guard);
+                continue;
+            }
+            if !disk_cache.reserve_metered_prefetch(want_len) {
+                drop(sf_guard);
+                break;
+            }
+            let b_start = b.saturating_mul(DISK_BLOCK_SIZE);
+            let b_end_excl = b_start.saturating_add(want_len);
+            if let Ok(fetched) =
+                fetch_http_block_exact(&client, &url, &headers, b_start, b_end_excl).await
+            {
+                if (fetched.len() as u64) == want_len {
+                    disk_cache
+                        .write_block(&key_hash, b, total_size, fetched, clear_gen)
+                        .await;
+                }
+            } else {
+                drop(sf_guard);
+                break;
+            }
+            drop(sf_guard);
+        }
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn upstream_cached_range_response(
+    client: reqwest::Client,
+    url: String,
+    headers: Vec<(String, String)>,
+    content_type: &'static str,
+    partial_response: bool,
+    start: u64,
+    end: u64,
+    total_size: u64,
+    l1_key: String,
+    block_cache: BlockCache,
+    disk_cache: Arc<DiskBlockCache>,
+    key_hash: String,
+    metrics: Arc<ProxyMetrics>,
+    guard: ActiveStreamGuard,
+) -> Response {
+    let first_block = start / DISK_BLOCK_SIZE;
+    let last_block = end / DISK_BLOCK_SIZE;
+    let range_len = end.saturating_sub(start).saturating_add(1);
+    let stop_exclusive = end.saturating_add(1);
+    let clear_gen = disk_cache.clear_generation();
+    let pin = disk_cache.pin_stream(&key_hash, total_size, first_block);
+
+    let first_data = match fetch_http_disk_block(
+        &disk_cache,
+        &key_hash,
+        first_block,
+        total_size,
+        clear_gen,
+        &client,
+        &url,
+        &headers,
+    )
+    .await
+    {
+        Ok(d) => d,
+        Err(UpstreamBlockError::Status(status)) => {
+            return Response::builder()
+                .status(status)
+                .header(header::CACHE_CONTROL, "no-store")
+                .body(Body::empty())
+                .unwrap_or_else(|_| status.into_response());
+        }
+        Err(UpstreamBlockError::Io(err)) => {
+            tracing::debug!(target: "fira_core::stream_proxy", error = %err, "cached upstream fetch failed");
+            return StatusCode::BAD_GATEWAY.into_response();
+        }
+    };
+
+    populate_l1_from_disk_block(
+        &block_cache,
+        &l1_key,
+        first_block,
+        &first_data,
+        total_size,
+        start,
+        range_len,
+    );
+
+    spawn_http_lookahead_prefetch(
+        Arc::clone(&disk_cache),
+        key_hash.clone(),
+        last_block.saturating_add(1),
+        total_size,
+        clear_gen,
+        client.clone(),
+        url.clone(),
+        headers.clone(),
+    );
+
+    let downstream_status = if partial_response {
+        StatusCode::PARTIAL_CONTENT
+    } else {
+        StatusCode::OK
+    };
+    let mut builder = Response::builder()
+        .status(downstream_status)
+        .header(header::CONTENT_TYPE, content_type)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, range_len.to_string())
+        .header(header::CACHE_CONTROL, "no-store");
+    if downstream_status == StatusCode::PARTIAL_CONTENT {
+        builder = builder.header(
+            header::CONTENT_RANGE,
+            format!("bytes {start}-{end}/{total_size}"),
+        );
+    }
+
+    let first_start = first_block.saturating_mul(DISK_BLOCK_SIZE);
+    let first_end = first_start.saturating_add(first_data.len() as u64);
+    let first_seg_s = start.max(first_start);
+    let first_seg_e = stop_exclusive.min(first_end);
+    let first_slice = if first_seg_e > first_seg_s {
+        let s = usize::try_from(first_seg_s.saturating_sub(first_start)).unwrap_or(0);
+        let e = usize::try_from(first_seg_e.saturating_sub(first_start))
+            .unwrap_or(first_data.len())
+            .min(first_data.len());
+        first_data.slice(s..e)
+    } else {
+        Bytes::new()
+    };
+
+    if first_block == last_block {
+        metrics
+            .bytes_served
+            .fetch_add(first_slice.len() as u64, Ordering::Relaxed);
+        drop(pin);
+        return builder
+            .body(Body::from(first_slice))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    }
+
+    let slots = disk_cache.effective_pipeline_depth(HTTP_PREFETCH_SLOTS);
+    let (tx, rx) = mpsc::channel::<std::result::Result<Bytes, std::io::Error>>(slots);
+    tokio::spawn(async move {
+        if !first_slice.is_empty() {
+            let n = first_slice.len() as u64;
+            if tx.send(Ok(first_slice)).await.is_err() {
+                return;
+            }
+            metrics.bytes_served.fetch_add(n, Ordering::Relaxed);
+        }
+        for block_idx in (first_block + 1)..=last_block {
+            if tx.is_closed() {
+                break;
+            }
+            pin.set_cursor_block(block_idx);
+            match fetch_http_disk_block(
+                &disk_cache,
+                &key_hash,
+                block_idx,
+                total_size,
+                clear_gen,
+                &client,
+                &url,
+                &headers,
+            )
+            .await
+            {
+                Ok(block) => {
+                    populate_l1_from_disk_block(
+                        &block_cache,
+                        &l1_key,
+                        block_idx,
+                        &block,
+                        total_size,
+                        start,
+                        range_len,
+                    );
+                    let b_start = block_idx.saturating_mul(DISK_BLOCK_SIZE);
+                    let b_end = b_start.saturating_add(block.len() as u64);
+                    let seg_s = start.max(b_start);
+                    let seg_e = stop_exclusive.min(b_end);
+                    if seg_e <= seg_s {
+                        break;
+                    }
+                    let ls = usize::try_from(seg_s.saturating_sub(b_start)).unwrap_or(0);
+                    let le = usize::try_from(seg_e.saturating_sub(b_start))
+                        .unwrap_or(block.len())
+                        .min(block.len());
+                    let slice = block.slice(ls..le);
+                    let n = slice.len() as u64;
+                    if tx.send(Ok(slice)).await.is_err() {
+                        break;
+                    }
+                    metrics.bytes_served.fetch_add(n, Ordering::Relaxed);
+                }
+                Err(UpstreamBlockError::Status(status)) => {
+                    metrics.read_errors.fetch_add(1, Ordering::Relaxed);
+                    let _ = tx
+                        .send(Err(std::io::Error::other(format!(
+                            "upstream HTTP block failed with status {status}"
+                        ))))
+                        .await;
+                    break;
+                }
+                Err(UpstreamBlockError::Io(err)) => {
+                    metrics.read_errors.fetch_add(1, Ordering::Relaxed);
+                    let _ = tx.send(Err(err)).await;
+                    break;
+                }
+            }
+        }
+        drop(pin);
+    });
+
+    let stream = futures_util::stream::unfold((rx, guard), |(mut rx, guard)| async move {
+        rx.recv().await.map(|item| (item, (rx, guard)))
+    });
+    builder
+        .body(Body::from_stream(stream))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
@@ -307,9 +688,11 @@ pub(super) fn http_range_continuation_body(
     first_is_full_ok: bool,
     start: u64,
     eff_end: u64,
+    prefetch_slots: usize,
     guard: ActiveStreamGuard,
 ) -> Body {
-    let (tx, rx) = mpsc::channel::<std::result::Result<Bytes, std::io::Error>>(HTTP_PREFETCH_SLOTS);
+    let (tx, rx) =
+        mpsc::channel::<std::result::Result<Bytes, std::io::Error>>(prefetch_slots.max(1));
     tokio::spawn(async move {
         let stop_exclusive = eff_end.saturating_add(1);
         let mut cursor = start;

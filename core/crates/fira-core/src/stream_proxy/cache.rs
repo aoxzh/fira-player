@@ -66,7 +66,7 @@ pub(super) fn is_hot_cache_offset(
 pub(super) fn try_serve_cached_range(
     block_cache: &BlockCache,
     metrics: &ProxyMetrics,
-    token: &str,
+    cache_key: &str,
     start: u64,
     end: u64,
     content_len: u64,
@@ -78,7 +78,7 @@ pub(super) fn try_serve_cached_range(
     let last_block = end / CACHE_BLOCK_SIZE;
 
     if first_block == last_block {
-        let block = block_cache.get(&(token.to_string(), first_block))?;
+        let block = block_cache.get(&(cache_key.to_string(), first_block))?;
         let block_start = first_block.saturating_mul(CACHE_BLOCK_SIZE);
         let slice_start = usize::try_from(start.saturating_sub(block_start)).ok()?;
         let take = usize::try_from(content_len).ok()?;
@@ -96,7 +96,7 @@ pub(super) fn try_serve_cached_range(
         usize::try_from(last_block.saturating_sub(first_block).saturating_add(1)).ok()?;
     let mut hits: Vec<Bytes> = Vec::with_capacity(num_blocks);
     for b in first_block..=last_block {
-        let block = block_cache.get(&(token.to_string(), b))?;
+        let block = block_cache.get(&(cache_key.to_string(), b))?;
         hits.push(block);
     }
 
@@ -130,4 +130,32 @@ pub(super) fn try_serve_cached_range(
         .bytes_served
         .fetch_add(total_len as u64, Ordering::Relaxed);
     Some(out.freeze())
+}
+
+/// 将 1 MiB 持久化磁盘块切分为对齐的 256 KiB 热块并回填 L1 `moka` 内存缓存（仅覆盖热区偏移）。
+pub(super) fn populate_l1_from_disk_block(
+    block_cache: &BlockCache,
+    l1_key: &str,
+    disk_block_idx: u64,
+    disk_data: &Bytes,
+    total_size: u64,
+    req_start: u64,
+    range_len: u64,
+) {
+    let base_offset = disk_block_idx.saturating_mul(super::disk_cache::DISK_BLOCK_SIZE);
+    let mut pos = 0usize;
+    while pos < disk_data.len() {
+        let abs_offset = base_offset.saturating_add(pos as u64);
+        let ram_block_idx = abs_offset / CACHE_BLOCK_SIZE;
+        let expected_end = abs_offset.saturating_add(CACHE_BLOCK_SIZE).min(total_size);
+        let expected_len = usize::try_from(expected_end.saturating_sub(abs_offset)).unwrap_or(0);
+        if expected_len == 0 || pos.saturating_add(expected_len) > disk_data.len() {
+            break;
+        }
+        if is_hot_cache_offset(abs_offset, req_start, total_size, range_len) {
+            let slice = disk_data.slice(pos..pos + expected_len);
+            block_cache.insert((l1_key.to_string(), ram_block_idx), slice);
+        }
+        pos = pos.saturating_add(expected_len);
+    }
 }

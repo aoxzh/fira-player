@@ -13,13 +13,14 @@
 
 use crate::{
     batch_actions, cast, custom_libraries, lan_push, lan_sync, offline, playback_diagnostics,
-    plugins, scrobbler, source_diagnose, stats_rpc, subtitles_danmaku, sync_engine, video_playlist,
-    yt_download, FiraCore, PlaybackQualityRequest, CMD_PROFILE_SET_BLOCKED_SOURCES_PREFIX,
-    CMD_PURGE_ORPHANS, CMD_RESCAN_ALL_SOURCES, CMD_RESCAN_SOURCE, CMD_RESET_ALL_DATA,
-    CMD_RESULT_PURGE_ORPHANS, CMD_RESULT_RESCAN_ALL_SOURCES, CMD_RESULT_RESCAN_SOURCE,
-    CMD_SCAN_CANCEL, QUERY_MEDIA_EXTERNAL_IDS_PREFIX, QUERY_MEDIA_OVERLAY_PREFIX,
-    QUERY_PLAYBACK_INFO_PREFIX, QUERY_PLAYBACK_RENEGOTIATE_PREFIX,
-    QUERY_PROFILE_BLOCKED_SOURCES_PREFIX,
+    plugins, scrobbler, source_diagnose, stats_rpc, stream_proxy, subtitles_danmaku, sync_engine,
+    video_playlist, yt_download, DiskCacheConfigPatch, FiraCore, PlaybackQualityRequest,
+    CMD_PROFILE_SET_BLOCKED_SOURCES_PREFIX, CMD_PURGE_ORPHANS, CMD_RESCAN_ALL_SOURCES,
+    CMD_RESCAN_SOURCE, CMD_RESET_ALL_DATA, CMD_RESULT_PURGE_ORPHANS, CMD_RESULT_RESCAN_ALL_SOURCES,
+    CMD_RESULT_RESCAN_SOURCE, CMD_SCAN_CANCEL, QUERY_MEDIA_EXTERNAL_IDS_PREFIX,
+    QUERY_MEDIA_OVERLAY_PREFIX, QUERY_PLAYBACK_INFO_PREFIX, QUERY_PLAYBACK_RENEGOTIATE_PREFIX,
+    QUERY_PROFILE_BLOCKED_SOURCES_PREFIX, SETTING_PLAYBACK_CACHE_CELLULAR_CAP_MB,
+    SETTING_PLAYBACK_CACHE_ENABLED, SETTING_PLAYBACK_CACHE_MAX_GB,
 };
 use fira_types::{ErrorCode, FiraError, MediaItemId, Result, SourceId};
 use serde::{Deserialize, Serialize};
@@ -40,8 +41,35 @@ pub const RPC_CMD_RESULT_PREFIX: &str = "__fira_cmd_result__:";
 pub const QUERY_PLAYBACK_DELIVERY_CONTEXT_PREFIX: &str =
     "__fira_query__:playback:delivery_context:";
 
+/// Zero-FRB query prefix returning matching persons JSON (`__fira_query__:library:search_persons:<json>`).
+pub const QUERY_LIBRARY_SEARCH_PERSONS_PREFIX: &str = "__fira_query__:library:search_persons:";
+
 /// Zero-FRB command triggering network-aware offline download queue reconciliation.
 pub const CMD_OFFLINE_RECONCILE_NETWORK: &str = "__fira_cmd__:offline:reconcile_network";
+
+#[derive(Debug, Deserialize)]
+struct SearchPersonsRequestDto {
+    query: String,
+    #[serde(default)]
+    limit: Option<usize>,
+    #[serde(default)]
+    profile_id: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CacheClearRequestDto {
+    #[serde(default)]
+    req_id: Option<String>,
+    #[serde(default)]
+    include_pinned: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct CacheSetMeteredRequestDto {
+    metered: bool,
+    #[serde(default)]
+    reset_counters: bool,
+}
 
 const fn default_rpc_schema_version() -> u32 {
     RPC_SCHEMA_VERSION
@@ -252,6 +280,10 @@ pub enum PlaybackQuery {
     },
     /// Server-side transcode/quality renegotiation (`__fira_query__:playback:renegotiate:<json>`).
     RenegotiateQuality(PlaybackQualityRequest),
+    /// Live L1 + L2 persistent disk block cache stats (`__fira_query__:playback:cache_stats`).
+    CacheStats,
+    /// Persistent disk block cache configuration (`__fira_query__:playback:cache_config`).
+    CacheConfig,
 }
 
 /// Typed mutating commands in the `playback` domain.
@@ -268,6 +300,25 @@ pub enum PlaybackCommand {
         uri: String,
         /// Optional playback position in milliseconds.
         position_ms: Option<u64>,
+    },
+    /// Patch persistent disk cache config and persist SQLite keys (`__fira_cmd__:playback:cache_set_config`).
+    CacheSetConfig {
+        /// Partial cache configuration patch.
+        patch: DiskCacheConfigPatch,
+    },
+    /// Clear RAM and disk playback caches (`__fira_cmd__:playback:cache_clear`).
+    CacheClear {
+        /// Optional request identifier for result lookup suffix.
+        req_id: Option<String>,
+        /// Whether to remove actively pinned stream directories too.
+        include_pinned: bool,
+    },
+    /// Toggle metered/cellular prefetch budgeting (`__fira_cmd__:playback:cache_set_metered`).
+    CacheSetMetered {
+        /// Whether metered mode is active.
+        metered: bool,
+        /// Whether to reset metered byte counters.
+        reset_counters: bool,
     },
 }
 
@@ -312,6 +363,15 @@ pub enum LibraryQuery {
     ItemsFiltered {
         /// Full raw query key.
         raw_key: String,
+    },
+    /// Search multiple persons (`__fira_query__:library:search_persons:<json>`).
+    SearchPersons {
+        /// Search query text.
+        query: String,
+        /// Optional max result count (default `12`, clamped to `1..=50`).
+        limit: Option<usize>,
+        /// Optional profile ID override (defaults to active profile).
+        profile_id: Option<i64>,
     },
     /// Query custom libraries (`list`, `items`, `genres`).
     CustomLibraries {
@@ -639,6 +699,11 @@ pub enum RpcResultQuery {
         /// Full raw result key.
         raw_key: String,
     },
+    /// Playback disk cache clear result (`__fira_cmd_result__:playback:cache_clear[:<req_id>]`).
+    PlaybackCacheClear {
+        /// Full raw result key.
+        raw_key: String,
+    },
 }
 
 /// Unified typed query parsed from `__fira_query__:*` or in-memory `__fira_cmd_result__:*`.
@@ -798,6 +863,13 @@ impl RpcQuery {
         }
         if key.starts_with(batch_actions::CMD_RESULT_LIBRARY_BATCH_PREFIX) {
             return Some(RpcResultQuery::LibraryBatch {
+                raw_key: key.to_string(),
+            });
+        }
+        if key == stream_proxy::CMD_RESULT_PLAYBACK_CACHE_CLEAR
+            || key.starts_with(stream_proxy::CMD_RESULT_PLAYBACK_CACHE_CLEAR_PREFIX)
+        {
+            return Some(RpcResultQuery::PlaybackCacheClear {
                 raw_key: key.to_string(),
             });
         }
@@ -966,6 +1038,12 @@ impl RpcQuery {
                 ))
             }
             "playback" => {
+                if key == stream_proxy::QUERY_PLAYBACK_CACHE_STATS {
+                    return Ok(Self::Playback(PlaybackQuery::CacheStats));
+                }
+                if key == stream_proxy::QUERY_PLAYBACK_CACHE_CONFIG {
+                    return Ok(Self::Playback(PlaybackQuery::CacheConfig));
+                }
                 if let Some(arg) =
                     key.strip_prefix(playback_diagnostics::QUERY_PLAYBACK_PROXY_STATS_PREFIX)
                 {
@@ -1042,6 +1120,20 @@ impl RpcQuery {
                 raw_key: key.to_string(),
             })),
             "library" => {
+                if let Some(json_arg) = key.strip_prefix(QUERY_LIBRARY_SEARCH_PERSONS_PREFIX) {
+                    let req: SearchPersonsRequestDto =
+                        serde_json::from_str(json_arg).map_err(|e| {
+                            RpcErrorDto::new(
+                                RpcErrorCode::InvalidPayload,
+                                format!("invalid library search_persons request json: {e}"),
+                            )
+                        })?;
+                    return Ok(Self::Library(LibraryQuery::SearchPersons {
+                        query: req.query,
+                        limit: req.limit,
+                        profile_id: req.profile_id,
+                    }));
+                }
                 if key.starts_with(custom_libraries::QUERY_LIBRARY_ITEMS_FILTERED_PREFIX) {
                     Ok(Self::Library(LibraryQuery::ItemsFiltered {
                         raw_key: key.to_string(),
@@ -1182,6 +1274,66 @@ impl RpcCommand {
                     return Ok(Self::Playback(PlaybackCommand::StopSession {
                         uri,
                         position_ms,
+                    }));
+                }
+                if key == stream_proxy::CMD_PLAYBACK_CACHE_SET_CONFIG {
+                    let patch: DiskCacheConfigPatch =
+                        serde_json::from_str(value.trim()).map_err(|e| {
+                            RpcErrorDto::new(
+                                RpcErrorCode::InvalidPayload,
+                                format!("invalid playback cache_set_config json: {e}"),
+                            )
+                        })?;
+                    return Ok(Self::Playback(PlaybackCommand::CacheSetConfig { patch }));
+                }
+                if key == stream_proxy::CMD_PLAYBACK_CACHE_CLEAR {
+                    let trimmed = value.trim();
+                    let (req_id, include_pinned) = if trimmed.is_empty() {
+                        (None, false)
+                    } else if trimmed.starts_with('{') {
+                        let parsed: CacheClearRequestDto =
+                            serde_json::from_str(trimmed).map_err(|e| {
+                                RpcErrorDto::new(
+                                    RpcErrorCode::InvalidPayload,
+                                    format!("invalid playback cache_clear json: {e}"),
+                                )
+                            })?;
+                        (parsed.req_id, parsed.include_pinned)
+                    } else {
+                        return Err(RpcErrorDto::new(
+                            RpcErrorCode::InvalidPayload,
+                            "playback cache_clear payload must be empty or JSON object",
+                        ));
+                    };
+                    return Ok(Self::Playback(PlaybackCommand::CacheClear {
+                        req_id,
+                        include_pinned,
+                    }));
+                }
+                if key == stream_proxy::CMD_PLAYBACK_CACHE_SET_METERED {
+                    let trimmed = value.trim();
+                    let (metered, reset_counters) = if trimmed.starts_with('{') {
+                        let parsed: CacheSetMeteredRequestDto = serde_json::from_str(trimmed)
+                            .map_err(|e| {
+                                RpcErrorDto::new(
+                                    RpcErrorCode::InvalidPayload,
+                                    format!("invalid playback cache_set_metered json: {e}"),
+                                )
+                            })?;
+                        (parsed.metered, parsed.reset_counters)
+                    } else if trimmed.eq_ignore_ascii_case("true") || trimmed == "1" {
+                        (true, false)
+                    } else if trimmed.eq_ignore_ascii_case("false") || trimmed == "0" {
+                        (false, false)
+                    } else {
+                        return Err(RpcErrorDto::new(
+                            RpcErrorCode::InvalidPayload,
+                            format!("invalid playback cache_set_metered payload: {value}"),
+                        ));
+                    };
+                    return Ok(Self::Playback(PlaybackCommand::CacheSetMetered {
+                        metered,
+                        reset_counters,
                     }));
                 }
                 Err(RpcErrorDto::new(
@@ -1442,6 +1594,18 @@ impl FiraCore {
                 })?;
                 Ok(Some(json))
             }
+            PlaybackQuery::CacheStats => {
+                let snap = self.proxy.disk_cache_stats();
+                let json = serde_json::to_string(&snap)
+                    .map_err(|e| FiraError::internal(format!("encode disk cache stats: {e}")))?;
+                Ok(Some(json))
+            }
+            PlaybackQuery::CacheConfig => {
+                let snap = self.proxy.disk_cache_config();
+                let json = serde_json::to_string(&snap)
+                    .map_err(|e| FiraError::internal(format!("encode disk cache config: {e}")))?;
+                Ok(Some(json))
+            }
         }
     }
 
@@ -1481,6 +1645,18 @@ impl FiraCore {
             LibraryQuery::ItemsFiltered { raw_key } | LibraryQuery::CustomLibraries { raw_key } => {
                 self.try_handle_setting_query(&raw_key).await
             }
+            LibraryQuery::SearchPersons {
+                query,
+                limit,
+                profile_id,
+            } => {
+                let items = self
+                    .search_persons_for_profile(&query, limit.unwrap_or(12), profile_id)
+                    .await?;
+                let encoded = serde_json::to_string(&items)
+                    .map_err(|e| FiraError::internal(format!("encode search_persons: {e}")))?;
+                Ok(Some(encoded))
+            }
             LibraryQuery::Bookmarks { raw_key } => self.try_handle_bookmarks_query(&raw_key).await,
             LibraryQuery::StatsDetailed { raw_key }
             | LibraryQuery::SettingListPrefix { raw_key } => {
@@ -1508,6 +1684,14 @@ impl FiraCore {
             | RpcResultQuery::LibraryBatch { raw_key } => {
                 self.try_handle_setting_query(&raw_key).await
             }
+            RpcResultQuery::PlaybackCacheClear { raw_key } => {
+                let val = self
+                    .rpc_results
+                    .lock()
+                    .ok()
+                    .and_then(|mut map| map.remove(&raw_key));
+                Ok(val)
+            }
         }
     }
 
@@ -1523,6 +1707,65 @@ impl FiraCore {
                     let _ = self.proxy.release_stream_url(&uri);
                     self.spawn_stop_transcode_session_for_uri(&uri, position_ms);
                 }
+                Ok(())
+            }
+            RpcCommand::Playback(PlaybackCommand::CacheSetConfig { patch }) => {
+                let snap = self.proxy.apply_disk_cache_config(&patch).await;
+                if patch.enabled.is_some() {
+                    self.library
+                        .set_setting(
+                            SETTING_PLAYBACK_CACHE_ENABLED.to_string(),
+                            if snap.enabled { "true" } else { "false" }.to_string(),
+                        )
+                        .await?;
+                }
+                if patch.max_gb.is_some() || patch.max_bytes.is_some() {
+                    self.library
+                        .set_setting(
+                            SETTING_PLAYBACK_CACHE_MAX_GB.to_string(),
+                            snap.max_gb.to_string(),
+                        )
+                        .await?;
+                }
+                if patch.cellular_cap_mb.is_some() || patch.cellular_cap_bytes.is_some() {
+                    self.library
+                        .set_setting(
+                            SETTING_PLAYBACK_CACHE_CELLULAR_CAP_MB.to_string(),
+                            snap.cellular_cap_mb.to_string(),
+                        )
+                        .await?;
+                }
+                Ok(())
+            }
+            RpcCommand::Playback(PlaybackCommand::CacheClear {
+                req_id,
+                include_pinned,
+            }) => {
+                let report = self.proxy.clear_disk_cache(include_pinned).await;
+                let encoded = serde_json::to_string(&report)
+                    .map_err(|e| FiraError::internal(format!("encode cache clear report: {e}")))?;
+                let result_key = req_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|id| {
+                        format!(
+                            "{}{}",
+                            stream_proxy::CMD_RESULT_PLAYBACK_CACHE_CLEAR_PREFIX,
+                            id
+                        )
+                    })
+                    .unwrap_or_else(|| stream_proxy::CMD_RESULT_PLAYBACK_CACHE_CLEAR.to_string());
+                if let Ok(mut map) = self.rpc_results.lock() {
+                    map.insert(result_key, encoded);
+                }
+                Ok(())
+            }
+            RpcCommand::Playback(PlaybackCommand::CacheSetMetered {
+                metered,
+                reset_counters,
+            }) => {
+                self.proxy.set_disk_cache_metered(metered, reset_counters);
                 Ok(())
             }
             RpcCommand::Offline(cmd) => self.execute_offline_command(cmd).await,
@@ -1785,5 +2028,196 @@ mod tests {
         let roundtrip: RpcEnvelope<()> =
             serde_json::from_str(&serde_json::to_string(&err_env).unwrap()).unwrap();
         assert_eq!(roundtrip, err_env);
+    }
+
+    #[test]
+    fn parses_disk_cache_and_search_persons_rpcs() {
+        assert_eq!(
+            RpcQuery::parse_strict(stream_proxy::QUERY_PLAYBACK_CACHE_STATS).unwrap(),
+            RpcQuery::Playback(PlaybackQuery::CacheStats)
+        );
+        assert_eq!(
+            RpcQuery::parse_strict(stream_proxy::QUERY_PLAYBACK_CACHE_CONFIG).unwrap(),
+            RpcQuery::Playback(PlaybackQuery::CacheConfig)
+        );
+        assert_eq!(
+            RpcQuery::parse_strict(stream_proxy::CMD_RESULT_PLAYBACK_CACHE_CLEAR).unwrap(),
+            RpcQuery::Result(RpcResultQuery::PlaybackCacheClear {
+                raw_key: stream_proxy::CMD_RESULT_PLAYBACK_CACHE_CLEAR.to_string(),
+            })
+        );
+        assert_eq!(
+            RpcQuery::parse_strict("__fira_cmd_result__:playback:cache_clear:r7").unwrap(),
+            RpcQuery::Result(RpcResultQuery::PlaybackCacheClear {
+                raw_key: "__fira_cmd_result__:playback:cache_clear:r7".to_string(),
+            })
+        );
+        assert_eq!(
+            RpcQuery::parse_strict(
+                r#"__fira_query__:library:search_persons:{"query":"Nolan","limit":8,"profile_id":2}"#,
+            )
+            .unwrap(),
+            RpcQuery::Library(LibraryQuery::SearchPersons {
+                query: "Nolan".to_string(),
+                limit: Some(8),
+                profile_id: Some(2),
+            })
+        );
+        assert_eq!(
+            RpcQuery::parse_strict("__fira_query__:library:search_persons:{bad")
+                .unwrap_err()
+                .code,
+            RpcErrorCode::InvalidPayload
+        );
+        assert_eq!(
+            RpcCommand::parse_strict(
+                stream_proxy::CMD_PLAYBACK_CACHE_SET_METERED,
+                r#"{"metered":true,"reset_counters":true}"#,
+            )
+            .unwrap(),
+            RpcCommand::Playback(PlaybackCommand::CacheSetMetered {
+                metered: true,
+                reset_counters: true,
+            })
+        );
+        assert_eq!(
+            RpcCommand::parse_strict(stream_proxy::CMD_PLAYBACK_CACHE_SET_METERED, "false")
+                .unwrap(),
+            RpcCommand::Playback(PlaybackCommand::CacheSetMetered {
+                metered: false,
+                reset_counters: false,
+            })
+        );
+        assert_eq!(
+            RpcCommand::parse_strict(
+                stream_proxy::CMD_PLAYBACK_CACHE_CLEAR,
+                r#"{"req_id":"r7","include_pinned":true}"#,
+            )
+            .unwrap(),
+            RpcCommand::Playback(PlaybackCommand::CacheClear {
+                req_id: Some("r7".to_string()),
+                include_pinned: true,
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn cache_rpcs_and_reset_all_data_sync_with_disk_cache_and_sqlite() {
+        let dir = std::env::temp_dir().join(format!("fira_rpc_cache_{}", uuid::Uuid::new_v4()));
+        let core = FiraCore::open(&dir, None).await.unwrap();
+
+        let cfg_raw = core
+            .get_setting(stream_proxy::QUERY_PLAYBACK_CACHE_CONFIG.to_string())
+            .await
+            .unwrap()
+            .unwrap();
+        let cfg: stream_proxy::DiskCacheConfigSnapshot = serde_json::from_str(&cfg_raw).unwrap();
+        assert!(cfg.enabled);
+        assert_eq!(cfg.max_gb, 2);
+        assert_eq!(cfg.cellular_cap_mb, 50);
+        assert_eq!(cfg.quota_options_gb, vec![1, 2, 5, 10, 20]);
+
+        core.set_setting(
+            stream_proxy::CMD_PLAYBACK_CACHE_SET_CONFIG.to_string(),
+            r#"{"enabled":true,"max_gb":5,"cellular_cap_mb":100,"metered_active":true}"#
+                .to_string(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            core.get_setting(SETTING_PLAYBACK_CACHE_MAX_GB.to_string())
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("5")
+        );
+        assert_eq!(
+            core.get_setting(SETTING_PLAYBACK_CACHE_CELLULAR_CAP_MB.to_string())
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("100")
+        );
+
+        let stats_raw = core
+            .get_setting(stream_proxy::QUERY_PLAYBACK_CACHE_STATS.to_string())
+            .await
+            .unwrap()
+            .unwrap();
+        let stats: stream_proxy::DiskCacheStatsSnapshot = serde_json::from_str(&stats_raw).unwrap();
+        assert!(stats.metered_active);
+        assert_eq!(stats.max_gb, 5);
+        assert_eq!(stats.cellular_cap_mb, 100);
+
+        // Seed a file inside playback_cache via proxy, clear with req_id, verify result.
+        let src_dir = dir.join("media");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::write(
+            src_dir.join("seed.mkv"),
+            vec![0x33u8; stream_proxy::DISK_BLOCK_SIZE as usize],
+        )
+        .unwrap();
+        let vfs = std::sync::Arc::new(fira_vfs::LocalVfs::new(&src_dir).unwrap());
+        let url = core
+            .proxy
+            .register_video_cached(
+                vfs,
+                fira_vfs::VfsPath::parse("seed.mkv").unwrap(),
+                Some(stream_proxy::DISK_BLOCK_SIZE),
+                Some("vfs:s1:/seed.mkv:1048576:1".to_string()),
+            )
+            .await
+            .unwrap();
+        let _ = reqwest::Client::new()
+            .get(&url)
+            .header(reqwest::header::RANGE, "bytes=0-1048575")
+            .send()
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        assert!(core.proxy.disk_cache_stats().used_bytes >= stream_proxy::DISK_BLOCK_SIZE);
+
+        core.set_setting(
+            stream_proxy::CMD_PLAYBACK_CACHE_CLEAR.to_string(),
+            r#"{"req_id":"c1","include_pinned":true}"#.to_string(),
+        )
+        .await
+        .unwrap();
+        let clear_raw = core
+            .get_setting("__fira_cmd_result__:playback:cache_clear:c1".to_string())
+            .await
+            .unwrap()
+            .unwrap();
+        let clear_report: stream_proxy::DiskCacheClearReport =
+            serde_json::from_str(&clear_raw).unwrap();
+        assert_eq!(clear_report.freed_bytes, stream_proxy::DISK_BLOCK_SIZE);
+        assert_eq!(clear_report.removed_blocks, 1);
+
+        // Populate again and verify reset_all_data wipes playback_cache/.
+        let _ = reqwest::Client::new()
+            .get(&url)
+            .header(reqwest::header::RANGE, "bytes=0-1048575")
+            .send()
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        assert!(core.proxy.disk_cache_stats().used_bytes >= stream_proxy::DISK_BLOCK_SIZE);
+        core.reset_all_data().await.unwrap();
+        assert_eq!(core.proxy.disk_cache_stats().used_bytes, 0);
+        assert_eq!(core.proxy.disk_cache_stats().block_count, 0);
+
+        // Verify search_persons RPC returns [] on empty query.
+        let empty_raw = core
+            .get_setting(r#"__fira_query__:library:search_persons:{"query":"   "}"#.to_string())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(empty_raw, "[]");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

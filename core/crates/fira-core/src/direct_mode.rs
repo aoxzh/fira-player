@@ -2070,13 +2070,21 @@ impl FiraCore {
                         .register_upstream_hls_with_tls(neg.url, neg.headers, insecure_tls)
                         .await?
                 } else {
+                    let cache_key = (file_size > 0).then(|| {
+                        format!(
+                            "srv:s{}:{remote_id}:{}:{file_size}",
+                            source_id.0,
+                            neg.media_source_id.as_deref().unwrap_or("")
+                        )
+                    });
                     self.proxy
-                        .register_upstream_video_with_tls(
+                        .register_upstream_video_with_tls_cached(
                             neg.url,
                             neg.headers,
                             (file_size > 0).then_some(file_size),
                             Some(format!("video.{eff_c}")),
                             insecure_tls,
+                            cache_key,
                         )
                         .await?
                 };
@@ -2102,14 +2110,17 @@ impl FiraCore {
                 } else {
                     container.clone()
                 };
+                let cache_key = (file_size > 0)
+                    .then(|| format!("srv:s{}:{remote_id}::{file_size}", source_id.0));
                 let stream_url = self
                     .proxy
-                    .register_upstream_video_with_tls(
+                    .register_upstream_video_with_tls_cached(
                         u,
                         h,
                         (file_size > 0).then_some(file_size),
                         Some(format!("video.{eff_c}")),
                         insecure_tls,
+                        cache_key,
                     )
                     .await?;
                 (
@@ -3676,14 +3687,17 @@ impl FiraCore {
             container
         };
         let headers = plex_headers(token);
+        let cache_key =
+            (size_bytes > 0).then(|| format!("srv:s{}:{remote_id}::{size_bytes}", source_id.0));
         let uri = self
             .proxy
-            .register_upstream_video_with_tls(
+            .register_upstream_video_with_tls_cached(
                 stream_upstream,
                 headers.clone(),
                 (size_bytes > 0).then_some(size_bytes),
                 Some(format!("video.{eff_container}")),
                 insecure_tls,
+                cache_key,
             )
             .await?;
 

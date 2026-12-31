@@ -133,6 +133,27 @@ pub struct PersonDetail {
     pub credits: Vec<PersonCreditItem>,
 }
 
+/// 多演职员检索命中条目（供全局搜索人物区块直接消费）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonSearchItem {
+    /// 人物主键 ID。
+    pub id: i64,
+    /// 姓名。
+    pub name: String,
+    /// 原名（可选）。
+    pub original_name: Option<String>,
+    /// TMDB 人物 ID（可选）。
+    pub tmdb_id: Option<i64>,
+    /// 头像路径（可选）。
+    pub profile_image_path: Option<String>,
+    /// 去重且按主次排序的职别列表。
+    pub roles: Vec<CreditRole>,
+    /// 主要职别（排序首位，可选）。
+    pub primary_role: Option<CreditRole>,
+    /// 当前档案可见的关联影视作品数（仅顶层电影/剧集/其他且非 NSFW）。
+    pub media_count: u32,
+}
+
 /// 资料库类型标签及其关联影片数量。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GenreCount {
@@ -758,6 +779,51 @@ pub(crate) fn upsert_item_genres_tx(
     Ok(saved)
 }
 
+fn escape_sql_like(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '\\' | '%' | '_' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn credit_role_rank(role: CreditRole) -> u8 {
+    match role {
+        CreditRole::Director => 0,
+        CreditRole::Actor => 1,
+        CreditRole::Writer => 2,
+        CreditRole::Producer => 3,
+        CreditRole::Studio => 4,
+        CreditRole::Crew => 5,
+    }
+}
+
+fn parse_sorted_roles(csv: Option<&str>) -> Vec<CreditRole> {
+    let Some(raw) = csv else {
+        return Vec::new();
+    };
+    let mut seen = HashSet::new();
+    let mut roles = Vec::new();
+    for part in raw.split(',') {
+        let trimmed = part.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let role = CreditRole::parse(trimmed);
+        if seen.insert(role) {
+            roles.push(role);
+        }
+    }
+    roles.sort_by_key(|r| credit_role_rank(*r));
+    roles
+}
+
 fn query_item_credits(conn: &Connection, item_id: i64) -> Result<Vec<ItemCredit>> {
     let mut stmt = conn
         .prepare(
@@ -899,6 +965,268 @@ impl Library {
             )
             .optional()
             .db()
+        })
+        .await
+    }
+
+    /// 按关键字模糊检索多位演职员（简繁 OpenCC 归一、原名匹配、字面转义 `LIKE` 排序并遵守家庭档案门禁）。
+    pub async fn search_persons_for_profile(
+        &self,
+        query: &str,
+        limit: usize,
+        profile_id: Option<i64>,
+    ) -> Result<Vec<PersonSearchItem>> {
+        let norm = norm_key(query);
+        let raw_lower = query.trim().to_lowercase();
+        if norm.is_empty() && raw_lower.is_empty() {
+            return Ok(Vec::new());
+        }
+        let eff_limit = limit.clamp(1, 50);
+        let esc_norm = escape_sql_like(&norm);
+        let esc_raw = escape_sql_like(&raw_lower);
+        let norm_prefix = format!("{esc_norm}%");
+        let norm_contains = format!("%{esc_norm}%");
+        let raw_contains = format!("%{esc_raw}%");
+        let raw_prefix = format!("{esc_raw}%");
+
+        self.read(move |conn| {
+            let profile = match profile_id {
+                Some(pid) => Some(load_profile_by_id(conn, pid)?),
+                None => None,
+            };
+            let needs_filter = profile
+                .as_ref()
+                .is_some_and(UserProfile::has_item_restrictions);
+
+            if !needs_filter {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT
+                            p.id, p.name, p.original_name, p.tmdb_id, p.profile_image_path,
+                            COUNT(DISTINCT mi.id) AS media_count,
+                            GROUP_CONCAT(DISTINCT mc.role) AS roles_csv,
+                            CASE
+                                WHEN p.norm_name = ?1
+                                     OR LOWER(COALESCE(p.original_name, '')) = ?1
+                                     OR LOWER(COALESCE(p.original_name, '')) = ?6
+                                THEN 0
+                                WHEN p.norm_name LIKE ?2 ESCAPE '\\'
+                                     OR LOWER(COALESCE(p.original_name, '')) LIKE ?2 ESCAPE '\\'
+                                     OR LOWER(COALESCE(p.original_name, '')) LIKE ?7 ESCAPE '\\'
+                                THEN 1
+                                ELSE 2
+                            END AS match_rank
+                         FROM person p
+                         INNER JOIN media_credit mc ON mc.person_id = p.id
+                         INNER JOIN media_item mi ON mi.id = mc.item_id
+                         WHERE (
+                             p.norm_name LIKE ?3 ESCAPE '\\'
+                             OR LOWER(p.name) LIKE ?4 ESCAPE '\\'
+                             OR LOWER(COALESCE(p.original_name, '')) LIKE ?4 ESCAPE '\\'
+                         )
+                           AND mi.kind IN ('movie', 'series', 'other')
+                           AND mi.parent_id IS NULL
+                           AND COALESCE(mi.extra_type, '') = ''
+                           AND mi.is_nsfw = 0
+                         GROUP BY p.id
+                         HAVING media_count > 0
+                         ORDER BY
+                             match_rank ASC,
+                             media_count DESC,
+                             CASE WHEN p.profile_image_path IS NOT NULL AND p.profile_image_path != '' THEN 0 ELSE 1 END ASC,
+                             p.name COLLATE NOCASE ASC,
+                             p.id ASC
+                         LIMIT ?5",
+                    )
+                    .db()?;
+                let rows = stmt
+                    .query_map(
+                        params![
+                            norm,
+                            norm_prefix,
+                            norm_contains,
+                            raw_contains,
+                            eff_limit as i64,
+                            raw_lower,
+                            raw_prefix,
+                        ],
+                        |r| {
+                            let roles_csv: Option<String> = r.get(6)?;
+                            Ok((
+                                r.get::<_, i64>(0)?,
+                                r.get::<_, String>(1)?,
+                                r.get::<_, Option<String>>(2)?,
+                                r.get::<_, Option<i64>>(3)?,
+                                r.get::<_, Option<String>>(4)?,
+                                r.get::<_, i64>(5)?.max(0) as u32,
+                                roles_csv,
+                            ))
+                        },
+                    )
+                    .db()?;
+                let mut out = Vec::new();
+                for row in rows {
+                    let (id, name, original_name, tmdb_id, profile_image_path, media_count, csv) =
+                        row.db()?;
+                    let roles = parse_sorted_roles(csv.as_deref());
+                    let primary_role = roles.first().copied();
+                    out.push(PersonSearchItem {
+                        id,
+                        name,
+                        original_name,
+                        tmdb_id,
+                        profile_image_path,
+                        roles,
+                        primary_role,
+                        media_count,
+                    });
+                }
+                return Ok(out);
+            }
+
+            let Some(prof) = profile.as_ref() else {
+                return Ok(Vec::new());
+            };
+            let mut stmt = conn
+                .prepare(
+                    "SELECT
+                        p.id, p.name, p.original_name, p.tmdb_id, p.profile_image_path,
+                        CASE
+                            WHEN p.norm_name = ?1
+                                 OR LOWER(COALESCE(p.original_name, '')) = ?1
+                                 OR LOWER(COALESCE(p.original_name, '')) = ?5
+                            THEN 0
+                            WHEN p.norm_name LIKE ?2 ESCAPE '\\'
+                                 OR LOWER(COALESCE(p.original_name, '')) LIKE ?2 ESCAPE '\\'
+                                 OR LOWER(COALESCE(p.original_name, '')) LIKE ?6 ESCAPE '\\'
+                            THEN 1
+                            ELSE 2
+                        END AS match_rank,
+                        mi.id, mi.parent_id, COALESCE(mi.overlay_json, ''), mc.role
+                     FROM person p
+                     INNER JOIN media_credit mc ON mc.person_id = p.id
+                     INNER JOIN media_item mi ON mi.id = mc.item_id
+                     WHERE (
+                         p.norm_name LIKE ?3 ESCAPE '\\'
+                         OR LOWER(p.name) LIKE ?4 ESCAPE '\\'
+                         OR LOWER(COALESCE(p.original_name, '')) LIKE ?4 ESCAPE '\\'
+                     )
+                       AND mi.kind IN ('movie', 'series', 'other')
+                       AND mi.parent_id IS NULL
+                       AND COALESCE(mi.extra_type, '') = ''
+                       AND mi.is_nsfw = 0",
+                )
+                .db()?;
+            let rows = stmt
+                .query_map(
+                    params![
+                        norm,
+                        norm_prefix,
+                        norm_contains,
+                        raw_contains,
+                        raw_lower,
+                        raw_prefix,
+                    ],
+                    |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, Option<String>>(2)?,
+                            r.get::<_, Option<i64>>(3)?,
+                            r.get::<_, Option<String>>(4)?,
+                            r.get::<_, i32>(5)?,
+                            r.get::<_, i64>(6)?,
+                            r.get::<_, Option<i64>>(7)?,
+                            r.get::<_, String>(8)?,
+                            r.get::<_, String>(9)?,
+                        ))
+                    },
+                )
+                .db()?;
+
+            struct PersonAgg {
+                id: i64,
+                name: String,
+                original_name: Option<String>,
+                tmdb_id: Option<i64>,
+                profile_image_path: Option<String>,
+                match_rank: i32,
+                item_ids: HashSet<i64>,
+                roles: HashSet<CreditRole>,
+            }
+            let mut aggs: BTreeMap<i64, PersonAgg> = BTreeMap::new();
+            for row in rows {
+                let (
+                    pid,
+                    name,
+                    original_name,
+                    tmdb_id,
+                    profile_image_path,
+                    match_rank,
+                    item_id,
+                    parent_id,
+                    overlay_json,
+                    role_raw,
+                ) = row.db()?;
+                if !item_allowed_for_profile_in_db(conn, prof, item_id, parent_id, &overlay_json)? {
+                    continue;
+                }
+                let entry = aggs.entry(pid).or_insert_with(|| PersonAgg {
+                    id: pid,
+                    name,
+                    original_name,
+                    tmdb_id,
+                    profile_image_path,
+                    match_rank,
+                    item_ids: HashSet::new(),
+                    roles: HashSet::new(),
+                });
+                entry.match_rank = entry.match_rank.min(match_rank);
+                entry.item_ids.insert(item_id);
+                entry.roles.insert(CreditRole::parse(&role_raw));
+            }
+
+            let mut ranked: Vec<(i32, u32, u8, String, PersonSearchItem)> = aggs
+                .into_values()
+                .filter(|a| !a.item_ids.is_empty())
+                .map(|a| {
+                    let mut roles: Vec<CreditRole> = a.roles.into_iter().collect();
+                    roles.sort_by_key(|r| credit_role_rank(*r));
+                    let primary_role = roles.first().copied();
+                    let has_avatar = if a
+                        .profile_image_path
+                        .as_deref()
+                        .is_some_and(|p| !p.is_empty())
+                    {
+                        0u8
+                    } else {
+                        1u8
+                    };
+                    let media_count = a.item_ids.len() as u32;
+                    let sort_name = a.name.to_lowercase();
+                    let item = PersonSearchItem {
+                        id: a.id,
+                        name: a.name,
+                        original_name: a.original_name,
+                        tmdb_id: a.tmdb_id,
+                        profile_image_path: a.profile_image_path,
+                        roles,
+                        primary_role,
+                        media_count,
+                    };
+                    (a.match_rank, media_count, has_avatar, sort_name, item)
+                })
+                .collect();
+
+            ranked.sort_by(|a, b| {
+                a.0.cmp(&b.0)
+                    .then_with(|| b.1.cmp(&a.1))
+                    .then_with(|| a.2.cmp(&b.2))
+                    .then_with(|| a.3.cmp(&b.3))
+                    .then_with(|| a.4.id.cmp(&b.4.id))
+            });
+            ranked.truncate(eff_limit);
+            Ok(ranked.into_iter().map(|(_, _, _, _, item)| item).collect())
         })
         .await
     }
@@ -2242,6 +2570,295 @@ mod tests {
             .expect("locked");
         assert_eq!(locked.len(), 1);
         assert_eq!(locked[0].id, locked_id);
+
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[tokio::test]
+    async fn search_persons_ranks_escapes_opencc_and_enforces_profile_restrictions() {
+        let db_path = temp_db("search_persons");
+        let lib = Library::open(&db_path).expect("open db");
+        let src_open = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Open".into(),
+                addresses: vec!["/open".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .expect("open source");
+        let src_blocked = lib
+            .add_source(SourceConfig {
+                id: None,
+                kind: SourceKind::Local,
+                name: "Blocked".into(),
+                addresses: vec!["/blocked".into()],
+                root_path: String::new(),
+                credential_ref: None,
+                options: BTreeMap::new(),
+                enabled: true,
+                allow_insecure_tls: false,
+            })
+            .await
+            .expect("blocked source");
+
+        let mk_movie = |path: &str, title: &str| ScannedVideo {
+            path: VfsPath::parse(path).expect("path"),
+            size: 1024,
+            mtime_ms: 1000,
+            parsed: parse_video_filename(path, None),
+            nfo: Some(ParsedNfo {
+                title: Some(title.into()),
+                ..ParsedNfo::default()
+            }),
+            series_nfo: None,
+            season_nfo: None,
+            probe: None,
+            external_subtitles: vec![],
+            sidecar_poster: None,
+            sidecar_backdrop: None,
+            sidecar_clearlogo: None,
+            sidecar_episode_thumb: None,
+            sidecar_season_poster: None,
+        };
+
+        let _ = lib
+            .ingest_scanned_videos(
+                src_open,
+                vec![
+                    mk_movie("m1.mkv", "Movie One"),
+                    mk_movie("m2.mkv", "Movie Two"),
+                ],
+            )
+            .await
+            .expect("ingest open");
+        let _ = lib
+            .ingest_scanned_videos(src_blocked, vec![mk_movie("b1.mkv", "Blocked Movie")])
+            .await
+            .expect("ingest blocked");
+
+        let items = lib
+            .list_items_filtered(LibraryFilter::default())
+            .await
+            .expect("list items");
+        let m1 = items.iter().find(|i| i.title == "Movie One").unwrap().id;
+        let m2 = items.iter().find(|i| i.title == "Movie Two").unwrap().id;
+        let b1 = items
+            .iter()
+            .find(|i| i.title == "Blocked Movie")
+            .unwrap()
+            .id;
+
+        // Mark m2 as R-rated and create an NSFW item + episode-only item.
+        lib.write(move |conn| {
+            conn.execute(
+                "UPDATE media_item SET overlay_json = '{\"content_rating\":\"R\"}' WHERE id = ?1",
+                params![m2.0],
+            )
+            .db()?;
+            conn.execute(
+                "INSERT INTO media_item (uid, kind, title, sort_title, is_nsfw, added_at, updated_at)
+                 VALUES ('nsfw-item', 'movie', 'Adult', 'adult', 1, 100, 100)",
+                [],
+            )
+            .db()?;
+            conn.execute(
+                "INSERT INTO media_item (uid, kind, parent_id, title, sort_title, is_nsfw, added_at, updated_at)
+                 VALUES ('ep-only', 'episode', ?1, 'Ep1', 'ep1', 0, 100, 100)",
+                params![m1.0],
+            )
+            .db()?;
+            Ok(())
+        })
+        .await
+        .expect("seed ratings");
+
+        let (nsfw_id, ep_id): (i64, i64) = lib
+            .read(|conn| {
+                let n = conn
+                    .query_row(
+                        "SELECT id FROM media_item WHERE uid = 'nsfw-item'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .db()?;
+                let e = conn
+                    .query_row("SELECT id FROM media_item WHERE uid = 'ep-only'", [], |r| {
+                        r.get(0)
+                    })
+                    .db()?;
+                Ok((n, e))
+            })
+            .await
+            .expect("lookup ids");
+
+        let credit =
+            |name: &str, orig: Option<&str>, img: Option<&str>, role: CreditRole| CreditInput {
+                name: name.into(),
+                original_name: orig.map(str::to_string),
+                tmdb_id: None,
+                biography: None,
+                profile_image_path: img.map(str::to_string),
+                role,
+                character_name: None,
+                position: 0,
+            };
+
+        // Exact > Prefix > Substring ranking for "nolan".
+        lib.upsert_item_credits(
+            m1,
+            vec![
+                credit("Nolan", Some("Nolan"), None, CreditRole::Actor),
+                credit("Nolan Jr", None, Some("/a.jpg"), CreditRole::Director),
+                credit(
+                    "Christopher Nolan",
+                    Some("Christopher Nolan"),
+                    Some("/c.jpg"),
+                    CreditRole::Director,
+                ),
+                credit(
+                    "周星驰",
+                    Some("Stephen Chow"),
+                    Some("/s.jpg"),
+                    CreditRole::Actor,
+                ),
+                credit("Literal 100%_\\Name", None, None, CreditRole::Crew),
+            ],
+        )
+        .await
+        .unwrap();
+        lib.upsert_item_credits(
+            m2,
+            vec![
+                credit(
+                    "Christopher Nolan",
+                    Some("Christopher Nolan"),
+                    Some("/c.jpg"),
+                    CreditRole::Writer,
+                ),
+                credit("Adults Only Star", None, None, CreditRole::Actor),
+            ],
+        )
+        .await
+        .unwrap();
+        lib.upsert_item_credits(
+            b1,
+            vec![credit("Blocked Source Star", None, None, CreditRole::Actor)],
+        )
+        .await
+        .unwrap();
+        lib.upsert_item_credits(
+            MediaItemId(nsfw_id),
+            vec![credit("NSFW Only Star", None, None, CreditRole::Actor)],
+        )
+        .await
+        .unwrap();
+        lib.upsert_item_credits(
+            MediaItemId(ep_id),
+            vec![credit("Episode Only Star", None, None, CreditRole::Actor)],
+        )
+        .await
+        .unwrap();
+
+        // Empty query -> []
+        assert!(lib
+            .search_persons_for_profile("   ", 12, None)
+            .await
+            .unwrap()
+            .is_empty());
+
+        // Ranking: exact ("Nolan") -> prefix ("Nolan Jr") -> substring ("Christopher Nolan")
+        let nolan = lib
+            .search_persons_for_profile("nolan", 12, None)
+            .await
+            .unwrap();
+        let names: Vec<&str> = nolan.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, vec!["Nolan", "Nolan Jr", "Christopher Nolan"]);
+        assert_eq!(nolan[2].media_count, 2);
+        assert_eq!(nolan[2].primary_role, Some(CreditRole::Director));
+        assert_eq!(
+            nolan[2].roles,
+            vec![CreditRole::Director, CreditRole::Writer]
+        );
+
+        // OpenCC Traditional query matches Simplified norm_name.
+        let trad = lib
+            .search_persons_for_profile("周星馳", 12, None)
+            .await
+            .unwrap();
+        assert_eq!(trad.len(), 1);
+        assert_eq!(trad[0].name, "周星驰");
+
+        // Original name match.
+        let orig = lib
+            .search_persons_for_profile("stephen chow", 12, None)
+            .await
+            .unwrap();
+        assert_eq!(orig.len(), 1);
+        assert_eq!(orig[0].name, "周星驰");
+
+        // SQL wildcards %, _, \ treated literally.
+        let lit = lib
+            .search_persons_for_profile("100%_\\", 12, None)
+            .await
+            .unwrap();
+        assert_eq!(lit.len(), 1);
+        assert_eq!(lit[0].name, "Literal 100%_\\Name");
+        assert!(
+            lib.search_persons_for_profile("%", 12, None)
+                .await
+                .unwrap()
+                .len()
+                == 1
+        );
+
+        // NSFW-only and episode-only persons excluded even without profile restriction.
+        assert!(lib
+            .search_persons_for_profile("NSFW Only", 12, None)
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(lib
+            .search_persons_for_profile("Episode Only", 12, None)
+            .await
+            .unwrap()
+            .is_empty());
+
+        // Restricted Kids profile excludes R-only and blocked-source persons and adjusts media_count.
+        let kids = lib
+            .create_profile(crate::CreateProfileInput {
+                name: "Kids".into(),
+                avatar_color: Some("#22AA66".into()),
+                is_kids: true,
+                max_rating: Some("PG".into()),
+                pin: None,
+            })
+            .await
+            .unwrap();
+        lib.set_profile_blocked_sources(kids.id, vec![src_blocked.0])
+            .await
+            .unwrap();
+        assert!(lib
+            .search_persons_for_profile("Adults Only", 12, Some(kids.id))
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(lib
+            .search_persons_for_profile("Blocked Source", 12, Some(kids.id))
+            .await
+            .unwrap()
+            .is_empty());
+        let kids_nolan = lib
+            .search_persons_for_profile("Christopher Nolan", 12, Some(kids.id))
+            .await
+            .unwrap();
+        assert_eq!(kids_nolan.len(), 1);
+        assert_eq!(kids_nolan[0].media_count, 1);
 
         let _ = std::fs::remove_file(&db_path);
     }

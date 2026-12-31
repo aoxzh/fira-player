@@ -96,8 +96,8 @@ pub use fira_library::{
     ManualMetadataOverride, MediaItemDetail, MediaVersionEntry, NsfwFacetCount, NsfwFacets,
     NsfwItemMetadata, NsfwLibraryFilter, NsfwMediaItem, NsfwMetadataUpdate, NsfwSortBy,
     OfflineDownloadRecord, OfflineStatus, OrphanPurgeReport, PersonCreditItem, PersonDetail,
-    ProfileWatchProgress, SaveProfileProgressInput, SmartCollectionRules, SourceRecord,
-    UpdateProfileInput, UserProfile, VideoBookmark, ViewingStats, WatchedStateFilter,
+    PersonSearchItem, ProfileWatchProgress, SaveProfileProgressInput, SmartCollectionRules,
+    SourceRecord, UpdateProfileInput, UserProfile, VideoBookmark, ViewingStats, WatchedStateFilter,
     DEFAULT_OWNER_PROFILE_UID, WATCHED_THRESHOLD_PERCENT,
 };
 pub use stats_rpc::{CMD_SETTING_DELETE, CMD_STATS_REMOVE_HISTORY, QUERY_STATS_DETAILED_PREFIX};
@@ -180,7 +180,8 @@ pub use plugins::{
 pub use rpc_registry::{
     LibraryCommand, LibraryQuery, OfflineCommand, OfflineQuery, PlaybackCommand, PlaybackQuery,
     RpcCommand, RpcEnvelope, RpcErrorCode, RpcErrorDto, RpcQuery, RpcResultQuery,
-    CMD_OFFLINE_RECONCILE_NETWORK, QUERY_PLAYBACK_DELIVERY_CONTEXT_PREFIX, RPC_SCHEMA_VERSION,
+    CMD_OFFLINE_RECONCILE_NETWORK, QUERY_LIBRARY_SEARCH_PERSONS_PREFIX,
+    QUERY_PLAYBACK_DELIVERY_CONTEXT_PREFIX, RPC_SCHEMA_VERSION,
 };
 pub(crate) use scan_service::scan_selected_paths_with_report;
 pub use scan_service::{FullScanStats, RescanAllReport, ScanProgressSnapshot};
@@ -198,7 +199,16 @@ pub(crate) use source_service::{is_media_server, join_local_path, validate_sourc
 pub use speed_test::{
     SourceSpeedTestReport, DEFAULT_SPEED_TEST_SAMPLE_BYTES, MAX_SPEED_TEST_SAMPLE_BYTES,
 };
-pub use stream_proxy::LoopbackStreamProxy;
+pub use stream_proxy::{
+    DiskBlockCache, DiskCacheClearReport, DiskCacheConfigPatch, DiskCacheConfigSnapshot,
+    DiskCacheStatsSnapshot, LoopbackStreamProxy, CMD_PLAYBACK_CACHE_CLEAR,
+    CMD_PLAYBACK_CACHE_SET_CONFIG, CMD_PLAYBACK_CACHE_SET_METERED, CMD_RESULT_PLAYBACK_CACHE_CLEAR,
+    CMD_RESULT_PLAYBACK_CACHE_CLEAR_PREFIX, DEFAULT_CACHE_MAX_BYTES, DEFAULT_CACHE_MAX_GB,
+    DEFAULT_CELLULAR_CAP_BYTES, DEFAULT_CELLULAR_CAP_MB, DISK_BLOCK_SIZE, MAX_CACHE_MAX_BYTES,
+    MAX_CELLULAR_CAP_BYTES, MIN_CACHE_MAX_BYTES, QUERY_PLAYBACK_CACHE_CONFIG,
+    QUERY_PLAYBACK_CACHE_STATS, QUOTA_OPTIONS_GB, SETTING_PLAYBACK_CACHE_CELLULAR_CAP_MB,
+    SETTING_PLAYBACK_CACHE_ENABLED, SETTING_PLAYBACK_CACHE_MAX_GB,
+};
 pub use subtitles_danmaku::{
     BilingualTranslationOutcome, BilingualTranslationRequest, DanmakuFetchResult,
     DirectTrickplayFrame, LoadedTrickplay, NfoWriteReport, OnlineSubtitleDownloadResult,
@@ -374,7 +384,8 @@ impl FiraCore {
         fira_vfs::sftp::set_known_hosts_path(data_dir.join("ssh_known_hosts"));
         let db_path = data_dir.join("fira-library.sqlite");
         let library = Library::open(&db_path)?;
-        let proxy = LoopbackStreamProxy::start().await?;
+        let proxy =
+            LoopbackStreamProxy::start_with_cache_dir(data_dir.join("playback_cache")).await?;
         let (events, _) = broadcast::channel(256);
         let (enrich_progress, _) = broadcast::channel(256);
         let device_id = library.local_device_id().await?;
@@ -456,6 +467,8 @@ impl FiraCore {
             bangumi_episode_cache: Arc::new(RwLock::new(HashMap::new())),
             playback_streams: Arc::new(RwLock::new(HashMap::new())),
         };
+        // 从 SQLite 恢复持久化磁盘块缓存设置与计费网络状态。
+        core.hydrate_disk_cache_settings().await;
         // 启动前先把上次崩溃/强退遗留的 `Downloading` / `Queued` 离线任务状态收口为 `Paused`，释放残留锁。
         if let Err(err) = core.reconcile_interrupted_downloads().await {
             tracing::warn!(
@@ -514,10 +527,105 @@ impl FiraCore {
             return self.execute_rpc_command(command).await;
         }
         let is_offline_net_key = key == SETTING_OFFLINE_WIFI_ONLY || key == SETTING_NETWORK_METERED;
-        self.library.set_setting(key, value).await?;
+        let is_cache_key = key == SETTING_PLAYBACK_CACHE_ENABLED
+            || key == SETTING_PLAYBACK_CACHE_MAX_GB
+            || key == SETTING_PLAYBACK_CACHE_CELLULAR_CAP_MB;
+        let is_metered_key = key == SETTING_NETWORK_METERED;
+        self.library.set_setting(key.clone(), value.clone()).await?;
+        if is_cache_key {
+            self.sync_disk_cache_setting(&key, &value).await;
+        }
+        if is_metered_key {
+            self.sync_proxy_metered_from_env_and_setting().await;
+        }
         if is_offline_net_key {
             self.reconcile_offline_downloads_for_network().await;
         }
         Ok(())
+    }
+
+    async fn hydrate_disk_cache_settings(&self) {
+        let enabled = self
+            .library
+            .get_setting(SETTING_PLAYBACK_CACHE_ENABLED.to_string())
+            .await
+            .ok()
+            .flatten()
+            .map(|v| parse_bool_setting(&v, true))
+            .unwrap_or(true);
+        let max_gb = self
+            .library
+            .get_setting(SETTING_PLAYBACK_CACHE_MAX_GB.to_string())
+            .await
+            .ok()
+            .flatten()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(DEFAULT_CACHE_MAX_GB);
+        let cellular_cap_mb = self
+            .library
+            .get_setting(SETTING_PLAYBACK_CACHE_CELLULAR_CAP_MB.to_string())
+            .await
+            .ok()
+            .flatten()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(DEFAULT_CELLULAR_CAP_MB);
+        let metered = self
+            .library
+            .get_setting(SETTING_NETWORK_METERED.to_string())
+            .await
+            .ok()
+            .flatten()
+            .map(|v| parse_bool_setting(&v, false))
+            .unwrap_or(false);
+        let patch = DiskCacheConfigPatch {
+            enabled: Some(enabled),
+            max_gb: Some(max_gb),
+            max_bytes: None,
+            cellular_cap_mb: Some(cellular_cap_mb),
+            cellular_cap_bytes: None,
+            metered_active: Some(metered),
+            reset_metered_counters: None,
+        };
+        let _ = self.proxy.apply_disk_cache_config(&patch).await;
+    }
+
+    async fn sync_disk_cache_setting(&self, key: &str, value: &str) {
+        let patch = match key {
+            SETTING_PLAYBACK_CACHE_ENABLED => DiskCacheConfigPatch {
+                enabled: Some(parse_bool_setting(value, true)),
+                ..Default::default()
+            },
+            SETTING_PLAYBACK_CACHE_MAX_GB => {
+                let Some(max_gb) = value.trim().parse::<u64>().ok() else {
+                    return;
+                };
+                DiskCacheConfigPatch {
+                    max_gb: Some(max_gb),
+                    ..Default::default()
+                }
+            }
+            SETTING_PLAYBACK_CACHE_CELLULAR_CAP_MB => {
+                let Some(mb) = value.trim().parse::<u64>().ok() else {
+                    return;
+                };
+                DiskCacheConfigPatch {
+                    cellular_cap_mb: Some(mb),
+                    ..Default::default()
+                }
+            }
+            _ => return,
+        };
+        let _ = self.proxy.apply_disk_cache_config(&patch).await;
+    }
+}
+
+fn parse_bool_setting(raw: &str, default_val: bool) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.eq_ignore_ascii_case("true") || trimmed == "1" {
+        true
+    } else if trimmed.eq_ignore_ascii_case("false") || trimmed == "0" {
+        false
+    } else {
+        default_val
     }
 }

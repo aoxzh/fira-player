@@ -5,6 +5,11 @@
 //! Bounded LRU token registry, active-stream pinning guards, diagnostics, and stream registration.
 
 use super::cache::{BlockCache, CACHE_MAX_BYTES};
+use super::disk_cache::{
+    hash_cache_key, DiskBlockCache, DiskCacheClearReport, DiskCacheConfigPatch,
+    DiskCacheConfigSnapshot, DiskCacheStatsSnapshot, DEFAULT_CACHE_MAX_BYTES, DEFAULT_CACHE_MAX_GB,
+    DEFAULT_CELLULAR_CAP_BYTES, DEFAULT_CELLULAR_CAP_MB, DISK_BLOCK_SIZE, QUOTA_OPTIONS_GB,
+};
 use super::hls::{looks_like_hls_url, HlsSubUrlTable};
 use super::subtitle::{
     fetch_upstream_text_subtitle_utf8, is_text_subtitle_filename, MAX_TRANSCODE_SUBTITLE_BYTES,
@@ -112,21 +117,45 @@ pub(super) struct RegisteredStream {
     pub(super) backing: StreamBacking,
     pub(super) size: u64,
     pub(super) content_type: &'static str,
+    pub(super) cache_key_hash: Option<String>,
     pub(super) created_at: Instant,
     last_accessed_seq: Arc<AtomicU64>,
     active_refs: Arc<AtomicUsize>,
 }
 
 impl RegisteredStream {
-    pub(super) fn new(backing: StreamBacking, size: u64, content_type: &'static str) -> Self {
+    pub(super) fn with_cache_key(
+        backing: StreamBacking,
+        size: u64,
+        content_type: &'static str,
+        cache_key: Option<String>,
+    ) -> Self {
+        let eligible = size > 0
+            && !matches!(
+                backing,
+                StreamBacking::Hls { .. } | StreamBacking::Memory { .. }
+            );
+        let cache_key_hash = if eligible {
+            cache_key
+                .map(|k| k.trim().to_string())
+                .filter(|k| !k.is_empty())
+                .map(|k| hash_cache_key(&k))
+        } else {
+            None
+        };
         Self {
             backing,
             size,
             content_type,
+            cache_key_hash,
             created_at: Instant::now(),
             last_accessed_seq: Arc::new(AtomicU64::new(0)),
             active_refs: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    pub(super) fn l1_cache_key<'a>(&'a self, token: &'a str) -> &'a str {
+        self.cache_key_hash.as_deref().unwrap_or(token)
     }
 
     pub(super) fn is_pinned(&self) -> bool {
@@ -263,6 +292,7 @@ pub(super) struct ProxyState {
     pub(super) sub_tokens: Arc<Mutex<TokenTable>>,
     pub(super) image_tokens: Arc<Mutex<TokenTable>>,
     pub(super) block_cache: BlockCache,
+    pub(super) disk_cache: Option<Arc<DiskBlockCache>>,
     pub(super) metrics: Arc<ProxyMetrics>,
     pub(super) rng: Arc<SystemRandom>,
     pub(super) http_no_redirect: reqwest::Client,
@@ -441,12 +471,105 @@ impl LoopbackStreamProxy {
         }
     }
 
+    /// Returns the attached persistent disk block cache, if configured.
+    pub fn disk_cache(&self) -> Option<&Arc<DiskBlockCache>> {
+        self.state.disk_cache.as_ref()
+    }
+
+    /// Returns a combined L1 RAM + L2 persistent disk cache diagnostics snapshot.
+    pub fn disk_cache_stats(&self) -> DiskCacheStatsSnapshot {
+        self.state.block_cache.run_pending_tasks();
+        let ram_weighted_bytes = self.state.block_cache.weighted_size();
+        if let Some(ref dc) = self.state.disk_cache {
+            return dc.stats_snapshot(ram_weighted_bytes, CACHE_MAX_BYTES);
+        }
+        DiskCacheStatsSnapshot {
+            enabled: false,
+            max_bytes: DEFAULT_CACHE_MAX_BYTES,
+            max_gb: DEFAULT_CACHE_MAX_GB,
+            used_bytes: 0,
+            entry_count: 0,
+            block_count: 0,
+            block_size_bytes: DISK_BLOCK_SIZE,
+            disk_hits: 0,
+            disk_misses: 0,
+            disk_hit_rate_pct: 0.0,
+            ram_weighted_bytes,
+            ram_capacity_bytes: CACHE_MAX_BYTES,
+            evicted_blocks: 0,
+            evicted_bytes: 0,
+            integrity_failures: 0,
+            metered_active: false,
+            cellular_cap_bytes: DEFAULT_CELLULAR_CAP_BYTES,
+            cellular_cap_mb: DEFAULT_CELLULAR_CAP_MB,
+            metered_prefetch_bytes_used: 0,
+            metered_direct_bytes_used: 0,
+            cellular_cap_reached: false,
+            cache_dir: String::new(),
+        }
+    }
+
+    /// Returns the current persistent disk cache configuration snapshot.
+    pub fn disk_cache_config(&self) -> DiskCacheConfigSnapshot {
+        if let Some(ref dc) = self.state.disk_cache {
+            return dc.config_snapshot();
+        }
+        DiskCacheConfigSnapshot {
+            enabled: false,
+            max_bytes: DEFAULT_CACHE_MAX_BYTES,
+            max_gb: DEFAULT_CACHE_MAX_GB,
+            cellular_cap_bytes: DEFAULT_CELLULAR_CAP_BYTES,
+            cellular_cap_mb: DEFAULT_CELLULAR_CAP_MB,
+            metered_active: false,
+            quota_options_gb: QUOTA_OPTIONS_GB.to_vec(),
+        }
+    }
+
+    /// Applies a partial configuration patch to the persistent disk cache.
+    pub async fn apply_disk_cache_config(
+        &self,
+        patch: &DiskCacheConfigPatch,
+    ) -> DiskCacheConfigSnapshot {
+        if let Some(ref dc) = self.state.disk_cache {
+            return dc.apply_config_patch(patch).await;
+        }
+        self.disk_cache_config()
+    }
+
+    /// Updates metered/cellular prefetch budget mode on the persistent disk cache.
+    pub fn set_disk_cache_metered(&self, metered: bool, reset_counters: bool) {
+        if let Some(ref dc) = self.state.disk_cache {
+            dc.set_metered(metered, reset_counters);
+        }
+    }
+
+    /// Clears L1 RAM cache and L2 persistent disk cache entries.
+    pub async fn clear_disk_cache(&self, include_pinned: bool) -> DiskCacheClearReport {
+        self.state.block_cache.invalidate_all();
+        self.state.block_cache.run_pending_tasks();
+        if let Some(ref dc) = self.state.disk_cache {
+            return dc.clear(include_pinned).await;
+        }
+        DiskCacheClearReport::default()
+    }
+
     /// 为指定 VFS 视频文件签发回环播放地址。
     pub async fn register_video(
         &self,
         vfs: Arc<dyn Vfs>,
         path: VfsPath,
         size_hint: Option<u64>,
+    ) -> Result<String> {
+        self.register_video_cached(vfs, path, size_hint, None).await
+    }
+
+    /// 为指定 VFS 视频文件签发回环播放地址并绑定跨会话稳定缓存键（`None` 时仅走 L1/L3）。
+    pub async fn register_video_cached(
+        &self,
+        vfs: Arc<dyn Vfs>,
+        path: VfsPath,
+        size_hint: Option<u64>,
+        cache_key: Option<String>,
     ) -> Result<String> {
         let size = match size_hint {
             Some(s) if s > 0 => s,
@@ -462,6 +585,7 @@ impl LoopbackStreamProxy {
                 size,
                 content_type,
                 file_name: &file_name,
+                cache_key,
             },
         )
     }
@@ -474,6 +598,18 @@ impl LoopbackStreamProxy {
         vfs: Arc<dyn Vfs>,
         segments: Vec<(VfsPath, Option<u64>)>,
         file_name: Option<String>,
+    ) -> Result<String> {
+        self.register_concat_video_cached(vfs, segments, file_name, None)
+            .await
+    }
+
+    /// 为多片段 VFS 视频签发无缝回环播放地址并绑定跨会话稳定缓存键。
+    pub async fn register_concat_video_cached(
+        &self,
+        vfs: Arc<dyn Vfs>,
+        segments: Vec<(VfsPath, Option<u64>)>,
+        file_name: Option<String>,
+        cache_key: Option<String>,
     ) -> Result<String> {
         if segments.is_empty() {
             return Err(FiraError::invalid(
@@ -513,6 +649,7 @@ impl LoopbackStreamProxy {
                 size: offset,
                 content_type,
                 file_name: &name,
+                cache_key,
             },
         )
     }
@@ -557,6 +694,7 @@ impl LoopbackStreamProxy {
             size: effective_size,
             content_type,
             file_name: &file_name,
+            cache_key: None,
         })
     }
 
@@ -571,8 +709,10 @@ impl LoopbackStreamProxy {
         size_hint: Option<u64>,
         file_name: Option<String>,
     ) -> Result<String> {
-        self.register_upstream_video_with_tls(url, headers, size_hint, file_name, false)
-            .await
+        self.register_upstream_video_with_tls_cached(
+            url, headers, size_hint, file_name, false, None,
+        )
+        .await
     }
 
     /// 为上游 HTTP 媒体流签发回环播放地址，并显式控制是否允许自签名/无效 HTTPS TLS 证书。
@@ -583,6 +723,27 @@ impl LoopbackStreamProxy {
         size_hint: Option<u64>,
         file_name: Option<String>,
         allow_insecure_tls: bool,
+    ) -> Result<String> {
+        self.register_upstream_video_with_tls_cached(
+            url,
+            headers,
+            size_hint,
+            file_name,
+            allow_insecure_tls,
+            None,
+        )
+        .await
+    }
+
+    /// 为上游 HTTP 媒体流签发回环播放地址，支持 TLS 开关与跨会话稳定持久化缓存键。
+    pub async fn register_upstream_video_with_tls_cached(
+        &self,
+        url: String,
+        headers: Vec<(String, String)>,
+        size_hint: Option<u64>,
+        file_name: Option<String>,
+        allow_insecure_tls: bool,
+        cache_key: Option<String>,
     ) -> Result<String> {
         let client = self.state.client_no_redirect(allow_insecure_tls)?;
         let size = match size_hint {
@@ -607,6 +768,7 @@ impl LoopbackStreamProxy {
                 size,
                 content_type,
                 file_name: &name,
+                cache_key,
             },
         )
     }
@@ -670,6 +832,7 @@ impl LoopbackStreamProxy {
             size: effective_size,
             content_type,
             file_name: &name,
+            cache_key: None,
         })
     }
 
@@ -699,6 +862,7 @@ impl LoopbackStreamProxy {
             size: 0,
             content_type,
             file_name: &name,
+            cache_key: None,
         })
     }
 
@@ -711,6 +875,7 @@ impl LoopbackStreamProxy {
             size,
             content_type,
             file_name,
+            cache_key: None,
         })
     }
 
@@ -724,6 +889,7 @@ impl LoopbackStreamProxy {
             size,
             content_type,
             file_name: &file_name,
+            cache_key: None,
         })
     }
 
@@ -776,6 +942,7 @@ impl LoopbackStreamProxy {
                 size: 0,
                 content_type: "application/vnd.apple.mpegurl; charset=utf-8",
                 file_name: "index.m3u8",
+                cache_key: None,
             },
         )
     }
@@ -820,6 +987,7 @@ impl LoopbackStreamProxy {
                     size: 0,
                     content_type: "application/vnd.apple.mpegurl; charset=utf-8",
                     file_name: &file_name,
+                    cache_key: None,
                 },
             );
         }
@@ -840,6 +1008,7 @@ impl LoopbackStreamProxy {
                 size,
                 content_type,
                 file_name: &file_name,
+                cache_key: None,
             },
         )
     }
@@ -854,7 +1023,12 @@ impl LoopbackStreamProxy {
                 .map_err(|_| FiraError::internal("stream proxy token map poisoned"))?;
             let evicted = table.insert_bounded(
                 token.clone(),
-                RegisteredStream::new(spec.backing.clone(), spec.size, spec.content_type),
+                RegisteredStream::with_cache_key(
+                    spec.backing.clone(),
+                    spec.size,
+                    spec.content_type,
+                    spec.cache_key.clone(),
+                ),
             );
             if evicted > 0 {
                 self.state
@@ -883,7 +1057,12 @@ impl LoopbackStreamProxy {
                 .map_err(|_| FiraError::internal("stream proxy subtitle token map poisoned"))?;
             let _ = table.insert_bounded(
                 token.clone(),
-                RegisteredStream::new(spec.backing.clone(), spec.size, spec.content_type),
+                RegisteredStream::with_cache_key(
+                    spec.backing.clone(),
+                    spec.size,
+                    spec.content_type,
+                    None,
+                ),
             );
         }
         let encoded_name = percent_encoding::utf8_percent_encode(
@@ -906,7 +1085,12 @@ impl LoopbackStreamProxy {
                 .map_err(|_| FiraError::internal("stream proxy image token map poisoned"))?;
             let _ = table.insert_bounded(
                 token.clone(),
-                RegisteredStream::new(spec.backing.clone(), spec.size, spec.content_type),
+                RegisteredStream::with_cache_key(
+                    spec.backing.clone(),
+                    spec.size,
+                    spec.content_type,
+                    None,
+                ),
             );
         }
         let encoded_name = percent_encoding::utf8_percent_encode(
@@ -951,6 +1135,7 @@ pub(super) struct TokenSpec<'a> {
     pub(super) size: u64,
     pub(super) content_type: &'static str,
     pub(super) file_name: &'a str,
+    pub(super) cache_key: Option<String>,
 }
 
 pub(super) fn random_sub_key(rng: &SystemRandom) -> Result<[u8; 16]> {
