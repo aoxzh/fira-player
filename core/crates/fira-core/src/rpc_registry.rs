@@ -14,7 +14,7 @@
 use crate::{
     batch_actions, cast, custom_libraries, lan_push, lan_sync, offline, playback_diagnostics,
     plugins, scrobbler, source_diagnose, stats_rpc, subtitles_danmaku, sync_engine, video_playlist,
-    FiraCore, PlaybackQualityRequest, CMD_PROFILE_SET_BLOCKED_SOURCES_PREFIX, CMD_PURGE_ORPHANS,
+    yt_download, FiraCore, PlaybackQualityRequest, CMD_PROFILE_SET_BLOCKED_SOURCES_PREFIX, CMD_PURGE_ORPHANS,
     CMD_RESCAN_ALL_SOURCES, CMD_RESCAN_SOURCE, CMD_RESET_ALL_DATA, CMD_RESULT_PURGE_ORPHANS,
     CMD_RESULT_RESCAN_ALL_SOURCES, CMD_RESULT_RESCAN_SOURCE, CMD_SCAN_CANCEL,
     QUERY_MEDIA_EXTERNAL_IDS_PREFIX, QUERY_MEDIA_OVERLAY_PREFIX, QUERY_PLAYBACK_INFO_PREFIX,
@@ -470,6 +470,27 @@ pub enum PluginCommand {
     },
 }
 
+/// Typed read-only queries in the `yt_download` optional plugin domain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum YtDownloadQuery {
+    /// Query `yt-download` environment, binary/ffmpeg status, and config (`__fira_query__:yt_download:status`).
+    Status,
+    /// Query persisted `yt-download` tasks (`__fira_query__:yt_download:list`).
+    List,
+}
+
+/// Typed mutating / async commands in the `yt_download` optional plugin domain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum YtDownloadCommand {
+    /// Delegated `yt_download` command (`__fira_cmd__:yt_download:*`).
+    Delegated {
+        /// Command key.
+        key: String,
+        /// JSON command payload.
+        payload: String,
+    },
+}
+
 /// Typed read-only queries in the `discover` domain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiscoverQuery {
@@ -592,6 +613,11 @@ pub enum RpcResultQuery {
         /// Full raw result key.
         raw_key: String,
     },
+    /// Optional `yt-download` plugin command result (`__fira_cmd_result__:yt_download:<req_id>`).
+    YtDownload {
+        /// Full raw result key.
+        raw_key: String,
+    },
     /// Custom libraries command result (`__fira_cmd_result__:custom_libraries:<req_id>`).
     CustomLibraries {
         /// Full raw result key.
@@ -629,6 +655,8 @@ pub enum RpcQuery {
     Sync(SyncQuery),
     /// Plugin gallery, settings, shader packs, and NSFW secret queries.
     Plugin(PluginQuery),
+    /// Optional `yt-download` (`yt-dlp`) plugin status & task list queries.
+    YtDownload(YtDownloadQuery),
     /// Discover trending/upcoming/videos queries.
     Discover(DiscoverQuery),
     /// Cast status, direct cast, and DLNA probe queries.
@@ -665,6 +693,8 @@ pub enum RpcCommand {
     Sync(SyncCommand),
     /// Plugin commands.
     Plugin(PluginCommand),
+    /// Optional `yt-download` (`yt-dlp`) plugin commands.
+    YtDownload(YtDownloadCommand),
     /// Subtitle sidecar commands.
     Subtitle(SubtitleCommand),
     /// Metadata enrichment commands.
@@ -742,6 +772,11 @@ impl RpcQuery {
         }
         if key.starts_with(plugins::CMD_RESULT_PLUGIN_PREFIX) {
             return Some(RpcResultQuery::Plugin {
+                raw_key: key.to_string(),
+            });
+        }
+        if key.starts_with(yt_download::CMD_RESULT_YT_DOWNLOAD_PREFIX) {
+            return Some(RpcResultQuery::YtDownload {
                 raw_key: key.to_string(),
             });
         }
@@ -990,6 +1025,18 @@ impl RpcQuery {
             "plugin" => Ok(Self::Plugin(PluginQuery::Delegated {
                 raw_key: key.to_string(),
             })),
+            "yt_download" => {
+                if key == yt_download::QUERY_YT_DOWNLOAD_STATUS {
+                    Ok(Self::YtDownload(YtDownloadQuery::Status))
+                } else if key == yt_download::QUERY_YT_DOWNLOAD_LIST {
+                    Ok(Self::YtDownload(YtDownloadQuery::List))
+                } else {
+                    Err(RpcErrorDto::new(
+                        RpcErrorCode::UnknownOperation,
+                        format!("unknown yt_download query: {key}"),
+                    ))
+                }
+            }
             "discover" => Ok(Self::Discover(DiscoverQuery::Delegated {
                 raw_key: key.to_string(),
             })),
@@ -1155,6 +1202,24 @@ impl RpcCommand {
                 key: key.to_string(),
                 payload: value.to_string(),
             })),
+            "yt_download" => match key {
+                yt_download::CMD_YT_DOWNLOAD_CONFIG
+                | yt_download::CMD_YT_DOWNLOAD_INSTALL_BINARY
+                | yt_download::CMD_YT_DOWNLOAD_PROBE
+                | yt_download::CMD_YT_DOWNLOAD_ENQUEUE
+                | yt_download::CMD_YT_DOWNLOAD_CANCEL
+                | yt_download::CMD_YT_DOWNLOAD_RETRY
+                | yt_download::CMD_YT_DOWNLOAD_REMOVE => {
+                    Ok(Self::YtDownload(YtDownloadCommand::Delegated {
+                        key: key.to_string(),
+                        payload: value.to_string(),
+                    }))
+                }
+                _ => Err(RpcErrorDto::new(
+                    RpcErrorCode::UnknownOperation,
+                    format!("unknown yt_download command: {key}"),
+                )),
+            },
             "sync" => Ok(Self::Sync(SyncCommand::Sync {
                 key: key.to_string(),
                 payload: value.to_string(),
@@ -1310,6 +1375,14 @@ impl FiraCore {
             RpcQuery::Plugin(PluginQuery::Delegated { raw_key }) => {
                 self.execute_plugin_query(&raw_key).await
             }
+            RpcQuery::YtDownload(YtDownloadQuery::Status) => {
+                self.try_handle_yt_download_query(yt_download::QUERY_YT_DOWNLOAD_STATUS)
+                    .await
+            }
+            RpcQuery::YtDownload(YtDownloadQuery::List) => {
+                self.try_handle_yt_download_query(yt_download::QUERY_YT_DOWNLOAD_LIST)
+                    .await
+            }
             RpcQuery::Discover(DiscoverQuery::Delegated { raw_key }) => {
                 self.try_handle_discover_query(&raw_key).await
             }
@@ -1425,6 +1498,9 @@ impl FiraCore {
                 self.handle_lan_push_query(lan_push::CMD_RESULT_LAN_PUSH_START)
             }
             RpcResultQuery::Plugin { raw_key } => self.execute_plugin_query(&raw_key).await,
+            RpcResultQuery::YtDownload { raw_key } => {
+                self.try_handle_yt_download_query(&raw_key).await
+            }
             RpcResultQuery::CustomLibraries { raw_key }
             | RpcResultQuery::Subtitle { raw_key }
             | RpcResultQuery::Enrich { raw_key }
@@ -1463,6 +1539,9 @@ impl FiraCore {
             RpcCommand::Sync(cmd) => self.execute_sync_command(cmd).await,
             RpcCommand::Plugin(PluginCommand::Delegated { key, payload }) => {
                 self.execute_plugin_command(&key, &payload).await
+            }
+            RpcCommand::YtDownload(YtDownloadCommand::Delegated { key, payload }) => {
+                self.handle_yt_download_cmd(&key, &payload).await
             }
             RpcCommand::Subtitle(SubtitleCommand::Delegated { key, payload }) => {
                 self.handle_subtitle_cmd(&key, &payload).await
@@ -1594,6 +1673,20 @@ mod tests {
             RpcQuery::parse_strict(lan_sync::CMD_RESULT_LAN_SYNC_SYNC_NOW).unwrap(),
             RpcQuery::Result(RpcResultQuery::LanSyncSyncNow)
         );
+        assert_eq!(
+            RpcQuery::parse_strict(yt_download::QUERY_YT_DOWNLOAD_STATUS).unwrap(),
+            RpcQuery::YtDownload(YtDownloadQuery::Status)
+        );
+        assert_eq!(
+            RpcQuery::parse_strict(yt_download::QUERY_YT_DOWNLOAD_LIST).unwrap(),
+            RpcQuery::YtDownload(YtDownloadQuery::List)
+        );
+        assert_eq!(
+            RpcQuery::parse_strict("__fira_cmd_result__:yt_download:req42").unwrap(),
+            RpcQuery::Result(RpcResultQuery::YtDownload {
+                raw_key: "__fira_cmd_result__:yt_download:req42".to_string(),
+            })
+        );
     }
 
     #[test]
@@ -1636,6 +1729,23 @@ mod tests {
                 profile_id: 2,
                 blocked_source_ids: vec![3, 8],
             })
+        );
+        assert_eq!(
+            RpcCommand::parse_strict(
+                yt_download::CMD_YT_DOWNLOAD_PROBE,
+                r#"{"reqId":"r1","url":"https://example.com/v"}"#,
+            )
+            .unwrap(),
+            RpcCommand::YtDownload(YtDownloadCommand::Delegated {
+                key: yt_download::CMD_YT_DOWNLOAD_PROBE.to_string(),
+                payload: r#"{"reqId":"r1","url":"https://example.com/v"}"#.to_string(),
+            })
+        );
+        assert_eq!(
+            RpcCommand::parse_strict("__fira_cmd__:yt_download:bogus", "{}")
+                .unwrap_err()
+                .code,
+            RpcErrorCode::UnknownOperation
         );
     }
 

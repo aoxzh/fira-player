@@ -97,7 +97,8 @@ impl FiraCore {
             rpc.clear();
         }
 
-        // 2. 取消并清理所有离线下载任务与本地文件。
+        // 2. 取消并清理所有离线下载任务与本地文件（含 yt-download 可选插件任务）。
+        self.yt_download.clear_all();
         if let Ok(downloads) = self.library.list_offline_downloads().await {
             for dl in downloads {
                 let _ = self.offline_cancel(dl.item_id).await;
@@ -200,6 +201,7 @@ impl FiraCore {
             "kazumi_rules",
             "iptv",
             "plugins",
+            "tools",
         ] {
             let target = self.data_dir.join(sub_dir);
             if target.exists() {

@@ -48,6 +48,7 @@ pub mod sync_engine;
 pub mod sync_service;
 pub mod tmm_nfo;
 pub mod video_playlist;
+pub mod yt_download;
 
 #[cfg(test)]
 mod core_tests;
@@ -159,6 +160,24 @@ pub use offline::{
     OFFLINE_QUOTA_EXCEEDED_ERR, OFFLINE_SOURCE_CHANGED_ERR, OFFLINE_WIFI_ONLY_BLOCKED_ERR,
     SETTING_NETWORK_METERED, SETTING_OFFLINE_AUTO_CLEAN_WATCHED, SETTING_OFFLINE_QUOTA_MB,
     SETTING_OFFLINE_WIFI_ONLY,
+};
+pub use yt_download::{
+    build_quality_presets, build_ytdlp_download_args, is_allowed_ytdlp_release_host,
+    is_yt_download_platform_supported, official_ytdlp_asset_name, parse_sha256_sums_entry,
+    parse_ytdlp_final_path_line, parse_ytdlp_probe_json, parse_ytdlp_progress_line,
+    reconcile_interrupted_tasks_in_place, resolve_preset_format_selector,
+    validate_cookies_from_browser, validate_custom_binary_path, validate_custom_output_dir,
+    validate_format_selector, validate_subtitle_lang, validate_subtitle_langs_csv,
+    validate_yt_video_url, ParsedYtProgressLine, YtDlpEnvironmentStatus, YtDownloadConfig,
+    YtDownloadStatus, YtDownloadTask, YtFormatOption, YtProbeInfo, YtQualityPreset,
+    YtSubtitleTrack, CMD_RESULT_YT_DOWNLOAD_PREFIX, CMD_YT_DOWNLOAD_CANCEL, CMD_YT_DOWNLOAD_CONFIG,
+    CMD_YT_DOWNLOAD_ENQUEUE, CMD_YT_DOWNLOAD_INSTALL_BINARY, CMD_YT_DOWNLOAD_PROBE,
+    CMD_YT_DOWNLOAD_REMOVE, CMD_YT_DOWNLOAD_RETRY, MAX_CONCURRENT_YT_DOWNLOADS,
+    OFFICIAL_YT_DOWNLOAD_PLUGIN_ID, QUERY_YT_DOWNLOAD_LIST, QUERY_YT_DOWNLOAD_STATUS,
+    SETTING_YT_DOWNLOAD_BINARY_PATH, SETTING_YT_DOWNLOAD_COOKIES_BROWSER,
+    SETTING_YT_DOWNLOAD_DEFAULT_FORMAT, SETTING_YT_DOWNLOAD_EMBED_SUBS,
+    SETTING_YT_DOWNLOAD_ENABLED, SETTING_YT_DOWNLOAD_FFMPEG_PATH, SETTING_YT_DOWNLOAD_OUTPUT_DIR,
+    SETTING_YT_DOWNLOAD_SUB_LANGS,
 };
 pub use playback_diagnostics::CMD_PLAYBACK_STOP_SESSION;
 pub(crate) use playback_service::{
@@ -321,6 +340,7 @@ pub struct FiraCore {
     pub(crate) cast: Arc<cast::CastHub>,
     pub(crate) lan_push: Arc<lan_push::LanPushManager>,
     pub(crate) offline: Arc<offline::OfflineHub>,
+    pub(crate) yt_download: Arc<yt_download::YtDownloadHub>,
     pub(crate) plugins: Arc<plugins::PluginHub>,
     pub(crate) kazumi: Arc<OnceLock<kazumi::KazumiHub>>,
     pub(crate) iptv: Arc<OnceLock<iptv::IptvHub>>,
@@ -391,6 +411,7 @@ impl FiraCore {
             credentials.as_ref(),
             &initial_locale,
         ));
+        let yt_download_hub = Arc::new(yt_download::YtDownloadHub::open(&data_dir));
         let core = Self {
             data_dir,
             library,
@@ -409,6 +430,7 @@ impl FiraCore {
             cast: Arc::new(cast::CastHub::new()),
             lan_push: Arc::new(lan_push::LanPushManager::new()),
             offline: Arc::new(offline::OfflineHub::default()),
+            yt_download: yt_download_hub,
             plugins: plugins_hub,
             kazumi: Arc::new(OnceLock::new()),
             iptv: Arc::new(OnceLock::new()),
