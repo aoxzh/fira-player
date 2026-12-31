@@ -161,24 +161,6 @@ pub use offline::{
     SETTING_NETWORK_METERED, SETTING_OFFLINE_AUTO_CLEAN_WATCHED, SETTING_OFFLINE_QUOTA_MB,
     SETTING_OFFLINE_WIFI_ONLY,
 };
-pub use yt_download::{
-    build_quality_presets, build_ytdlp_download_args, is_allowed_ytdlp_release_host,
-    is_yt_download_platform_supported, official_ytdlp_asset_name, parse_sha256_sums_entry,
-    parse_ytdlp_final_path_line, parse_ytdlp_probe_json, parse_ytdlp_progress_line,
-    reconcile_interrupted_tasks_in_place, resolve_preset_format_selector,
-    validate_cookies_from_browser, validate_custom_binary_path, validate_custom_output_dir,
-    validate_format_selector, validate_subtitle_lang, validate_subtitle_langs_csv,
-    validate_yt_video_url, ParsedYtProgressLine, YtDlpEnvironmentStatus, YtDownloadConfig,
-    YtDownloadStatus, YtDownloadTask, YtFormatOption, YtProbeInfo, YtQualityPreset,
-    YtSubtitleTrack, CMD_RESULT_YT_DOWNLOAD_PREFIX, CMD_YT_DOWNLOAD_CANCEL, CMD_YT_DOWNLOAD_CONFIG,
-    CMD_YT_DOWNLOAD_ENQUEUE, CMD_YT_DOWNLOAD_INSTALL_BINARY, CMD_YT_DOWNLOAD_PROBE,
-    CMD_YT_DOWNLOAD_REMOVE, CMD_YT_DOWNLOAD_RETRY, MAX_CONCURRENT_YT_DOWNLOADS,
-    OFFICIAL_YT_DOWNLOAD_PLUGIN_ID, QUERY_YT_DOWNLOAD_LIST, QUERY_YT_DOWNLOAD_STATUS,
-    SETTING_YT_DOWNLOAD_BINARY_PATH, SETTING_YT_DOWNLOAD_COOKIES_BROWSER,
-    SETTING_YT_DOWNLOAD_DEFAULT_FORMAT, SETTING_YT_DOWNLOAD_EMBED_SUBS,
-    SETTING_YT_DOWNLOAD_ENABLED, SETTING_YT_DOWNLOAD_FFMPEG_PATH, SETTING_YT_DOWNLOAD_OUTPUT_DIR,
-    SETTING_YT_DOWNLOAD_SUB_LANGS,
-};
 pub use playback_diagnostics::CMD_PLAYBACK_STOP_SESSION;
 pub(crate) use playback_service::{
     is_strm_path, parse_strm_target, PlaybackStreamRecord, TranscodeOrigin,
@@ -230,6 +212,24 @@ pub use sync_engine::{
     CMD_SYNC_REPLAY_PENDING, QUERY_SYNC_PENDING_STATS,
 };
 pub use tmm_nfo::{BatchNfoExportReport, NfoBundleReport};
+pub use yt_download::{
+    build_quality_presets, build_ytdlp_download_args, is_allowed_ytdlp_release_host,
+    is_yt_download_platform_supported, official_ytdlp_asset_name, parse_sha256_sums_entry,
+    parse_ytdlp_final_path_line, parse_ytdlp_probe_json, parse_ytdlp_progress_line,
+    reconcile_interrupted_tasks_in_place, resolve_preset_format_selector,
+    validate_cookies_from_browser, validate_custom_binary_path, validate_custom_output_dir,
+    validate_format_selector, validate_subtitle_lang, validate_subtitle_langs_csv,
+    validate_yt_video_url, ParsedYtProgressLine, YtDlpEnvironmentStatus, YtDownloadConfig,
+    YtDownloadStatus, YtDownloadTask, YtFormatOption, YtProbeInfo, YtQualityPreset,
+    YtSubtitleTrack, CMD_RESULT_YT_DOWNLOAD_PREFIX, CMD_YT_DOWNLOAD_CANCEL, CMD_YT_DOWNLOAD_CONFIG,
+    CMD_YT_DOWNLOAD_ENQUEUE, CMD_YT_DOWNLOAD_INSTALL_BINARY, CMD_YT_DOWNLOAD_PROBE,
+    CMD_YT_DOWNLOAD_REMOVE, CMD_YT_DOWNLOAD_RETRY, MAX_CONCURRENT_YT_DOWNLOADS,
+    OFFICIAL_YT_DOWNLOAD_PLUGIN_ID, QUERY_YT_DOWNLOAD_LIST, QUERY_YT_DOWNLOAD_STATUS,
+    SETTING_YT_DOWNLOAD_BINARY_PATH, SETTING_YT_DOWNLOAD_COOKIES_BROWSER,
+    SETTING_YT_DOWNLOAD_DEFAULT_FORMAT, SETTING_YT_DOWNLOAD_EMBED_SUBS,
+    SETTING_YT_DOWNLOAD_ENABLED, SETTING_YT_DOWNLOAD_FFMPEG_PATH, SETTING_YT_DOWNLOAD_OUTPUT_DIR,
+    SETTING_YT_DOWNLOAD_SUB_LANGS,
+};
 
 use fira_types::*;
 use fira_vfs::{FailoverNotFoundPolicy, Vfs};

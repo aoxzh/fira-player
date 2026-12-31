@@ -119,7 +119,8 @@ const MAX_MANAGED_YTDLP_BINARY_BYTES: u64 = 96 * 1024 * 1024;
 const MAX_CHECKSUM_MANIFEST_BYTES: usize = 512 * 1024;
 
 /// Pinned official GitHub Release download base URL for `yt-dlp`.
-const YTDLP_OFFICIAL_RELEASE_BASE: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download";
+const YTDLP_OFFICIAL_RELEASE_BASE: &str =
+    "https://github.com/yt-dlp/yt-dlp/releases/latest/download";
 
 /// Structured marker emitted by `--progress-template download:...`.
 const FIRA_PROGRESS_PREFIX: &str = "FIRA_PROG|";
@@ -587,7 +588,9 @@ impl YtDownloadHub {
         let generation = self.next_generation.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = watch::channel(false);
         if let Ok(mut guard) = self.active_cancels.lock() {
-            if let Some(prev) = guard.insert(task_id.to_string(), ActiveYtDownload { generation, tx }) {
+            if let Some(prev) =
+                guard.insert(task_id.to_string(), ActiveYtDownload { generation, tx })
+            {
                 let _ = prev.tx.send(true);
             }
         }
@@ -669,7 +672,9 @@ fn load_tasks_from_disk(path: &Path) -> Vec<YtDownloadTask> {
 
 fn save_tasks_to_disk(path: &Path, tasks: &[YtDownloadTask]) -> Result<()> {
     let Some(parent) = path.parent() else {
-        return Err(FiraError::invalid("tasks.json path missing parent directory"));
+        return Err(FiraError::invalid(
+            "tasks.json path missing parent directory",
+        ));
     };
     std::fs::create_dir_all(parent)?;
     let bytes = serde_json::to_vec_pretty(tasks)
@@ -700,10 +705,14 @@ pub fn validate_yt_video_url(raw: &str) -> Result<String> {
         return Err(FiraError::invalid("video URL exceeds 2048 character limit"));
     }
     if trimmed.starts_with('-') {
-        return Err(FiraError::invalid("video URL must start with http:// or https://"));
+        return Err(FiraError::invalid(
+            "video URL must start with http:// or https://",
+        ));
     }
     if trimmed.chars().any(|c| c.is_control()) {
-        return Err(FiraError::invalid("video URL contains invalid control characters"));
+        return Err(FiraError::invalid(
+            "video URL contains invalid control characters",
+        ));
     }
     let parsed = validate_outbound_url(trimmed, OutboundUrlPolicy::PublicHttpOrHttps)?;
     Ok(parsed.to_string())
@@ -739,10 +748,14 @@ pub fn validate_format_selector(raw: &str) -> Result<String> {
 pub fn validate_subtitle_lang(raw: &str) -> Result<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > 32 {
-        return Err(FiraError::invalid("subtitle language code must be 1..=32 characters"));
+        return Err(FiraError::invalid(
+            "subtitle language code must be 1..=32 characters",
+        ));
     }
     if trimmed.starts_with('-') {
-        return Err(FiraError::invalid("subtitle language code cannot start with '-'"));
+        return Err(FiraError::invalid(
+            "subtitle language code cannot start with '-'",
+        ));
     }
     let all_safe = trimmed
         .chars()
@@ -797,12 +810,11 @@ pub fn validate_custom_output_dir(raw: &str) -> Result<PathBuf> {
     }
     let path = PathBuf::from(trimmed);
     if !path.is_absolute() {
-        return Err(FiraError::invalid("output directory must be an absolute path"));
+        return Err(FiraError::invalid(
+            "output directory must be an absolute path",
+        ));
     }
-    if path
-        .components()
-        .any(|c| matches!(c, Component::ParentDir))
-    {
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err(FiraError::invalid(
             "output directory must not contain '..' parent traversal",
         ));
@@ -820,10 +832,7 @@ pub fn validate_custom_binary_path(raw: &str) -> Result<PathBuf> {
     if !path.is_absolute() {
         return Err(FiraError::invalid("binary path must be an absolute path"));
     }
-    if path
-        .components()
-        .any(|c| matches!(c, Component::ParentDir))
-    {
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err(FiraError::invalid("binary path must not contain '..'"));
     }
     if let Some(file_name) = path.file_name().and_then(|s| s.to_str()) {
@@ -872,10 +881,7 @@ pub fn parse_sha256_sums_entry(sums_content: &str, asset_name: &str) -> Option<S
         let mut parts = line.split_whitespace();
         let hash = parts.next()?;
         let name = parts.next()?.trim_start_matches('*');
-        if name == asset_name
-            && hash.len() == 64
-            && hash.bytes().all(|b| b.is_ascii_hexdigit())
-        {
+        if name == asset_name && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Some(hash.to_ascii_lowercase());
         }
     }
@@ -1121,7 +1127,10 @@ pub fn parse_ytdlp_probe_json(
             let has_video = vcodec.is_some() || height.is_some();
             let has_audio = acodec.is_some()
                 || (!has_video
-                    && matches!(ext.as_str(), "m4a" | "mp3" | "opus" | "aac" | "flac" | "ogg" | "wav"));
+                    && matches!(
+                        ext.as_str(),
+                        "m4a" | "mp3" | "opus" | "aac" | "flac" | "ogg" | "wav"
+                    ));
             if !has_video && !has_audio {
                 continue;
             }
@@ -1133,10 +1142,7 @@ pub fn parse_ytdlp_probe_json(
                 .or_else(|| f.get("vbr"))
                 .and_then(Value::as_f64)
                 .filter(|v| v.is_finite() && *v > 0.0);
-            let exact_size = f
-                .get("filesize")
-                .and_then(Value::as_u64)
-                .filter(|&s| s > 0);
+            let exact_size = f.get("filesize").and_then(Value::as_u64).filter(|&s| s > 0);
             let approx_size = f
                 .get("filesize_approx")
                 .and_then(Value::as_u64)
@@ -1203,11 +1209,7 @@ pub fn parse_ytdlp_probe_json(
         a.is_audio_only
             .cmp(&b.is_audio_only)
             .then_with(|| b.height.unwrap_or(0).cmp(&a.height.unwrap_or(0)))
-            .then_with(|| {
-                b.fps
-                    .unwrap_or(0.0)
-                    .total_cmp(&a.fps.unwrap_or(0.0))
-            })
+            .then_with(|| b.fps.unwrap_or(0.0).total_cmp(&a.fps.unwrap_or(0.0)))
             .then_with(|| a.needs_merge.cmp(&b.needs_merge))
             .then_with(|| (b.ext == "mp4").cmp(&(a.ext == "mp4")))
             .then_with(|| {
@@ -1298,8 +1300,8 @@ pub fn build_quality_presets(
         .collect();
 
     for tier in [2160u32, 1440, 1080, 720, 480] {
-        let should_include = available_heights.iter().any(|&h| h >= tier)
-            || (tier == 1080 || tier == 720);
+        let should_include =
+            available_heights.iter().any(|&h| h >= tier) || (tier == 1080 || tier == 720);
         if !should_include {
             continue;
         }
@@ -1418,7 +1420,9 @@ fn sanitize_filename_stem(raw: &str) -> String {
         if out.len() >= 64 {
             break;
         }
-        if ch.is_ascii_alphanumeric() || (!ch.is_ascii() && !ch.is_control() && ch != '/' && ch != '\\') {
+        if ch.is_ascii_alphanumeric()
+            || (!ch.is_ascii() && !ch.is_control() && ch != '/' && ch != '\\')
+        {
             out.push(ch);
             prev_sep = false;
         } else if matches!(ch, ' ' | '-' | '_' | '.') && !prev_sep && !out.is_empty() {
@@ -1434,7 +1438,11 @@ fn sanitize_filename_stem(raw: &str) -> String {
     }
 }
 
-fn infer_container_from_path_or_task(path: Option<&str>, audio_only: bool, format_selector: &str) -> String {
+fn infer_container_from_path_or_task(
+    path: Option<&str>,
+    audio_only: bool,
+    format_selector: &str,
+) -> String {
     if let Some(p) = path {
         if let Some(ext) = Path::new(p).extension().and_then(|s| s.to_str()) {
             let lower = ext.trim().to_ascii_lowercase();
@@ -1929,30 +1937,36 @@ impl FiraCore {
             (None, None)
         };
 
-        let (binary_found, binary_path, binary_version, is_managed_binary, ffmpeg_available, ffmpeg_path) =
-            if channel_allowed && platform_supported {
-                let resolved_bin = self.resolve_ytdlp_binary(&config);
-                let resolved_ffmpeg = self.resolve_ffmpeg_binary(&config);
-                let (bf, bp, bv, managed) = match resolved_bin {
-                    Some((path, is_managed)) => {
-                        let ver = probe_binary_version(&path).await;
-                        (
-                            true,
-                            Some(path.to_string_lossy().to_string()),
-                            ver,
-                            is_managed,
-                        )
-                    }
-                    None => (false, None, None, false),
-                };
-                let (fa, fp) = match resolved_ffmpeg {
-                    Some(path) => (true, Some(path.to_string_lossy().to_string())),
-                    None => (false, None),
-                };
-                (bf, bp, bv, managed, fa, fp)
-            } else {
-                (false, None, None, false, false, None)
+        let (
+            binary_found,
+            binary_path,
+            binary_version,
+            is_managed_binary,
+            ffmpeg_available,
+            ffmpeg_path,
+        ) = if channel_allowed && platform_supported {
+            let resolved_bin = self.resolve_ytdlp_binary(&config);
+            let resolved_ffmpeg = self.resolve_ffmpeg_binary(&config);
+            let (bf, bp, bv, managed) = match resolved_bin {
+                Some((path, is_managed)) => {
+                    let ver = probe_binary_version(&path).await;
+                    (
+                        true,
+                        Some(path.to_string_lossy().to_string()),
+                        ver,
+                        is_managed,
+                    )
+                }
+                None => (false, None, None, false),
             };
+            let (fa, fp) = match resolved_ffmpeg {
+                Some(path) => (true, Some(path.to_string_lossy().to_string())),
+                None => (false, None),
+            };
+            (bf, bp, bv, managed, fa, fp)
+        } else {
+            (false, None, None, false, false, None)
+        };
 
         Ok(YtDlpEnvironmentStatus {
             plugin_id: OFFICIAL_YT_DOWNLOAD_PLUGIN_ID.to_string(),
@@ -2080,7 +2094,9 @@ impl FiraCore {
         let output = tokio::time::timeout(YT_PROBE_TIMEOUT, cmd.output())
             .await
             .map_err(|_| FiraError::new(ErrorCode::Network, "yt-dlp probe timed out (30s)"))?
-            .map_err(|e| FiraError::new(ErrorCode::Internal, format!("failed to spawn yt-dlp: {e}")))?;
+            .map_err(|e| {
+                FiraError::new(ErrorCode::Internal, format!("failed to spawn yt-dlp: {e}"))
+            })?;
 
         if output.stdout.len() > YT_PROBE_MAX_STDOUT_BYTES {
             return Err(FiraError::invalid(
@@ -2098,7 +2114,10 @@ impl FiraCore {
                 .trim();
             return Err(FiraError::new(
                 ErrorCode::Network,
-                format!("yt-dlp probe failed: {}", msg.chars().take(300).collect::<String>()),
+                format!(
+                    "yt-dlp probe failed: {}",
+                    msg.chars().take(300).collect::<String>()
+                ),
             ));
         }
 
@@ -2144,7 +2163,8 @@ impl FiraCore {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or(&cfg.default_format);
-        let resolved_selector = resolve_preset_format_selector(requested_selector, ffmpeg_available);
+        let resolved_selector =
+            resolve_preset_format_selector(requested_selector, ffmpeg_available);
         let format_selector = validate_format_selector(&resolved_selector)?;
 
         let mut subtitle_langs = Vec::new();
@@ -2388,7 +2408,8 @@ impl FiraCore {
             };
             let _permit = permit;
 
-            if *cancel_rx.borrow() || !core.yt_download.is_current_generation(&task_id, generation) {
+            if *cancel_rx.borrow() || !core.yt_download.is_current_generation(&task_id, generation)
+            {
                 core.yt_download.finish_active(&task_id, generation);
                 return;
             }
@@ -2489,17 +2510,13 @@ impl FiraCore {
             if run_out.cancelled || *cancel_rx.borrow() {
                 if core.yt_download.is_current_generation(&task_id, generation) {
                     cleanup_partial_files_for_stem(&output_dir, &stem_prefix);
-                    core.yt_download.mutate_task_for_generation(
-                        &task_id,
-                        generation,
-                        true,
-                        |t| {
+                    core.yt_download
+                        .mutate_task_for_generation(&task_id, generation, true, |t| {
                             t.status = YtDownloadStatus::Cancelled;
                             t.speed_bps = None;
                             t.eta_seconds = None;
                             t.updated_at = now_ms();
-                        },
-                    );
+                        });
                 } else if core.yt_download.get_task(&task_id).is_none() {
                     // Task was removed while active (not superseded by a retry); now that the
                     // child process has exited and released file handles, clean up leftover `.part`.
@@ -2938,16 +2955,12 @@ async fn fetch_verified_github_release_bytes(
     }
     let mut current = origin.clone();
     for hop in 0..=MAX_OUTBOUND_REDIRECTS {
-        let mut resp = client
-            .get(current.as_str())
-            .send()
-            .await
-            .map_err(|e| {
-                FiraError::new(
-                    ErrorCode::Network,
-                    format!("yt-dlp release fetch failed: {}", e.without_url()),
-                )
-            })?;
+        let mut resp = client.get(current.as_str()).send().await.map_err(|e| {
+            FiraError::new(
+                ErrorCode::Network,
+                format!("yt-dlp release fetch failed: {}", e.without_url()),
+            )
+        })?;
         let status = resp.status();
         if matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308) {
             if hop == MAX_OUTBOUND_REDIRECTS {
@@ -3174,8 +3187,9 @@ badhash  yt-dlp_linux
 
     #[test]
     fn parses_progress_and_final_path_lines() {
-        let p = parse_ytdlp_progress_line("FIRA_PROG|downloading|5242880|10485760|NA|1048576.5|5.2")
-            .unwrap();
+        let p =
+            parse_ytdlp_progress_line("FIRA_PROG|downloading|5242880|10485760|NA|1048576.5|5.2")
+                .unwrap();
         assert_eq!(p.status, "downloading");
         assert_eq!(p.bytes_done, 5_242_880);
         assert_eq!(p.bytes_total, 10_485_760);
@@ -3303,7 +3317,9 @@ badhash  yt-dlp_linux
         assert!(args.contains(&"--no-simulate".to_string()));
         assert!(args.contains(&"--no-quiet".to_string()));
         assert!(args.contains(&"--progress".to_string()));
-        assert!(args.contains(&format!("postprocess:{FIRA_POSTPROCESS_PREFIX}%(progress.status)s")));
+        assert!(args.contains(&format!(
+            "postprocess:{FIRA_POSTPROCESS_PREFIX}%(progress.status)s"
+        )));
         assert!(args.contains(&"--embed-subs".to_string()));
         assert!(args.contains(&"--cookies-from-browser".to_string()));
         assert!(args.contains(&"chrome".to_string()));
@@ -3589,7 +3605,10 @@ badhash  yt-dlp_linux
         assert_eq!(status.plugin_id, OFFICIAL_YT_DOWNLOAD_PLUGIN_ID);
         assert!(!status.enabled);
         assert!(status.channel_allowed);
-        assert_eq!(status.platform_supported, is_yt_download_platform_supported());
+        assert_eq!(
+            status.platform_supported,
+            is_yt_download_platform_supported()
+        );
 
         assert!(core
             .set_setting(
