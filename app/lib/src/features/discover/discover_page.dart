@@ -19,6 +19,7 @@ import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../plugins/plugin_l10n.dart';
 import 'discover_detail_sheet.dart';
+import 'discover_spotlight_widgets.dart';
 
 const String kDiscoverWatchlistSettingKey = 'plugins.discover.watchlist_json';
 
@@ -109,6 +110,7 @@ class DiscoverPage extends ConsumerStatefulWidget {
 
 class _DiscoverPageState extends ConsumerState<DiscoverPage> {
   _DiscoverTab _tab = _DiscoverTab.trending;
+  DiscoverGenreFilter _selectedGenre = DiscoverGenreFilter.all;
   String _mediaType = 'all'; // all | movie | tv
   String _timeWindow = 'week'; // day | week
   bool _loading = false;
@@ -175,6 +177,9 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
     final gutter = adaptive.horizontalGutter;
     final watchlist = ref.watch(discoverWatchlistProvider);
     final canPop = Navigator.of(context).canPop();
+    final hasActiveItems = _tab == _DiscoverTab.watchlist
+        ? watchlist.isNotEmpty
+        : (_feed?.configured == true && (_feed?.items.isNotEmpty ?? false));
 
     return Scaffold(
       key: const Key('discover_page'),
@@ -349,6 +354,14 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
                 ],
               ),
             ),
+            if (hasActiveItems) ...[
+              const SizedBox(height: FiraSpacing.xs),
+              DiscoverGenreFilterBar(
+                selectedGenre: _selectedGenre,
+                gutter: gutter,
+                onSelected: (genre) => setState(() => _selectedGenre = genre),
+              ),
+            ],
             const SizedBox(height: FiraSpacing.sm),
             if (_loading) const LinearProgressIndicator(minHeight: 2),
             Expanded(
@@ -392,7 +405,7 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
           ),
         );
       }
-      return _buildGrid(context, colors, gutter, watchlist);
+      return _buildFeedContent(context, colors, gutter, watchlist);
     }
 
     final feed = _feed;
@@ -456,7 +469,49 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
         ),
       );
     }
-    return _buildGrid(context, colors, gutter, feed.items);
+    return _buildFeedContent(context, colors, gutter, feed.items);
+  }
+
+  void _openCardDetail(FiraDiscoverMediaCard card) {
+    unawaited(
+      showDiscoverDetailSheet(
+        context,
+        card: card,
+        onOpenLibraryItem: widget.onOpenLibraryItem,
+      ),
+    );
+  }
+
+  Widget _buildFeedContent(
+    BuildContext context,
+    FiraColors colors,
+    double gutter,
+    List<FiraDiscoverMediaCard> rawItems,
+  ) {
+    final filtered = filterDiscoverByGenre(rawItems, _selectedGenre);
+    if (rawItems.isNotEmpty && filtered.isEmpty) {
+      return DiscoverGenreEmptyState(
+        genre: _selectedGenre,
+        gutter: gutter,
+        onReset: () => setState(() => _selectedGenre = DiscoverGenreFilter.all),
+      );
+    }
+    final spotlightItems = selectDiscoverSpotlightItems(filtered, maxItems: 5);
+    final grid = _buildGrid(context, colors, gutter, filtered);
+    if (spotlightItems.isEmpty) return grid;
+    return NestedScrollView(
+      key: const Key('discover_nested_scroll'),
+      headerSliverBuilder: (_, _) => [
+        SliverToBoxAdapter(
+          child: DiscoverHeroSpotlight(
+            items: spotlightItems,
+            gutter: gutter,
+            onTapCard: _openCardDetail,
+          ),
+        ),
+      ],
+      body: grid,
+    );
   }
 
   Widget _buildGrid(
@@ -488,11 +543,7 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
           child: FiraSurfaceCard(
             key: Key('discover_card_${card.tmdbId}'),
             padding: EdgeInsets.zero,
-            onTap: () => showDiscoverDetailSheet(
-              context,
-              card: card,
-              onOpenLibraryItem: widget.onOpenLibraryItem,
-            ),
+            onTap: () => _openCardDetail(card),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [

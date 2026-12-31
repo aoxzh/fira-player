@@ -1,8 +1,6 @@
 // Extracted TV 6×6 DPAD keyboard, federated Direct Mode remote server slivers,
 // and auxiliary search widgets for `SearchPage`.
 
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
@@ -456,60 +454,6 @@ class TvDpadSearchKeyboard extends StatelessWidget {
   }
 }
 
-class SearchPersonAvatar extends StatelessWidget {
-  const SearchPersonAvatar({super.key, required this.person});
-
-  final FiraPersonDetail person;
-
-  String _initials(String name) {
-    final t = name.trim();
-    if (t.isEmpty) return '?';
-    final parts = t.split(RegExp(r'\s+'));
-    if (parts.length >= 2) {
-      return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
-    }
-    return (t.length >= 2 ? t.substring(0, 2) : t).toUpperCase();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.firaColors;
-    final path = person.profileImagePath?.trim() ?? '';
-    Widget fallback() => CircleAvatar(
-      radius: 16,
-      backgroundColor: colors.surfaceVariant,
-      child: Text(
-        _initials(person.name),
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-          color: colors.onSurfaceVariant,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    );
-    if (path.isEmpty) return fallback();
-    final isNet = path.startsWith('http://') || path.startsWith('https://');
-    return ClipOval(
-      child: isNet
-          ? Image.network(
-              path,
-              width: 32,
-              height: 32,
-              fit: BoxFit.cover,
-              cacheWidth: 96,
-              errorBuilder: (_, _, _) => fallback(),
-            )
-          : Image.file(
-              File(path),
-              width: 32,
-              height: 32,
-              fit: BoxFit.cover,
-              cacheWidth: 96,
-              errorBuilder: (_, _, _) => fallback(),
-            ),
-    );
-  }
-}
-
 class SearchFilterChip extends StatelessWidget {
   const SearchFilterChip({
     super.key,
@@ -552,6 +496,64 @@ class SearchFilterChip extends StatelessWidget {
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Horizontal search result kind-filter chip bar with tabular result summary.
+class SearchResultsFilterBar extends StatelessWidget {
+  const SearchResultsFilterBar({
+    super.key,
+    required this.gutter,
+    required this.chips,
+    required this.selectedId,
+    required this.summaryLabel,
+    required this.onSelect,
+  });
+
+  final double gutter;
+  final List<(String id, String label)> chips;
+  final String selectedId;
+  final String summaryLabel;
+  final ValueChanged<String> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.firaColors;
+    return Padding(
+      key: const ValueKey('search_chips_bar'),
+      padding: EdgeInsets.fromLTRB(gutter, FiraSpacing.xs, gutter, FiraSpacing.sm),
+      child: Row(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final (idx, spec) in chips.indexed) ...[
+                    if (idx > 0) const SizedBox(width: FiraSpacing.sm),
+                    SearchFilterChip(
+                      key: Key(spec.$1),
+                      label: spec.$2,
+                      selected: selectedId == spec.$1,
+                      onTap: () => onSelect(spec.$1),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: FiraSpacing.md),
+          Text(
+            summaryLabel,
+            key: const Key('search_result_summary'),
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: colors.onSurfaceVariant,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -633,76 +635,6 @@ class SearchEmptyWithRecents extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-/// People search result pill wrap.
-class SearchPeopleWrap extends StatelessWidget {
-  const SearchPeopleWrap({
-    super.key,
-    required this.people,
-    required this.onOpenPerson,
-  });
-
-  final List<FiraPersonDetail> people;
-  final ValueChanged<FiraPersonDetail> onOpenPerson;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final colors = context.firaColors;
-    final textTheme = Theme.of(context).textTheme;
-    return Wrap(
-      spacing: FiraSpacing.sm,
-      runSpacing: FiraSpacing.sm,
-      children: [
-        for (final person in people)
-          InkWell(
-            key: Key('search_person_${person.id}'),
-            onTap: () => onOpenPerson(person),
-            borderRadius: BorderRadius.circular(FiraRadius.pill),
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(
-                FiraSpacing.xs + 2,
-                FiraSpacing.xs + 2,
-                FiraSpacing.md,
-                FiraSpacing.xs + 2,
-              ),
-              decoration: BoxDecoration(
-                color: colors.surfaceElevated,
-                borderRadius: BorderRadius.circular(FiraRadius.pill),
-                border: Border.all(color: colors.hairlineBorder),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SearchPersonAvatar(person: person),
-                  const SizedBox(width: FiraSpacing.sm),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        person.name,
-                        style: textTheme.bodySmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      if (person.credits.isNotEmpty)
-                        Text(
-                          l10n.searchPersonCreditsCount(person.credits.length),
-                          style: textTheme.labelSmall?.copyWith(
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-      ],
     );
   }
 }

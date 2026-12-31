@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_library_bridge_ext.dart';
+import '../../bridge/fira_search_rpc_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../layout/tv_focus.dart';
@@ -24,6 +25,7 @@ import '../library/poster_card.dart';
 import '../sources/direct_item_detail_page.dart';
 import '../sources/direct_server_browser_page.dart';
 import 'pinyin_suggestion_bar.dart';
+import 'search_people_results.dart';
 import 'search_profile_helper.dart';
 import 'search_tv_and_remote_widgets.dart';
 
@@ -70,12 +72,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   Timer? _debounce;
   List<FiraMediaItem> _results = const [];
   List<FiraCollectionSummary> _matchedCollections = const [];
-  List<FiraPersonDetail> _matchedPeople = const [];
+  List<FiraPersonSearchItem> _matchedPeople = const [];
+  Map<int, FiraPersonDetail> _initialPeopleById = const {};
   List<SearchRemoteServerGroup> _remoteGroups = const [];
   List<String> _recentQueries = const [];
   _SearchKindFilter _filter = _SearchKindFilter.all;
   bool _searching = false;
   bool _searchingRemote = false;
+  bool _openingPerson = false;
   bool _hasDirectSources = false;
   bool _useSystemIme = false;
   bool _focused = false;
@@ -95,7 +99,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       _matchedCollections = widget.initialCollections!;
     }
     if (widget.initialPeople != null) {
-      _matchedPeople = widget.initialPeople!;
+      _initialPeopleById = {for (final p in widget.initialPeople!) p.id: p};
+      _matchedPeople = widget.initialPeople!
+          .map(FiraPersonSearchItem.fromDetail)
+          .toList(growable: false);
     }
     if (widget.initialRemoteGroups != null) {
       _remoteGroups = widget.initialRemoteGroups!;
@@ -291,18 +298,16 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         } catch (_) {}
       }
 
-      // Match people via existing bridge APIs (omitted under content-rating
+      // Match people via multi-person Zero-FRB RPC (omitted under content-rating
       // restrictions so restricted profiles cannot jump into restricted credits).
-      var matchedPeople = const <FiraPersonDetail>[];
+      var matchedPeople = const <FiraPersonSearchItem>[];
       if (!hasContentRatingRestriction) {
         try {
-          final personId = await core.findPersonByName(q);
-          if (personId != null && personId > 0) {
-            final detail = await core.getPersonDetail(personId);
-            if (detail != null) {
-              matchedPeople = [detail];
-            }
-          }
+          matchedPeople = await core.searchPersons(
+            q,
+            limit: 16,
+            profileId: activeProfile?.id,
+          );
         } catch (_) {}
       }
 
@@ -432,7 +437,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     };
   }
 
-  Widget _buildPeopleWrap() => SearchPeopleWrap(
+  Widget _buildPeopleGrid() => SearchPeopleGrid(
     people: _matchedPeople,
     onOpenPerson: _openPerson,
   );
@@ -441,51 +446,65 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final q = _controller.text.trim();
     if (q.isNotEmpty) unawaited(_saveRecentQuery(q));
     await Navigator.of(context).push(
-      FiraCinemaPageRoute<void>(
-        builder: (_) => MediaDetailPage(initialItem: item),
-      ),
+      FiraCinemaPageRoute<void>(builder: (_) => MediaDetailPage(initialItem: item)),
     );
   }
 
-  Future<void> _openPerson(FiraPersonDetail person) async {
-    final q = _controller.text.trim();
-    if (q.isNotEmpty) unawaited(_saveRecentQuery(q));
-    final parsedRoles = person.roles.map(parsePersonRole).toSet().toList();
-    final data = PersonDetailData(
-      name: person.name,
-      originalName: person.originalName,
-      avatarPath: person.profileImagePath,
-      roles: parsedRoles.isEmpty ? const [PersonRole.actor] : parsedRoles,
-      biography: person.biography,
-      credits: [
-        for (final c in person.credits)
-          PersonCreditEntry.fromMediaItem(
-            c.item,
-            role: parsePersonRole(c.role),
-            character: c.characterName,
+  Future<void> _openPerson(FiraPersonSearchItem person) async {
+    if (_openingPerson) return;
+    _openingPerson = true;
+    try {
+      final q = _controller.text.trim();
+      if (q.isNotEmpty) unawaited(_saveRecentQuery(q));
+      FiraPersonDetail? detail;
+      try {
+        detail = await ref.read(firaCoreProvider).getPersonDetail(person.id);
+      } catch (_) {}
+      if (!mounted) return;
+      detail ??= _initialPeopleById[person.id];
+      final roleSource = (detail != null && detail.roles.isNotEmpty)
+          ? detail.roles
+          : person.roles;
+      final parsedRoles = roleSource.map(parsePersonRole).toSet().toList();
+      final credits = detail?.credits ?? const <FiraPersonCreditItem>[];
+      final data = PersonDetailData(
+        name: detail?.name ?? person.name,
+        originalName: detail?.originalName ?? person.originalName,
+        avatarPath: detail?.profileImagePath ?? person.profileImagePath,
+        roles: parsedRoles.isNotEmpty
+            ? parsedRoles
+            : (credits.isNotEmpty ? const [] : const [PersonRole.actor]),
+        biography: detail?.biography,
+        credits: [
+          for (final c in credits)
+            PersonCreditEntry.fromMediaItem(
+              c.item,
+              role: parsePersonRole(c.role),
+              character: c.characterName,
+            ),
+        ],
+      );
+      await Navigator.of(context).push(
+        FiraCinemaPageRoute<void>(
+          builder: (_) => PersonDetailPage(
+            person: data,
+            onCreditTap: (credit) {
+              final match = credits
+                  .where((c) => c.item.id == credit.itemId)
+                  .map((c) => c.item)
+                  .firstOrNull;
+              if (match != null) {
+                Navigator.of(context).push(
+                  FiraCinemaPageRoute<void>(builder: (_) => MediaDetailPage(initialItem: match)),
+                );
+              }
+            },
           ),
-      ],
-    );
-    await Navigator.of(context).push(
-      FiraCinemaPageRoute<void>(
-        builder: (_) => PersonDetailPage(
-          person: data,
-          onCreditTap: (credit) {
-            final match = person.credits
-                .where((c) => c.item.id == credit.itemId)
-                .map((c) => c.item)
-                .firstOrNull;
-            if (match != null) {
-              Navigator.of(context).push(
-                FiraCinemaPageRoute<void>(
-                  builder: (_) => MediaDetailPage(initialItem: match),
-                ),
-              );
-            }
-          },
         ),
-      ),
-    );
+      );
+    } finally {
+      _openingPerson = false;
+    }
   }
 
   Future<void> _openCollection() async {
@@ -529,34 +548,27 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         item: item,
         onTap: () => _openDetail(item),
         onSecondaryTapUp: (pos) => handleMediaCardSecondaryTap(
-          context: context,
-          ref: ref,
-          item: item,
-          globalPosition: pos,
+          context: context, ref: ref, item: item, globalPosition: pos,
         ),
-        onLongPress: () =>
-            handleMediaCardLongPress(context: context, ref: ref, item: item),
+        onLongPress: () => handleMediaCardLongPress(context: context, ref: ref, item: item),
       );
 
-  Widget _buildPosterSliverGrid(
-    List<FiraMediaItem> items,
-    double gutter,
-    double maxCrossAxisExtent,
-  ) => SliverPadding(
-    padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.lg),
-    sliver: SliverGrid(
-      gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: maxCrossAxisExtent,
-        childAspectRatio: 0.58,
-        mainAxisSpacing: FiraSpacing.lg,
-        crossAxisSpacing: FiraSpacing.md,
-      ),
-      delegate: SliverChildBuilderDelegate(
-        (context, idx) => _buildSearchPosterTile(context, items[idx]),
-        childCount: items.length,
-      ),
-    ),
-  );
+  Widget _buildPosterSliverGrid(List<FiraMediaItem> items, double gutter, double maxCrossAxisExtent) =>
+      SliverPadding(
+        padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.lg),
+        sliver: SliverGrid(
+          gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+            maxCrossAxisExtent: maxCrossAxisExtent,
+            childAspectRatio: 0.58,
+            mainAxisSpacing: FiraSpacing.lg,
+            crossAxisSpacing: FiraSpacing.md,
+          ),
+          delegate: SliverChildBuilderDelegate(
+            (context, idx) => _buildSearchPosterTile(context, items[idx]),
+            childCount: items.length,
+          ),
+        ),
+      );
 
   List<Widget> _buildRemoteSectionSlivers(
     BuildContext context, {
@@ -565,13 +577,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     required double maxCrossAxisExtent,
   }) => buildSearchRemoteSectionSlivers(
     context,
-    locale: locale,
-    gutter: gutter,
-    maxCrossAxisExtent: maxCrossAxisExtent,
-    searchingRemote: _searchingRemote,
-    remoteHitCount: _remoteHitCount,
-    remoteGroups: _remoteGroups,
-    onOpenRemoteItem: _openRemoteItem,
+    locale: locale, gutter: gutter, maxCrossAxisExtent: maxCrossAxisExtent,
+    searchingRemote: _searchingRemote, remoteHitCount: _remoteHitCount,
+    remoteGroups: _remoteGroups, onOpenRemoteItem: _openRemoteItem,
     onOpenRemoteServer: _openRemoteServer,
   );
 
@@ -608,11 +616,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           _buildPosterSliverGrid(series, gutter, maxCrossAxisExtent),
         ],
         if (_matchedCollections.isNotEmpty) ...[
-          headerSliver(
-            const Key('search_section_collections'),
-            l10n.searchCollectionsSection,
-            _matchedCollections.length,
-          ),
+          headerSliver(const Key('search_section_collections'), l10n.searchCollectionsSection, _matchedCollections.length),
           SliverPadding(
             padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.lg),
             sliver: SliverToBoxAdapter(
@@ -623,13 +627,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                   for (final col in _matchedCollections)
                     ActionChip(
                       key: Key('search_collection_${col.id}'),
-                      avatar: Icon(
-                        col.isSmart
-                            ? Icons.auto_awesome_rounded
-                            : Icons.video_collection_outlined,
-                        size: 16,
-                        color: colors.onSurfaceVariant,
-                      ),
+                      avatar: Icon(col.isSmart ? Icons.auto_awesome_rounded : Icons.video_collection_outlined, size: 16, color: colors.onSurfaceVariant),
                       label: Text('${col.name} (${col.itemCount})'),
                       onPressed: _openCollection,
                     ),
@@ -639,23 +637,16 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           ),
         ],
         if (_matchedPeople.isNotEmpty) ...[
-          headerSliver(
-            const Key('search_section_people'),
-            l10n.personTitle,
-            _matchedPeople.length,
-          ),
+          headerSliver(const Key('search_section_people'), l10n.personTitle, _matchedPeople.length),
           SliverPadding(
-            padding: EdgeInsets.fromLTRB(gutter, 0, gutter, FiraSpacing.lg),
-            sliver: SliverToBoxAdapter(child: _buildPeopleWrap()),
+            padding: const EdgeInsets.only(bottom: FiraSpacing.lg),
+            sliver: SliverToBoxAdapter(
+              child: SearchPeopleShelf(people: _matchedPeople, gutter: gutter, onOpenPerson: _openPerson),
+            ),
           ),
         ],
         if (_hasRemoteActivity)
-          ..._buildRemoteSectionSlivers(
-            context,
-            locale: locale,
-            gutter: gutter,
-            maxCrossAxisExtent: maxCrossAxisExtent,
-          ),
+          ..._buildRemoteSectionSlivers(context, locale: locale, gutter: gutter, maxCrossAxisExtent: maxCrossAxisExtent),
         SliverToBoxAdapter(child: SizedBox(height: bottomClearance)),
       ],
     );
@@ -698,10 +689,20 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       if (prevId != null && nextId != null && prevId != nextId) {
         final q = _controller.text.trim();
         if (q.isNotEmpty) {
-          setState(() => _resetResultsState(searching: true));
+          setState(() {
+            _filter = _SearchKindFilter.all;
+            _resetResultsState(searching: true);
+          });
           unawaited(_runSearch(q));
-        } else if (_results.isNotEmpty) {
-          setState(_resetResultsState);
+        } else if (_results.isNotEmpty ||
+            _matchedPeople.isNotEmpty ||
+            _matchedCollections.isNotEmpty ||
+            _remoteGroups.isNotEmpty ||
+            _filter != _SearchKindFilter.all) {
+          setState(() {
+            _filter = _SearchKindFilter.all;
+            _resetResultsState();
+          });
         }
       }
     });
@@ -773,13 +774,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             )
           : SingleChildScrollView(
               key: ValueKey('search_people_only_${_matchedPeople.length}'),
-              padding: EdgeInsets.fromLTRB(
-                gutter,
-                FiraSpacing.sm,
-                gutter,
-                bottomClearance,
-              ),
-              child: _buildPeopleWrap(),
+              padding: EdgeInsets.fromLTRB(gutter, FiraSpacing.sm, gutter, bottomClearance),
+              child: _buildPeopleGrid(),
             );
     } else if (_filter == _SearchKindFilter.remote) {
       body = !_hasRemoteActivity
@@ -900,59 +896,36 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           duration: FiraDurations.fast,
           slideOffset: const Offset(0, -0.08),
           child: hasResults
-              ? Padding(
-                  key: const ValueKey('search_chips_bar'),
-                  padding: EdgeInsets.fromLTRB(
-                    gutter,
-                    FiraSpacing.xs,
-                    gutter,
-                    FiraSpacing.sm,
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: [
-                              for (final (idx, spec) in [
-                                ('search_chip_all', l10n.searchAllCount(totalCount), _SearchKindFilter.all),
-                                ('search_chip_movie', _movieResults.isEmpty ? l10n.libraryMovies : '${l10n.libraryMovies} (${_movieResults.length})', _SearchKindFilter.movie),
-                                ('search_chip_series', _seriesResults.isEmpty ? l10n.personFilterSeries : '${l10n.personFilterSeries} (${_seriesResults.length})', _SearchKindFilter.series),
-                                ('search_chip_people', _matchedPeople.isEmpty ? l10n.personTitle : '${l10n.personTitle} (${_matchedPeople.length})', _SearchKindFilter.people),
-                                ('search_chip_uhd', '4K / HDR', _SearchKindFilter.uhdHdr),
-                                if (showRemoteChip)
-                                  (
-                                    'search_chip_remote',
-                                    remoteHits > 0
-                                        ? '$remoteChipLabel ($remoteHits)'
-                                        : remoteChipLabel,
-                                    _SearchKindFilter.remote,
-                                  ),
-                              ].indexed) ...[
-                                if (idx > 0) const SizedBox(width: FiraSpacing.sm),
-                                SearchFilterChip(
-                                  key: Key(spec.$1),
-                                  label: spec.$2,
-                                  selected: _filter == spec.$3,
-                                  onTap: () => setState(() => _filter = spec.$3),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: FiraSpacing.md),
-                      Text(
-                        resultSummaryLabel,
-                        key: const Key('search_result_summary'),
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: colors.onSurfaceVariant,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ],
-                  ),
+              ? SearchResultsFilterBar(
+                  gutter: gutter,
+                  selectedId: switch (_filter) {
+                    _SearchKindFilter.all => 'search_chip_all',
+                    _SearchKindFilter.movie => 'search_chip_movie',
+                    _SearchKindFilter.series => 'search_chip_series',
+                    _SearchKindFilter.people => 'search_chip_people',
+                    _SearchKindFilter.uhdHdr => 'search_chip_uhd',
+                    _SearchKindFilter.remote => 'search_chip_remote',
+                  },
+                  summaryLabel: resultSummaryLabel,
+                  chips: [
+                    ('search_chip_all', l10n.searchAllCount(totalCount)),
+                    ('search_chip_movie', _movieResults.isEmpty ? l10n.libraryMovies : '${l10n.libraryMovies} (${_movieResults.length})'),
+                    ('search_chip_series', _seriesResults.isEmpty ? l10n.personFilterSeries : '${l10n.personFilterSeries} (${_seriesResults.length})'),
+                    ('search_chip_people', _matchedPeople.isEmpty ? l10n.personTitle : '${l10n.personTitle} (${_matchedPeople.length})'),
+                    ('search_chip_uhd', '4K / HDR'),
+                    if (showRemoteChip)
+                      ('search_chip_remote', remoteHits > 0 ? '$remoteChipLabel ($remoteHits)' : remoteChipLabel),
+                  ],
+                  onSelect: (id) => setState(() {
+                    _filter = switch (id) {
+                      'search_chip_movie' => _SearchKindFilter.movie,
+                      'search_chip_series' => _SearchKindFilter.series,
+                      'search_chip_people' => _SearchKindFilter.people,
+                      'search_chip_uhd' => _SearchKindFilter.uhdHdr,
+                      'search_chip_remote' => _SearchKindFilter.remote,
+                      _ => _SearchKindFilter.all,
+                    };
+                  }),
                 )
               : const SizedBox.shrink(key: ValueKey('search_chips_hidden')),
         ),
