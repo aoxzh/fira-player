@@ -7,6 +7,7 @@
 // non-Android platforms or when Wi-Fi / channel support is unavailable.
 
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -26,7 +27,9 @@ Future<void> _serial = Future<void>.value();
 
 bool get _needsLock =>
     _isAndroidOverride ??
-    (!kIsWeb && defaultTargetPlatform == TargetPlatform.android);
+    (!kIsWeb &&
+        Platform.isAndroid &&
+        !Platform.environment.containsKey('FLUTTER_TEST'));
 
 /// Overrides the platform channel and OS check for deterministic unit testing.
 @visibleForTesting

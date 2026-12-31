@@ -584,12 +584,18 @@ void main() {
         expect(find.text('Paused'), findsOneWidget);
 
         // Pause item #10
-        await tester.tap(find.byKey(const Key('download_pause_10')));
+        final pause10 = find.byKey(const Key('download_pause_10'));
+        await tester.ensureVisible(pause10);
+        await tester.pumpAndSettle();
+        await tester.tap(pause10);
         await tester.pumpAndSettle();
         expect(core.calls, contains('offlinePause:10'));
 
         // Resume item #10
-        await tester.tap(find.byKey(const Key('download_resume_10')));
+        final resume10 = find.byKey(const Key('download_resume_10'));
+        await tester.ensureVisible(resume10);
+        await tester.pumpAndSettle();
+        await tester.tap(resume10);
         await tester.pumpAndSettle();
         expect(core.calls, contains('offlineResume:10'));
 
@@ -616,6 +622,11 @@ void main() {
         // before toggling auto-clean / auto-download settings.
         final autoCleanSwitch = find.byKey(
           const Key('downloads_auto_clean_watched_switch'),
+        );
+        await tester.scrollUntilVisible(
+          autoCleanSwitch,
+          -200,
+          scrollable: find.byType(Scrollable).first,
         );
         await tester.ensureVisible(autoCleanSwitch);
         await tester.pumpAndSettle();
