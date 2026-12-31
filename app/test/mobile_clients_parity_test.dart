@@ -345,7 +345,8 @@ void main() {
       final win = File('macos/Runner/MainFlutterWindow.swift').readAsStringSync();
       final appDelegate = File('macos/Runner/AppDelegate.swift').readAsStringSync();
       final sidebar = File('lib/src/shell/glass_sidebar.dart').readAsStringSync();
-      final mobileWv = File('lib/src/features/nsfw/nsfw_surfsave_mobile_webview.dart').readAsStringSync();
+      final mobileWvShim = File('lib/src/features/nsfw/nsfw_surfsave_mobile_webview.dart').readAsStringSync();
+      final sharedWv = File('lib/src/features/downloads/web_sniffer_webview_bridge.dart').readAsStringSync();
       expect(win, contains('.fullSizeContentView'));
       expect(win, contains('titlebarAppearsTransparent = true'));
       expect(win, contains('MPMediaItemPropertyArtwork'));
@@ -358,7 +359,8 @@ void main() {
       expect(win, contains('invalidateArtworkSession'));
       expect(appDelegate, contains('application(_ application: NSApplication, open urls: [URL])'));
       expect(sidebar, contains('_macOsTitlebarTopClearance'));
-      expect(mobileWv, contains('_initFuture ??='));
+      expect(mobileWvShim, contains('web_sniffer_webview_bridge.dart'));
+      expect(sharedWv, contains('_initFuture ??='));
     });
 
     test('Linux runner sets Fira Player title, MPRIS artUrl, and Wayland-safe PiP drag', () {

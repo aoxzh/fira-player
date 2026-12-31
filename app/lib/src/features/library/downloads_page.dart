@@ -567,53 +567,6 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
               ),
               actions: [
                 if (inlineHeaderTabs) tabsWidget,
-                if (effectiveTab == DownloadsTab.queue) ...[
-                  IconButton(
-                    key: const Key('downloads_search_toggle_btn'),
-                    tooltip: dlL10n.searchDownloadsHint,
-                    onPressed: () => setState(() {
-                      _searchVisible = !_searchVisible;
-                      if (!_searchVisible && _searchQuery.isNotEmpty) {
-                        _searchCtrl.clear();
-                        _searchQuery = '';
-                      }
-                    }),
-                    icon: Icon(
-                      _searchVisible
-                          ? Icons.search_off_rounded
-                          : Icons.search_rounded,
-                    ),
-                  ),
-                  PopupMenuButton<_DownloadSortMode>(
-                    key: const Key('downloads_sort_btn'),
-                    tooltip: dlL10n.sortTooltip,
-                    initialValue: _sortMode,
-                    icon: const Icon(Icons.sort_rounded),
-                    onSelected: (mode) => setState(() => _sortMode = mode),
-                    itemBuilder: (_) => [
-                      PopupMenuItem(
-                        key: const Key('downloads_sort_default'),
-                        value: _DownloadSortMode.default_,
-                        child: Text(dlL10n.sortDefault),
-                      ),
-                      PopupMenuItem(
-                        key: const Key('downloads_sort_title'),
-                        value: _DownloadSortMode.title,
-                        child: Text(dlL10n.sortTitle),
-                      ),
-                      PopupMenuItem(
-                        key: const Key('downloads_sort_newest'),
-                        value: _DownloadSortMode.newest,
-                        child: Text(dlL10n.sortNewest),
-                      ),
-                      PopupMenuItem(
-                        key: const Key('downloads_sort_largest'),
-                        value: _DownloadSortMode.largest,
-                        child: Text(dlL10n.sortLargest),
-                      ),
-                    ],
-                  ),
-                ],
                 IconButton(
                   key: const Key('downloads_refresh_btn'),
                   tooltip: l10n.connectRefresh,
@@ -822,6 +775,60 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                     selected: _filter == _DownloadFilter.completed,
                     onSelected: (_) =>
                         setState(() => _filter = _DownloadFilter.completed),
+                  ),
+                  IconButton(
+                    key: const Key('downloads_search_toggle_btn'),
+                    tooltip: dlL10n.searchDownloadsHint,
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 32,
+                      height: 32,
+                    ),
+                    onPressed: () => setState(() {
+                      _searchVisible = !_searchVisible;
+                      if (!_searchVisible && _searchQuery.isNotEmpty) {
+                        _searchCtrl.clear();
+                        _searchQuery = '';
+                      }
+                    }),
+                    icon: Icon(
+                      _searchVisible
+                          ? Icons.search_off_rounded
+                          : Icons.search_rounded,
+                      size: 19,
+                    ),
+                  ),
+                  PopupMenuButton<_DownloadSortMode>(
+                    key: const Key('downloads_sort_btn'),
+                    tooltip: dlL10n.sortTooltip,
+                    initialValue: _sortMode,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                    icon: const Icon(Icons.sort_rounded, size: 19),
+                    onSelected: (mode) => setState(() => _sortMode = mode),
+                    itemBuilder: (_) => [
+                      PopupMenuItem(
+                        key: const Key('downloads_sort_default'),
+                        value: _DownloadSortMode.default_,
+                        child: Text(dlL10n.sortDefault),
+                      ),
+                      PopupMenuItem(
+                        key: const Key('downloads_sort_title'),
+                        value: _DownloadSortMode.title,
+                        child: Text(dlL10n.sortTitle),
+                      ),
+                      PopupMenuItem(
+                        key: const Key('downloads_sort_newest'),
+                        value: _DownloadSortMode.newest,
+                        child: Text(dlL10n.sortNewest),
+                      ),
+                      PopupMenuItem(
+                        key: const Key('downloads_sort_largest'),
+                        value: _DownloadSortMode.largest,
+                        child: Text(dlL10n.sortLargest),
+                      ),
+                    ],
                   ),
                   if (totalCount > 0)
                     DownloadsBulkActionsBar(

@@ -378,6 +378,11 @@ class DownloadQueueItemCard extends StatelessWidget {
                 IconButton(
                   key: Key('download_more_${item.itemId}'),
                   visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 32,
+                    height: 32,
+                  ),
                   icon: const Icon(Icons.more_vert_rounded, size: 18),
                   onPressed: openActions,
                 ),

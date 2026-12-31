@@ -612,10 +612,16 @@ void main() {
           tester.element(find.byType(DownloadsPage)),
         ).clearSnackBars();
 
-        // Toggle auto-clean watched downloads -> persists offline.auto_clean_watched
-        await tester.tap(
-          find.byKey(const Key('downloads_auto_clean_watched_switch')),
+        // Scroll back up to the storage card under the pinned tabbed header
+        // before toggling auto-clean / auto-download settings.
+        final autoCleanSwitch = find.byKey(
+          const Key('downloads_auto_clean_watched_switch'),
         );
+        await tester.ensureVisible(autoCleanSwitch);
+        await tester.pumpAndSettle();
+
+        // Toggle auto-clean watched downloads -> persists offline.auto_clean_watched
+        await tester.tap(autoCleanSwitch);
         await tester.pumpAndSettle();
         expect(
           core.settings[OfflineAutoCleanWatchedNotifier.settingKey],

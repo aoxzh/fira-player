@@ -394,7 +394,7 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
                         ],
                       ),
                       if (isResuming && !shortHeight) ...[
-                        const SizedBox(height: FiraSpacing.sm),
+                        SizedBox(height: !wide ? FiraSpacing.xs : FiraSpacing.sm),
                         HomeHeroResumeProgressStrip(
                           item: item,
                           mutedInk: heroMutedInk,
@@ -403,12 +403,18 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
                       if (!shortHeight &&
                           item.overview != null &&
                           item.overview!.trim().isNotEmpty) ...[
-                        const SizedBox(height: FiraSpacing.sm + 2),
+                        SizedBox(
+                          height: (!wide && isResuming)
+                              ? FiraSpacing.xs + 2
+                              : FiraSpacing.sm + 2,
+                        ),
                         ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 540),
                           child: Text(
                             item.overview!.trim(),
-                            maxLines: heroHeight < 300 ? 1 : 2,
+                            maxLines: (heroHeight < 300 || (isResuming && !wide))
+                                ? 1
+                                : 2,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: heroMutedInk,
