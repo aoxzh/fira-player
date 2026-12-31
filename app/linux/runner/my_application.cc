@@ -10,12 +10,242 @@ struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
   gchar* initial_deep_link;
+  GtkWindow* window;
+  FlView* view;
   DesktopPlatformLinux* desktop_platform;
   WaylandHdrSurfaceController* wayland_hdr;
   GtkCssProvider* hdr_css_provider;
+  GtkCssProvider* window_css_provider;
   FlMethodChannel* file_drop_channel;
   FlMethodChannel* deep_link_channel;
+  FlMethodChannel* window_channel;
+  gboolean integrated_chrome;
+  gboolean compact_window;
 };
+
+static gboolean is_tiling_desktop_token(const gchar* token) {
+  static const char* const kTilingWms[] = {
+      "i3",         "sway",     "hyprland", "bspwm",      "dwm",
+      "awesome",    "river",    "qtile",    "xmonad",     "herbstluftwm",
+      "leftwm",     "niri",     "ratpoison", "spectrwm",
+  };
+  for (gsize i = 0; i < G_N_ELEMENTS(kTilingWms); ++i) {
+    if (g_strcmp0(token, kTilingWms[i]) == 0) {
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
+static gboolean env_is_truthy(const gchar* value) {
+  if (value == nullptr) {
+    return FALSE;
+  }
+  g_autofree gchar* trimmed = g_strdup(value);
+  g_strstrip(trimmed);
+  return g_ascii_strcasecmp(trimmed, "1") == 0 ||
+         g_ascii_strcasecmp(trimmed, "true") == 0 ||
+         g_ascii_strcasecmp(trimmed, "yes") == 0;
+}
+
+static gboolean env_is_falsy(const gchar* value) {
+  if (value == nullptr) {
+    return FALSE;
+  }
+  g_autofree gchar* trimmed = g_strdup(value);
+  g_strstrip(trimmed);
+  return g_ascii_strcasecmp(trimmed, "0") == 0 ||
+         g_ascii_strcasecmp(trimmed, "false") == 0 ||
+         g_ascii_strcasecmp(trimmed, "no") == 0;
+}
+
+// Decides whether to hide the native GTK titlebar in favor of Fira Player's
+// integrated Flutter CSD chrome. Mirrors `shouldUseLinuxIntegratedChrome()` in
+// `app/lib/src/platform/linux_window_chrome.dart`.
+static gboolean should_use_integrated_chrome() {
+  if (env_is_truthy(g_getenv("FIRA_NATIVE_TITLEBAR"))) {
+    return FALSE;
+  }
+  const gchar* csd_override = g_getenv("FIRA_LINUX_CSD");
+  if (env_is_falsy(csd_override)) {
+    return FALSE;
+  }
+  if (env_is_truthy(csd_override)) {
+    return TRUE;
+  }
+
+  static const char* const kTilingEnvVars[] = {
+      "SWAYSOCK",
+      "HYPRLAND_INSTANCE_SIGNATURE",
+      "I3SOCK",
+  };
+  for (gsize i = 0; i < G_N_ELEMENTS(kTilingEnvVars); ++i) {
+    const gchar* v = g_getenv(kTilingEnvVars[i]);
+    if (v != nullptr && v[0] != '\0') {
+      return FALSE;
+    }
+  }
+
+  static const char* const kDesktopEnvVars[] = {
+      "XDG_CURRENT_DESKTOP",
+      "XDG_SESSION_DESKTOP",
+      "DESKTOP_SESSION",
+  };
+  for (gsize i = 0; i < G_N_ELEMENTS(kDesktopEnvVars); ++i) {
+    const gchar* raw = g_getenv(kDesktopEnvVars[i]);
+    if (raw == nullptr || raw[0] == '\0') {
+      continue;
+    }
+    gchar** parts = g_strsplit(raw, ":", -1);
+    gboolean is_tiling = FALSE;
+    for (int j = 0; parts != nullptr && parts[j] != nullptr; ++j) {
+      g_autofree gchar* lowered = g_ascii_strdown(parts[j], -1);
+      g_strstrip(lowered);
+      if (is_tiling_desktop_token(lowered)) {
+        is_tiling = TRUE;
+        break;
+      }
+    }
+    g_strfreev(parts);
+    if (is_tiling) {
+      return FALSE;
+    }
+  }
+  return TRUE;
+}
+
+static gboolean is_hdr_transparent_active(MyApplication* self) {
+  if (self->window != nullptr &&
+      gtk_style_context_has_class(
+          gtk_widget_get_style_context(GTK_WIDGET(self->window)),
+          "fira-hdr-transparent")) {
+    return TRUE;
+  }
+  if (self->view != nullptr &&
+      gtk_style_context_has_class(
+          gtk_widget_get_style_context(GTK_WIDGET(self->view)),
+          "fira-hdr-transparent")) {
+    return TRUE;
+  }
+  return FALSE;
+}
+
+static void apply_window_min_size(MyApplication* self, gboolean compact) {
+  if (self->window == nullptr) {
+    return;
+  }
+  self->compact_window = compact;
+  GdkGeometry min_geom{};
+  min_geom.min_width = compact ? 200 : 960;
+  min_geom.min_height = compact ? 72 : 620;
+  gtk_window_set_geometry_hints(self->window, nullptr, &min_geom,
+                                GDK_HINT_MIN_SIZE);
+}
+
+// Updates GTK dark theme preference and window background while strictly
+// preserving Wayland HDR `.fira-hdr-transparent` window transparency.
+static void apply_window_appearance(MyApplication* self, gboolean dark) {
+  GtkSettings* settings = gtk_settings_get_default();
+  if (settings != nullptr) {
+    g_object_set(G_OBJECT(settings), "gtk-application-prefer-dark-theme",
+                 dark ? TRUE : FALSE, nullptr);
+  }
+
+  const gchar* bg_hex = dark ? "#07070A" : "#FAF8F5";
+  if (self->view != nullptr && !is_hdr_transparent_active(self)) {
+    GdkRGBA background_color;
+    gdk_rgba_parse(&background_color, bg_hex);
+    fl_view_set_background_color(self->view, &background_color);
+  }
+
+  if (self->window != nullptr) {
+    if (self->window_css_provider == nullptr) {
+      self->window_css_provider = gtk_css_provider_new();
+      gtk_style_context_add_provider(
+          gtk_widget_get_style_context(GTK_WIDGET(self->window)),
+          GTK_STYLE_PROVIDER(self->window_css_provider),
+          GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+    g_autofree gchar* css = g_strdup_printf(
+        "window:not(.fira-hdr-transparent) { background-color: %s; }", bg_hex);
+    gtk_css_provider_load_from_data(self->window_css_provider, css, -1,
+                                    nullptr);
+  }
+}
+
+static void clear_window_resources(MyApplication* self) {
+  if (self->wayland_hdr != nullptr) {
+    self->wayland_hdr->Shutdown();
+    delete self->wayland_hdr;
+    self->wayland_hdr = nullptr;
+  }
+  g_clear_object(&self->hdr_css_provider);
+  g_clear_object(&self->window_css_provider);
+  if (self->deep_link_channel != nullptr) {
+    fl_method_channel_set_method_call_handler(self->deep_link_channel, nullptr,
+                                              nullptr, nullptr);
+    g_clear_object(&self->deep_link_channel);
+  }
+  if (self->window_channel != nullptr) {
+    fl_method_channel_set_method_call_handler(self->window_channel, nullptr,
+                                              nullptr, nullptr);
+    g_clear_object(&self->window_channel);
+  }
+  g_clear_object(&self->file_drop_channel);
+  if (self->desktop_platform != nullptr) {
+    self->desktop_platform->Shutdown();
+    delete self->desktop_platform;
+    self->desktop_platform = nullptr;
+  }
+  self->view = nullptr;
+  self->window = nullptr;
+}
+
+static void on_window_destroy(GtkWidget* /*widget*/, gpointer user_data) {
+  auto* self = MY_APPLICATION(user_data);
+  clear_window_resources(self);
+}
+
+static void window_method_call_cb(FlMethodChannel* /*channel*/,
+                                  FlMethodCall* method_call,
+                                  gpointer user_data) {
+  auto* self = MY_APPLICATION(user_data);
+  const gchar* method = fl_method_call_get_name(method_call);
+  FlValue* args = fl_method_call_get_args(method_call);
+  g_autoptr(FlMethodResponse) response = nullptr;
+
+  if (g_strcmp0(method, "setWindowTitle") == 0) {
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_STRING) {
+      const gchar* title = fl_value_get_string(args);
+      if (title != nullptr && title[0] != '\0' && self->window != nullptr) {
+        gtk_window_set_title(self->window, title);
+      }
+    }
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+  } else if (g_strcmp0(method, "setDarkCaption") == 0) {
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_BOOL) {
+      apply_window_appearance(self, fl_value_get_bool(args) ? TRUE : FALSE);
+    }
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+  } else if (g_strcmp0(method, "isIntegratedChrome") == 0) {
+    g_autoptr(FlValue) result =
+        fl_value_new_bool(self->integrated_chrome != FALSE);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+  } else if (g_strcmp0(method, "setCompactWindow") == 0) {
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_BOOL) {
+      apply_window_min_size(self, fl_value_get_bool(args) ? TRUE : FALSE);
+    }
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+  } else if (g_strcmp0(method, "closeWindow") == 0) {
+    if (self->window != nullptr) {
+      gtk_window_close(self->window);
+    }
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+  } else {
+    response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
+  }
+  fl_method_call_respond(method_call, response, nullptr);
+}
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
@@ -87,11 +317,10 @@ static void my_application_activate(GApplication* application) {
 
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
+  self->window = window;
+  g_signal_connect(window, "destroy", G_CALLBACK(on_window_destroy), self);
   gtk_window_set_default_size(window, 1280, 720);
-  GdkGeometry min_geom{};
-  min_geom.min_width = 960;
-  min_geom.min_height = 620;
-  gtk_window_set_geometry_hints(window, nullptr, &min_geom, GDK_HINT_MIN_SIZE);
+  apply_window_min_size(self, FALSE);
 
   // If you want to use a header bar, uncomment the following lines.
   // Header bars are commonly used in GNOME based desktop environments and
@@ -103,6 +332,10 @@ static void my_application_activate(GApplication* application) {
   // gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
 
   gtk_window_set_title(window, "Fira Player");
+  self->integrated_chrome = should_use_integrated_chrome();
+  if (self->integrated_chrome) {
+    gtk_window_set_decorated(window, FALSE);
+  }
 
   // Enable RGBA visual before realization so the window can become transparent
   // when Wayland HDR10 subsurface playback is active beneath Flutter's UI.
@@ -130,11 +363,13 @@ static void my_application_activate(GApplication* application) {
       project, self->dart_entrypoint_arguments);
 
   FlView* view = fl_view_new(project);
+  self->view = view;
   GdkRGBA background_color;
   // Background defaults to black, override it here if necessary, e.g. #00000000
   // for transparent.
   gdk_rgba_parse(&background_color, "#000000");
   fl_view_set_background_color(view, &background_color);
+  apply_window_appearance(self, TRUE);
   gtk_widget_show(GTK_WIDGET(view));
   gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
 
@@ -172,6 +407,19 @@ static void my_application_activate(GApplication* application) {
       "dev.fira.player/deep_link", FL_METHOD_CODEC(deep_link_codec));
   fl_method_channel_set_method_call_handler(
       self->deep_link_channel, deep_link_method_call_cb, self, nullptr);
+
+  if (self->window_channel != nullptr) {
+    fl_method_channel_set_method_call_handler(self->window_channel, nullptr,
+                                              nullptr, nullptr);
+    g_clear_object(&self->window_channel);
+  }
+  g_autoptr(FlStandardMethodCodec) window_codec =
+      fl_standard_method_codec_new();
+  self->window_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "dev.fira.player/window", FL_METHOD_CODEC(window_codec));
+  fl_method_channel_set_method_call_handler(
+      self->window_channel, window_method_call_cb, self, nullptr);
 
   static GtkTargetEntry drop_targets[] = {
       {const_cast<gchar*>("text/uri-list"), 0, 0},
@@ -250,24 +498,8 @@ static void my_application_startup(GApplication* application) {
 // Implements GApplication::shutdown.
 static void my_application_shutdown(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
-  if (self->wayland_hdr != nullptr) {
-    self->wayland_hdr->Shutdown();
-    delete self->wayland_hdr;
-    self->wayland_hdr = nullptr;
-  }
-  g_clear_object(&self->hdr_css_provider);
-  if (self->deep_link_channel != nullptr) {
-    fl_method_channel_set_method_call_handler(self->deep_link_channel, nullptr,
-                                              nullptr, nullptr);
-    g_clear_object(&self->deep_link_channel);
-  }
+  clear_window_resources(self);
   g_clear_pointer(&self->initial_deep_link, g_free);
-  g_clear_object(&self->file_drop_channel);
-  if (self->desktop_platform != nullptr) {
-    self->desktop_platform->Shutdown();
-    delete self->desktop_platform;
-    self->desktop_platform = nullptr;
-  }
 
   G_APPLICATION_CLASS(my_application_parent_class)->shutdown(application);
 }
@@ -275,24 +507,8 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
-  if (self->wayland_hdr != nullptr) {
-    self->wayland_hdr->Shutdown();
-    delete self->wayland_hdr;
-    self->wayland_hdr = nullptr;
-  }
-  g_clear_object(&self->hdr_css_provider);
-  if (self->deep_link_channel != nullptr) {
-    fl_method_channel_set_method_call_handler(self->deep_link_channel, nullptr,
-                                              nullptr, nullptr);
-    g_clear_object(&self->deep_link_channel);
-  }
+  clear_window_resources(self);
   g_clear_pointer(&self->initial_deep_link, g_free);
-  g_clear_object(&self->file_drop_channel);
-  if (self->desktop_platform != nullptr) {
-    self->desktop_platform->Shutdown();
-    delete self->desktop_platform;
-    self->desktop_platform = nullptr;
-  }
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }

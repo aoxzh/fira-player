@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../platform/lan_discovery_lock.dart';
 
 /// Zero-FRB query key for live LAN sync status.
 const String kLanSyncStatusQuery = '__fira_query__:lan_sync:status';
@@ -266,9 +267,14 @@ class LanSyncController extends Notifier<LanSyncState> {
     if (state.toggling) return false;
     state = state.copyWith(toggling: true, clearError: true);
     try {
-      await ref
+      Future<void> configure() => ref
           .read(firaCoreProvider)
           .setSetting(kLanSyncConfigureCmd, jsonEncode({'enabled': enabled}));
+      if (enabled) {
+        await withLanMulticastLock(configure);
+      } else {
+        await configure();
+      }
       if (!ref.mounted) return false;
       final updated = await refreshStatus();
       if (!ref.mounted) return false;
@@ -289,7 +295,7 @@ class LanSyncController extends Notifier<LanSyncState> {
     state = state.copyWith(syncing: true, clearError: true);
     try {
       final core = ref.read(firaCoreProvider);
-      await core.setSetting(kLanSyncSyncNowCmd, '{}');
+      await withLanMulticastLock(() => core.setSetting(kLanSyncSyncNowCmd, '{}'));
       final rawResult = await core.getSetting(kLanSyncSyncNowResultKey);
       if (!ref.mounted) return null;
 

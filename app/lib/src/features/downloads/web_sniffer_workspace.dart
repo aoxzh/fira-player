@@ -27,6 +27,7 @@ import '../../theme/theme.dart';
 import '../player/video_player_page.dart';
 import 'downloads_l10n.dart';
 import 'web_sniffer_detected_tray.dart';
+import 'web_sniffer_linux_webview_bridge.dart';
 import 'web_sniffer_store.dart';
 import 'web_sniffer_webview_bridge.dart';
 import 'web_ssrf_guard.dart';
@@ -123,6 +124,7 @@ class _WebSnifferWorkspaceState extends ConsumerState<WebSnifferWorkspace>
   bool _winWebViewReady = false;
   bool _winWebViewInitFailed = false;
   WebSnifferMobileWebViewBridge? _mobileWebView;
+  WebSnifferLinuxWebViewBridge? _linuxWebView;
   bool _observerAttached = false;
   bool _initialUrlApplied = false;
 
@@ -144,7 +146,8 @@ class _WebSnifferWorkspaceState extends ConsumerState<WebSnifferWorkspace>
 
   bool get _hasActiveEmbeddedWebView =>
       (_winWebViewReady && _winWebView != null) ||
-      (_mobileWebView?.isReady ?? false);
+      (_mobileWebView?.isReady ?? false) ||
+      (_linuxWebView?.isOpen ?? false);
 
   @override
   void didChangeDependencies() {
@@ -163,9 +166,11 @@ class _WebSnifferWorkspaceState extends ConsumerState<WebSnifferWorkspace>
     if (!TickerMode.valuesOf(context).enabled &&
         (_winWebView != null ||
             _winWebViewInitFuture != null ||
-            (_mobileWebView?.hasInstance ?? false))) {
+            (_mobileWebView?.hasInstance ?? false) ||
+            (_linuxWebView?.isOpen ?? false))) {
       _releaseWindowsWebView(notify: false);
       _releaseMobileWebView(notify: false);
+      _linuxWebView?.dispose();
     }
   }
 
@@ -199,6 +204,10 @@ class _WebSnifferWorkspaceState extends ConsumerState<WebSnifferWorkspace>
     }
     if (_mobileWebView?.hasInstance ?? false) {
       _releaseMobileWebView(notify: true);
+    }
+    if (_linuxWebView?.isOpen ?? false) {
+      _linuxWebView?.dispose();
+      if (mounted) setState(() {});
     }
   }
 
@@ -296,6 +305,8 @@ class _WebSnifferWorkspaceState extends ConsumerState<WebSnifferWorkspace>
     _urlCtrl.dispose();
     _releaseWindowsWebView(notify: false);
     _releaseMobileWebView(notify: false);
+    _linuxWebView?.dispose();
+    _linuxWebView = null;
     super.dispose();
   }
 
@@ -525,6 +536,25 @@ class _WebSnifferWorkspaceState extends ConsumerState<WebSnifferWorkspace>
           cookie: _cookieJar.cookieForUrl(targetUrl),
         );
       }
+    } else if (WebSnifferLinuxWebViewBridge.isSupportedPlatform) {
+      final linuxBridge = _linuxWebView ??= WebSnifferLinuxWebViewBridge(
+        onPageNavigation: _handleEmbeddedNavigation,
+        onTitleChanged: (t) {
+          if (mounted && t.isNotEmpty) setState(() => _currentTitle = t);
+        },
+        onWebMessage: _handleWebMessageEvent,
+        onStreamDetected: (url) => _recordLiveWebViewStream(url),
+        isAdBlockEnabled: () =>
+            mounted && ref.read(widget.storeProvider).adBlockEnabled,
+        onWindowClosed: () {
+          if (mounted) setState(() {});
+        },
+      );
+      if (!linuxBridge.isUnavailable) {
+        final opened = await linuxBridge.openAndLoad(targetUrl, prefs: prefs);
+        if (!mounted || navGen != _session.pageGeneration) return;
+        if (opened) setState(() {});
+      }
     }
 
     final ua =
@@ -618,6 +648,16 @@ class _WebSnifferWorkspaceState extends ConsumerState<WebSnifferWorkspace>
       winWebView: _winWebViewReady ? _winWebView : null,
       mobileWebView: _mobileWebView,
     );
+    if (_linuxWebView?.isOpen ?? false) {
+      final linuxCookie = await _linuxWebView!.cookiesForUrl(media.url);
+      if (linuxCookie != null && linuxCookie.isNotEmpty) {
+        final merged = mergeWebViewCookieHeaders([headers['Cookie'], linuxCookie]);
+        if (merged != null && merged.isNotEmpty) {
+          headers['Cookie'] = merged;
+          _cookieJar.mergeCookieForUrl(media.url, merged);
+        }
+      }
+    }
     if (!mounted) return;
     if (widget.onPlayCandidateOverride != null) {
       await widget.onPlayCandidateOverride!(media, target, headers);
@@ -640,6 +680,16 @@ class _WebSnifferWorkspaceState extends ConsumerState<WebSnifferWorkspace>
       winWebView: _winWebViewReady ? _winWebView : null,
       mobileWebView: _mobileWebView,
     );
+    if (_linuxWebView?.isOpen ?? false) {
+      final linuxCookie = await _linuxWebView!.cookiesForUrl(media.url);
+      if (linuxCookie != null && linuxCookie.isNotEmpty) {
+        final merged = mergeWebViewCookieHeaders([headers['Cookie'], linuxCookie]);
+        if (merged != null && merged.isNotEmpty) {
+          headers['Cookie'] = merged;
+          _cookieJar.mergeCookieForUrl(media.url, merged);
+        }
+      }
+    }
     if (!mounted) return;
     try {
       await widget.onSaveCandidate(media, headers);
@@ -749,6 +799,8 @@ class _WebSnifferWorkspaceState extends ConsumerState<WebSnifferWorkspace>
                 unawaited(_winWebView!.goBack());
               } else if (_mobileWebView != null) {
                 unawaited(_mobileWebView!.goBack());
+              } else if (_linuxWebView?.isOpen ?? false) {
+                unawaited(_linuxWebView!.goBack());
               }
             },
             onReload: () {
@@ -762,6 +814,8 @@ class _WebSnifferWorkspaceState extends ConsumerState<WebSnifferWorkspace>
                 unawaited(_winWebView!.reload());
               } else if (_mobileWebView != null) {
                 unawaited(_mobileWebView!.reload());
+              } else if (_linuxWebView?.isOpen ?? false) {
+                unawaited(_linuxWebView!.reload());
               }
             },
             onSubmit: () => unawaited(_openAndSniff()),

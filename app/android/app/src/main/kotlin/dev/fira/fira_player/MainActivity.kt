@@ -31,6 +31,7 @@ class MainActivity : FlutterActivity() {
     private var pipController: FiraPipController? = null
     private var intentHandler: FiraIncomingIntentHandler? = null
     private var channels: FiraMainActivityChannels? = null
+    private var lanDiscoveryLockPlugin: FiraLanDiscoveryLockPlugin? = null
     private var isActivityStarted: Boolean = false
 
     private external fun initRustAndroidContext(context: Context)
@@ -77,9 +78,15 @@ class MainActivity : FlutterActivity() {
             intentHandler = intents,
         ).also { channels = it }
         registry.attach(flutterEngine)
+        lanDiscoveryLockPlugin?.detach()
+        lanDiscoveryLockPlugin = FiraLanDiscoveryLockPlugin(applicationContext).also {
+            it.attach(flutterEngine)
+        }
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        lanDiscoveryLockPlugin?.detach()
+        lanDiscoveryLockPlugin = null
         channels?.detach(isDestroy = false)
         channels = null
         super.cleanUpFlutterEngine(flutterEngine)
@@ -159,6 +166,8 @@ class MainActivity : FlutterActivity() {
             frameRateController?.restoreDefaultFrameRate()
             FiraMediaPlaybackService.stopSession(this)
         }
+        lanDiscoveryLockPlugin?.detach()
+        lanDiscoveryLockPlugin = null
         channels?.detach(isDestroy = true)
         channels = null
         videoSurfaceCoordinator?.disposeAll()

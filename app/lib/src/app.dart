@@ -12,9 +12,12 @@ import 'features/settings/auto_sync_controller.dart';
 import 'features/settings/crash_blackbox.dart';
 import 'l10n/generated/app_localizations.dart';
 import 'layout/tv_focus.dart';
+import 'platform/desktop_global_hotkeys.dart';
 import 'platform/fira_deep_link.dart';
+import 'platform/linux_window_chrome.dart';
 import 'platform/memory_budget.dart';
 import 'platform/network_environment_monitor.dart';
+import 'platform/window_caption.dart';
 import 'shell/app_shell.dart';
 import 'theme/theme.dart';
 import 'theme/theme_settings.dart';
@@ -137,6 +140,7 @@ class _FiraAppState extends ConsumerState<FiraApp> with WidgetsBindingObserver {
     final locale = ref.watch(localeProvider);
     final uiProfileOverride = ref.watch(uiProfileOverrideProvider);
     final isAndroidTv = ref.watch(androidTvHintProvider).value ?? false;
+    ref.watch(desktopGlobalHotkeysProvider);
 
     return MaterialApp(
       debugShowCheckedModeBanner: false,
@@ -167,7 +171,13 @@ class _FiraAppState extends ConsumerState<FiraApp> with WidgetsBindingObserver {
         );
         return UiProfileScope(
           profile: profile,
-          child: child ?? const SizedBox.shrink(),
+          child: WindowCaptionSync(
+            child: WindowsTaskbarSync(
+              child: LinuxWindowChrome(
+                child: child ?? const SizedBox.shrink(),
+              ),
+            ),
+          ),
         );
       },
       home: const FiraAppShell(),

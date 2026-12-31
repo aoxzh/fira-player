@@ -96,6 +96,32 @@ class FiraMediaSessionAction {
     return null;
   }
 
+  /// Decodes a taskbar toolbar or global hotkey snake_case/camelCase action
+  /// string into a [FiraMediaSessionAction].
+  static FiraMediaSessionAction? fromLocalActionName(
+    String action, {
+    bool muteCurrentlyActive = false,
+  }) {
+    switch (action.trim()) {
+      case 'play_pause':
+        return const FiraMediaSessionAction.togglePlayPause();
+      case 'seek_forward':
+        return const FiraMediaSessionAction.seekRelative(Duration(seconds: 10));
+      case 'seek_backward':
+        return const FiraMediaSessionAction.seekRelative(
+          Duration(seconds: -10),
+        );
+      case 'next_episode':
+        return const FiraMediaSessionAction.next();
+      case 'toggle_mute':
+        return muteCurrentlyActive
+            ? const FiraMediaSessionAction.restoreVolume()
+            : const FiraMediaSessionAction.duckVolume(factor: 0.0);
+      default:
+        return fromPlatformPayload(action);
+    }
+  }
+
   static FiraMediaSessionAction? _fromTypeAndFields(
     String typeStr,
     Map<Object?, Object?> fields,
@@ -208,6 +234,12 @@ class FiraMediaSessionBridge {
   bool _disposed = false;
   bool _sessionActive = false;
   bool _redactActiveSession = false;
+  bool _mutedByLocalToggle = false;
+
+  /// Reactive playing state mirrored from active `startSession` /
+  /// `updatePlaybackState` / `stopSession` calls (consumed by Windows taskbar
+  /// thumbnail toolbar without editing `video_player_page.dart`).
+  final ValueNotifier<bool> isPlayingVN = ValueNotifier<bool>(false);
 
   /// Whether the current host platform implements `dev.fira.player/media_session`.
   bool get isSupported =>
@@ -271,6 +303,7 @@ class FiraMediaSessionBridge {
     };
 
     try {
+      isPlayingVN.value = isPlaying;
       final ok = await _channel.invokeMethod<bool>('startSession', args);
       _sessionActive = ok == true;
       return _sessionActive;
@@ -325,6 +358,7 @@ class FiraMediaSessionBridge {
     };
 
     try {
+      isPlayingVN.value = isPlaying;
       final ok = await _channel.invokeMethod<bool>('updatePlaybackState', args);
       return ok == true;
     } on MissingPluginException {
@@ -359,6 +393,10 @@ class FiraMediaSessionBridge {
   Future<bool> stopSession() async {
     _sessionActive = false;
     _redactActiveSession = false;
+    _mutedByLocalToggle = false;
+    if (!_disposed) {
+      isPlayingVN.value = false;
+    }
     if (_disposed || !isSupported) return false;
     try {
       final ok = await _channel.invokeMethod<bool>('stopSession');
@@ -370,6 +408,23 @@ class FiraMediaSessionBridge {
     } catch (_) {
       return false;
     }
+  }
+
+  /// Dispatches a local taskbar toolbar or global hotkey [action] string to
+  /// active [actions] subscribers without touching `video_player_page.dart`.
+  bool dispatchLocalAction(String action) {
+    if (_disposed || _controller.isClosed) return false;
+    final trimmed = action.trim();
+    final parsed = FiraMediaSessionAction.fromLocalActionName(
+      trimmed,
+      muteCurrentlyActive: _mutedByLocalToggle,
+    );
+    if (parsed == null) return false;
+    if (trimmed == 'toggle_mute') {
+      _mutedByLocalToggle = !_mutedByLocalToggle;
+    }
+    _controller.add(parsed);
+    return true;
   }
 
   void _ensureAttached() {
@@ -394,6 +449,8 @@ class FiraMediaSessionBridge {
     if (_disposed) return;
     _disposed = true;
     _sessionActive = false;
+    _mutedByLocalToggle = false;
+    isPlayingVN.value = false;
     if (_attached) {
       _channel.setMethodCallHandler(null);
       _attached = false;
@@ -401,5 +458,6 @@ class FiraMediaSessionBridge {
     if (!_controller.isClosed) {
       unawaited(_controller.close());
     }
+    isPlayingVN.dispose();
   }
 }

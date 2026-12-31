@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../bridge/fira_player_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
+import '../../platform/lan_discovery_lock.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 import '../../widgets/fira_mascot.dart';
@@ -141,7 +142,7 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
     try {
       final core = ref.read(firaCoreProvider);
       final results = await Future.wait<Object?>([
-        core.castDiscover(),
+        withLanMulticastLock(() => core.castDiscover()),
         core.castStatus(),
       ]);
       if (!mounted || gen != _refreshGen) return;

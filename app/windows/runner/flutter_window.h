@@ -2,10 +2,14 @@
 #define RUNNER_FLUTTER_WINDOW_H_
 
 #include <flutter/dart_project.h>
+#include <flutter/encodable_value.h>
 #include <flutter/flutter_view_controller.h>
 #include <flutter/method_channel.h>
+#include <shobjidl.h>
 
 #include <memory>
+#include <optional>
+#include <string>
 
 #include "desktop_platform_controller.h"
 #include "hdr_surface_controller.h"
@@ -55,10 +59,34 @@ class FlutterWindow : public Win32Window {
       desktop_platform_channel_;
   DesktopPlatformController desktop_platform_controller_;
 
+  // "dev.fira.player/window": dark caption, title, compact mini-mode bypass,
+  // localized taskbar labels, and ITaskbarList3 media thumbnail toolbar.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      window_channel_;
+  std::optional<bool> dark_caption_;
+  UINT taskbar_created_msg_ = 0;
+  ITaskbarList3* taskbar_list_ = nullptr;
+  bool taskbar_buttons_added_ = false;
+  bool taskbar_is_playing_ = false;
+  HICON icon_prev_ = nullptr;
+  HICON icon_play_ = nullptr;
+  HICON icon_pause_ = nullptr;
+  HICON icon_next_ = nullptr;
+  std::wstring tip_previous_ = L"Previous";
+  std::wstring tip_play_ = L"Play";
+  std::wstring tip_pause_ = L"Pause";
+  std::wstring tip_next_ = L"Next";
+
   void HandleDropFiles(HDROP hdrop);
   void SetupMediaSessionChannel();
   void SetupNativeHdrSurfaceChannel();
   void SetupDesktopPlatformChannel();
+  void SetupWindowChannel();
+  void ApplyCaptionTheme();
+  void InitTaskbarToolbar();
+  void UpdateTaskbarToolbar(bool all_buttons = false);
+  void DestroyTaskbarIcons();
+  void ReleaseTaskbarResources();
   void DispatchPendingSmtcEvents();
 };
 

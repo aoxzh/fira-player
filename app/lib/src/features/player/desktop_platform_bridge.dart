@@ -190,8 +190,13 @@ class DesktopPlatformBridge {
   /// Desktop PiP overlay controls.
   final ValueNotifier<bool> isPipActiveVN = ValueNotifier<bool>(false);
 
+  /// Reactive playing state mirrored from macOS Now Playing / Linux MPRIS2
+  /// session calls for global hotkey and desktop chrome listeners.
+  final ValueNotifier<bool> isPlayingVN = ValueNotifier<bool>(false);
+
   bool _attached = false;
   bool _disposed = false;
+  bool _mutedByLocalToggle = false;
 
   // AFR state
   bool _afrActive = false;
@@ -248,6 +253,23 @@ class DesktopPlatformBridge {
   bool get isMediaSessionActive => _mediaSessionActive;
 
   Stream<FiraMediaSessionAction> get mediaActions => _actionController.stream;
+
+  /// Dispatches a local global hotkey or desktop action string onto
+  /// [mediaActions] without editing `video_player_page.dart`.
+  bool dispatchMediaAction(String action) {
+    if (_disposed || _actionController.isClosed) return false;
+    final trimmed = action.trim();
+    final parsed = FiraMediaSessionAction.fromLocalActionName(
+      trimmed,
+      muteCurrentlyActive: _mutedByLocalToggle,
+    );
+    if (parsed == null) return false;
+    if (trimmed == 'toggle_mute') {
+      _mutedByLocalToggle = !_mutedByLocalToggle;
+    }
+    _actionController.add(parsed);
+    return true;
+  }
 
   void attach() => _ensureAttached();
 
@@ -409,6 +431,7 @@ class DesktopPlatformBridge {
     final cleanArt = shouldRedact ? null : artworkUrl?.trim();
 
     try {
+      isPlayingVN.value = isPlaying;
       final ok = await _channel.invokeMethod<bool>(
         'startMediaSession',
         <String, Object>{
@@ -500,6 +523,7 @@ class DesktopPlatformBridge {
 
     final safePosMs = position.inMilliseconds < 0 ? 0 : position.inMilliseconds;
     try {
+      isPlayingVN.value = isPlaying;
       final ok = await _channel.invokeMethod<bool>(
         'updateMediaSession',
         <String, Object>{
@@ -536,6 +560,10 @@ class DesktopPlatformBridge {
   Future<bool> stopMediaSession() async {
     _mediaSessionActive = false;
     _redactActiveSession = false;
+    _mutedByLocalToggle = false;
+    if (!_disposed) {
+      isPlayingVN.value = false;
+    }
     if (_disposed || !isDesktopMediaSessionSupported) return false;
     try {
       final ok = await _channel.invokeMethod<bool>('stopMediaSession');
@@ -707,6 +735,8 @@ class DesktopPlatformBridge {
   void disposeForTesting() {
     if (_disposed) return;
     _disposed = true;
+    _mutedByLocalToggle = false;
+    isPlayingVN.value = false;
     if (_attached) {
       _channel.setMethodCallHandler(null);
       _attached = false;
@@ -715,6 +745,7 @@ class DesktopPlatformBridge {
       unawaited(_actionController.close());
     }
     isPipActiveVN.dispose();
+    isPlayingVN.dispose();
   }
 }
 

@@ -17,6 +17,7 @@ import '../../bridge/fira_official_plugins_provider.dart';
 import '../../bridge/task_progress_provider.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
+import '../../platform/lan_discovery_lock.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
 import '../../widgets/fira_mascot.dart';
@@ -105,7 +106,9 @@ class _SourcesPageState extends ConsumerState<SourcesPage> {
   Future<void> _discoverLan() async {
     setState(() => _discovering = true);
     try {
-      final found = await ref.read(firaCoreProvider).discoverLan();
+      final found = await withLanMulticastLock(
+        () => ref.read(firaCoreProvider).discoverLan(),
+      );
       if (mounted) setState(() => _discovered = found);
     } catch (_) {
     } finally {

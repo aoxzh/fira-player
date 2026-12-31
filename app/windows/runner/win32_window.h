@@ -52,6 +52,11 @@ class Win32Window {
   // If true, closing this window will quit the application.
   void SetQuitOnClose(bool quit_on_close);
 
+  // While compact (desktop mini-mode), WM_GETMINMAXINFO lifts any full-shell
+  // minimum track size constraint so the compact window can shrink cleanly.
+  void SetCompact(bool compact) { compact_ = compact; }
+  bool IsCompact() const { return compact_; }
+
   // Return a RECT representing the bounds of the current client area.
   RECT GetClientArea();
 
@@ -91,6 +96,7 @@ class Win32Window {
   static void UpdateTheme(HWND const window);
 
   bool quit_on_close_ = false;
+  bool compact_ = false;
 
   // window handle for top level window.
   HWND window_handle_ = nullptr;
