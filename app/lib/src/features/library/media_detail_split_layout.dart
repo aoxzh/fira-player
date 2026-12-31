@@ -176,6 +176,12 @@ class MediaDetailSplitLayout extends StatelessWidget {
       minTwoPaneWidth: 840.0,
       forceTwoPaneOnVerticalHinge: true,
       paneGap: adaptive.hasVerticalHinge ? 16.0 : 12.0,
+      resizable: !adaptive.hasVerticalHinge,
+      minPrimaryWidth: 320.0,
+      maxPrimaryWidth: 620.0,
+      minSecondaryWidth: 360.0,
+      dividerKey: const Key('media_detail_resize_handle'),
+      dividerSemanticLabel: 'Resize media detail pane',
       divider: adaptive.hasVerticalHinge
           ? null
           : Center(

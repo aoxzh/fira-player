@@ -12,11 +12,15 @@ import '../../bridge/fira_library_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
+import '../../widgets/fira_action_menu.dart';
 import '../../widgets/fira_mascot.dart';
 import '../../widgets/fira_motion.dart';
 import '../anime/community_sources_consent.dart';
 import '../anime/kazumi_rules_sheet.dart';
 import 'community_source_entry_card.dart';
+import 'fira_plugin_rule_editor_sheet.dart';
+import 'fira_plugin_test_sheet.dart';
+import 'fira_plugin_updates_sheet.dart';
 import 'official_plugins_hub_card.dart';
 import 'plugin_browser_page.dart';
 import 'plugin_gallery_sheet.dart';
@@ -95,10 +99,7 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
 
   Future<void> _importRule() async {
     final l10n = AppLocalizations.of(context);
-    final raw = await showDialog<String>(
-      context: context,
-      builder: (_) => _RuleImportDialog(l10n: l10n),
-    );
+    final raw = await showFiraPluginRuleEditorSheet(context);
     if (raw == null || raw.trim().isEmpty || !mounted) return;
     setState(() => _busy = true);
     try {
@@ -142,13 +143,8 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
     }
   }
 
-  Future<void> _testInvoke(FiraPluginInfo plugin) async {
-    final l10n = AppLocalizations.of(context);
-    await showDialog<void>(
-      context: context,
-      builder: (_) => _PluginInvokeDialog(plugin: plugin, l10n: l10n),
-    );
-  }
+  Future<void> _testInvoke(FiraPluginInfo plugin) =>
+      showFiraPluginTestSheet(context, plugin: plugin);
 
   Future<void> _confirmUninstall(FiraPluginInfo plugin) async {
     final l10n = AppLocalizations.of(context);
@@ -210,9 +206,31 @@ class _PluginsPageState extends ConsumerState<PluginsPage> {
           showKazumiRulesSheet(context);
         } else if (action == 'folder') {
           _installFromFolder();
+        } else if (action == 'updates') {
+          unawaited(
+            showFiraPluginUpdatesSheet(context, channel: effectiveChannel),
+          );
         }
       },
       itemBuilder: (_) => [
+        PopupMenuItem(
+          value: 'updates',
+          child: Row(
+            children: [
+              const Icon(Icons.system_update_alt_rounded, size: 18),
+              const SizedBox(width: FiraSpacing.sm),
+              Text(
+                pluginText(
+                  context,
+                  en: 'Check Updates',
+                  zhHans: '检查插件更新',
+                  zhHant: '檢查外掛更新',
+                  ja: '更新を確認',
+                ),
+              ),
+            ],
+          ),
+        ),
         PopupMenuItem(
           value: 'folder',
           child: Row(
@@ -623,67 +641,43 @@ class _PluginItemCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                PopupMenuButton<String>(
+                FiraActionMenuButton<String>(
                   key: Key('plugin_item_more_${p.id}'),
+                  title: p.name,
+                  subtitle: 'v${p.version} · ${p.runtime.toUpperCase()}',
                   tooltip: l10n.mediaActionMore,
-                  icon: Icon(
-                    Icons.more_horiz_rounded,
-                    size: 18,
-                    color: colors.onSurfaceVariant,
-                  ),
+                  compact: true,
                   onSelected: (action) {
                     if (action == 'settings') onSettings();
                     if (action == 'export') onExport();
                     if (action == 'uninstall' && !busy) onUninstall();
                   },
-                  itemBuilder: (ctx) => [
-                    PopupMenuItem<String>(
-                      key: Key('plugin_item_settings_${p.id}'),
-                      value: 'settings',
-                      child: Row(
-                        children: [
-                          const Icon(Icons.tune_rounded, size: 17),
-                          const SizedBox(width: FiraSpacing.sm),
-                          Text(
-                            pluginText(
-                              ctx,
-                              en: 'Settings',
-                              zhHans: '设置与权限',
-                              zhHant: '設定與權限',
-                              ja: '設定と権限',
-                            ),
-                          ),
-                        ],
+                  actions: () => [
+                    FiraMenuAction<String>(
+                      'settings',
+                      Icons.tune_rounded,
+                      pluginText(
+                        context,
+                        en: 'Settings',
+                        zhHans: '设置与权限',
+                        zhHant: '設定與權限',
+                        ja: '設定と権限',
                       ),
+                      key: Key('plugin_item_settings_${p.id}'),
                     ),
                     if (p.runtime == 'rule')
-                      PopupMenuItem<String>(
-                        value: 'export',
-                        child: Row(
-                          children: [
-                            const Icon(Icons.share_rounded, size: 17),
-                            const SizedBox(width: FiraSpacing.sm),
-                            Text(l10n.pluginsExportCode),
-                          ],
-                        ),
+                      FiraMenuAction<String>(
+                        'export',
+                        Icons.share_rounded,
+                        l10n.pluginsExportCode,
                       ),
-                    PopupMenuItem<String>(
-                      value: 'uninstall',
+                    FiraMenuAction<String>(
+                      'uninstall',
+                      Icons.delete_outline_rounded,
+                      l10n.pluginsUninstall,
+                      startsGroup: true,
+                      destructive: true,
                       enabled: !busy,
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.delete_outline_rounded,
-                            size: 17,
-                            color: colors.danger,
-                          ),
-                          const SizedBox(width: FiraSpacing.sm),
-                          Text(
-                            l10n.pluginsUninstall,
-                            style: TextStyle(color: colors.danger),
-                          ),
-                        ],
-                      ),
                     ),
                   ],
                 ),
@@ -692,202 +686,5 @@ class _PluginItemCard extends StatelessWidget {
           ],
         ),
       );
-  }
-}
-
-class _RuleImportDialog extends StatefulWidget {
-  const _RuleImportDialog({required this.l10n});
-
-  final AppLocalizations l10n;
-
-  @override
-  State<_RuleImportDialog> createState() => _RuleImportDialogState();
-}
-
-class _RuleImportDialogState extends State<_RuleImportDialog> {
-  final TextEditingController _ctrl = TextEditingController();
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = widget.l10n;
-    return AlertDialog(
-      title: Text(l10n.pluginsImportRule),
-      content: SizedBox(
-        width: 480,
-        child: TextField(
-          controller: _ctrl,
-          maxLines: 8,
-          autofocus: true,
-          decoration: InputDecoration(
-            hintText: l10n.pluginsRuleInputHint,
-            border: const OutlineInputBorder(),
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(l10n.connectCancel),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(_ctrl.text),
-          child: Text(l10n.connectAdd),
-        ),
-      ],
-    );
-  }
-}
-
-class _PluginInvokeDialog extends ConsumerStatefulWidget {
-  const _PluginInvokeDialog({required this.plugin, required this.l10n});
-
-  final FiraPluginInfo plugin;
-  final AppLocalizations l10n;
-
-  @override
-  ConsumerState<_PluginInvokeDialog> createState() =>
-      _PluginInvokeDialogState();
-}
-
-class _PluginInvokeDialogState extends ConsumerState<_PluginInvokeDialog> {
-  late String _capability;
-  late final TextEditingController _paramsCtrl;
-  bool _running = false;
-  String? _output;
-
-  static String defaultParamsForCapability(String cap) => switch (cap) {
-    'browse' => '{"path":"","limit":20}',
-    'stream' => '{"id":"demo","quality":"high"}',
-    'subtitle' => '{"action":"search","title":"Dune","language":"zh-Hans"}',
-    'danmaku' => '{"title":"Frieren","episodeNo":1}',
-    'metadata' => '{"query":"Interstellar","year":2014,"mediaKind":"movie"}',
-    'video' => '{"url":"https://archive.org/details/night_of_the_living_dead"}',
-    'lyrics' => '{"title":"Sample","artist":"Artist"}',
-    _ => '{"query":"Dune","limit":10}',
-  };
-
-  @override
-  void initState() {
-    super.initState();
-    _capability = widget.plugin.capabilities.isNotEmpty
-        ? widget.plugin.capabilities.first
-        : '';
-    _paramsCtrl = TextEditingController(
-      text: defaultParamsForCapability(_capability),
-    );
-  }
-
-  @override
-  void dispose() {
-    _paramsCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _run() async {
-    setState(() {
-      _running = true;
-      _output = null;
-    });
-    try {
-      final res = await ref
-          .read(firaCoreProvider)
-          .pluginInvoke(
-            pluginId: widget.plugin.id,
-            capability: _capability,
-            paramsJson: _paramsCtrl.text,
-          );
-      if (mounted) setState(() => _output = res);
-    } catch (e) {
-      final firstLine = '$e'.trim().split('\n').first.trim().replaceFirst(
-        RegExp(
-          r'^(?:StateError|Bad state|FormatException|Exception|PlatformException|AnyhowException):\s*',
-        ),
-        '',
-      );
-      if (mounted) {
-        setState(
-          () => _output = firstLine.length > 200
-              ? '${firstLine.substring(0, 200)}…'
-              : firstLine,
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _running = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = widget.l10n;
-    return AlertDialog(
-      title: Text('${l10n.pluginsTestCall} · ${widget.plugin.name}'),
-      content: SizedBox(
-        width: 480,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (widget.plugin.capabilities.isNotEmpty)
-                DropdownButtonFormField<String>(
-                  initialValue: _capability,
-                  isExpanded: true,
-                  items: [
-                    for (final c in widget.plugin.capabilities)
-                      DropdownMenuItem(value: c, child: Text(c)),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) {
-                      setState(() {
-                        _capability = v;
-                        _paramsCtrl.text = defaultParamsForCapability(v);
-                      });
-                    }
-                  },
-                ),
-              const SizedBox(height: FiraSpacing.sm),
-              TextField(
-                controller: _paramsCtrl,
-                maxLines: 3,
-                decoration: InputDecoration(
-                  labelText: l10n.pluginsInvokeQuery,
-                  border: const OutlineInputBorder(),
-                ),
-              ),
-              if (_output != null) ...[
-                const SizedBox(height: FiraSpacing.sm),
-                Container(
-                  padding: const EdgeInsets.all(FiraSpacing.sm),
-                  decoration: BoxDecoration(
-                    color: context.firaColors.surfaceVariant,
-                    borderRadius: BorderRadius.circular(FiraRadius.sm),
-                  ),
-                  child: SelectableText(
-                    _output!,
-                    style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(l10n.connectClose),
-        ),
-        FilledButton(
-          onPressed: (_running || _capability.isEmpty) ? null : _run,
-          child: Text(l10n.pluginsInvokeRun),
-        ),
-      ],
-    );
   }
 }

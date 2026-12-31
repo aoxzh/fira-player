@@ -18,11 +18,13 @@ import '../../bridge/app_diagnostic_log.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../platform/external_url.dart';
+import '../../shared/locale_text.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import 'about_brand_gallery.dart';
 import 'app_update_dialog.dart';
 import 'app_updater.dart';
+import 'report_problem_sheet.dart';
 import 'settings_card_primitives.dart';
 
 const String _kFiraAuthorHandle = '@aoxzh';
@@ -238,6 +240,29 @@ class _AboutSectionCardState extends ConsumerState<AboutSectionCard> {
                       title: l10n.aboutExportLogsTitle,
                       subtitle: l10n.aboutExportLogsSubtitle,
                       onTap: _handleExportLogs,
+                    ),
+                    SettingsInteractiveRow(
+                      key: const Key('about_report_problem_row'),
+                      icon: Icons.archive_outlined,
+                      title: FiraLocaleText.of(
+                        context,
+                        en: 'Report a Problem (Redacted ZIP)',
+                        zhHans: '报告问题（脱敏诊断包 / Issue）',
+                        zhHant: '回報問題（去識別化診斷包 / Issue）',
+                        ja: '問題を報告（匿名化 ZIP / Issue）',
+                      ),
+                      subtitle: FiraLocaleText.of(
+                        context,
+                        en: 'Build a redacted PKZIP bundle or prefilled GitHub issue.',
+                        zhHans: '生成已脱敏的 PKZIP 诊断包或预填 GitHub Issue。',
+                        zhHant: '產生已去識別化的 PKZIP 診斷包或預填 GitHub Issue。',
+                        ja: '匿名化 PKZIP パックまたは入力済み GitHub Issue を作成します。',
+                      ),
+                      onTap: () => showReportProblemSheet(
+                        context,
+                        proxyPort: core.proxyPort,
+                        openUrl: widget.openUrl,
+                      ),
                     ),
                   ],
                 ),

@@ -30,6 +30,8 @@ import 'scraper_providers_section.dart';
 import 'scrobbler_settings_card.dart';
 import 'settings_backup_card.dart';
 import 'settings_card_primitives.dart';
+import 'settings_nav_rail.dart';
+import 'settings_reveal.dart';
 import 'settings_search_index.dart';
 import 'storage_cache_card.dart';
 import 'sync_settings_card.dart';
@@ -54,6 +56,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   final ScrollController _detailScrollController = ScrollController();
   String _searchQuery = '';
   bool _programmaticJump = false;
+  double? _railWidth;
+  Key? _revealTargetKey;
+  Object? _revealRequest;
   final Map<_SettingsCategory, GlobalKey> _sectionKeys = {
     for (final c in _SettingsCategory.values) c: GlobalKey(),
   };
@@ -119,6 +124,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       setState(() => _searchQuery = '');
     }
     _selectedCategory.value = category;
+    final targetKey = ValueKey<String>('settings_reveal_${category.name}');
 
     void performScroll() {
       if (!mounted) return;
@@ -136,6 +142,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
 
     if (wasFiltering) {
+      setState(() {
+        _revealTargetKey = targetKey;
+        _revealRequest = Object();
+      });
       WidgetsBinding.instance.addPostFrameCallback((_) => performScroll());
     } else {
       performScroll();
@@ -347,59 +357,28 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         showDesktopTray ||
         showEngineInfo;
 
-    Widget buildQuickSearchBar() => Padding(
-      padding: const EdgeInsets.only(bottom: FiraSpacing.lg),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          TextField(
-            key: const Key('settings_quick_search_field'),
-            controller: _searchCtrl,
-            onChanged: (v) => setState(() => _searchQuery = v),
-            decoration: InputDecoration(
-              hintText: settingsQuickSearchHint(langCode),
-              prefixIcon: Icon(
-                Icons.search_rounded,
-                size: 19,
-                color: isFiltering ? colors.accent : colors.onSurfaceVariant,
-              ),
-              suffixIcon: isFiltering
-                  ? IconButton(
-                      key: const Key('settings_quick_search_clear_btn'),
-                      tooltip: settingsQuickSearchResetLabel(langCode),
-                      onPressed: _clearSearch,
-                      icon: const Icon(Icons.close_rounded, size: 18),
-                    )
-                  : null,
-            ),
-          ),
-          if (isFiltering) ...[
-            const SizedBox(height: FiraSpacing.xs + 2),
-            Row(
-              children: [
-                FiraMetaTag(
-                  label: settingsQuickSearchCountLabel(
-                    langCode,
-                    visibleSectionCount,
-                  ),
-                  tone: visibleSectionCount > 0
-                      ? FiraMetaTagTone.accent
-                      : FiraMetaTagTone.neutral,
-                ),
-                const Spacer(),
-                TextButton(
-                  onPressed: _clearSearch,
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  child: Text(settingsQuickSearchResetLabel(langCode)),
-                ),
-              ],
-            ),
-          ],
-        ],
-      ),
+    final revealTargets = <(String, String, VoidCallback)>[
+      if (showAppearance)
+        ('appearance', l10n.settingsCatAppearance, () => _jumpTo(_SettingsCategory.appearance)),
+      if (showMetadata)
+        ('library', l10n.settingsCatLibrary, () => _jumpTo(_SettingsCategory.library)),
+      if (showSyncGroup)
+        ('sync', l10n.settingsCatSync, () => _jumpTo(_SettingsCategory.sync)),
+      if (showPlaybackGroup)
+        ('playback', l10n.settingsCatPlayback, () => _jumpTo(_SettingsCategory.playback)),
+      if (showAbout)
+        ('about', l10n.settingsCatAbout, () => _jumpTo(_SettingsCategory.about)),
+    ];
+
+    Widget buildQuickSearchBar() => SettingsQuickSearchBar(
+      controller: _searchCtrl,
+      langCode: langCode,
+      isFiltering: isFiltering,
+      visibleSectionCount: visibleSectionCount,
+      revealTargets: revealTargets,
+      onQueryChanged: (v) => setState(() => _searchQuery = v),
+      onClear: _clearSearch,
+      onSelectTarget: (fn) => fn(),
     );
 
     final oledAvailable =
@@ -459,49 +438,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ],
 
               if (isFiltering && visibleSectionCount == 0)
-                FiraSurfaceCard(
-                  key: const Key('settings_quick_search_empty'),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: FiraSpacing.xl,
-                    vertical: FiraSpacing.xl + 4,
-                  ),
-                  child: Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.manage_search_rounded,
-                          size: 34,
-                          color: colors.onSurfaceVariant,
-                        ),
-                        const SizedBox(height: FiraSpacing.sm),
-                        Text(
-                          settingsQuickSearchEmptyTitle(langCode, query),
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.titleSmall
-                              ?.copyWith(fontWeight: FontWeight.w600),
-                        ),
-                        const SizedBox(height: FiraSpacing.xs),
-                        Text(
-                          settingsQuickSearchEmptyBody(langCode),
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: colors.onSurfaceVariant),
-                        ),
-                        const SizedBox(height: FiraSpacing.md),
-                        OutlinedButton.icon(
-                          onPressed: _clearSearch,
-                          icon: const Icon(Icons.close_rounded, size: 16),
-                          label: Text(settingsQuickSearchResetLabel(langCode)),
-                        ),
-                      ],
-                    ),
-                  ),
+                SettingsQuickSearchEmptyCard(
+                  langCode: langCode,
+                  query: query,
+                  onClear: _clearSearch,
                 ),
 
               // 1. Appearance, Language & TV Mode
               if (showAppearance) ...[
-                KeyedSubtree(
+                SettingsRevealTarget(
+                  targetKey: const ValueKey<String>('settings_reveal_appearance'),
+                  child: KeyedSubtree(
                   key: _sectionKeys[_SettingsCategory.appearance],
                   child: SettingsCardSurface(
                     child: Column(
@@ -593,6 +540,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       ],
                     ),
                   ),
+                  ),
                 ),
                 const SizedBox(height: FiraSpacing.md),
                 const PosterCardAppearanceCard(),
@@ -609,7 +557,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
               // 2. Library & Sources (Metadata, Plugins, Integrations)
               if (showMetadata) ...[
-                KeyedSubtree(
+                SettingsRevealTarget(
+                  targetKey: const ValueKey<String>('settings_reveal_library'),
+                  child: KeyedSubtree(
                   key: _sectionKeys[_SettingsCategory.library],
                   child: SettingsCardSurface(
                     child: Column(
@@ -732,6 +682,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       ],
                     ),
                   ),
+                  ),
                 ),
                 const SizedBox(height: FiraSpacing.md),
               ],
@@ -742,7 +693,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
               // 3. Sync, Scrobbler, Connect & DLNA
               if (showSyncGroup) ...[
-                KeyedSubtree(
+                SettingsRevealTarget(
+                  targetKey: const ValueKey<String>('settings_reveal_sync'),
+                  child: KeyedSubtree(
                   key: _sectionKeys[_SettingsCategory.sync],
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -766,13 +719,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       if (showDlna) const DlnaReceiverCard(),
                     ],
                   ),
+                  ),
                 ),
                 const SizedBox(height: FiraSpacing.xl),
               ],
 
               // 4. Playback & Engine
               if (showPlaybackGroup) ...[
-                KeyedSubtree(
+                SettingsRevealTarget(
+                  targetKey: const ValueKey<String>('settings_reveal_playback'),
+                  child: KeyedSubtree(
                   key: _sectionKeys[_SettingsCategory.playback],
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -873,15 +829,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         ),
                     ],
                   ),
+                  ),
                 ),
                 const SizedBox(height: FiraSpacing.xl),
               ],
 
               // 5. Updates & About (Redesigned Cinema Showcase)
               if (showAbout)
-                KeyedSubtree(
-                  key: _sectionKeys[_SettingsCategory.about],
-                  child: const AboutSectionCard(),
+                SettingsRevealTarget(
+                  targetKey: const ValueKey<String>('settings_reveal_about'),
+                  child: KeyedSubtree(
+                    key: _sectionKeys[_SettingsCategory.about],
+                    child: const AboutSectionCard(),
+                  ),
                 ),
             ],
           ),
@@ -896,69 +856,38 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       WindowWidthClass.medium || WindowWidthClass.compact => 0.34,
     };
 
-    final leftGlassRail = Padding(
-      key: const Key('settings_two_pane_layout'),
-      padding: EdgeInsets.fromLTRB(
-        FiraSpacing.md,
-        FiraSpacing.lg,
-        0,
-        FiraSpacing.lg + MediaQuery.paddingOf(context).bottom,
-      ),
-      child: FiraGlassSurface(
-        key: const Key('settings_glass_rail'),
-        tier: FiraGlassTier.panel,
-        enableDesktopBlur: true,
-        borderRadius: BorderRadius.circular(FiraRadius.panel),
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(
-            FiraSpacing.md,
-            FiraSpacing.lg,
-            FiraSpacing.md,
-            FiraSpacing.lg,
-          ),
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(
-                left: FiraSpacing.sm,
-                bottom: FiraSpacing.md + 2,
-              ),
-              child: Text(
-                l10n.settingsTitle,
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-            ValueListenableBuilder<_SettingsCategory>(
-              valueListenable: _selectedCategory,
-              builder: (_, selectedCat, _) => Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final c in categories)
-                    SettingsNavRailItem(
-                      key: Key('settings_nav_${c.$1.name}'),
-                      icon: c.$2,
-                      label: c.$3,
-                      selected: selectedCat == c.$1,
-                      disableAnim: disableAnim,
-                      onTap: () => _jumpTo(c.$1),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+    final navEntries = [
+      for (final c in categories)
+        SettingsNavEntry(value: c.$1, icon: c.$2, label: c.$3),
+    ];
 
-    return FiraTwoPane(
-      proportion: railProportion,
-      minTwoPaneWidth: 720.0,
-      forceTwoPaneOnVerticalHinge: true,
-      paneGap: adaptive.hasVerticalHinge ? 16.0 : 12.0,
-      startPane: leftGlassRail,
-      endPane: buildDetailScroll(twoPane: true),
-      compactBuilder: (_, _, _) => buildDetailScroll(twoPane: false),
+    return SettingsReveal(
+      target: _revealTargetKey,
+      request: _revealRequest,
+      child: FiraTwoPane(
+        proportion: railProportion,
+        minTwoPaneWidth: 720.0,
+        forceTwoPaneOnVerticalHinge: true,
+        paneGap: adaptive.hasVerticalHinge ? 16.0 : 12.0,
+        resizable: !adaptive.hasVerticalHinge,
+        minPrimaryWidth: 200.0,
+        maxPrimaryWidth: 380.0,
+        minSecondaryWidth: 360.0,
+        initialPrimaryWidth: _railWidth,
+        onPrimaryWidthChanged: (w) => _railWidth = w,
+        onResetPrimaryWidth: () => setState(() => _railWidth = null),
+        dividerKey: const Key('settings_pane_resize_handle'),
+        dividerSemanticLabel: l10n.settingsTitle,
+        startPane: SettingsNavRail<_SettingsCategory>(
+          title: l10n.settingsTitle,
+          entries: navEntries,
+          selectedListenable: _selectedCategory,
+          disableAnim: disableAnim,
+          onSelect: _jumpTo,
+        ),
+        endPane: buildDetailScroll(twoPane: true),
+        compactBuilder: (_, _, _) => buildDetailScroll(twoPane: false),
+      ),
     );
   }
 }

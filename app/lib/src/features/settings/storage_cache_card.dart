@@ -9,6 +9,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../bridge/fira_cache_rpc_ext.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../shared/locale_text.dart';
 import '../../theme/theme.dart';
@@ -31,6 +32,8 @@ class StorageCacheSettingsCard extends ConsumerStatefulWidget {
     this.clearCache,
     this.loadShaderCacheStats,
     this.clearShaderCache,
+    this.loadBlockCacheStats,
+    this.clearBlockCache,
     this.onPurgeOrphans,
     this.onResetAllAppData,
     this.appSupportDirOverride,
@@ -41,6 +44,8 @@ class StorageCacheSettingsCard extends ConsumerStatefulWidget {
   final Future<int> Function()? clearCache;
   final Future<FiraShaderCacheStats> Function()? loadShaderCacheStats;
   final Future<int> Function()? clearShaderCache;
+  final Future<FiraDiskCacheStats> Function()? loadBlockCacheStats;
+  final Future<FiraDiskCacheClearResult> Function()? clearBlockCache;
   final Future<int> Function()? onPurgeOrphans;
   final Future<void> Function()? onResetAllAppData;
   final Directory? appSupportDirOverride;
@@ -55,14 +60,17 @@ class _StorageCacheSettingsCardState
     extends ConsumerState<StorageCacheSettingsCard> {
   FiraCacheStats _stats = const FiraCacheStats();
   FiraShaderCacheStats _shaderStats = const FiraShaderCacheStats();
+  FiraDiskCacheStats _blockStats = const FiraDiskCacheStats();
   bool _loading = true;
   bool _clearing = false;
   bool _clearingShaders = false;
+  bool _clearingBlockCache = false;
   bool _clearingAllCaches = false;
   bool _purgingOrphans = false;
   bool _resettingData = false;
   bool _playbackCacheEnabled = true;
   int _playbackCacheMaxGb = 2;
+  int _cellularCapMb = kDefaultPlaybackCacheCellularCapMb;
 
   @override
   void initState() {
@@ -75,14 +83,25 @@ class _StorageCacheSettingsCardState
       final core = ref.read(firaCoreProvider);
       final cacheConfig = await PlaybackCacheConfig.load(core);
       final stats = await (widget.loadCacheStats ?? defaultLoadFiraCacheStats)();
+      final blockStats = widget.loadBlockCacheStats != null
+          ? await widget.loadBlockCacheStats!()
+          : await core.playbackCacheStats();
       final shaderStats = widget.loadShaderCacheStats != null
           ? await widget.loadShaderCacheStats!()
           : null;
       if (!mounted) return;
       setState(() {
-        _playbackCacheEnabled = cacheConfig.enabled;
-        _playbackCacheMaxGb = cacheConfig.maxGb;
+        _playbackCacheEnabled = blockStats.available
+            ? blockStats.enabled
+            : cacheConfig.enabled;
+        _playbackCacheMaxGb = blockStats.available
+            ? blockStats.maxGb
+            : cacheConfig.maxGb;
+        _cellularCapMb = blockStats.available
+            ? blockStats.cellularCapMb
+            : cacheConfig.cellularCapMb;
         _stats = stats;
+        _blockStats = blockStats;
         if (shaderStats != null) {
           _shaderStats = shaderStats;
         }
@@ -105,23 +124,90 @@ class _StorageCacheSettingsCardState
   }
 
   Future<void> _setPlaybackCacheEnabled(bool enabled) async {
-    setState(() => _playbackCacheEnabled = enabled);
+    setState(() {
+      _playbackCacheEnabled = enabled;
+      _blockStats = _blockStats.copyWith(enabled: enabled);
+    });
     try {
-      await ref
-          .read(firaCoreProvider)
-          .setSetting(kPlaybackCacheEnabledKey, enabled ? 'true' : 'false');
+      await ref.read(firaCoreProvider).playbackCacheSetConfig(enabled: enabled);
       ref.invalidate(playbackCacheConfigProvider);
+      ref.invalidate(playbackCacheStatsProvider);
     } catch (_) {}
   }
 
   Future<void> _setPlaybackCacheMaxGb(int gb) async {
-    setState(() => _playbackCacheMaxGb = gb);
+    setState(() {
+      _playbackCacheMaxGb = gb;
+      _blockStats = _blockStats.copyWith(maxGb: gb, maxBytes: gb * (1 << 30));
+    });
     try {
       await ref
           .read(firaCoreProvider)
-          .setSetting(kPlaybackCacheMaxGbKey, '$gb');
+          .playbackCacheSetConfig(maxGb: gb, maxBytes: gb * (1 << 30));
       ref.invalidate(playbackCacheConfigProvider);
+      ref.invalidate(playbackCacheStatsProvider);
     } catch (_) {}
+  }
+
+  Future<void> _setCellularCapMb(int mb) async {
+    final capBytes = mb * (1 << 20);
+    setState(() {
+      _cellularCapMb = mb;
+      _blockStats = _blockStats.copyWith(
+        cellularCapMb: mb,
+        cellularCapBytes: capBytes,
+        cellularCapReached:
+            _blockStats.meteredActive &&
+            (mb == 0 || _blockStats.meteredPrefetchBytesUsed >= capBytes),
+      );
+    });
+    try {
+      await ref
+          .read(firaCoreProvider)
+          .playbackCacheSetConfig(
+            cellularCapMb: mb,
+            cellularCapBytes: capBytes,
+          );
+      ref.invalidate(playbackCacheConfigProvider);
+      ref.invalidate(playbackCacheStatsProvider);
+    } catch (_) {}
+  }
+
+  Future<void> _clearBlockCache() async {
+    if (_clearingBlockCache) return;
+    final locale = Localizations.localeOf(context);
+    setState(() => _clearingBlockCache = true);
+    try {
+      final result = widget.clearBlockCache != null
+          ? await widget.clearBlockCache!()
+          : await ref.read(firaCoreProvider).playbackCacheClear();
+      final nextStats = widget.loadBlockCacheStats != null
+          ? await widget.loadBlockCacheStats!()
+          : await ref.read(firaCoreProvider).playbackCacheStats();
+      if (!mounted) return;
+      setState(() {
+        _blockStats = nextStats.copyWith(
+          usedBytes: widget.clearBlockCache != null ? 0 : nextStats.usedBytes,
+          entryCount: widget.clearBlockCache != null ? 0 : nextStats.entryCount,
+          blockCount: widget.clearBlockCache != null ? 0 : nextStats.blockCount,
+        );
+      });
+      ref.invalidate(playbackCacheStatsProvider);
+      final freedText = formatCacheSize(result.freedBytes);
+      _snack(
+        _t(
+          locale,
+          en: 'Cleared disk block cache ($freedText freed, ${result.removedBlocks} blocks)',
+          zhHans: '已清空磁盘块缓存（释放 $freedText，共 ${result.removedBlocks} 块）',
+          zhHant: '已清除磁碟區塊快取（釋放 $freedText，共 ${result.removedBlocks} 區塊）',
+          ja: 'ディスクブロックキャッシュを削除しました（$freedText 解放・${result.removedBlocks} ブロック）',
+        ),
+      );
+    } catch (e) {
+      _snack('$e');
+    } finally {
+      if (mounted) setState(() => _clearingBlockCache = false);
+    }
   }
 
   void _snack(String msg) {
@@ -236,25 +322,46 @@ class _StorageCacheSettingsCardState
   }
 
   Future<void> _clearAllCaches() async {
-    if (_clearingAllCaches || _clearing || _clearingShaders) return;
+    if (_clearingAllCaches ||
+        _clearing ||
+        _clearingShaders ||
+        _clearingBlockCache) {
+      return;
+    }
     final locale = Localizations.localeOf(context);
     setState(() => _clearingAllCaches = true);
     try {
       final freedImage = await (widget.clearCache ?? defaultClearFiraCache)();
       final freedShaders =
           await (widget.clearShaderCache ?? defaultClearGpuShaderCache)();
+      final blockResult = widget.clearBlockCache != null
+          ? await widget.clearBlockCache!()
+          : await ref.read(firaCoreProvider).playbackCacheClear();
       final nextStats = widget.loadCacheStats != null
           ? const FiraCacheStats()
           : await defaultLoadFiraCacheStats();
       final nextShaderStats = widget.loadShaderCacheStats != null
           ? const FiraShaderCacheStats()
           : await defaultLoadGpuShaderCacheStats();
+      final nextBlockStats = widget.loadBlockCacheStats != null
+          ? await widget.loadBlockCacheStats!()
+          : await ref.read(firaCoreProvider).playbackCacheStats();
       if (!mounted) return;
       setState(() {
         _stats = nextStats;
         _shaderStats = nextShaderStats;
+        _blockStats = widget.clearBlockCache != null
+            ? nextBlockStats.copyWith(
+                usedBytes: 0,
+                entryCount: 0,
+                blockCount: 0,
+              )
+            : nextBlockStats;
       });
-      final freedText = formatCacheSize(freedImage + freedShaders);
+      ref.invalidate(playbackCacheStatsProvider);
+      final freedText = formatCacheSize(
+        freedImage + freedShaders + blockResult.freedBytes,
+      );
       _snack(
         _t(
           locale,
@@ -303,7 +410,12 @@ class _StorageCacheSettingsCardState
             : null,
       );
       if (wiped && mounted) {
-        setState(() => _stats = const FiraCacheStats());
+        setState(() {
+          _stats = const FiraCacheStats();
+          _shaderStats = const FiraShaderCacheStats();
+          _blockStats = const FiraDiskCacheStats();
+        });
+        ref.invalidate(playbackCacheStatsProvider);
       }
     } finally {
       if (mounted && _resettingData) setState(() => _resettingData = false);
@@ -325,6 +437,7 @@ class _StorageCacheSettingsCardState
     final anyBusy =
         _clearing ||
         _clearingShaders ||
+        _clearingBlockCache ||
         _clearingAllCaches ||
         _purgingOrphans ||
         _resettingData;
@@ -360,6 +473,7 @@ class _StorageCacheSettingsCardState
           FiraStorageOverviewBar(
             imageCacheBytes: _stats.totalBytes,
             shaderCacheBytes: _shaderStats.bytes,
+            blockCacheBytes: _blockStats.usedBytes,
             offlineBytes: offlineBytes,
             loading: _loading,
             clearingAll: _clearingAllCaches,
@@ -391,25 +505,163 @@ class _StorageCacheSettingsCardState
             onChanged: _setPlaybackCacheEnabled,
           ),
           if (_playbackCacheEnabled) ...[
-            SettingsSubLabel(
-              _t(
-                locale,
-                en: 'Max Playback Cache Quota',
-                zhHans: '播放缓存上限',
-                zhHant: '播放快取上限',
-                ja: '再生キャッシュ上限',
+            if (_blockStats.available ||
+                _blockStats.usedBytes > 0 ||
+                _blockStats.meteredActive)
+              Container(
+                key: const Key('settings_block_cache_telemetry'),
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: FiraSpacing.sm),
+                padding: const EdgeInsets.all(FiraSpacing.sm + 2),
+                decoration: BoxDecoration(
+                  color: colors.surfaceVariant.withValues(alpha: 0.48),
+                  borderRadius: BorderRadius.circular(FiraRadius.control),
+                  border: Border.all(color: colors.hairlineBorder, width: 0.75),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: FiraSpacing.xs + 2,
+                      runSpacing: FiraSpacing.xs,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        FiraMetaTag(
+                          key: const Key('settings_block_cache_hit_rate'),
+                          label: _t(
+                            locale,
+                            en: 'Hit ${_blockStats.diskHitRatePct.toStringAsFixed(1)}%',
+                            zhHans: '命中 ${_blockStats.diskHitRatePct.toStringAsFixed(1)}%',
+                            zhHant: '命中 ${_blockStats.diskHitRatePct.toStringAsFixed(1)}%',
+                            ja: 'ヒット ${_blockStats.diskHitRatePct.toStringAsFixed(1)}%',
+                          ),
+                          tone: _blockStats.diskHitRatePct >= 50
+                              ? FiraMetaTagTone.success
+                              : FiraMetaTagTone.neutral,
+                        ),
+                        FiraMetaTag(
+                          label:
+                              '${formatCacheSize(_blockStats.usedBytes)} / ${formatCacheSize(_playbackCacheMaxGb * (1 << 30))}',
+                        ),
+                        if (_blockStats.meteredActive)
+                          FiraMetaTag(
+                            key: const Key('settings_block_cache_metered_badge'),
+                            label: _t(
+                              locale,
+                              en: 'METERED',
+                              zhHans: '蜂窝流量',
+                              zhHant: '行動網路',
+                              ja: '従量課金',
+                            ),
+                            tone: _blockStats.cellularCapReached
+                                ? FiraMetaTagTone.danger
+                                : FiraMetaTagTone.accent,
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: FiraSpacing.xs),
+                    Text(
+                      _t(
+                        locale,
+                        en: '${_blockStats.entryCount} entries · ${_blockStats.blockCount} blocks'
+                            '${_blockStats.meteredActive ? ' · Metered prefetch ${formatCacheSize(_blockStats.meteredPrefetchBytesUsed)} / ${_cellularCapMb == 0 ? 'Off' : formatCacheSize(_cellularCapMb * (1 << 20))}' : ''}',
+                        zhHans: '${_blockStats.entryCount} 个条目 · ${_blockStats.blockCount} 个数据块'
+                            '${_blockStats.meteredActive ? ' · 流量预读 ${formatCacheSize(_blockStats.meteredPrefetchBytesUsed)} / ${_cellularCapMb == 0 ? '关闭' : formatCacheSize(_cellularCapMb * (1 << 20))}' : ''}',
+                        zhHant: '${_blockStats.entryCount} 個項目 · ${_blockStats.blockCount} 個區塊'
+                            '${_blockStats.meteredActive ? ' · 流量預讀 ${formatCacheSize(_blockStats.meteredPrefetchBytesUsed)} / ${_cellularCapMb == 0 ? '關閉' : formatCacheSize(_cellularCapMb * (1 << 20))}' : ''}',
+                        ja: '${_blockStats.entryCount} エントリ · ${_blockStats.blockCount} ブロック'
+                            '${_blockStats.meteredActive ? ' · 従量先読み ${formatCacheSize(_blockStats.meteredPrefetchBytesUsed)} / ${_cellularCapMb == 0 ? 'オフ' : formatCacheSize(_cellularCapMb * (1 << 20))}' : ''}',
+                      ),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    if (_blockStats.cellularCapReached) ...[
+                      const SizedBox(height: FiraSpacing.xs),
+                      Text(
+                        key: const Key('settings_block_cache_cap_reached'),
+                        _t(
+                          locale,
+                          en: 'Metered prefetch cap reached — speculative lookahead paused (direct playback continues).',
+                          zhHans: '已达流量预读上限 — 暂停后台预读（当前播放不受影响）。',
+                          zhHant: '已達流量預讀上限 — 暫停背景預讀（目前播放不受影響）。',
+                          ja: '従量先読み上限に到達 — 先読みを一時停止中（再生は継続）。',
+                        ),
+                        style: Theme.of(
+                          context,
+                        ).textTheme.bodySmall?.copyWith(color: colors.danger),
+                      ),
+                    ],
+                  ],
+                ),
               ),
-            ),
             Wrap(
-              spacing: FiraSpacing.xs,
+              spacing: FiraSpacing.sm,
               runSpacing: FiraSpacing.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
+                Text(
+                  _t(
+                    locale,
+                    en: 'Quota',
+                    zhHans: '缓存上限',
+                    zhHant: '快取上限',
+                    ja: 'キャッシュ上限',
+                  ),
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
                 for (final gb in kPlaybackCacheQuotaOptionsGb)
                   ChoiceChip(
                     key: Key('settings_cache_quota_${gb}gb'),
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     label: Text('$gb GB'),
                     selected: _playbackCacheMaxGb == gb,
                     onSelected: (_) => _setPlaybackCacheMaxGb(gb),
+                  ),
+              ],
+            ),
+            const SizedBox(height: FiraSpacing.xs + 2),
+            Wrap(
+              spacing: FiraSpacing.sm,
+              runSpacing: FiraSpacing.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  _t(
+                    locale,
+                    en: 'Cellular Cap',
+                    zhHans: '流量预读上限',
+                    zhHant: '流量預讀上限',
+                    ja: '従量先読み上限',
+                  ),
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                for (final mb in kPlaybackCacheCellularCapOptionsMb)
+                  ChoiceChip(
+                    key: Key('settings_cache_cellular_cap_${mb}mb'),
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    label: Text(
+                      mb == 0
+                          ? _t(
+                              locale,
+                              en: 'Off',
+                              zhHans: '关闭',
+                              zhHant: '關閉',
+                              ja: 'オフ',
+                            )
+                          : (mb >= 1024 ? '${mb ~/ 1024} GB' : '$mb MB'),
+                    ),
+                    selected: _cellularCapMb == mb,
+                    onSelected: (_) => _setCellularCapMb(mb),
                   ),
               ],
             ),
@@ -494,6 +746,39 @@ class _StorageCacheSettingsCardState
                     : null,
                 onTap: _clearShaderCache,
               ),
+              if (_blockStats.available || _blockStats.usedBytes > 0)
+                SettingsInteractiveRow(
+                  key: const Key('settings_clear_block_cache_btn'),
+                  icon: Icons.layers_clear_outlined,
+                  title: _t(
+                    locale,
+                    en: 'Clear Disk Block Cache',
+                    zhHans: '清空持久化磁盘块缓存',
+                    zhHant: '清除持久化磁碟區塊快取',
+                    ja: 'ディスクブロックキャッシュを削除',
+                  ),
+                  subtitle: _t(
+                    locale,
+                    en: '${formatCacheSize(_blockStats.usedBytes)} across ${_blockStats.blockCount} blocks (active streams protected).',
+                    zhHans:
+                        '当前占用 ${formatCacheSize(_blockStats.usedBytes)}（${_blockStats.blockCount} 个块；正在播放的流受保护）。',
+                    zhHant:
+                        '目前佔用 ${formatCacheSize(_blockStats.usedBytes)}（${_blockStats.blockCount} 個區塊；播放中的串流受保護）。',
+                    ja: '${formatCacheSize(_blockStats.usedBytes)}（${_blockStats.blockCount} ブロック・再生中ストリームは保護）。',
+                  ),
+                  badge: FiraMetaTag(
+                    label: formatCacheSize(_blockStats.usedBytes),
+                    tone: FiraMetaTagTone.neutral,
+                  ),
+                  enabled: !anyBusy,
+                  trailing: _clearingBlockCache
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : null,
+                  onTap: _clearBlockCache,
+                ),
               SettingsInteractiveRow(
                 key: const Key('settings_purge_orphans_btn'),
                 icon: Icons.auto_delete_outlined,

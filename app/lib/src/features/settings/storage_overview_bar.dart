@@ -31,6 +31,7 @@ class FiraStorageOverviewBar extends StatelessWidget {
     super.key,
     required this.imageCacheBytes,
     required this.shaderCacheBytes,
+    this.blockCacheBytes = 0,
     this.offlineBytes = 0,
     this.loading = false,
     this.clearingAll = false,
@@ -39,6 +40,7 @@ class FiraStorageOverviewBar extends StatelessWidget {
 
   final int imageCacheBytes;
   final int shaderCacheBytes;
+  final int blockCacheBytes;
   final int offlineBytes;
   final bool loading;
   final bool clearingAll;
@@ -52,8 +54,9 @@ class FiraStorageOverviewBar extends StatelessWidget {
 
     final safeImage = imageCacheBytes > 0 ? imageCacheBytes : 0;
     final safeShader = shaderCacheBytes > 0 ? shaderCacheBytes : 0;
+    final safeBlock = blockCacheBytes > 0 ? blockCacheBytes : 0;
     final safeOffline = offlineBytes > 0 ? offlineBytes : 0;
-    final clearableBytes = safeImage + safeShader;
+    final clearableBytes = safeImage + safeShader + safeBlock;
     final totalBytes = clearableBytes + safeOffline;
 
     final segments = <FiraStorageSegment>[
@@ -82,6 +85,18 @@ class FiraStorageOverviewBar extends StatelessWidget {
         color: colors.cinemaCyan,
       ),
       FiraStorageSegment(
+        keyId: 'block_cache',
+        label: FiraLocaleText.resolve(
+          locale,
+          en: 'Disk Block Cache',
+          zhHans: '磁盘块缓存',
+          zhHant: '磁碟區塊快取',
+          ja: 'ディスクブロックキャッシュ',
+        ),
+        bytes: safeBlock,
+        color: colors.success,
+      ),
+      FiraStorageSegment(
         keyId: 'offline_downloads',
         label: FiraLocaleText.resolve(
           locale,
@@ -107,10 +122,10 @@ class FiraStorageOverviewBar extends StatelessWidget {
 
     final clearAllTooltip = FiraLocaleText.resolve(
       locale,
-      en: 'Clear image, preview & GPU shader caches (keeps offline downloads & DB)',
-      zhHans: '一键清理图片、预览与着色器缓存（保留离线下载与片库数据库）',
-      zhHant: '一鍵清理圖片、預覽與著色器快取（保留離線下載與片庫資料庫）',
-      ja: '画像・プレビュー・シェーダーキャッシュを一括削除（オフライン保存と DB は保持）',
+      en: 'Clear image, preview, GPU shader & disk block caches (keeps offline downloads & DB)',
+      zhHans: '一键清理图片、预览、着色器与磁盘块缓存（保留离线下载与片库数据库）',
+      zhHant: '一鍵清理圖片、預覽、著色器與磁碟區塊快取（保留離線下載與片庫資料庫）',
+      ja: '画像・プレビュー・シェーダー・ディスクブロックキャッシュを一括削除（オフライン保存と DB は保持）',
     );
     final clearAllLabel = FiraLocaleText.resolve(
       locale,

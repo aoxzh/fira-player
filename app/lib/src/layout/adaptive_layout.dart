@@ -9,8 +9,10 @@ import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/tokens.dart';
+import 'fira_pane_resize_handle.dart';
 import 'window_size.dart';
 
+export 'fira_pane_resize_handle.dart';
 export 'window_size.dart';
 
 /// 折叠屏与大屏设备物理姿态。
@@ -300,7 +302,7 @@ enum FiraTwoPaneCompactMode {
 /// - 垂直铰链折叠屏（Book / SpannedVertical）自动沿物理铰链分栏并避开折痕盲区；
 /// - 展平大屏平板/桌面按 [proportion] 优雅分栏；
 /// - 紧凑窄屏自动折叠为单栏（优先使用 [compactBuilder]）。
-class FiraTwoPane extends StatelessWidget {
+class FiraTwoPane extends StatefulWidget {
   const FiraTwoPane({
     super.key,
     required this.startPane,
@@ -313,6 +315,15 @@ class FiraTwoPane extends StatelessWidget {
     this.divider,
     this.forceTwoPaneOnVerticalHinge = true,
     this.padding = EdgeInsets.zero,
+    this.resizable = false,
+    this.minPrimaryWidth = 200.0,
+    this.maxPrimaryWidth = 600.0,
+    this.minSecondaryWidth = 260.0,
+    this.initialPrimaryWidth,
+    this.onPrimaryWidthChanged,
+    this.onResetPrimaryWidth,
+    this.dividerKey,
+    this.dividerSemanticLabel,
   });
 
   final Widget startPane;
@@ -330,10 +341,50 @@ class FiraTwoPane extends StatelessWidget {
   final bool forceTwoPaneOnVerticalHinge;
   final EdgeInsetsGeometry padding;
 
+  /// Enables drag resizing on non-hinge wide splits (vertical hinges stay locked).
+  final bool resizable;
+  final double minPrimaryWidth;
+  final double maxPrimaryWidth;
+  final double minSecondaryWidth;
+  final double? initialPrimaryWidth;
+  final ValueChanged<double>? onPrimaryWidthChanged;
+  final VoidCallback? onResetPrimaryWidth;
+  final Key? dividerKey;
+  final String? dividerSemanticLabel;
+
+  @override
+  State<FiraTwoPane> createState() => _FiraTwoPaneState();
+}
+
+class _FiraTwoPaneState extends State<FiraTwoPane> {
+  double? _customPrimaryWidth;
+
+  @override
+  void initState() {
+    super.initState();
+    _customPrimaryWidth = widget.initialPrimaryWidth;
+  }
+
+  @override
+  void didUpdateWidget(FiraTwoPane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialPrimaryWidth != oldWidget.initialPrimaryWidth) {
+      _customPrimaryWidth = widget.initialPrimaryWidth;
+    }
+  }
+
+  double _clampPrimary(double value, double usableWidth, double gapWidth) {
+    final available = math.max(0.0, usableWidth - gapWidth);
+    final minP = math.min(widget.minPrimaryWidth, available / 2.0);
+    final maxBySecondary = math.max(minP, available - widget.minSecondaryWidth);
+    final upper = math.max(minP, math.min(widget.maxPrimaryWidth, maxBySecondary));
+    return value.clamp(minP, upper).toDouble();
+  }
+
   @override
   Widget build(BuildContext context) {
     final adaptive = FiraAdaptiveInfo.of(context);
-    final resolvedPadding = padding.resolve(Directionality.of(context));
+    final resolvedPadding = widget.padding.resolve(Directionality.of(context));
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -346,17 +397,21 @@ class FiraTwoPane extends StatelessWidget {
         );
 
         final useTwoPane =
-            (forceTwoPaneOnVerticalHinge &&
+            (widget.forceTwoPaneOnVerticalHinge &&
                 adaptive.hasVerticalHinge &&
                 usableWidth >= 480) ||
-            maxWidth >= minTwoPaneWidth;
+            maxWidth >= widget.minTwoPaneWidth;
 
         if (!useTwoPane) {
-          final compactChild = compactBuilder != null
-              ? compactBuilder!(context, startPane, endPane)
-              : (compactMode == FiraTwoPaneCompactMode.endOnly
-                    ? endPane
-                    : startPane);
+          final compactChild = widget.compactBuilder != null
+              ? widget.compactBuilder!(
+                  context,
+                  widget.startPane,
+                  widget.endPane,
+                )
+              : (widget.compactMode == FiraTwoPaneCompactMode.endOnly
+                    ? widget.endPane
+                    : widget.startPane);
           if (resolvedPadding == EdgeInsets.zero) return compactChild;
           return Padding(padding: resolvedPadding, child: compactChild);
         }
@@ -365,25 +420,79 @@ class FiraTwoPane extends StatelessWidget {
         final inferredOffsetX =
             math.max(0.0, adaptive.size.width - maxWidth) +
             resolvedPadding.left;
-        final (leftWidth, gapWidth, rightWidth) = adaptive
+        final (hingeLeft, gapWidth, hingeRight) = adaptive
             .hingeSafeHorizontalSplit(
               usableWidth,
-              defaultRatio: proportion,
-              minGap: paneGap,
+              defaultRatio: widget.proportion,
+              minGap: widget.paneGap,
               paneOffsetX: inferredOffsetX,
             );
 
-        Widget content = Row(
+        final allowResize = widget.resizable && !adaptive.hasVerticalHinge;
+        final double leftWidth;
+        final double rightWidth;
+        if (allowResize) {
+          final desired = _customPrimaryWidth ?? hingeLeft;
+          leftWidth = _clampPrimary(desired, usableWidth, gapWidth);
+          rightWidth = math.max(0.0, usableWidth - gapWidth - leftWidth);
+        } else {
+          leftWidth = hingeLeft;
+          rightWidth = hingeRight;
+        }
+
+        final row = Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            SizedBox(width: leftWidth, child: startPane),
+            SizedBox(width: leftWidth, child: widget.startPane),
             SizedBox(
               width: gapWidth,
-              child: divider ?? const SizedBox.shrink(),
+              child: widget.divider ?? const SizedBox.shrink(),
             ),
-            SizedBox(width: rightWidth, child: endPane),
+            SizedBox(width: rightWidth, child: widget.endPane),
           ],
         );
+
+        Widget content = allowResize
+            ? Stack(
+                children: [
+                  Positioned.fill(child: row),
+                  PositionedDirectional(
+                    top: 0,
+                    bottom: 0,
+                    start:
+                        leftWidth +
+                        (gapWidth / 2.0) -
+                        (FiraPaneResizeHandle.hitWidth / 2.0),
+                    width: FiraPaneResizeHandle.hitWidth,
+                    child: FiraPaneResizeHandle(
+                      key: widget.dividerKey,
+                      currentExtent: leftWidth,
+                      minExtent: widget.minPrimaryWidth,
+                      maxExtent: widget.maxPrimaryWidth,
+                      semanticLabel: widget.dividerSemanticLabel,
+                      onExtentChanged: (next) {
+                        final clamped = _clampPrimary(
+                          next,
+                          usableWidth,
+                          gapWidth,
+                        );
+                        if (clamped != _customPrimaryWidth) {
+                          setState(() => _customPrimaryWidth = clamped);
+                        }
+                        widget.onPrimaryWidthChanged?.call(clamped);
+                      },
+                      onReset: () {
+                        setState(
+                          () => _customPrimaryWidth =
+                              widget.initialPrimaryWidth,
+                        );
+                        widget.onResetPrimaryWidth?.call();
+                      },
+                    ),
+                  ),
+                ],
+              )
+            : row;
 
         if (resolvedPadding != EdgeInsets.zero) {
           content = Padding(padding: resolvedPadding, child: content);

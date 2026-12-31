@@ -9,33 +9,48 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../bridge/fira_core_service.dart';
 
-/// Persisted setting keys for playback cache quota (GAP-06).
+/// Persisted setting keys for playback cache quota (GAP-06 + Track 6).
 const String kPlaybackCacheEnabledKey = 'playback.cache_enabled';
 const String kPlaybackCacheMaxGbKey = 'playback.cache_max_gb';
+const String kPlaybackCacheCellularCapMbKey = 'playback.cache_cellular_cap_mb';
 
 /// Reserved maintenance command keys aligned with `core-orphan-reset` (#59).
 const String kPurgeOrphansCmdKey = '__fira_cmd__:purge_orphans';
 const String kPurgeOrphansResultKey = '__fira_cmd_result__:purge_orphans';
 const String kResetAllDataCmdKey = '__fira_cmd__:reset_all_data';
 
-/// Supported playback cache size limits in GB.
-const List<int> kPlaybackCacheQuotaOptionsGb = <int>[1, 2, 5, 10];
+/// Supported playback cache size limits in GB (aligned with Track 6 / FNTV 1.5.2).
+const List<int> kPlaybackCacheQuotaOptionsGb = <int>[1, 2, 5, 10, 20];
+
+/// Supported cellular / metered prefetch cap limits in MB (`0` = off).
+const List<int> kPlaybackCacheCellularCapOptionsMb = <int>[
+  0,
+  50,
+  250,
+  500,
+  1024,
+  2048,
+];
 
 /// Default playback disk cache settings when unconfigured.
 const bool kDefaultPlaybackCacheEnabled = true;
 const int kDefaultPlaybackCacheMaxGb = 2;
+const int kDefaultPlaybackCacheCellularCapMb = 50;
 
 /// Resolved local playback disk cache configuration persisted under
-/// [kPlaybackCacheEnabledKey] and [kPlaybackCacheMaxGbKey].
+/// [kPlaybackCacheEnabledKey], [kPlaybackCacheMaxGbKey], and
+/// [kPlaybackCacheCellularCapMbKey].
 @immutable
 class PlaybackCacheConfig {
   const PlaybackCacheConfig({
     this.enabled = kDefaultPlaybackCacheEnabled,
     this.maxGb = kDefaultPlaybackCacheMaxGb,
+    this.cellularCapMb = kDefaultPlaybackCacheCellularCapMb,
   });
 
   final bool enabled;
   final int maxGb;
+  final int cellularCapMb;
 
   /// Effective disk cache quota in bytes (`0` when [enabled] is `false`).
   int get maxBytes => enabled ? maxGb * (1 << 30) : 0;
@@ -43,7 +58,14 @@ class PlaybackCacheConfig {
   /// Effective disk cache quota in MiB (`0` when [enabled] is `false`).
   int get maxMiB => enabled ? maxGb * 1024 : 0;
 
-  factory PlaybackCacheConfig.fromRaw({String? enabledRaw, String? maxGbRaw}) {
+  /// Effective cellular/metered prefetch cap in bytes (`0` = disabled).
+  int get cellularCapBytes => cellularCapMb * (1 << 20);
+
+  factory PlaybackCacheConfig.fromRaw({
+    String? enabledRaw,
+    String? maxGbRaw,
+    String? cellularCapMbRaw,
+  }) {
     var enabled = kDefaultPlaybackCacheEnabled;
     if (enabledRaw != null && enabledRaw.trim().isNotEmpty) {
       final norm = enabledRaw.trim().toLowerCase();
@@ -54,7 +76,17 @@ class PlaybackCacheConfig {
         (parsedGb != null && kPlaybackCacheQuotaOptionsGb.contains(parsedGb))
         ? parsedGb
         : kDefaultPlaybackCacheMaxGb;
-    return PlaybackCacheConfig(enabled: enabled, maxGb: maxGb);
+    final parsedCapMb = int.tryParse(cellularCapMbRaw?.trim() ?? '');
+    final cellularCapMb =
+        (parsedCapMb != null &&
+            kPlaybackCacheCellularCapOptionsMb.contains(parsedCapMb))
+        ? parsedCapMb
+        : kDefaultPlaybackCacheCellularCapMb;
+    return PlaybackCacheConfig(
+      enabled: enabled,
+      maxGb: maxGb,
+      cellularCapMb: cellularCapMb,
+    );
   }
 
   static Future<PlaybackCacheConfig> load(FiraCoreService core) async {
@@ -62,10 +94,12 @@ class PlaybackCacheConfig {
       final values = await Future.wait<String?>([
         core.getSetting(kPlaybackCacheEnabledKey),
         core.getSetting(kPlaybackCacheMaxGbKey),
+        core.getSetting(kPlaybackCacheCellularCapMbKey),
       ]);
       return PlaybackCacheConfig.fromRaw(
         enabledRaw: values[0],
         maxGbRaw: values[1],
+        cellularCapMbRaw: values[2],
       );
     } catch (_) {
       return const PlaybackCacheConfig();
@@ -75,25 +109,32 @@ class PlaybackCacheConfig {
   Future<void> save(FiraCoreService core) async {
     await core.setSetting(kPlaybackCacheEnabledKey, enabled ? 'true' : 'false');
     await core.setSetting(kPlaybackCacheMaxGbKey, '$maxGb');
+    await core.setSetting(kPlaybackCacheCellularCapMbKey, '$cellularCapMb');
   }
 
-  PlaybackCacheConfig copyWith({bool? enabled, int? maxGb}) =>
-      PlaybackCacheConfig(
-        enabled: enabled ?? this.enabled,
-        maxGb: maxGb ?? this.maxGb,
-      );
+  PlaybackCacheConfig copyWith({
+    bool? enabled,
+    int? maxGb,
+    int? cellularCapMb,
+  }) => PlaybackCacheConfig(
+    enabled: enabled ?? this.enabled,
+    maxGb: maxGb ?? this.maxGb,
+    cellularCapMb: cellularCapMb ?? this.cellularCapMb,
+  );
 
   @override
   bool operator ==(Object other) =>
       other is PlaybackCacheConfig &&
       other.enabled == enabled &&
-      other.maxGb == maxGb;
+      other.maxGb == maxGb &&
+      other.cellularCapMb == cellularCapMb;
 
   @override
-  int get hashCode => Object.hash(enabled, maxGb);
+  int get hashCode => Object.hash(enabled, maxGb, cellularCapMb);
 
   @override
-  String toString() => 'PlaybackCacheConfig(enabled: $enabled, maxGb: $maxGb)';
+  String toString() =>
+      'PlaybackCacheConfig(enabled: $enabled, maxGb: $maxGb, cellularCapMb: $cellularCapMb)';
 }
 
 /// Shared Riverpod provider exposing the current [PlaybackCacheConfig].

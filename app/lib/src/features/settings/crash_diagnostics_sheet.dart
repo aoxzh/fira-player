@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
+import '../../shared/locale_text.dart';
 import '../../shared/perf_telemetry.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
@@ -24,6 +25,7 @@ import '../sources/lan_push_qr_dialog.dart'
     show LanPushDialogMode, showLanPushQrDialog;
 import 'app_updater.dart' show kFiraAppVersion;
 import 'crash_blackbox.dart';
+import 'report_problem_sheet.dart';
 import 'settings_card_primitives.dart' show SettingsIconBadge;
 
 /// Opens the upgraded [CrashDiagnosticsSheet] modal while preserving the
@@ -314,6 +316,24 @@ class _CrashDiagnosticsSheetState extends State<CrashDiagnosticsSheet> {
               label: Text(
                 l10n.crashBlackboxClearLogs,
                 style: TextStyle(color: colors.danger),
+              ),
+            ),
+            TextButton.icon(
+              key: const Key('crash_blackbox_report_problem_btn'),
+              onPressed: () => showReportProblemSheet(
+                context,
+                diagnosticsExcerpt: _markdown,
+                proxyPort: widget.proxyPort,
+              ),
+              icon: const Icon(Icons.bug_report_outlined, size: 16),
+              label: Text(
+                FiraLocaleText.of(
+                  context,
+                  en: 'Report Issue',
+                  zhHans: '报告问题',
+                  zhHant: '回報問題',
+                  ja: '問題を報告',
+                ),
               ),
             ),
             TextButton.icon(
