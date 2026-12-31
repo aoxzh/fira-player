@@ -623,8 +623,12 @@ extension _VideoPlayerSheets on _VideoPlayerPageState {
   }
 
   void _openChaptersSheet() => _openModalWithOsdHold(showPlayerChaptersModal(
-    context, chapters: _chapters, currentPosition: _positionVN.value,
+    context,
+    chapters: _chapters,
+    currentPosition: _positionVN.value,
     onSeek: (pos) => unawaited(_backendSeek(pos)),
+    onRequestThumbnail: _trickplayLoader,
+    fallbackArtworkPath: _resolvedArtworkUrl,
   ));
 
   void _openQueueDrawer() {

@@ -8,105 +8,33 @@ import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
+import 'player_chapters_strip_sheet.dart';
 import 'player_cinema_drawers.dart';
 import 'player_dual_subtitle_helper.dart';
 import 'player_engine.dart';
 import 'player_remote_subtitle_browser.dart';
 import 'player_track_selection.dart';
 import 'subtitle_style_sheet.dart';
-import 'video_player_hud.dart';
 
 Future<void> showPlayerChaptersModal(
   BuildContext context, {
   required List<FiraPlayerChapter> chapters,
   required ValueChanged<Duration> onSeek,
   Duration? currentPosition,
+  TrickplayFrameLoader? onRequestThumbnail,
+  String? fallbackArtworkPath,
 }) {
-  final zh = Localizations.localeOf(context).languageCode.startsWith('zh');
-  final activeIndex = resolveActiveChapterIndex(chapters, currentPosition);
-  final colors = context.firaColors;
   return showFiraAdaptiveSheet<void>(
     context: context,
     preferSideSheetOnWide: true,
-    builder: (ctx) => Material(
-      type: MaterialType.transparency,
-      child: SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            PlayerDrawerHeader(
-              icon: Icons.bookmarks_outlined,
-              title: zh ? '章节导航' : 'Chapters',
-              accentColor: colors.cinemaCyan,
-              badgeLabel: '${chapters.length}',
-              onClose: () => Navigator.of(ctx).pop(),
-            ),
-            const Divider(height: 1),
-            Flexible(
-              child: ListView(
-                shrinkWrap: true,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: FiraSpacing.sm,
-                  vertical: FiraSpacing.xs,
-                ),
-                children: [
-                  for (int i = 0; i < chapters.length; i++)
-                    Builder(
-                      builder: (_) {
-                        final ch = chapters[i];
-                        final isActive = i == activeIndex;
-                        return ListTile(
-                          key: Key(
-                            isActive
-                                ? 'chapter_tile_active_$i'
-                                : 'chapter_tile_$i',
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(
-                              FiraRadius.control,
-                            ),
-                          ),
-                          selected: isActive,
-                          selectedTileColor: colors.cinemaCyan.withValues(
-                            alpha: 0.14,
-                          ),
-                          leading: Icon(
-                            isActive
-                                ? Icons.play_arrow_rounded
-                                : Icons.bookmark_rounded,
-                            size: 18,
-                            color: isActive ? colors.cinemaCyan : null,
-                          ),
-                          title: Text(
-                            ch.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: isActive
-                                ? TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    color: colors.cinemaCyan,
-                                  )
-                                : null,
-                          ),
-                          trailing: PlayerTrackBadgePill(
-                            label: formatPlayerDuration(ch.start),
-                            tone: isActive
-                                ? PlayerTrackBadgeTone.cyan
-                                : PlayerTrackBadgeTone.neutral,
-                          ),
-                          onTap: () {
-                            onSeek(ch.start);
-                            Navigator.of(ctx).pop();
-                          },
-                        );
-                      },
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
+    isScrollControlled: true,
+    builder: (ctx) => PlayerChaptersStripSheet(
+      chapters: chapters,
+      currentPosition: currentPosition,
+      onSeek: onSeek,
+      onRequestThumbnail: onRequestThumbnail,
+      fallbackArtworkPath: fallbackArtworkPath,
+      onClose: () => Navigator.of(ctx).pop(),
     ),
   );
 }

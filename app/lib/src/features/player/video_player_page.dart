@@ -4,7 +4,7 @@
 import 'dart:async';
 import 'dart:io' show Platform;
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show ValueListenable, kIsWeb;
 import 'package:flutter/services.dart'
     show DeviceOrientation, HapticFeedback, SystemChrome, SystemUiMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -47,6 +47,7 @@ import 'dovi_p5_mpv_applier.dart';
 import 'external_subtitle_registry.dart';
 import 'live_thumbnail_preview.dart';
 import 'media_kit_lazy_init.dart';
+import 'movie_post_play_overlay.dart';
 import 'mpv_dovi_build_capability.dart';
 import 'pc_native_hdr_surface.dart';
 import 'playback_backend.dart';
@@ -98,6 +99,7 @@ part 'video_player_page_ergonomics.dart';
 part 'video_player_page_mobile_system.dart';
 part 'video_player_page_v042.dart';
 part 'video_player_page_resilience.dart';
+part 'video_player_page_post_play.dart';
 
 class VideoPlayerPage extends ConsumerStatefulWidget {
   const VideoPlayerPage({
@@ -970,12 +972,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage>
                 badgesListenable: _startupBadgesVN,
                 topPad: topPad,
               ),
-              PlayerEndOverlay(
-                visibleListenable: _playbackEndedVN,
-                title: widget.target.title,
-                onReplay: () => unawaited(_replayFromEndScreen()),
-                onExit: () => unawaited(_exitPlayer()),
-              ),
+              _buildMoviePostPlayOverlay(),
               PlayerErrorRecoveryOverlay(
                 errorListenable: _playbackErrorVN,
                 topPad: topPad,
