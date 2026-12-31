@@ -262,7 +262,7 @@ class _RemoteControlDialogState extends ConsumerState<RemoteControlDialog> {
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                       Expanded(
-                        child: Slider(
+                        child: FiraSlider(
                           value: positionMs.toDouble(),
                           max: total.toDouble(),
                           onChanged: media == null || _busy
@@ -354,7 +354,7 @@ class _RemoteControlDialogState extends ConsumerState<RemoteControlDialog> {
                         ),
                       ),
                       Expanded(
-                        child: Slider(
+                        child: FiraSlider(
                           value: volume.toDouble(),
                           max: 1,
                           onChanged: _busy

@@ -568,8 +568,8 @@ class SecondarySubtitleControlsSection extends StatelessWidget {
                   : PlayerTrackBadgeTone.cyan,
             ),
           ),
-          Slider(
-            key: const Key('secondary_sub_pos_slider'),
+          FiraSlider(
+            sliderKey: const Key('secondary_sub_pos_slider'),
             value: clampedPos.toDouble(),
             min: DualSubtitleMpvControls.minSecondaryPos.toDouble(),
             max: DualSubtitleMpvControls.maxSecondaryPos.toDouble(),
@@ -617,8 +617,8 @@ class SecondarySubtitleControlsSection extends StatelessWidget {
                 icon: const Icon(Icons.remove_circle_outline_rounded, size: 20),
               ),
               Expanded(
-                child: Slider(
-                  key: const Key('secondary_sub_delay_slider'),
+                child: FiraSlider(
+                  sliderKey: const Key('secondary_sub_delay_slider'),
                   value: clampedDelay,
                   min: DualSubtitleMpvControls.minSecondaryDelaySec,
                   max: DualSubtitleMpvControls.maxSecondaryDelaySec,

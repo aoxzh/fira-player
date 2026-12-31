@@ -1,12 +1,17 @@
 // Fira Player（焰狮影院）浅色 / 深色 / OLED 纯黑主题构建。
 
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../widgets/fira_slider.dart';
+import 'page_transitions.dart';
+import 'system_fonts.dart';
 import 'tokens.dart';
 
 export '../widgets/fira_glass.dart';
+export '../widgets/fira_slider.dart';
 export '../widgets/fira_ui_kit.dart';
+export 'page_transitions.dart';
+export 'system_fonts.dart';
 export 'tokens.dart';
 
 ThemeData firaLightTheme() => _buildTheme(
@@ -39,20 +44,6 @@ ThemeData firaDarkTheme({bool oled = false}) {
     isOled: oled,
   );
 }
-
-String? get _systemFontFamily => switch (defaultTargetPlatform) {
-  TargetPlatform.windows => 'Segoe UI Variable Text',
-  TargetPlatform.linux => 'Noto Sans',
-  TargetPlatform.macOS || TargetPlatform.iOS => '.AppleSystemUIFont',
-  _ => null,
-};
-
-List<String>? get _systemFontFallback => switch (defaultTargetPlatform) {
-  TargetPlatform.windows => const ['Segoe UI', 'Microsoft YaHei UI'],
-  TargetPlatform.linux => const ['Noto Sans CJK SC', 'WenQuanYi Micro Hei'],
-  TargetPlatform.macOS || TargetPlatform.iOS => const ['PingFang SC'],
-  _ => null,
-};
 
 ThemeData _buildTheme({
   required Brightness brightness,
@@ -116,8 +107,8 @@ ThemeData _buildTheme({
               ? Typography.material2021().white
               : Typography.material2021().black)
           .apply(
-            fontFamily: _systemFontFamily,
-            fontFamilyFallback: _systemFontFallback,
+            fontFamily: FiraSystemFonts.family,
+            fontFamilyFallback: FiraSystemFonts.fallback,
             bodyColor: onSurface,
             displayColor: onBackground,
           );
@@ -149,8 +140,35 @@ ThemeData _buildTheme({
     canvasColor: surface,
     cardColor: colors.surfaceElevated,
     dividerColor: colors.hairlineBorder,
+    fontFamily: FiraSystemFonts.family,
+    fontFamilyFallback: FiraSystemFonts.fallback,
     textTheme: cinemaText,
     extensions: <ThemeExtension<dynamic>>[colors],
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: {
+        TargetPlatform.android: FiraPageTransitionsBuilder(),
+        TargetPlatform.windows: FiraPageTransitionsBuilder(),
+        TargetPlatform.linux: FiraPageTransitionsBuilder(),
+      },
+    ),
+    sliderTheme: SliderThemeData(
+      // Keep the continuous track geometry across Material updates.
+      // ignore: deprecated_member_use
+      year2023: true,
+      trackHeight: FiraSliderGeometry.track,
+      activeTrackColor: colors.accent,
+      inactiveTrackColor: colors.outline,
+      thumbColor: colors.accent,
+      tickMarkShape: SliderTickMarkShape.noTickMark,
+      thumbShape: const RoundSliderThumbShape(
+        enabledThumbRadius: FiraSliderGeometry.thumb,
+      ),
+      overlayShape: const RoundSliderOverlayShape(
+        overlayRadius: FiraSpacing.lg,
+      ),
+      overlayColor: colors.accent.withValues(alpha: 0.14),
+      showValueIndicator: ShowValueIndicator.onDrag,
+    ),
     appBarTheme: AppBarTheme(
       backgroundColor: Colors.transparent,
       foregroundColor: onSurface,
@@ -317,7 +335,9 @@ ThemeData _buildTheme({
         fontWeight: FontWeight.w500,
       ),
       secondaryLabelStyle: cinemaText.labelMedium?.copyWith(
-        color: colors.accent,
+        color: isDark
+            ? Color.lerp(colors.accent, onSurface, 0.35)!
+            : colors.accent,
         fontWeight: FontWeight.w600,
       ),
       side: WidgetStateBorderSide.resolveWith((states) {

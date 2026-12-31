@@ -514,8 +514,8 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
                 ),
               ),
               Expanded(
-                child: Slider(
-                  key: const Key('remote_seek_slider'),
+                child: FiraSlider(
+                  sliderKey: const Key('remote_seek_slider'),
                   value: positionMs.toDouble(),
                   max: total.toDouble(),
                   onChanged: media == null || _busy
@@ -721,8 +721,8 @@ class _ConnectRemotePageState extends ConsumerState<ConnectRemotePage> {
             icon: const Icon(Icons.remove_rounded, size: 18),
           ),
           Expanded(
-            child: Slider(
-              key: const Key('remote_volume_slider'),
+            child: FiraSlider(
+              sliderKey: const Key('remote_volume_slider'),
               value: volume.toDouble(),
               max: 1.0,
               onChanged: _busy

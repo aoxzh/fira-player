@@ -434,8 +434,8 @@ class AudioEqualizerSection extends StatelessWidget {
                   ),
                 ),
                 Expanded(
-                  child: Slider(
-                    key: Key('drawer_audio_eq_band_$i'),
+                  child: FiraSlider(
+                    sliderKey: Key('drawer_audio_eq_band_$i'),
                     value: gains[i].clamp(
                       FiraAudioEqState.minDb,
                       FiraAudioEqState.maxDb,

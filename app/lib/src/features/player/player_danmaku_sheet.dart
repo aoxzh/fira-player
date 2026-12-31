@@ -424,7 +424,7 @@ class _SliderSettingRow extends StatelessWidget {
       children: [
         SizedBox(width: 78, child: Text(label)),
         Expanded(
-          child: Slider(
+          child: FiraSlider(
             value: value.clamp(min, max),
             min: min,
             max: max,

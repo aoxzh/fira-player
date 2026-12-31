@@ -239,8 +239,8 @@ class PlaybackDrawerTab extends StatelessWidget {
               icon: const Icon(Icons.remove_circle_outline_rounded, size: 20),
             ),
             Expanded(
-              child: Slider(
-                key: const Key('drawer_speed_fine_slider'),
+              child: FiraSlider(
+                sliderKey: const Key('drawer_speed_fine_slider'),
                 value: speed.clamp(0.2, 4.0),
                 min: 0.2,
                 max: 4.0,
@@ -706,8 +706,8 @@ class _SecondsAdjustRow extends StatelessWidget {
             ),
           ],
         ),
-        Slider(
-          key: sliderKey,
+        FiraSlider(
+          sliderKey: sliderKey,
           value: clamped.toDouble(),
           min: 0,
           max: maxSeconds.toDouble(),

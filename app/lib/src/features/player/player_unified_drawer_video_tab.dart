@@ -112,8 +112,8 @@ class VideoDrawerTab extends StatelessWidget {
           children: [
             const Text('50%', style: TextStyle(fontSize: 11.5)),
             Expanded(
-              child: Slider(
-                key: const Key('drawer_video_zoom_slider'),
+              child: FiraSlider(
+                sliderKey: const Key('drawer_video_zoom_slider'),
                 value: clampedZoom,
                 min: 0.5,
                 max: 2.0,

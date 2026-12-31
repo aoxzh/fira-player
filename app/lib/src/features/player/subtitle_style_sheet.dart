@@ -776,8 +776,8 @@ class _SliderControlRow extends StatelessWidget {
           ),
         ),
         Expanded(
-          child: Slider(
-            key: sliderKey,
+          child: FiraSlider(
+            sliderKey: sliderKey,
             value: value.clamp(min, max),
             min: min,
             max: max,

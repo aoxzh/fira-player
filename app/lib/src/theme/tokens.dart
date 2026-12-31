@@ -252,7 +252,9 @@ abstract final class FiraPalette {
   static const Color lightOnSurfaceVariant = Color(0xFF63636B);
   static const Color lightOutline = Color(0x1F141418);
   static const Color lightHairlineBorder = Color(0x1C201B16);
-  static const Color lightAccent = Color(0xFFD94E0A);
+  // Deepened Flame Ember (#B83E00) meets WCAG AA >= 4.5:1 on white, warm ivory,
+  // lightAccentSoft (#FFEFE5), and with white onAccent text.
+  static const Color lightAccent = Color(0xFFB83E00);
   static const Color lightAccentSoft = Color(0xFFFFEFE5);
   static const Color lightFlameGold = Color(0xFFA36200);
   static const Color lightCinemaCyan = Color(0xFF0E7490);

@@ -10,6 +10,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 
+export 'fira_loading_switcher.dart';
+
 /// Shared shimmer phase provider so an entire skeleton grid shares a single
 /// ticker (or zero tickers when `MediaQuery.disableAnimationsOf(context)` is true).
 class FiraShimmerScope extends StatefulWidget {

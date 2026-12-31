@@ -17,6 +17,7 @@ import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
 import 'app_updater.dart';
 import 'desktop_self_updater.dart';
+import 'release_notes_markdown.dart';
 
 typedef UpdateAssetDownloader =
     Future<DownloadedUpdateFile> Function({
@@ -509,13 +510,24 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
                     border: Border.all(color: colors.outline),
                   ),
                   child: SingleChildScrollView(
-                    child: SelectableText(
-                      info.notes.isEmpty ? l10n.updaterNoNotes : info.notes,
-                      style: textTheme.bodySmall?.copyWith(
-                        color: colors.onSurfaceVariant,
-                        height: 1.5,
-                      ),
-                    ),
+                    child: info.notes.trim().isEmpty
+                        ? Text(
+                            l10n.updaterNoNotes,
+                            style: textTheme.bodySmall?.copyWith(
+                              color: colors.onSurfaceVariant,
+                              height: 1.5,
+                            ),
+                          )
+                        : SelectionArea(
+                            child: ReleaseNotesMarkdown(
+                              data: info.notes,
+                              onOpenLink: (url) async {
+                                final opener =
+                                    widget.openUrl ?? openExternalUrl;
+                                await opener(url);
+                              },
+                            ),
+                          ),
                   ),
                 ),
               ),

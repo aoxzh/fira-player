@@ -623,8 +623,8 @@ class _PlayerTabletopDeckState extends State<PlayerTabletopDeck> {
                       Expanded(
                         child: SliderTheme(
                           data: compactSliderTheme,
-                          child: Slider(
-                            key: const Key('tabletop_brightness_slider'),
+                          child: FiraSlider(
+                            sliderKey: const Key('tabletop_brightness_slider'),
                             value: b.clamp(0.05, 1.0),
                             min: 0.05,
                             max: 1.0,
@@ -659,8 +659,8 @@ class _PlayerTabletopDeckState extends State<PlayerTabletopDeck> {
                       Expanded(
                         child: SliderTheme(
                           data: compactSliderTheme,
-                          child: Slider(
-                            key: const Key('tabletop_volume_slider'),
+                          child: FiraSlider(
+                            sliderKey: const Key('tabletop_volume_slider'),
                             value: vol.clamp(0.0, 100.0),
                             min: 0,
                             max: 100,
@@ -891,7 +891,7 @@ class _TabletopEqRow extends StatelessWidget {
               thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5.5),
               overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
             ),
-            child: Slider(
+            child: FiraSlider(
               value: value.toDouble().clamp(-100.0, 100.0),
               min: -100,
               max: 100,

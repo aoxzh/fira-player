@@ -286,8 +286,8 @@ class OsdDesktopVolumeRow extends StatelessWidget {
                   thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
                   overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
                 ),
-                child: Slider(
-                  key: const Key('osd_desktop_volume_slider'),
+                child: FiraSlider(
+                  sliderKey: const Key('osd_desktop_volume_slider'),
                   value: vol.clamp(0.0, 100.0),
                   min: 0,
                   max: 100,

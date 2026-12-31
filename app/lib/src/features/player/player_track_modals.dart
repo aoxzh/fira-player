@@ -361,7 +361,7 @@ Future<void> showPlayerSubtitleTracksModal(
                         children: [
                           Text(zh ? '字幕字号' : 'Size'),
                           Expanded(
-                            child: Slider(
+                            child: FiraSlider(
                               value: style.fontSize.clamp(
                                 SubtitleStyleConfig.minFontSize,
                                 SubtitleStyleConfig.maxFontSize,
@@ -382,7 +382,7 @@ Future<void> showPlayerSubtitleTracksModal(
                         children: [
                           Text(zh ? '垂直位置' : 'Pos'),
                           Expanded(
-                            child: Slider(
+                            child: FiraSlider(
                               value: style.verticalPos.toDouble().clamp(75, 100),
                               min: 75,
                               max: 100,

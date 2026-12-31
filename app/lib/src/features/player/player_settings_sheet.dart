@@ -705,8 +705,8 @@ class _VideoEqSliderRow extends StatelessWidget {
           child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
         ),
         Expanded(
-          child: Slider(
-            key: sliderKey,
+          child: FiraSlider(
+            sliderKey: sliderKey,
             value: value.toDouble().clamp(-100.0, 100.0),
             min: -100,
             max: 100,

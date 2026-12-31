@@ -882,8 +882,8 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
                 ),
               ),
               Expanded(
-                child: Slider(
-                  key: const Key('cast_seek_slider'),
+                child: FiraSlider(
+                  sliderKey: const Key('cast_seek_slider'),
                   value: pos.toDouble(),
                   max: total.toDouble(),
                   onChanged: hasDuration && !_busy
@@ -927,7 +927,7 @@ class _CastDeviceSheetState extends ConsumerState<CastDeviceSheet> {
                 color: colors.onSurfaceVariant,
               ),
               Expanded(
-                child: Slider(
+                child: FiraSlider(
                   value: status.volume.clamp(0.0, 1.0).toDouble(),
                   max: 1,
                   onChanged: (v) =>

@@ -838,8 +838,8 @@ class VideoDspQuickControlsSection extends StatelessWidget {
             children: [
               const Text('-1.0', style: TextStyle(fontSize: 11.5)),
               Expanded(
-                child: Slider(
-                  key: const Key('dsp_sharpen_slider'),
+                child: FiraSlider(
+                  sliderKey: const Key('dsp_sharpen_slider'),
                   value: clampedSharpen,
                   min: kVideoSharpenMin,
                   max: kVideoSharpenMax,

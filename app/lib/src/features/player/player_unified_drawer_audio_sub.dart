@@ -197,8 +197,8 @@ class AudioDrawerTab extends StatelessWidget {
               icon: const Icon(Icons.remove_circle_outline_rounded, size: 20),
             ),
             Expanded(
-              child: Slider(
-                key: const Key('drawer_audio_delay_slider'),
+              child: FiraSlider(
+                sliderKey: const Key('drawer_audio_delay_slider'),
                 value: clampedDelaySec,
                 min: -2.0,
                 max: 2.0,
@@ -327,8 +327,8 @@ class AudioDrawerTab extends StatelessWidget {
             ),
           ],
         ),
-        Slider(
-          key: const Key('drawer_audio_gain_slider'),
+        FiraSlider(
+          sliderKey: const Key('drawer_audio_gain_slider'),
           value: audioEnhance.clampedGain,
           min: 100.0,
           max: 200.0,
@@ -663,8 +663,8 @@ class SubtitlesDrawerTab extends StatelessWidget {
               icon: const Icon(Icons.remove_circle_outline_rounded, size: 20),
             ),
             Expanded(
-              child: Slider(
-                key: const Key('drawer_sub_delay_slider'),
+              child: FiraSlider(
+                sliderKey: const Key('drawer_sub_delay_slider'),
                 value: clampedDelaySec,
                 min: -5.0,
                 max: 5.0,
@@ -694,8 +694,8 @@ class SubtitlesDrawerTab extends StatelessWidget {
                 : PlayerTrackBadgeTone.cyan,
           ),
         ),
-        Slider(
-          key: const Key('drawer_sub_pos_slider'),
+        FiraSlider(
+          sliderKey: const Key('drawer_sub_pos_slider'),
           value: subtitleStyle.verticalPos.toDouble().clamp(75.0, 100.0),
           min: 75.0,
           max: 100.0,
@@ -714,8 +714,8 @@ class SubtitlesDrawerTab extends StatelessWidget {
                 : PlayerTrackBadgeTone.cyan,
           ),
         ),
-        Slider(
-          key: const Key('drawer_sub_scale_slider'),
+        FiraSlider(
+          sliderKey: const Key('drawer_sub_scale_slider'),
           value: subtitleStyle.subScale.clamp(
             SubtitleStyleConfig.minSubScale,
             SubtitleStyleConfig.maxSubScale,
@@ -737,8 +737,8 @@ class SubtitlesDrawerTab extends StatelessWidget {
                 : PlayerTrackBadgeTone.neutral,
           ),
         ),
-        Slider(
-          key: const Key('drawer_sub_luminance_slider'),
+        FiraSlider(
+          sliderKey: const Key('drawer_sub_luminance_slider'),
           value: subtitleStyle.luminance.clamp(
             SubtitleStyleConfig.minLuminance,
             SubtitleStyleConfig.maxLuminance,

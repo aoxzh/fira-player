@@ -715,7 +715,7 @@ class PlayerProControlsSheet extends StatelessWidget {
               children: [
                 const Icon(Icons.volume_up_rounded, size: 18),
                 Expanded(
-                  child: Slider(
+                  child: FiraSlider(
                     value: audioEnhance.clampedGain,
                     min: 100,
                     max: 200,

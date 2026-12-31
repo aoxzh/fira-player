@@ -570,7 +570,7 @@ class _ChapterSeekbarTrackState extends State<ChapterSeekbarTrack> {
                   overlayRadius: 22.0,
                 ),
               ),
-              child: Slider(
+              child: FiraSlider(
                 focusNode: _sliderNoFocusNode,
                 value: widget.valueMs.clamp(0.0, widget.maxMs),
                 secondaryTrackValue: widget.bufferMs.clamp(0.0, widget.maxMs),

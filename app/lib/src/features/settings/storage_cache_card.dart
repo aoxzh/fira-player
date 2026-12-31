@@ -16,10 +16,12 @@ import '../../widgets/fira_adaptive_sheet.dart';
 import 'app_data_maintenance_actions.dart';
 import 'settings_card_primitives.dart';
 import 'storage_cache_helpers.dart';
+import 'storage_overview_bar.dart';
 
 export 'app_data_maintenance_actions.dart'
     show clearLocalDartAppData, kLocalAppDataEntries;
 export 'storage_cache_helpers.dart';
+export 'storage_overview_bar.dart';
 
 /// Settings card for Storage, Cache & App Data Management (`GAP-06` + #60).
 class StorageCacheSettingsCard extends ConsumerStatefulWidget {
@@ -32,6 +34,7 @@ class StorageCacheSettingsCard extends ConsumerStatefulWidget {
     this.onPurgeOrphans,
     this.onResetAllAppData,
     this.appSupportDirOverride,
+    this.offlineBytesOverride,
   });
 
   final Future<FiraCacheStats> Function()? loadCacheStats;
@@ -41,6 +44,7 @@ class StorageCacheSettingsCard extends ConsumerStatefulWidget {
   final Future<int> Function()? onPurgeOrphans;
   final Future<void> Function()? onResetAllAppData;
   final Directory? appSupportDirOverride;
+  final int? offlineBytesOverride;
 
   @override
   ConsumerState<StorageCacheSettingsCard> createState() =>
@@ -54,6 +58,7 @@ class _StorageCacheSettingsCardState
   bool _loading = true;
   bool _clearing = false;
   bool _clearingShaders = false;
+  bool _clearingAllCaches = false;
   bool _purgingOrphans = false;
   bool _resettingData = false;
   bool _playbackCacheEnabled = true;
@@ -230,6 +235,42 @@ class _StorageCacheSettingsCardState
     }
   }
 
+  Future<void> _clearAllCaches() async {
+    if (_clearingAllCaches || _clearing || _clearingShaders) return;
+    final locale = Localizations.localeOf(context);
+    setState(() => _clearingAllCaches = true);
+    try {
+      final freedImage = await (widget.clearCache ?? defaultClearFiraCache)();
+      final freedShaders =
+          await (widget.clearShaderCache ?? defaultClearGpuShaderCache)();
+      final nextStats = widget.loadCacheStats != null
+          ? const FiraCacheStats()
+          : await defaultLoadFiraCacheStats();
+      final nextShaderStats = widget.loadShaderCacheStats != null
+          ? const FiraShaderCacheStats()
+          : await defaultLoadGpuShaderCacheStats();
+      if (!mounted) return;
+      setState(() {
+        _stats = nextStats;
+        _shaderStats = nextShaderStats;
+      });
+      final freedText = formatCacheSize(freedImage + freedShaders);
+      _snack(
+        _t(
+          locale,
+          en: 'Cleared all caches ($freedText freed; offline downloads & database kept)',
+          zhHans: '已清空全部缓存（释放 $freedText；保留离线下载与片库数据库）',
+          zhHant: '已清除全部快取（釋放 $freedText；保留離線下載與片庫資料庫）',
+          ja: 'すべてのキャッシュを削除しました（$freedText 解放・オフライン保存と DB は保持）',
+        ),
+      );
+    } catch (e) {
+      _snack('$e');
+    } finally {
+      if (mounted) setState(() => _clearingAllCaches = false);
+    }
+  }
+
   Future<void> _purgeOrphanedItems() async {
     if (_purgingOrphans) return;
     setState(() => _purgingOrphans = true);
@@ -277,8 +318,16 @@ class _StorageCacheSettingsCardState
     final shaderSizeLabel = _loading
         ? '…'
         : formatCacheSize(_shaderStats.bytes);
+    final offlineBytes =
+        widget.offlineBytesOverride ??
+        ref.watch(offlineStorageProvider).asData?.value.usedBytes ??
+        0;
     final anyBusy =
-        _clearing || _clearingShaders || _purgingOrphans || _resettingData;
+        _clearing ||
+        _clearingShaders ||
+        _clearingAllCaches ||
+        _purgingOrphans ||
+        _resettingData;
 
     return SettingsCardSurface(
       key: const Key('settings_storage_cache_card'),
@@ -308,6 +357,15 @@ class _StorageCacheSettingsCardState
             ),
           ),
           const SizedBox(height: FiraSpacing.sm),
+          FiraStorageOverviewBar(
+            imageCacheBytes: _stats.totalBytes,
+            shaderCacheBytes: _shaderStats.bytes,
+            offlineBytes: offlineBytes,
+            loading: _loading,
+            clearingAll: _clearingAllCaches,
+            onClearAllCaches: anyBusy ? null : _clearAllCaches,
+          ),
+          const SizedBox(height: FiraSpacing.xs),
           SwitchListTile(
             key: const Key('settings_playback_cache_switch'),
             contentPadding: EdgeInsets.zero,

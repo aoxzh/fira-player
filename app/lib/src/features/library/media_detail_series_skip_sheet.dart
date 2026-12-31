@@ -227,8 +227,8 @@ class _SeriesSkipSheetBodyState extends State<_SeriesSkipSheetBody> {
               ),
             ],
           ),
-          Slider(
-            key: const Key('series_skip_intro_slider'),
+          FiraSlider(
+            sliderKey: const Key('series_skip_intro_slider'),
             min: 0,
             max: kMaxIntroSkipSec.toDouble(),
             divisions: kMaxIntroSkipSec ~/ 5,
@@ -279,8 +279,8 @@ class _SeriesSkipSheetBodyState extends State<_SeriesSkipSheetBody> {
               ),
             ],
           ),
-          Slider(
-            key: const Key('series_skip_outro_slider'),
+          FiraSlider(
+            sliderKey: const Key('series_skip_outro_slider'),
             min: 0,
             max: kMaxOutroSkipSec.toDouble(),
             divisions: kMaxOutroSkipSec ~/ 5,
