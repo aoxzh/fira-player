@@ -2,6 +2,22 @@
 
 All notable changes to **Fira Player (焰狮影院)** are documented in this file.
 
+## [0.7.0] - 2026-12-31
+
+### Infuse 8 Cinema Player, Downloads & Discovery Upgrades
+- **Movie Post-Play Recommendation Summary Card & Visual Chapter Thumbnail Strip**: Added `MoviePostPlayOverlay` (Favorite, Mark Watched, and Similar Recommendations with async artwork, WCAG AA contrast, sensitive-vault isolation, and safe fallback to `PlayerEndOverlay` on episodic/locked/live EOF) alongside `PlayerChaptersStripSheet` with lazy thumbnail fetching and single-shot pending deduplication.
+- **Series-Grouped Offline Downloads & Android Progress Notifications**: Grouped episodic offline downloads by series under collapsible `SeriesDownloadGroupCard` sections (expanded by default, preserving collapse state across sorting, with unknown-total indeterminate bars and multi-source section headers), paired with Android `FiraDownloadNotificationPlugin` (`fira_offline_downloads` channel, throttled/deduplicated ongoing progress, cold-start stale-alert suppression, and destroy cleanup).
+- **Multi-Person Search & Discover Hero Spotlight**: Added end-to-end multi-person search backed by Rust SQLite (`PersonSearchItem`, OpenCC `norm_key`, `original_name`, literal `LIKE` escaping, exact > prefix > substring ranking, and full profile-restriction parity for Kids / `max_rating` / `blocked_source_ids` / non-NSFW) plus `DiscoverHeroSpotlight` carousel and 9 quick genre filter chips.
+
+### `lekis-music` Tier 2 UI & Tier 3 Native Platform Parity
+- **Resizable Split Panes, Adaptive Action Menu, Plugin Workbench & Diagnostics Reporter**: Ported `FiraPaneResizeHandle` (desktop split resizing in Settings and Media Detail), `FiraActionMenu` (adaptive pointer menu / mobile sheet), Plugin Live Tester / Rule Editor / SemVer Update Checker (with SSRF-hardened HTTPS catalog validation, manual redirects, and 2 MiB caps), `SettingsReveal` search highlight pulse, and `ReportProblem` redacted diagnostics + prefilled GitHub Issue URL + pure-Dart PKZIP bundle exporter.
+- **Linux WebView Sniffer & Frameless CSD Chrome**: Added `desktop_webview_window` WebKitGTK sniffing on Linux (`libwebkit2gtk-4.1-dev` + `libsoup-3.0-dev` in CI/Release; Windows retains `webview_windows`) and frameless CSD window chrome with tiling-WM auto opt-out (`FIRA_NATIVE_TITLEBAR=1` / `FIRA_LINUX_CSD=0`), `.fira-hdr-transparent` Wayland HDR preservation, and WCAG AA close-button hover contrast.
+- **Windows Taskbar Toolbar, Android LAN `MulticastLock`, Desktop Global Hotkeys & Mini-Mode**: Added in-process Windows `ITaskbarList3` thumbnail media toolbar (`TaskbarButtonCreated` recovery on `explorer.exe` restart, `ole32.lib`/`propsys.lib`) and dark caption sync, reference-counted Android `WifiManager.MulticastLock` (`FiraLanDiscoveryLockPlugin`), cross-platform desktop global hotkeys in `fira-bridge` (Win32 `windows-sys`, macOS Carbon `b"FIRA"`, Linux runtime `dlopen` X11 + gio portal, Android/iOS no-op stub, persisted `"desktop.global_hotkeys"`), and always-on-top `DesktopMiniModeController` with work-area clamping and dispose-safe restoration.
+
+### FNTV 1.5.2 Cross-Session Persistent Disk Block Cache & Cellular Cap
+- **Self-Validating 1 MiB `FPB1` Block Cache (`DiskBlockCache`)**: Upgraded `LoopbackStreamProxy` with a cross-session persistent disk block cache using `FPB1` headers and `ring` SHA-256 `hash64` verification, crash-safe atomic temp+rename (Windows retry + `.tmp` cleanup on `open()`), active playback window pinning (`[cursor-1..=cursor+5]` + head/tail edges), LRU eviction to a 95% watermark + ENOSPC emergency trim, `watch`-channel singleflight deduplication, bounded `bytes_stream()` HTTP reads, and disk-scoped cross-session cache keys (excluding HLS / live / `.strm` / `size == 0`).
+- **Metered / Cellular Prefetch Cap & Live Storage Telemetry UI**: Added configurable cellular prefetch budgeting (default `50 MiB`, options `[0, 50, 250, 500, 1024, 2048] MB`) and capacity presets (`[1, 2, 5, 10, 20] GB`) with sliding open-ended `Range: bytes=0-` lookahead, pipeline clamping to 1 slot once capped without interrupting on-demand playback reads, Zero-FRB `playback:cache_*` RPCs, SQLite live sync, and upgraded `StorageCacheCard` + `FiraStorageOverviewBar` telemetry.
+
 ## [0.6.0] - 2026-12-31
 
 ### Shared Offline Web Video Sniffer & Download Queue Upgrades
