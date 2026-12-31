@@ -46,6 +46,7 @@ import '../layout/adaptive_layout.dart';
 import '../layout/tv_focus.dart';
 import '../platform/desktop_tray/desktop_tray_controller.dart';
 import '../platform/desktop_tray/desktop_tray_settings.dart';
+import '../platform/download_notification_bridge.dart';
 import '../platform/file_drop.dart';
 import '../platform/fira_deep_link.dart';
 import '../widgets/fira_mascot.dart';
@@ -587,6 +588,7 @@ class _FiraAppShellState extends ConsumerState<FiraAppShell> {
   }
 
   Widget _buildShell(BuildContext context) {
+    ref.watch(downloadNotificationBridgeProvider);
     final l10n = AppLocalizations.of(context);
     final adaptive = FiraAdaptiveInfo.of(context);
     final widthClass = adaptive.widthClass;

@@ -26,6 +26,7 @@ import '../downloads/yt_download_config_sheet.dart';
 import '../downloads/yt_download_panel.dart';
 import '../player/video_player_page.dart';
 import 'downloads_queue_widgets.dart';
+import 'downloads_series_grouping.dart';
 import 'downloads_storage_card.dart';
 
 /// Top-level tabs inside [DownloadsPage]. Defaults to [DownloadsTab.queue].
@@ -116,36 +117,6 @@ bool isWifiOnlyMeteredError(String? error) =>
 bool isSourceChangedError(String? error) =>
     error != null && error.toLowerCase().contains('source_changed');
 
-enum _DownloadFilter { all, active, failed, completed }
-
-enum _DownloadSortMode { default_, title, newest, largest }
-
-class _UnifiedDownloadEntry {
-  const _UnifiedDownloadEntry({
-    required this.title,
-    required this.timestamp,
-    required this.sizeBytes,
-    required this.isActive,
-    required this.isPaused,
-    required this.isFailed,
-    required this.isCompleted,
-    this.libraryItem,
-    this.webTask,
-    this.ytTask,
-  });
-
-  final String title;
-  final int timestamp;
-  final int sizeBytes;
-  final bool isActive;
-  final bool isPaused;
-  final bool isFailed;
-  final bool isCompleted;
-  final FiraOfflineDownload? libraryItem;
-  final WebDownloadTask? webTask;
-  final FiraYtDownloadTask? ytTask;
-}
-
 class DownloadsPage extends ConsumerStatefulWidget {
   const DownloadsPage({
     super.key,
@@ -169,8 +140,9 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
   bool _bulkBusy = false;
   bool _searchVisible = false;
   String _searchQuery = '';
-  _DownloadFilter _filter = _DownloadFilter.all;
-  _DownloadSortMode _sortMode = _DownloadSortMode.default_;
+  final Set<String> _collapsedGroupKeys = <String>{};
+  DownloadFilter _filter = DownloadFilter.all;
+  DownloadSortMode _sortMode = DownloadSortMode.default_;
 
   @override
   void initState() {
@@ -401,75 +373,6 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
     }
   }
 
-  List<_UnifiedDownloadEntry> _buildUnifiedEntries(
-    List<FiraOfflineDownload> libraryItems,
-    List<WebDownloadTask> webTasks,
-    List<FiraYtDownloadTask> ytTasks,
-  ) {
-    final entries = <_UnifiedDownloadEntry>[
-      for (final d in libraryItems)
-        _UnifiedDownloadEntry(
-          title: d.title,
-          timestamp: d.updatedAt,
-          sizeBytes: d.bytesTotal > 0 ? d.bytesTotal : d.bytesDone,
-          isActive: d.isActive,
-          isPaused: d.isPaused,
-          isFailed: d.status == 'failed' || d.status == 'cancelled',
-          isCompleted: d.status == 'completed',
-          libraryItem: d,
-        ),
-      for (final w in webTasks)
-        _UnifiedDownloadEntry(
-          title: w.title,
-          timestamp: w.updatedAtMs,
-          sizeBytes: w.totalBytes > 0 ? w.totalBytes : w.bytesReceived,
-          isActive: w.isActive,
-          isPaused: w.isPaused,
-          isFailed: w.isFailed,
-          isCompleted: w.isCompleted,
-          webTask: w,
-        ),
-      for (final y in ytTasks)
-        _UnifiedDownloadEntry(
-          title: y.title,
-          timestamp: y.updatedAt,
-          sizeBytes: y.bytesTotal > 0 ? y.bytesTotal : y.bytesDone,
-          isActive: y.isActive,
-          isPaused: false,
-          isFailed: y.isFailed,
-          isCompleted: y.isCompleted,
-          ytTask: y,
-        ),
-    ];
-
-    final q = _searchQuery.trim().toLowerCase();
-    final filtered = entries.where((e) {
-      final matchesFilter = switch (_filter) {
-        _DownloadFilter.all => true,
-        _DownloadFilter.active => e.isActive || e.isPaused,
-        _DownloadFilter.failed => e.isFailed,
-        _DownloadFilter.completed => e.isCompleted,
-      };
-      if (!matchesFilter) return false;
-      if (q.isEmpty) return true;
-      return e.title.toLowerCase().contains(q);
-    }).toList();
-
-    switch (_sortMode) {
-      case _DownloadSortMode.default_:
-        break;
-      case _DownloadSortMode.title:
-        filtered.sort(
-          (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
-        );
-      case _DownloadSortMode.newest:
-        filtered.sort((a, b) => b.timestamp.compareTo(a.timestamp));
-      case _DownloadSortMode.largest:
-        filtered.sort((a, b) => b.sizeBytes.compareTo(a.sizeBytes));
-    }
-    return filtered;
-  }
-
   Widget _buildTabsChips({
     required DownloadsL10n dlL10n,
     required DownloadsTab effectiveTab,
@@ -641,6 +544,14 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
     final listAsync = ref.watch(offlineDownloadsProvider);
     final libraryItems =
         listAsync.asData?.value ?? const <FiraOfflineDownload>[];
+    final seriesMetaMap = <int, OfflineSeriesMeta>{};
+    for (final item in libraryItems) {
+      if (!shouldLookupOfflineSeriesMeta(item)) continue;
+      final meta = ref.watch(offlineSeriesMetaProvider(item.itemId)).asData?.value;
+      if (meta != null) {
+        seriesMetaMap[item.itemId] = meta;
+      }
+    }
     final storage =
         ref.watch(offlineStorageProvider).asData?.value ??
         const FiraOfflineStorage();
@@ -747,16 +658,16 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                   ChoiceChip(
                     key: const Key('downloads_filter_all'),
                     label: Text(l10n.libraryAll),
-                    selected: _filter == _DownloadFilter.all,
+                    selected: _filter == DownloadFilter.all,
                     onSelected: (_) =>
-                        setState(() => _filter = _DownloadFilter.all),
+                        setState(() => _filter = DownloadFilter.all),
                   ),
                   ChoiceChip(
                     key: const Key('downloads_filter_active'),
                     label: Text(l10n.downloadsFilterActive),
-                    selected: _filter == _DownloadFilter.active,
+                    selected: _filter == DownloadFilter.active,
                     onSelected: (_) =>
-                        setState(() => _filter = _DownloadFilter.active),
+                        setState(() => _filter = DownloadFilter.active),
                   ),
                   ChoiceChip(
                     key: const Key('downloads_filter_failed'),
@@ -765,16 +676,16 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                           ? '${dlL10n.filterFailed} ($failedCount)'
                           : dlL10n.filterFailed,
                     ),
-                    selected: _filter == _DownloadFilter.failed,
+                    selected: _filter == DownloadFilter.failed,
                     onSelected: (_) =>
-                        setState(() => _filter = _DownloadFilter.failed),
+                        setState(() => _filter = DownloadFilter.failed),
                   ),
                   ChoiceChip(
                     key: const Key('downloads_filter_completed'),
                     label: Text(l10n.downloadsFilterCompleted),
-                    selected: _filter == _DownloadFilter.completed,
+                    selected: _filter == DownloadFilter.completed,
                     onSelected: (_) =>
-                        setState(() => _filter = _DownloadFilter.completed),
+                        setState(() => _filter = DownloadFilter.completed),
                   ),
                   IconButton(
                     key: const Key('downloads_search_toggle_btn'),
@@ -799,7 +710,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                       size: 19,
                     ),
                   ),
-                  PopupMenuButton<_DownloadSortMode>(
+                  PopupMenuButton<DownloadSortMode>(
                     key: const Key('downloads_sort_btn'),
                     tooltip: dlL10n.sortTooltip,
                     initialValue: _sortMode,
@@ -810,22 +721,22 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                     itemBuilder: (_) => [
                       PopupMenuItem(
                         key: const Key('downloads_sort_default'),
-                        value: _DownloadSortMode.default_,
+                        value: DownloadSortMode.default_,
                         child: Text(dlL10n.sortDefault),
                       ),
                       PopupMenuItem(
                         key: const Key('downloads_sort_title'),
-                        value: _DownloadSortMode.title,
+                        value: DownloadSortMode.title,
                         child: Text(dlL10n.sortTitle),
                       ),
                       PopupMenuItem(
                         key: const Key('downloads_sort_newest'),
-                        value: _DownloadSortMode.newest,
+                        value: DownloadSortMode.newest,
                         child: Text(dlL10n.sortNewest),
                       ),
                       PopupMenuItem(
                         key: const Key('downloads_sort_largest'),
-                        value: _DownloadSortMode.largest,
+                        value: DownloadSortMode.largest,
                         child: Text(dlL10n.sortLargest),
                       ),
                     ],
@@ -900,10 +811,14 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
             ),
           ],
           data: (loadedItems) {
-            final entries = _buildUnifiedEntries(
-              loadedItems,
-              webTasks,
-              ytTasks,
+            final entries = buildUnifiedDownloadEntries(
+              libraryItems: loadedItems,
+              webTasks: webTasks,
+              ytTasks: ytTasks,
+              filter: _filter,
+              sortMode: _sortMode,
+              searchQuery: _searchQuery,
+              seriesMeta: seriesMetaMap,
             );
             if (entries.isEmpty) {
               return [
@@ -922,58 +837,84 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                 ),
               ];
             }
+            final rows = buildDownloadsQueueRows(
+              entries: entries,
+              sortMode: _sortMode,
+              libraryLabel: dlL10n.badgeLibrary,
+              webSnifferLabel: dlL10n.tabWebSniffer,
+              ytDownloadLabel: dlL10n.tabYtDownload,
+              buildCard: _buildEntryCard,
+            );
             return [
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(gutter, 0, gutter, bottomPad),
                 sliver: SliverList.separated(
-                  key: ValueKey(
-                    'dl_list_${_filter.name}_${_sortMode.name}_${entries.length}',
-                  ),
-                  itemCount: entries.length,
+                  key: const ValueKey('dl_list'),
+                  itemCount: rows.length,
                   separatorBuilder: (_, _) =>
                       const SizedBox(height: FiraSpacing.sm),
-                  itemBuilder: (context, index) {
-                    final entry = entries[index];
-                    if (entry.libraryItem != null) {
-                      final item = entry.libraryItem!;
-                      return DownloadQueueItemCard(
-                        item: item,
-                        onPlay: () => unawaited(_playOffline(item)),
-                        onPause: () => unawaited(_pauseDownload(item)),
-                        onResume: () => unawaited(_resumeDownload(item)),
-                        onCancel: () => unawaited(_cancelLibraryDownload(item)),
-                        onRemove: () => unawaited(_removeLibraryDownload(item)),
-                      );
-                    }
-                    if (entry.webTask != null) {
-                      final task = entry.webTask!;
-                      final mgr = ref.read(
-                        offlineWebDownloadManagerProvider.notifier,
-                      );
-                      return WebDownloadTaskCard(
-                        task: task,
-                        onPlay: () => unawaited(_playWebDownload(task)),
-                        onPause: () => unawaited(mgr.pauseDownload(task.id)),
-                        onResume: () => unawaited(mgr.resumeDownload(task.id)),
-                        onCancel: () => unawaited(mgr.cancelDownload(task.id)),
-                        onDelete: () => unawaited(mgr.deleteDownload(task.id)),
-                      );
-                    }
-                    final ytTask = entry.ytTask!;
-                    return YtDownloadTaskCard(
-                      task: ytTask,
-                      onPlay: () => unawaited(_playYtDownload(ytTask)),
-                      onCancel: () => unawaited(_cancelYtDownload(ytTask)),
-                      onRetry: () => unawaited(_retryYtDownload(ytTask)),
-                      onRemove: () => unawaited(_removeYtDownload(ytTask)),
-                    );
-                  },
+                  itemBuilder: (_, index) => rows[index],
                 ),
               ),
             ];
           },
         ),
       ],
+    );
+  }
+
+  Widget _buildEntryCard(UnifiedDownloadEntry entry) {
+    if (entry.seriesGroup != null) {
+      final group = entry.seriesGroup!;
+      final isExpanded = !_collapsedGroupKeys.contains(group.groupKey);
+      return SeriesDownloadGroupCard(
+        key: ValueKey('series_download_group_card_${group.groupKey}'),
+        group: group,
+        expanded: isExpanded,
+        onToggleExpanded: () => setState(() {
+          if (isExpanded) {
+            _collapsedGroupKeys.add(group.groupKey);
+          } else {
+            _collapsedGroupKeys.remove(group.groupKey);
+          }
+        }),
+        onPlay: (item) => unawaited(_playOffline(item)),
+        onPause: (item) => unawaited(_pauseDownload(item)),
+        onResume: (item) => unawaited(_resumeDownload(item)),
+        onCancel: (item) => unawaited(_cancelLibraryDownload(item)),
+        onRemove: (item) => unawaited(_removeLibraryDownload(item)),
+      );
+    }
+    if (entry.libraryItem != null) {
+      final item = entry.libraryItem!;
+      return DownloadQueueItemCard(
+        item: item,
+        onPlay: () => unawaited(_playOffline(item)),
+        onPause: () => unawaited(_pauseDownload(item)),
+        onResume: () => unawaited(_resumeDownload(item)),
+        onCancel: () => unawaited(_cancelLibraryDownload(item)),
+        onRemove: () => unawaited(_removeLibraryDownload(item)),
+      );
+    }
+    if (entry.webTask != null) {
+      final task = entry.webTask!;
+      final mgr = ref.read(offlineWebDownloadManagerProvider.notifier);
+      return WebDownloadTaskCard(
+        task: task,
+        onPlay: () => unawaited(_playWebDownload(task)),
+        onPause: () => unawaited(mgr.pauseDownload(task.id)),
+        onResume: () => unawaited(mgr.resumeDownload(task.id)),
+        onCancel: () => unawaited(mgr.cancelDownload(task.id)),
+        onDelete: () => unawaited(mgr.deleteDownload(task.id)),
+      );
+    }
+    final ytTask = entry.ytTask!;
+    return YtDownloadTaskCard(
+      task: ytTask,
+      onPlay: () => unawaited(_playYtDownload(ytTask)),
+      onCancel: () => unawaited(_cancelYtDownload(ytTask)),
+      onRetry: () => unawaited(_retryYtDownload(ytTask)),
+      onRemove: () => unawaited(_removeYtDownload(ytTask)),
     );
   }
 }

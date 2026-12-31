@@ -77,6 +77,8 @@ internal class FiraMainActivityChannels(
     private var deviceProfileChannel: MethodChannel? = null
     private var crashBlackboxChannel: MethodChannel? = null
     private var crashBlackboxPlugin: FiraCrashBlackboxPlugin? = null
+    private var downloadNotificationChannel: MethodChannel? = null
+    private var downloadNotificationPlugin: FiraDownloadNotificationPlugin? = null
     private var displayCapabilitiesChannel: MethodChannel? = null
     private var displayCapabilityProbe: FiraDisplayCapabilityProbe? = null
 
@@ -88,6 +90,9 @@ internal class FiraMainActivityChannels(
         val blackbox = FiraCrashBlackboxPlugin(appContext).also { crashBlackboxPlugin = it }
         crashBlackboxChannel = MethodChannel(messenger, FiraCrashBlackboxPlugin.METHOD_CHANNEL)
             .also { it.setMethodCallHandler(blackbox) }
+        val dlNotify = FiraDownloadNotificationPlugin(appContext).also { downloadNotificationPlugin = it }
+        downloadNotificationChannel = MethodChannel(messenger, FiraDownloadNotificationPlugin.METHOD_CHANNEL)
+            .also { it.setMethodCallHandler(dlNotify) }
 
         val media3 = FiraMedia3Controller(
             activity = activity,
@@ -155,6 +160,10 @@ internal class FiraMainActivityChannels(
         crashBlackboxChannel = null
         crashBlackboxPlugin?.dispose()
         crashBlackboxPlugin = null
+        downloadNotificationChannel?.setMethodCallHandler(null)
+        downloadNotificationChannel = null
+        downloadNotificationPlugin?.dispose(cancelOngoing = isDestroy)
+        downloadNotificationPlugin = null
         displayCapabilitiesChannel?.setMethodCallHandler(null)
         displayCapabilitiesChannel = null
         displayCapabilityProbe = null
