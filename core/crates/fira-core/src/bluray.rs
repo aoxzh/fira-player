@@ -184,6 +184,7 @@ impl FiraCore {
             let mut concat_segments = Vec::with_capacity(selected.play_items.len());
             let mut seg_paths = Vec::with_capacity(selected.play_items.len());
             let mut total_size = 0u64;
+            let mut all_sizes_known = true;
             for item in &selected.play_items {
                 let rel_clip = format!("BDMV/STREAM/{}", item.clip_file_name);
                 let clip_vpath = VfsPath::parse(&rel_clip).ok_or_else(|| {
@@ -194,6 +195,8 @@ impl FiraCore {
                     .map(|m| m.len());
                 if let Some(sz) = size_hint {
                     total_size = total_size.saturating_add(sz);
+                } else {
+                    all_sizes_known = false;
                 }
                 seg_paths.push(rel_clip);
                 concat_segments.push((clip_vpath, size_hint));
@@ -206,9 +209,13 @@ impl FiraCore {
                     .or_else(|| selected.name.strip_suffix(".MPLS"))
                     .unwrap_or(&selected.name)
             );
-            let cache_key = (total_size > 0).then(|| {
+            let disc_label = normalize_path_for_uri(&disc_root);
+            let cache_key = (all_sizes_known && total_size > 0).then(|| {
                 let sid = source_id.map(|s| s.0).unwrap_or(0);
-                format!("concat:s{sid}:{}:{total_size}", seg_paths.join("|"))
+                format!(
+                    "concat:s{sid}:{disc_label}:{}:{total_size}",
+                    seg_paths.join("|")
+                )
             });
             let concat_url = self
                 .proxy
@@ -273,6 +280,7 @@ impl FiraCore {
         let vfs = self.vfs_for_playback(&source.config)?;
         let raw_vpath = parse_rel_or_root(rel_path)?;
         if is_disc_iso_path(raw_vpath.as_str()) {
+            let disc_label = raw_vpath.as_str().to_string();
             let iso_vfs: Arc<dyn Vfs> = Arc::new(IsoVfs::open(vfs, raw_vpath).await?);
             return self
                 .resolve_bluray_playlist_in_vfs(
@@ -281,12 +289,21 @@ impl FiraCore {
                     playlist_id,
                     true,
                     Some(source_id),
+                    Some(&disc_label),
                 )
                 .await;
         }
+        let disc_label = raw_vpath.as_str().to_string();
         let root_vpath = normalize_vfs_bdmv_root(&raw_vpath);
-        self.resolve_bluray_playlist_in_vfs(vfs, &root_vpath, playlist_id, false, Some(source_id))
-            .await
+        self.resolve_bluray_playlist_in_vfs(
+            vfs,
+            &root_vpath,
+            playlist_id,
+            false,
+            Some(source_id),
+            Some(&disc_label),
+        )
+        .await
     }
 
     async fn resolve_bluray_playlist_in_vfs(
@@ -296,6 +313,7 @@ impl FiraCore {
         playlist_id: Option<u32>,
         force_concat: bool,
         source_id: Option<SourceId>,
+        disc_label: Option<&str>,
     ) -> Result<BlurayPlaybackPlan> {
         let menu = inspect_bdmv_disc(vfs.as_ref(), root_vpath).await?;
         let selected = pick_playlist_from_menu(&menu, playlist_id)?;
@@ -328,12 +346,18 @@ impl FiraCore {
             concat_segments.push((clip_vpath, Some(meta.size)));
         }
 
+        let disc_scope = disc_label.unwrap_or(root_vpath.as_str());
         let (playable_uri, segment_urls) = if !force_concat && concat_segments.len() == 1 {
             let (clip_vpath, size) = concat_segments.remove(0);
             let mtime_ms = mtimes.first().copied().unwrap_or(0);
             let cache_key = size.filter(|&s| s > 0).and_then(|s| {
-                source_id
-                    .map(|sid| format!("vfs:s{}:{}:{s}:{mtime_ms}", sid.0, clip_vpath.as_str()))
+                source_id.map(|sid| {
+                    format!(
+                        "vfs:s{}:{disc_scope}:{}:{s}:{mtime_ms}",
+                        sid.0,
+                        clip_vpath.as_str()
+                    )
+                })
             });
             let proxied = self
                 .proxy
@@ -356,7 +380,11 @@ impl FiraCore {
             let cache_key = (total_size > 0)
                 .then(|| {
                     source_id.map(|sid| {
-                        format!("concat:s{}:{}:{total_size}", sid.0, clip_paths.join("|"))
+                        format!(
+                            "concat:s{}:{disc_scope}:{}:{total_size}",
+                            sid.0,
+                            clip_paths.join("|")
+                        )
                     })
                 })
                 .flatten();

@@ -547,15 +547,24 @@ fn vfs_disk_cached_body(
     let slots = disk_cache.effective_pipeline_depth(PREFETCH_SLOTS);
     let pin = disk_cache.pin_stream(&key_hash, total_size, first_block);
 
+    let file_last_block = (total_size.saturating_sub(1)) / DISK_BLOCK_SIZE;
+    let initial_prefetch_start = if last_block < file_last_block {
+        last_block.saturating_add(1)
+    } else {
+        first_block.saturating_add(1)
+    };
     spawn_vfs_lookahead_prefetch(
         Arc::clone(&disk_cache),
         key_hash.clone(),
-        last_block.saturating_add(1),
+        initial_prefetch_start,
         total_size,
         clear_gen,
         Arc::clone(&vfs),
         path.clone(),
     );
+    let mut prefetched_through = initial_prefetch_start
+        .saturating_add(PREFETCH_AHEAD_BLOCKS.saturating_sub(1))
+        .min(file_last_block);
 
     let (tx, rx) = mpsc::channel::<std::result::Result<Bytes, std::io::Error>>(slots);
     tokio::spawn(async move {
@@ -565,6 +574,21 @@ fn vfs_disk_cached_body(
                 break;
             }
             pin.set_cursor_block(block_idx);
+            if block_idx < file_last_block && block_idx.saturating_add(1) > prefetched_through {
+                let next_start = block_idx.saturating_add(1);
+                spawn_vfs_lookahead_prefetch(
+                    Arc::clone(&disk_cache),
+                    key_hash.clone(),
+                    next_start,
+                    total_size,
+                    clear_gen,
+                    Arc::clone(&vfs),
+                    path.clone(),
+                );
+                prefetched_through = next_start
+                    .saturating_add(PREFETCH_AHEAD_BLOCKS.saturating_sub(1))
+                    .min(file_last_block);
+            }
             match fetch_vfs_disk_block(
                 &disk_cache,
                 &key_hash,
@@ -732,15 +756,24 @@ fn concat_disk_cached_body(
     let slots = disk_cache.effective_pipeline_depth(PREFETCH_SLOTS);
     let pin = disk_cache.pin_stream(&key_hash, total_size, first_block);
 
+    let file_last_block = (total_size.saturating_sub(1)) / DISK_BLOCK_SIZE;
+    let initial_prefetch_start = if last_block < file_last_block {
+        last_block.saturating_add(1)
+    } else {
+        first_block.saturating_add(1)
+    };
     spawn_concat_lookahead_prefetch(
         Arc::clone(&disk_cache),
         key_hash.clone(),
-        last_block.saturating_add(1),
+        initial_prefetch_start,
         total_size,
         clear_gen,
         Arc::clone(&vfs),
         Arc::clone(&segments),
     );
+    let mut prefetched_through = initial_prefetch_start
+        .saturating_add(PREFETCH_AHEAD_BLOCKS.saturating_sub(1))
+        .min(file_last_block);
 
     let (tx, rx) = mpsc::channel::<std::result::Result<Bytes, std::io::Error>>(slots);
     tokio::spawn(async move {
@@ -750,6 +783,21 @@ fn concat_disk_cached_body(
                 break;
             }
             pin.set_cursor_block(block_idx);
+            if block_idx < file_last_block && block_idx.saturating_add(1) > prefetched_through {
+                let next_start = block_idx.saturating_add(1);
+                spawn_concat_lookahead_prefetch(
+                    Arc::clone(&disk_cache),
+                    key_hash.clone(),
+                    next_start,
+                    total_size,
+                    clear_gen,
+                    Arc::clone(&vfs),
+                    Arc::clone(&segments),
+                );
+                prefetched_through = next_start
+                    .saturating_add(PREFETCH_AHEAD_BLOCKS.saturating_sub(1))
+                    .min(file_last_block);
+            }
             match fetch_concat_disk_block(
                 &disk_cache,
                 &key_hash,

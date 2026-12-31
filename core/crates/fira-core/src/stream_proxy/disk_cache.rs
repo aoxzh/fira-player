@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::sync::Notify;
+use tokio::sync::watch;
 
 /// Persistent disk block alignment size (1 MiB, 4x RAM `CACHE_BLOCK_SIZE`).
 pub const DISK_BLOCK_SIZE: u64 = 1_048_576;
@@ -293,22 +293,22 @@ impl Drop for DiskStreamPin {
 pub(super) struct SingleflightGuard {
     cache: Arc<DiskBlockCache>,
     key: (String, u64),
-    notify: Arc<Notify>,
+    id: u64,
+    tx: watch::Sender<bool>,
 }
 
 impl Drop for SingleflightGuard {
     fn drop(&mut self) {
         if let Ok(mut map) = self.cache.in_flight.lock() {
-            if map
-                .get(&self.key)
-                .is_some_and(|existing| Arc::ptr_eq(existing, &self.notify))
-            {
+            if map.get(&self.key).is_some_and(|(id, _)| *id == self.id) {
                 map.remove(&self.key);
             }
         }
-        self.notify.notify_waiters();
+        let _ = self.tx.send(true);
     }
 }
+
+type SingleflightMap = HashMap<(String, u64), (u64, watch::Receiver<bool>)>;
 
 /// Persistent 1 MiB block cache backed by `<cache_dir>/<sha256_64hex>/b_<idx:08x>.blk`.
 pub struct DiskBlockCache {
@@ -327,10 +327,11 @@ pub struct DiskBlockCache {
     integrity_failures: AtomicU64,
     tmp_seq: AtomicU64,
     next_pin_id: AtomicU64,
+    next_sf_id: AtomicU64,
     clear_gen: AtomicU64,
     index: RwLock<DiskIndex>,
     pins: RwLock<HashMap<u64, PinState>>,
-    in_flight: Mutex<HashMap<(String, u64), Arc<Notify>>>,
+    in_flight: Mutex<SingleflightMap>,
 }
 
 impl DiskBlockCache {
@@ -362,6 +363,7 @@ impl DiskBlockCache {
             integrity_failures: AtomicU64::new(integrity_failures),
             tmp_seq: AtomicU64::new(1),
             next_pin_id: AtomicU64::new(1),
+            next_sf_id: AtomicU64::new(1),
             clear_gen: AtomicU64::new(0),
             index: RwLock::new(index),
             pins: RwLock::new(HashMap::new()),
@@ -470,7 +472,7 @@ impl DiskBlockCache {
 
     /// Update cache configuration flags/quotas and immediately trim unpinned blocks if lowered.
     pub async fn apply_config_patch(
-        &self,
+        self: &Arc<Self>,
         patch: &DiskCacheConfigPatch,
     ) -> DiskCacheConfigSnapshot {
         if let Some(enabled) = patch.enabled {
@@ -485,6 +487,19 @@ impl DiskBlockCache {
             let prev = self.max_bytes.swap(clamped, Ordering::AcqRel);
             lowered = clamped < prev;
         }
+        // Apply metered_active and counter reset FIRST so cap evaluation observes final state.
+        let reset = patch.reset_metered_counters.unwrap_or(false);
+        match patch.metered_active {
+            Some(metered) => {
+                self.set_metered(metered, reset);
+            }
+            None if reset => {
+                self.metered_prefetch_bytes_used.store(0, Ordering::Release);
+                self.metered_direct_bytes_used.store(0, Ordering::Release);
+                self.cellular_cap_reached.store(false, Ordering::Release);
+            }
+            None => {}
+        }
         let new_cap = patch.cellular_cap_bytes.or_else(|| {
             patch
                 .cellular_cap_mb
@@ -493,27 +508,25 @@ impl DiskBlockCache {
         if let Some(raw_cap) = new_cap {
             let clamped = raw_cap.min(MAX_CELLULAR_CAP_BYTES);
             self.cellular_cap_bytes.store(clamped, Ordering::Release);
-            if clamped > self.metered_prefetch_bytes_used.load(Ordering::Acquire) {
-                self.cellular_cap_reached.store(false, Ordering::Release);
-            } else if self.is_metered() && clamped == 0 {
-                self.cellular_cap_reached.store(true, Ordering::Release);
-            }
         }
-        match patch.metered_active {
-            Some(metered) => {
-                self.set_metered(metered, patch.reset_metered_counters.unwrap_or(false));
-            }
-            None if patch.reset_metered_counters.unwrap_or(false) => {
-                self.metered_prefetch_bytes_used.store(0, Ordering::Release);
-                self.metered_direct_bytes_used.store(0, Ordering::Release);
-                self.cellular_cap_reached.store(false, Ordering::Release);
-            }
-            None => {}
+        let metered_now = self.is_metered();
+        let cap_now = self.cellular_cap_bytes.load(Ordering::Acquire);
+        let used_now = self.metered_prefetch_bytes_used.load(Ordering::Acquire);
+        if !metered_now {
+            self.cellular_cap_reached.store(false, Ordering::Release);
+        } else if cap_now == 0 || used_now >= cap_now {
+            self.cellular_cap_reached.store(true, Ordering::Release);
+        } else if new_cap.is_some() || reset {
+            self.cellular_cap_reached.store(false, Ordering::Release);
         }
 
         if lowered {
+            let cache = Arc::clone(self);
             let target = self.max_bytes.load(Ordering::Acquire).saturating_mul(19) / 20;
-            self.evict_to_target_blocking(target);
+            let _ = tokio::task::spawn_blocking(move || {
+                cache.evict_to_target_blocking(target);
+            })
+            .await;
         }
         self.config_snapshot()
     }
@@ -639,22 +652,24 @@ impl DiskBlockCache {
         block_idx: u64,
     ) -> Option<SingleflightGuard> {
         let key = (key_hash.to_string(), block_idx);
-        let wait_notify = {
+        let wait_rx = {
             let mut map = self.in_flight.lock().ok()?;
-            if let Some(existing) = map.get(&key) {
-                Some(Arc::clone(existing))
+            if let Some((_, rx)) = map.get(&key) {
+                Some(rx.clone())
             } else {
-                let notify = Arc::new(Notify::new());
-                map.insert(key.clone(), Arc::clone(&notify));
+                let id = self.next_sf_id.fetch_add(1, Ordering::Relaxed);
+                let (tx, rx) = watch::channel(false);
+                map.insert(key.clone(), (id, rx));
                 return Some(SingleflightGuard {
                     cache: Arc::clone(self),
                     key,
-                    notify,
+                    id,
+                    tx,
                 });
             }
         };
-        if let Some(notify) = wait_notify {
-            notify.notified().await;
+        if let Some(mut rx) = wait_rx {
+            let _ = rx.wait_for(|&done| done).await;
         }
         None
     }
@@ -1594,6 +1609,92 @@ mod tests {
         assert_eq!(snap2.metered_prefetch_bytes_used, 0);
         assert_eq!(snap2.metered_direct_bytes_used, 0);
         assert_eq!(cache.effective_pipeline_depth(4), 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn singleflight_follower_never_deadlocks_if_leader_drops_before_poll() {
+        let dir = temp_cache_dir("sf_watch");
+        let cache = DiskBlockCache::open(dir.clone()).await.unwrap();
+        let key = hash_cache_key("vfs:s1:/race.mkv:1048576:1");
+
+        // 1. Exact lost-wakeup window: follower clones watch::Receiver while leader is active,
+        // leader drops (removing entry + sending true) BEFORE follower polls wait_for().
+        let leader = cache.acquire_singleflight(&key, 0).await.unwrap();
+        let mut rx = cache
+            .in_flight
+            .lock()
+            .unwrap()
+            .get(&(key.clone(), 0))
+            .unwrap()
+            .1
+            .clone();
+        drop(leader);
+        let wait_res = tokio::time::timeout(Duration::from_secs(2), rx.wait_for(|&done| done))
+            .await
+            .expect("watch singleflight must not lose wakeup or deadlock");
+        assert_eq!(wait_res.ok().as_deref(), Some(&true));
+
+        // 2. Concurrent spawn path: follower awaits active leader drop and returns None.
+        let leader2 = cache.acquire_singleflight(&key, 1).await.unwrap();
+        let follower_cache = Arc::clone(&cache);
+        let follower_key = key.clone();
+        let follower =
+            tokio::spawn(
+                async move { follower_cache.acquire_singleflight(&follower_key, 1).await },
+            );
+        tokio::task::yield_now().await;
+        drop(leader2);
+        let res = tokio::time::timeout(Duration::from_secs(2), follower)
+            .await
+            .expect("follower must wake when leader drops")
+            .unwrap();
+        assert!(res.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn config_patch_recomputes_cellular_cap_reached_in_single_patch() {
+        let dir = temp_cache_dir("patch_cap");
+        let cache = DiskBlockCache::open(dir.clone()).await.unwrap();
+
+        // Setting metered_active=true and cellular_cap_mb=0 in one patch must clamp immediately.
+        cache
+            .apply_config_patch(&DiskCacheConfigPatch {
+                metered_active: Some(true),
+                cellular_cap_mb: Some(0),
+                ..Default::default()
+            })
+            .await;
+        assert!(cache.is_metered_prefetch_halted());
+        assert_eq!(cache.effective_pipeline_depth(4), 1);
+
+        // Raise cap to 10 MiB, consume 5 MiB, then lower cap to 4 MiB -> cap_reached becomes true.
+        cache
+            .apply_config_patch(&DiskCacheConfigPatch {
+                cellular_cap_mb: Some(10),
+                ..Default::default()
+            })
+            .await;
+        assert!(!cache.is_metered_prefetch_halted());
+        assert!(cache.reserve_metered_prefetch(5 * DISK_BLOCK_SIZE));
+        cache
+            .apply_config_patch(&DiskCacheConfigPatch {
+                cellular_cap_mb: Some(4),
+                ..Default::default()
+            })
+            .await;
+        assert!(cache.is_metered_prefetch_halted());
+        assert_eq!(cache.effective_pipeline_depth(4), 1);
+
+        // Unrelated patch (enabled=true) must keep cellular_cap_reached=true.
+        cache
+            .apply_config_patch(&DiskCacheConfigPatch {
+                enabled: Some(true),
+                ..Default::default()
+            })
+            .await;
+        assert!(cache.is_metered_prefetch_halted());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

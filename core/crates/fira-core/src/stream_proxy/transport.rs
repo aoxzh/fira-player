@@ -366,20 +366,32 @@ async fn fetch_http_block_exact(
                 }
             }
         }
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| UpstreamBlockError::Io(std::io::Error::other(e)))?;
-        if bytes.is_empty() {
+        let mut stream = resp.bytes_stream();
+        let mut received_any = false;
+        while cursor < b_end_excl {
+            let Some(chunk_res) = stream.next().await else {
+                break;
+            };
+            let bytes = chunk_res.map_err(|e| UpstreamBlockError::Io(std::io::Error::other(e)))?;
+            if bytes.is_empty() {
+                continue;
+            }
+            received_any = true;
+            let remaining =
+                usize::try_from(b_end_excl.saturating_sub(cursor)).unwrap_or(bytes.len());
+            let take = bytes.len().min(remaining);
+            out.extend_from_slice(&bytes[..take]);
+            cursor = cursor.saturating_add(take as u64);
+            if cursor >= b_end_excl {
+                break;
+            }
+        }
+        if !received_any && cursor < b_end_excl {
             return Err(UpstreamBlockError::Io(std::io::Error::new(
                 std::io::ErrorKind::UnexpectedEof,
                 "upstream HTTP block ended early",
             )));
         }
-        let remaining = usize::try_from(b_end_excl.saturating_sub(cursor)).unwrap_or(bytes.len());
-        let take = bytes.len().min(remaining);
-        out.extend_from_slice(&bytes[..take]);
-        cursor = cursor.saturating_add(take as u64);
         if status == StatusCode::OK {
             break;
         }
@@ -544,16 +556,25 @@ pub(super) async fn upstream_cached_range_response(
         range_len,
     );
 
+    let file_last_block = (total_size.saturating_sub(1)) / DISK_BLOCK_SIZE;
+    let initial_prefetch_start = if last_block < file_last_block {
+        last_block.saturating_add(1)
+    } else {
+        first_block.saturating_add(1)
+    };
     spawn_http_lookahead_prefetch(
         Arc::clone(&disk_cache),
         key_hash.clone(),
-        last_block.saturating_add(1),
+        initial_prefetch_start,
         total_size,
         clear_gen,
         client.clone(),
         url.clone(),
         headers.clone(),
     );
+    let mut prefetched_through = initial_prefetch_start
+        .saturating_add(PREFETCH_AHEAD_BLOCKS.saturating_sub(1))
+        .min(file_last_block);
 
     let downstream_status = if partial_response {
         StatusCode::PARTIAL_CONTENT
@@ -612,6 +633,22 @@ pub(super) async fn upstream_cached_range_response(
                 break;
             }
             pin.set_cursor_block(block_idx);
+            if block_idx < file_last_block && block_idx.saturating_add(1) > prefetched_through {
+                let next_start = block_idx.saturating_add(1);
+                spawn_http_lookahead_prefetch(
+                    Arc::clone(&disk_cache),
+                    key_hash.clone(),
+                    next_start,
+                    total_size,
+                    clear_gen,
+                    client.clone(),
+                    url.clone(),
+                    headers.clone(),
+                );
+                prefetched_through = next_start
+                    .saturating_add(PREFETCH_AHEAD_BLOCKS.saturating_sub(1))
+                    .min(file_last_block);
+            }
             match fetch_http_disk_block(
                 &disk_cache,
                 &key_hash,

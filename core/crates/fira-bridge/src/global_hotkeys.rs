@@ -348,6 +348,10 @@ pub fn action_description(action: &str) -> &'static str {
 struct StoredBinding {
     action: String,
     spec: String,
+    #[cfg_attr(
+        not(any(target_os = "windows", target_os = "macos", target_os = "linux", test)),
+        allow(dead_code)
+    )]
     parsed: ParsedHotkey,
 }
 
@@ -361,6 +365,10 @@ fn action_queue() -> &'static Mutex<VecDeque<String>> {
     QUEUE.get_or_init(|| Mutex::new(VecDeque::with_capacity(MAX_PENDING_ACTIONS)))
 }
 
+#[cfg_attr(
+    not(any(target_os = "windows", target_os = "macos", target_os = "linux", test)),
+    allow(dead_code)
+)]
 fn enqueue_action(action: String) {
     let mut queue = action_queue().lock().unwrap_or_else(|e| e.into_inner());
     if queue.len() >= MAX_PENDING_ACTIONS {
@@ -705,7 +713,7 @@ mod platform {
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetMessageW, PostThreadMessageW, MSG, WM_APP, WM_HOTKEY,
+        GetMessageW, PeekMessageW, PostThreadMessageW, MSG, PM_NOREMOVE, WM_APP, WM_HOTKEY,
     };
 
     const WM_RELOAD_HOTKEYS: u32 = WM_APP + 0x41;
@@ -758,12 +766,17 @@ mod platform {
         let spawned = std::thread::Builder::new()
             .name("fira-global-hotkeys".to_string())
             .spawn(move || {
+                let mut msg: MSG = unsafe { std::mem::zeroed() };
+                // Ensure the thread message queue exists before publishing WORKER_TID so
+                // concurrent `PostThreadMessageW` reload calls are never dropped.
+                unsafe {
+                    let _ = PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_NOREMOVE);
+                }
                 // SAFETY: returns current Win32 thread ID.
                 let tid = unsafe { GetCurrentThreadId() };
                 WORKER_TID.store(tid, Ordering::Release);
 
                 let mut registered = register_active();
-                let mut msg: MSG = unsafe { std::mem::zeroed() };
                 // SAFETY: blocking Win32 message loop for this thread's registered hotkeys.
                 // `GetMessageW` returns > 0 for a message, 0 for WM_QUIT, and -1 on error.
                 while unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) } > 0 {
@@ -854,6 +867,7 @@ mod platform {
     const K_EVENT_PARAM_DIRECT_OBJECT: u32 = u32::from_be_bytes(*b"----");
     const TYPE_EVENT_HOT_KEY_ID: u32 = u32::from_be_bytes(*b"hkid");
     const SIG_FIRA: u32 = u32::from_be_bytes(*b"FIRA");
+    const EVENT_NOT_HANDLED_ERR: i32 = -9874;
 
     #[link(name = "Carbon", kind = "framework")]
     extern "C" {
@@ -861,7 +875,7 @@ mod platform {
         fn InstallEventHandler(
             in_target: *mut c_void,
             in_handler: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i32,
-            in_num_types: u32,
+            in_num_types: usize,
             in_list: *const EventTypeSpec,
             in_user_data: *mut c_void,
             out_ref: *mut *mut c_void,
@@ -871,8 +885,8 @@ mod platform {
             in_name: u32,
             in_desired_type: u32,
             out_actual_type: *mut u32,
-            in_buffer_size: u32,
-            out_actual_size: *mut u32,
+            in_buffer_size: usize,
+            out_actual_size: *mut usize,
             out_data: *mut c_void,
         ) -> i32;
         fn RegisterEventHotKey(
@@ -901,7 +915,7 @@ mod platform {
                 K_EVENT_PARAM_DIRECT_OBJECT,
                 TYPE_EVENT_HOT_KEY_ID,
                 std::ptr::null_mut(),
-                std::mem::size_of::<EventHotKeyID>() as u32,
+                std::mem::size_of::<EventHotKeyID>(),
                 std::ptr::null_mut(),
                 (&mut hk_id as *mut EventHotKeyID).cast::<c_void>(),
             )
@@ -917,9 +931,10 @@ mod platform {
             };
             if let Some(act) = action {
                 enqueue_action(act);
+                return 0;
             }
         }
-        0
+        EVENT_NOT_HANDLED_ERR
     }
 
     fn register_all_macos() {
@@ -1121,7 +1136,8 @@ mod platform {
         }
         let prev_ptr = PREV_X11_ERROR_HANDLER.load(Ordering::Acquire);
         if prev_ptr != 0 {
-            let prev: FnErrorHandler = unsafe { std::mem::transmute(prev_ptr) };
+            let prev: FnErrorHandler =
+                unsafe { std::mem::transmute::<usize, FnErrorHandler>(prev_ptr) };
             return unsafe { prev(display, event) };
         }
         0

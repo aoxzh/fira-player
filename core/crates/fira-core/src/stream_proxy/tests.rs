@@ -2920,3 +2920,122 @@ async fn disk_cache_singleflight_deduplicates_concurrent_l3_fetches() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn http_disk_cache_bounds_oversized_200_ok_response_to_single_block() {
+    let dir = std::env::temp_dir().join(format!("fira_disk_oom_{}", uuid::Uuid::new_v4()));
+    let cache_dir = dir.join("playback_cache");
+    let total_size = (DISK_BLOCK_SIZE as usize) * 3;
+    let payload: Arc<Vec<u8>> = Arc::new((0..total_size).map(|i| (i % 239) as u8).collect());
+    let up_payload = Arc::clone(&payload);
+    // Upstream ignores Range header and replies 200 OK with full 3 MiB streamed body.
+    let app = Router::new().route(
+        "/ignore_range.mkv",
+        get(move || {
+            let p = Arc::clone(&up_payload);
+            async move {
+                let chunks = (0..3).map(move |i| {
+                    let s = i * (DISK_BLOCK_SIZE as usize);
+                    let e = s + (DISK_BLOCK_SIZE as usize);
+                    Ok::<_, std::io::Error>(Bytes::copy_from_slice(&p[s..e]))
+                });
+                (
+                    StatusCode::OK,
+                    Body::from_stream(futures_util::stream::iter(chunks)),
+                )
+                    .into_response()
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let up_addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let proxy = LoopbackStreamProxy::start_with_cache_dir(cache_dir)
+        .await
+        .unwrap();
+    let url = proxy
+        .register_upstream_video_with_tls_cached(
+            format!("http://127.0.0.1:{}/ignore_range.mkv", up_addr.port()),
+            vec![],
+            Some(total_size as u64),
+            Some("ignore_range.mkv".to_string()),
+            false,
+            Some("srv:s7:oom:m1:3145728".to_string()),
+        )
+        .await
+        .unwrap();
+
+    let resp = reqwest::Client::new()
+        .get(&url)
+        .header(header::RANGE, "bytes=0-1048575")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
+    let body = resp.bytes().await.unwrap();
+    assert_eq!(body.len(), DISK_BLOCK_SIZE as usize);
+    assert_eq!(&body[..], &payload[..DISK_BLOCK_SIZE as usize]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn open_ended_range_triggers_lookahead_and_enforces_metered_cap() {
+    let dir = std::env::temp_dir().join(format!("fira_disk_open_ended_{}", uuid::Uuid::new_v4()));
+    let cache_dir = dir.join("playback_cache");
+    let total_size = (DISK_BLOCK_SIZE as usize) * 5;
+    let payload: Arc<Vec<u8>> = Arc::new((0..total_size).map(|i| (i % 227) as u8).collect());
+    let vfs: Arc<dyn Vfs> = Arc::new(CountingMemoryVfs {
+        data: Arc::clone(&payload),
+        reads: Arc::new(AtomicUsize::new(0)),
+        delay: Duration::from_millis(20),
+    });
+
+    let proxy = LoopbackStreamProxy::start_with_cache_dir(cache_dir)
+        .await
+        .unwrap();
+    proxy
+        .apply_disk_cache_config(&DiskCacheConfigPatch {
+            cellular_cap_bytes: Some(DISK_BLOCK_SIZE * 2),
+            metered_active: Some(true),
+            reset_metered_counters: Some(true),
+            ..Default::default()
+        })
+        .await;
+
+    let url = proxy
+        .register_video_cached(
+            vfs,
+            VfsPath::parse("open.mkv").unwrap(),
+            Some(total_size as u64),
+            Some("vfs:s8:/open.mkv:5242880:1".to_string()),
+        )
+        .await
+        .unwrap();
+
+    // Open-ended Range: bytes=0- (libmpv's primary request pattern).
+    let resp = reqwest::Client::new()
+        .get(&url)
+        .header(header::RANGE, "bytes=0-")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
+    let body = resp.bytes().await.unwrap();
+    assert_eq!(body.len(), total_size);
+    assert_eq!(&body[..], payload.as_slice());
+
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    let stats = proxy.disk_cache_stats();
+    assert!(
+        stats.metered_prefetch_bytes_used > 0,
+        "open-ended Range: bytes=0- must trigger lookahead prefetch"
+    );
+    assert!(
+        stats.metered_prefetch_bytes_used <= DISK_BLOCK_SIZE * 2,
+        "lookahead prefetch must never exceed cellular cap"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
