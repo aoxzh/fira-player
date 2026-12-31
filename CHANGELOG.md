@@ -2,6 +2,25 @@
 
 All notable changes to **Fira Player (焰狮影院)** are documented in this file.
 
+## [0.6.0] - 2026-12-31
+
+### Shared Offline Web Video Sniffer & Download Queue Upgrades
+- **Web Video Sniffer Extracted into General Offline Downloads**: Decoupled the embedded web video sniffer (`WebSnifferWorkspace`, `WebVideoSnifferEngine`, `WebHlsDownloader`, `WebVideoProber`, `WebSsrfGuard`, `WebSnifferWebViewBridge`) from the NSFW module into a shared `features/downloads/` subsystem with strict storage and privacy isolation (`fira_offline_web/` + `webdl:` + `offlineWebOriginCookieJarProvider` completely separated from `fira_nsfw_online/`, `surfsave:`, `nsfw_offline:`, and `nsfwOriginCookieJarProvider`), while preserving zero-regression compatibility shims for NSFW SurfSave.
+- **Unified Tabbed Downloads & Queue Power-User UX**: Upgraded `DownloadsPage` with compact header tabs (`Queue`, `Web Sniffer`, and conditional `yt-download`), unified Library + Web + `yt-download` queue cards, live search (auto-shown at 8+ items or toggleable), multi-mode sorting (`Default`, `Title`, `Newest`, `Largest`), a `Failed` filter chip with live counts, confirmed delete dialogs, and context/overflow item actions (`Copy file path`, `Show in folder`, `Open with default app`, `Delete`).
+
+### Optional Built-In `yt-download` (`yt-dlp`) Modular Plugin
+- **Default-OFF Rust Backend & Zero-FRB JSON RPC (`YtDownloadHub`)**: Added `dev.fira.plugin.official-yt-download` (`plugins.official_yt_download_enabled`, strictly OFF by default and blocked/hidden on App Store builds) backed by a new Rust `yt_download` engine featuring SSRF-hardened URL validation, shell-free `yt-dlp` subprocess execution with `--` option terminators, `SHA2-256SUMS` (`ring::digest::SHA256`) verified official GitHub Release binary installation, `ffmpeg` auto-detection, live progress & post-process parsing, generation-guarded concurrent cancellation/retry, and atomic `tasks.json` persistence with full cleanup on app data reset.
+- **Quality, Audio & Subtitle Picker + Graceful Mobile Fallback**: Added `YtDownloadPanel` and `YtDownloadConfigSheet` with URL probing, curated quality/audio presets (with `ffmpeg`-aware format fallback), expandable all-formats inspection, multi-language subtitle selection & embed toggle, 1-click desktop binary management, and graceful mobile sandbox fallback handing the URL straight into **Open in Web Sniffer**.
+
+### FNTV & Infuse Cinema UI/UX Elevation
+- **Live Poster Card Customizer, Clean Poster Wall & Hover Quick-Play**: Added `PosterCardAppearanceCard` in Settings → Appearance with live preview and persisted toggles for rating badge, watched indicator, format tags, and subtitle metadata (strictly enforcing `<= 2` corner badges), alongside a clean 16:9 `BackdropWallCard` and clickable desktop hover quick-play.
+- **Home Hero Elevation & Continue Watching Remaining Time**: Added `ClearLogo` hero titles, `HomeHeroResumeProgressStrip`, 1-tap Hero quick-favorite CTA, smooth animated indicator pills, desktop Continue Watching hover Quick Info, and 4-locale remaining playback time formatting (`en`, `zh`, `zh_Hant`, `ja`).
+- **Media Detail Rich NFO Metadata, Pre-Play Track Picker Sheets & Portrait Cast Shelf**: Surfaced NFO `contentRating`, `tagline`, `studios`, `setName`, `premiered`, and `tags` (even when plot overview is empty), upgraded multi-track selection (`3+` tracks) to structured `showPreplayAudioPickerSheet` / `showPreplaySubtitlePickerSheet` / unified track picker sheets, introduced a 72dp circular portrait Cast shelf (`MediaDetailPortraitCastShelf`), switched detail/person navigation to `FiraCinemaPageRoute`, and added Player OSD active speed accent highlighting plus prev/next chapter chevrons.
+
+### Sister-Project `lekis-music` UI Kit, Stability & Accessibility Upgrades
+- **100% Windows AXTree Crash-Safe `FiraSlider` & Platform Polish**: Migrated all 32/32 `Slider` call sites across the app to `FiraSlider` (guarded by `semantics_tree_test.dart`) with `SliderOverlayHost` AXTree mirror protection; added CJK-aware `FiraSystemFonts`, Android 14+ predictive-back `FiraPageTransitionsBuilder`, and fixed Warm Ivory Light-Mode accent contrast (`#B83E00`, WCAG AA `>= 4.5:1` across Light/Dark/OLED).
+- **Zero-Dep Release Notes Markdown, Visual Storage Bar & Motion Primitives**: Added `ReleaseNotesMarkdown` for GitHub release dialogs, `FiraStorageOverviewBar` with 1-tap **Clear All Caches** in Settings, and ported `FiraMarqueeText`, `FiraLoadingSwitcher`, `FiraListMotion` (`FiraListRowCollapse`), and `showFiraProgressPanel`.
+
 ## [0.5.10] - 2026-12-30
 
 ### Seamless Windows Auto-HDR Switching
