@@ -12,7 +12,9 @@ import '../../layout/adaptive_layout.dart';
 import '../../platform/fira_deep_link.dart';
 import '../../theme/theme.dart';
 import 'media_detail_hero.dart';
+import 'media_detail_rich_meta.dart';
 import 'media_detail_sections.dart';
+import 'media_detail_track_picker_sheet.dart';
 
 /// 详情页 Hero 与左侧双栏舞台共享的数据与回调配置包。
 @immutable
@@ -323,6 +325,16 @@ class _StickyHeroLeftPane extends StatelessWidget {
                   detail: config.detail,
                   versions: config.versions,
                 ),
+                if (config.primaryPlayItem.positionMs > 0 &&
+                    !config.primaryPlayItem.isWatched &&
+                    config.primaryPlayItem.durationMs > 0) ...[
+                  SizedBox(height: tightHeight ? FiraSpacing.sm : FiraSpacing.md),
+                  MediaDetailResumeProgressStrip(
+                    item: config.primaryPlayItem,
+                    isSeries: config.isSeries,
+                    summaryId: summary.id,
+                  ),
+                ],
                 SizedBox(
                   height: tightHeight ? FiraSpacing.md : FiraSpacing.lg,
                 ),
@@ -415,16 +427,22 @@ class _ScrollableDetailRightPane extends StatelessWidget {
           ),
         );
 
+        final cleanOverview = summary.overview?.trim() ?? '';
+        final showOverviewSection =
+            cleanOverview.isNotEmpty ||
+            hasMediaDetailRichOverviewMetadata(sections.extraMetadata);
+
         return CustomScrollView(
           scrollCacheExtent: const ScrollCacheExtent.pixels(640),
           slivers: [
             SliverToBoxAdapter(child: SizedBox(height: topPad + FiraSpacing.sm)),
-            if (summary.overview != null && summary.overview!.trim().isNotEmpty)
+            if (showOverviewSection)
               section(
                 MediaDetailOverviewSection(
-                  overview: summary.overview!.trim(),
+                  overview: cleanOverview,
                   expanded: sections.overviewExpanded,
                   onToggle: sections.onToggleOverview,
+                  extraMetadata: sections.extraMetadata,
                 ),
                 top: FiraSpacing.md,
               ),
@@ -459,7 +477,10 @@ class _ScrollableDetailRightPane extends StatelessWidget {
                 detail.container.isNotEmpty ||
                 detail.fileSize > 0)
               section(
-                MediaDetailStreamsSection(detail: detail),
+                MediaDetailStreamsSection(
+                  detail: detail,
+                  onShowMediaInfo: heroConfig.onShowMediaInfo,
+                ),
                 bottom: FiraSpacing.xxxl + bottomPad,
               )
             else
@@ -510,17 +531,23 @@ class MediaDetailAdaptiveBody extends StatelessWidget {
           ),
         );
 
+    final cleanOverview = summary.overview?.trim() ?? '';
+    final showOverviewSection =
+        cleanOverview.isNotEmpty ||
+        hasMediaDetailRichOverviewMetadata(sections.extraMetadata);
+
     return CustomScrollView(
       slivers: [
         SliverToBoxAdapter(
           child: MediaDetailHeroBanner(config: heroConfig, gutter: gutter),
         ),
-        if (summary.overview != null && summary.overview!.trim().isNotEmpty)
+        if (showOverviewSection)
           section(
             MediaDetailOverviewSection(
-              overview: summary.overview!.trim(),
+              overview: cleanOverview,
               expanded: sections.overviewExpanded,
               onToggle: sections.onToggleOverview,
+              extraMetadata: sections.extraMetadata,
             ),
           ),
         if (sections.bookmarksSection != null)
@@ -553,7 +580,10 @@ class MediaDetailAdaptiveBody extends StatelessWidget {
             detail.container.isNotEmpty ||
             detail.fileSize > 0)
           section(
-            MediaDetailStreamsSection(detail: detail),
+            MediaDetailStreamsSection(
+              detail: detail,
+              onShowMediaInfo: heroConfig.onShowMediaInfo,
+            ),
             bottom: FiraSpacing.md,
           ),
         SliverToBoxAdapter(
@@ -899,93 +929,17 @@ class MediaDetailActionBar extends StatelessWidget {
               ),
           ],
         ),
-        if ((config.versions.length > 1 && config.onPickVersion != null) ||
-            (audioTracks.isNotEmpty && config.onSelectAudioIndex != null) ||
-            (subTracks.isNotEmpty && config.onSelectSubtitleIndex != null)) ...[
-          const SizedBox(height: FiraSpacing.md),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                if (config.versions.length > 1 && config.onPickVersion != null) ...[
-                  ActionChip(
-                    key: const Key('preplay_version_chip'),
-                    visualDensity: VisualDensity.compact,
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    avatar: const Icon(Icons.layers_rounded, size: 15),
-                    label: Text(
-                      l10n.mediaDetailVersionChip(
-                        config.versions[config.selectedVersionIndex
-                                .clamp(0, config.versions.length - 1)]
-                            .versionLabel,
-                      ),
-                    ),
-                    onPressed: config.onPickVersion,
-                  ),
-                  const SizedBox(width: FiraSpacing.xs + 2),
-                ],
-                if (audioTracks.isNotEmpty && config.onSelectAudioIndex != null) ...[
-                  ActionChip(
-                    key: const Key('preplay_audio_chip'),
-                    visualDensity: VisualDensity.compact,
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    avatar: const Icon(Icons.audiotrack_rounded, size: 15),
-                    label: Text(
-                      l10n.mediaDetailAudioChip(
-                        audioTracks[config.selectedAudioIndex
-                                .clamp(0, audioTracks.length - 1)]
-                            .language
-                            ?.toUpperCase() ??
-                            audioTracks[config.selectedAudioIndex
-                                    .clamp(0, audioTracks.length - 1)]
-                                .codec
-                                .toUpperCase(),
-                      ),
-                    ),
-                    onPressed: () => config.onSelectAudioIndex!(
-                      (config.selectedAudioIndex + 1) % audioTracks.length,
-                    ),
-                  ),
-                  const SizedBox(width: FiraSpacing.xs + 2),
-                ],
-                if (subTracks.isNotEmpty && config.onSelectSubtitleIndex != null)
-                  ActionChip(
-                    key: const Key('preplay_sub_chip'),
-                    visualDensity: VisualDensity.compact,
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    avatar: Icon(
-                      config.selectedSubtitleIndex < 0
-                          ? Icons.subtitles_off_rounded
-                          : Icons.subtitles_rounded,
-                      size: 15,
-                    ),
-                    label: Text(
-                      l10n.mediaDetailSubChip(
-                        config.selectedSubtitleIndex < 0
-                            ? l10n.playerNoSubtitles
-                            : (subTracks[config.selectedSubtitleIndex
-                                      .clamp(0, subTracks.length - 1)]
-                                  .language
-                                  ?.toUpperCase() ??
-                                  subTracks[config.selectedSubtitleIndex
-                                          .clamp(0, subTracks.length - 1)]
-                                      .codec
-                                      .toUpperCase()),
-                      ),
-                    ),
-                    onPressed: () {
-                      final next = config.selectedSubtitleIndex < 0
-                          ? 0
-                          : (config.selectedSubtitleIndex + 1 < subTracks.length
-                                ? config.selectedSubtitleIndex + 1
-                                : -1);
-                      config.onSelectSubtitleIndex!(next);
-                    },
-                  ),
-              ],
-            ),
-          ),
-        ],
+        MediaDetailPreplayStrip(
+          versions: config.versions,
+          selectedVersionIndex: config.selectedVersionIndex,
+          onPickVersion: config.onPickVersion,
+          audioTracks: audioTracks,
+          selectedAudioIndex: config.selectedAudioIndex,
+          onSelectAudioIndex: config.onSelectAudioIndex,
+          subTracks: subTracks,
+          selectedSubtitleIndex: config.selectedSubtitleIndex,
+          onSelectSubtitleIndex: config.onSelectSubtitleIndex,
+        ),
       ],
     );
   }

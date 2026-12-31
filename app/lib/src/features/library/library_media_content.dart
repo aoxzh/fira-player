@@ -12,6 +12,7 @@ import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_mascot.dart';
 import '../home/tv_spotlight_header.dart';
+import '../settings/poster_card_appearance_card.dart';
 import 'backdrop_wall_card.dart';
 import 'custom_library_switcher_bar.dart';
 import 'library_batch_bar.dart';
@@ -83,7 +84,7 @@ double computeLibraryAlphabetJumpOffset({
   return row * (tileHeight + density.mainAxisSpacing);
 }
 
-class LibraryMediaScrollView extends StatelessWidget {
+class LibraryMediaScrollView extends ConsumerWidget {
   const LibraryMediaScrollView({
     super.key,
     required this.scrollController,
@@ -99,6 +100,7 @@ class LibraryMediaScrollView extends StatelessWidget {
     this.loadMoreFailed = false,
     required this.onViewportMeasured,
     required this.onOpenItem,
+    this.onQuickPlayItem,
     required this.onFocusedTvItem,
     required this.onSecondaryTapItem,
     required this.onLongPressItem,
@@ -124,6 +126,7 @@ class LibraryMediaScrollView extends StatelessWidget {
   final bool loadMoreFailed;
   final void Function(double viewportWidth, double gutter) onViewportMeasured;
   final ValueChanged<FiraMediaItem> onOpenItem;
+  final ValueChanged<FiraMediaItem>? onQuickPlayItem;
   final ValueChanged<FiraMediaItem> onFocusedTvItem;
   final void Function(FiraMediaItem item, Offset globalPos) onSecondaryTapItem;
   final ValueChanged<FiraMediaItem> onLongPressItem;
@@ -137,8 +140,11 @@ class LibraryMediaScrollView extends StatelessWidget {
   onToggleSelectItem;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context);
+    final cardDisplayPrefs = ref.watch(posterCardDisplayPrefsProvider);
+    final effectivePosterRatio =
+        cardDisplayPrefs.showCardTitles ? density.childAspectRatio : 0.667;
     final showScrubber = prefs.isTitleSorted && items.length >= 2;
     final rightPad = showScrubber ? gutter + 28 : gutter;
     final availableBuckets = showScrubber
@@ -221,6 +227,7 @@ class LibraryMediaScrollView extends StatelessWidget {
                           ),
                       child: LibraryBackdropCard(
                         item: item,
+                        displayPrefs: cardDisplayPrefs,
                         onTap: () => onOpenItem(item),
                         onFocusChange: (hasFocus) {
                           if (hasFocus) onFocusedTvItem(item);
@@ -243,7 +250,7 @@ class LibraryMediaScrollView extends StatelessWidget {
                 sliver: SliverGrid(
                   gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
                     maxCrossAxisExtent: adaptiveMaxExtent,
-                    childAspectRatio: density.childAspectRatio,
+                    childAspectRatio: effectivePosterRatio,
                     mainAxisSpacing: density.mainAxisSpacing,
                     crossAxisSpacing: density.crossAxisSpacing,
                   ),
@@ -263,7 +270,11 @@ class LibraryMediaScrollView extends StatelessWidget {
                       onFocused: onFocusedTvItem,
                       child: PosterCard(
                         item: item,
+                        displayPrefs: cardDisplayPrefs,
                         onTap: () => onOpenItem(item),
+                        onQuickPlay: onQuickPlayItem == null
+                            ? null
+                            : () => onQuickPlayItem!(item),
                         onSecondaryTapUp: (pos) =>
                             onSecondaryTapItem(item, pos),
                         onLongPress: () => onLongPressItem(item),

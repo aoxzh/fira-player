@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../shared/locale_text.dart';
 import '../../theme/theme.dart';
 import 'dovi_p5_mpv_applier.dart';
 import 'intro_skip_overlay.dart';
@@ -808,6 +809,7 @@ class OsdBottomMetaRow extends StatefulWidget {
     required this.chapters,
     this.liveSpecStrip,
     this.onOpenChapters,
+    this.onSeekToChapter,
   });
 
   final Listenable seekAnimation;
@@ -819,6 +821,7 @@ class OsdBottomMetaRow extends StatefulWidget {
   final List<FiraPlayerChapter> chapters;
   final Widget? liveSpecStrip;
   final VoidCallback? onOpenChapters;
+  final ValueChanged<Duration>? onSeekToChapter;
 
   @override
   State<OsdBottomMetaRow> createState() => _OsdBottomMetaRowState();
@@ -888,22 +891,87 @@ class _OsdBottomMetaRowState extends State<OsdBottomMetaRow> {
     }
     if (widget.chapters.isEmpty) return widget.liveSpecStrip!;
     final chIdx = _activeChapterIdx;
-    final ch = (chIdx >= 0 && chIdx < widget.chapters.length)
-        ? widget.chapters[chIdx]
-        : widget.chapters.first;
-    final chNum = (chIdx >= 0 && chIdx < widget.chapters.length) ? chIdx + 1 : 1;
-    final chapterPill = OsdActiveChapterPill(
-      title: ch.title,
-      chapterNumber: chNum,
-      totalChapters: widget.chapters.length,
-      onTap: widget.onOpenChapters,
+    final resolvedIdx = (chIdx >= 0 && chIdx < widget.chapters.length) ? chIdx : 0;
+    final ch = widget.chapters[resolvedIdx];
+    final chNum = resolvedIdx + 1;
+    final canStep = widget.chapters.length > 1 && widget.onSeekToChapter != null;
+    final hasPrev = canStep && resolvedIdx > 0;
+    final hasNext = canStep && resolvedIdx < widget.chapters.length - 1;
+    final locale = Localizations.localeOf(context);
+
+    Widget stepBtn({
+      required Key key,
+      required IconData icon,
+      required String tooltip,
+      required VoidCallback? onTap,
+    }) => Tooltip(
+      message: tooltip,
+      child: InkWell(
+        key: key,
+        borderRadius: BorderRadius.circular(FiraRadius.pill),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: Icon(
+            icon,
+            size: 16,
+            color: onTap != null
+                ? Colors.white.withValues(alpha: 0.90)
+                : Colors.white.withValues(alpha: 0.30),
+          ),
+        ),
+      ),
+    );
+
+    final chapterControl = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (canStep)
+          stepBtn(
+            key: const Key('osd_prev_chapter_btn'),
+            icon: Icons.chevron_left_rounded,
+            tooltip: FiraLocaleText.resolve(
+              locale,
+              en: 'Previous Chapter',
+              zhHans: '上一章节',
+              zhHant: '上一章節',
+              ja: '前のチャプター',
+            ),
+            onTap: hasPrev
+                ? () => widget.onSeekToChapter!(widget.chapters[resolvedIdx - 1].start)
+                : null,
+          ),
+        Flexible(
+          child: OsdActiveChapterPill(
+            title: ch.title,
+            chapterNumber: chNum,
+            totalChapters: widget.chapters.length,
+            onTap: widget.onOpenChapters,
+          ),
+        ),
+        if (canStep)
+          stepBtn(
+            key: const Key('osd_next_chapter_btn'),
+            icon: Icons.chevron_right_rounded,
+            tooltip: FiraLocaleText.resolve(
+              locale,
+              en: 'Next Chapter',
+              zhHans: '下一章节',
+              zhHant: '下一章節',
+              ja: '次のチャプター',
+            ),
+            onTap: hasNext
+                ? () => widget.onSeekToChapter!(widget.chapters[resolvedIdx + 1].start)
+                : null,
+          ),
+      ],
     );
     if (widget.liveSpecStrip == null) {
       return Align(
         alignment: Alignment.centerLeft,
         child: Padding(
           padding: const EdgeInsets.only(bottom: FiraSpacing.xxs),
-          child: chapterPill,
+          child: chapterControl,
         ),
       );
     }
@@ -915,7 +983,7 @@ class _OsdBottomMetaRowState extends State<OsdBottomMetaRow> {
           const SizedBox(width: FiraSpacing.xs + 2),
           Flexible(
             flex: 2,
-            child: Align(alignment: Alignment.centerRight, child: chapterPill),
+            child: Align(alignment: Alignment.centerRight, child: chapterControl),
           ),
         ],
       ),

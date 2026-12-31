@@ -6,7 +6,9 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../shared/locale_text.dart';
 import '../../theme/theme.dart';
+import '../settings/poster_card_appearance_card.dart';
 import 'poster_aspect_helper.dart';
 
 bool _isCardActivateKey(LogicalKeyboardKey key) =>
@@ -37,6 +39,7 @@ class PosterCard extends StatefulWidget {
     super.key,
     required this.item,
     required this.onTap,
+    this.onQuickPlay,
     this.onSecondaryTapUp,
     this.onLongPress,
     this.unwatchedCount,
@@ -46,10 +49,12 @@ class PosterCard extends StatefulWidget {
     this.onSelectionToggle,
     this.posterWidth,
     this.posterHeight,
+    this.displayPrefs = PosterCardDisplayPrefs.defaults,
   });
 
   final FiraMediaItem item;
   final VoidCallback onTap;
+  final VoidCallback? onQuickPlay;
   final ValueChanged<Offset>? onSecondaryTapUp;
   final VoidCallback? onLongPress;
   final int? unwatchedCount;
@@ -63,6 +68,9 @@ class PosterCard extends StatefulWidget {
   /// Optional intrinsic poster dimensions used to pick `BoxFit.cover` vs `BoxFit.contain`.
   final int? posterWidth;
   final int? posterHeight;
+
+  /// User display customization preferences (rating/watched/format/titles).
+  final PosterCardDisplayPrefs displayPrefs;
 
   @override
   State<PosterCard> createState() => _PosterCardState();
@@ -92,11 +100,34 @@ class _PosterCardState extends State<PosterCard> {
     final targetScale = _pressed
         ? 0.965
         : (highlighted ? 1.035 : 1.0);
-    // Keep at most ONE subtle top-right micro-tag (no badge soup!)
-    final cornerBadge = item.hdrBadge ?? item.resolutionBadge;
+    // Keep at most TWO corner micro-tags total (UI_DESIGN_SPEC §3.3 — no badge soup!)
+    final prefs = widget.displayPrefs;
+    final cornerBadge =
+        prefs.showFormatBadge ? (item.hdrBadge ?? item.resolutionBadge) : null;
     final isEpisodic = item.kind == 'series' || item.kind == 'anime';
     final effectiveUnwatchedCount =
         widget.unwatchedCount ?? (isEpisodic ? item.childCount : 0);
+    final hasRating = item.rating != null && item.rating! > 0;
+    final showTopLeftWatched =
+        !widget.selectionMode && prefs.showWatchedBadge && item.isWatched;
+    final showTopLeftUnwatched =
+        !widget.selectionMode &&
+        prefs.showWatchedBadge &&
+        !item.isWatched &&
+        isEpisodic &&
+        effectiveUnwatchedCount > 0;
+    final showTopLeftRating =
+        !widget.selectionMode &&
+        !showTopLeftWatched &&
+        !showTopLeftUnwatched &&
+        prefs.showRatingBadge &&
+        hasRating;
+    final showTopRightRating =
+        !widget.selectionMode &&
+        !showTopLeftRating &&
+        cornerBadge == null &&
+        prefs.showRatingBadge &&
+        hasRating;
 
     Widget artwork = _PosterArtwork(
       item: item,
@@ -148,7 +179,7 @@ class _PosterCardState extends State<PosterCard> {
                     : null,
               ),
             )
-          else if (item.isWatched)
+          else if (showTopLeftWatched)
             Positioned(
               top: badgeInset,
               left: badgeInset,
@@ -168,7 +199,7 @@ class _PosterCardState extends State<PosterCard> {
                 ),
               ),
             )
-          else if (isEpisodic && effectiveUnwatchedCount > 0)
+          else if (showTopLeftUnwatched)
             Positioned(
               top: badgeInset,
               left: badgeInset,
@@ -194,6 +225,12 @@ class _PosterCardState extends State<PosterCard> {
                   ),
                 ),
               ),
+            )
+          else if (showTopLeftRating)
+            Positioned(
+              top: badgeInset,
+              left: badgeInset,
+              child: _buildRatingBadge(item, concentricBadgeRadius),
             ),
           if (cornerBadge != null)
             Positioned(
@@ -203,9 +240,15 @@ class _PosterCardState extends State<PosterCard> {
                 key: Key('poster_corner_badge_${item.id}'),
                 label: cornerBadge,
               ),
+            )
+          else if (showTopRightRating)
+            Positioned(
+              top: badgeInset,
+              right: badgeInset,
+              child: _buildRatingBadge(item, concentricBadgeRadius),
             ),
-          // 桌面悬停或键盘/TV 聚焦时平滑渐显柔和暗角 + 右下角快捷播放徽标；移动端常规滚动保持零额外动画负担
-          if (!isMobile || _focused)
+          // 桌面悬停或键盘/TV 聚焦时平滑渐显柔和暗角 + 可直接点击播放的右下角快捷播放徽标
+          if (!isMobile || _focused) ...[
             IgnorePointer(
               child: AnimatedOpacity(
                 opacity: highlighted ? 1.0 : 0.0,
@@ -223,51 +266,48 @@ class _PosterCardState extends State<PosterCard> {
                       ],
                     ),
                   ),
-                  child: Align(
-                    alignment: Alignment.bottomRight,
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(
-                        FiraSpacing.sm,
-                        FiraSpacing.sm,
-                        FiraSpacing.sm,
-                        FiraSpacing.sm +
-                            (item.progressFraction > 0 && !item.isWatched
-                                ? 4
-                                : 0),
-                      ),
-                      child: AnimatedScale(
-                        scale: highlighted ? (_pressed ? 0.90 : 1.0) : 0.80,
-                        duration: animDuration,
-                        curve: FiraSprings.fastSpatialCurve,
-                        child: Container(
-                          key: Key('poster_hover_play_cue_${item.id}'),
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(
-                            color: FiraPalette.cinemaWhiteButton,
-                            shape: BoxShape.circle,
-                            boxShadow: [
-                              BoxShadow(
-                                color: FiraPalette.oledBackground.withValues(
-                                  alpha: 0.45,
-                                ),
-                                blurRadius: 12,
-                                offset: const Offset(0, 3),
-                              ),
-                            ],
-                          ),
-                          child: const Icon(
-                            Icons.play_arrow_rounded,
-                            color: FiraPalette.cinemaWhiteInk,
-                            size: 22,
-                          ),
+                ),
+              ),
+            ),
+            Positioned(
+              right: FiraSpacing.sm,
+              bottom: FiraSpacing.sm + (item.progressFraction > 0 && !item.isWatched ? 4 : 0),
+              child: IgnorePointer(
+                ignoring: !highlighted || widget.onQuickPlay == null || widget.selectionMode,
+                child: AnimatedOpacity(
+                  opacity: highlighted ? 1.0 : 0.0,
+                  duration: animDuration,
+                  curve: FiraSprings.fastEffectsCurve,
+                  child: AnimatedScale(
+                    scale: highlighted ? (_pressed ? 0.90 : 1.0) : 0.80,
+                    duration: animDuration,
+                    curve: FiraSprings.fastSpatialCurve,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: widget.onQuickPlay,
+                      child: Container(
+                        key: Key('poster_hover_play_cue_${item.id}'),
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: FiraPalette.cinemaWhiteButton,
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(
+                              color: FiraPalette.oledBackground.withValues(alpha: 0.45),
+                              blurRadius: 12,
+                              offset: const Offset(0, 3),
+                            ),
+                          ],
                         ),
+                        child: const Icon(Icons.play_arrow_rounded, color: FiraPalette.cinemaWhiteInk, size: 22),
                       ),
                     ),
                   ),
                 ),
               ),
             ),
+          ],
           // Specular hairline rim + crisp accent hover/focus/selection ring
           IgnorePointer(
             child: AnimatedContainer(
@@ -383,23 +423,29 @@ class _PosterCardState extends State<PosterCard> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(child: posterFrame),
-            const SizedBox(height: FiraSpacing.sm),
-            Text(
-              item.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              _subtitleOf(item),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: textTheme.bodySmall?.copyWith(
-                color: colors.onSurfaceVariant,
-                fontSize: 12,
+            if (prefs.showCardTitles) ...[
+              const SizedBox(height: FiraSpacing.sm),
+              Text(
+                item.title,
+                key: Key('poster_card_title_${item.id}'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
               ),
-            ),
+              const SizedBox(height: 2),
+              Text(
+                _subtitleOf(item),
+                key: Key('poster_card_subtitle_${item.id}'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                  fontSize: 12,
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -419,6 +465,16 @@ class _PosterCardState extends State<PosterCard> {
             ),
     );
   }
+
+  Widget _buildRatingBadge(FiraMediaItem item, BorderRadius radius) =>
+      FiraCinemaOverlayBadge(
+        key: Key('poster_rating_badge_${item.id}'),
+        icon: Icons.star_rounded,
+        iconSize: 11,
+        label: item.rating!.toStringAsFixed(1),
+        opacity: 0.84,
+        borderRadius: radius,
+      );
 
   String _subtitleOf(FiraMediaItem m) {
     final parts = <String>[];
@@ -440,6 +496,7 @@ class ContinueWatchingCard extends StatefulWidget {
     super.key,
     required this.item,
     required this.onTap,
+    this.onQuickInfo,
     this.onSecondaryTapUp,
     this.onLongPress,
     this.badgeText,
@@ -448,6 +505,7 @@ class ContinueWatchingCard extends StatefulWidget {
 
   final FiraMediaItem item;
   final VoidCallback onTap;
+  final VoidCallback? onQuickInfo;
   final ValueChanged<Offset>? onSecondaryTapUp;
   final VoidCallback? onLongPress;
   final String? badgeText;
@@ -514,6 +572,37 @@ class _ContinueWatchingCardState extends State<ContinueWatchingCard> {
               child: FiraCinemaOverlayBadge(
                 label: epTag,
                 opacity: 0.80,
+              ),
+            ),
+          if (!isMobile && widget.onQuickInfo != null)
+            Positioned(
+              bottom: stillBadgeInset + (item.progressFraction > 0 && !item.isWatched ? 4 : 0),
+              right: stillBadgeInset,
+              child: IgnorePointer(
+                ignoring: !highlighted,
+                child: AnimatedOpacity(
+                  opacity: highlighted ? 1.0 : 0.0,
+                  duration: animDuration,
+                  curve: FiraSprings.fastEffectsCurve,
+                  child: Tooltip(
+                    message: FiraLocaleText.of(context, en: 'View Details', zhHans: '查看详情', zhHant: '查看詳情', ja: '詳細を見る'),
+                    child: GestureDetector(
+                      key: Key('cw_quick_info_btn_${item.id}'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: widget.onQuickInfo,
+                      child: Container(
+                        width: 30,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          color: FiraPalette.oledBackground.withValues(alpha: 0.78),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white.withValues(alpha: 0.24), width: 0.75),
+                        ),
+                        child: const Icon(Icons.info_outline_rounded, size: 16, color: FiraPalette.cinemaWhiteButton),
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
           Center(

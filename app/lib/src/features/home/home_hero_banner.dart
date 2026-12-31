@@ -9,8 +9,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
+import '../../shared/locale_text.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_motion.dart';
+import 'home_hero_extras.dart';
 
 /// 根据窗口宽度与高度分级计算影院 Hero 舞台自适应高度。
 double resolveHomeHeroHeight(FiraAdaptiveInfo adaptive) {
@@ -34,6 +36,8 @@ class HomeHeroBanner extends StatefulWidget {
     required this.items,
     required this.onPlay,
     required this.onOpenDetail,
+    this.onToggleFavorite,
+    this.clearlogoPathResolver,
     this.fullBleed = true,
     this.leadingTopAction,
     this.trailingTopAction,
@@ -43,6 +47,8 @@ class HomeHeroBanner extends StatefulWidget {
   final List<FiraMediaItem> items;
   final ValueChanged<FiraMediaItem> onPlay;
   final ValueChanged<FiraMediaItem> onOpenDetail;
+  final ValueChanged<FiraMediaItem>? onToggleFavorite;
+  final String? Function(FiraMediaItem item)? clearlogoPathResolver;
   final bool fullBleed;
   final Widget? leadingTopAction;
   final Widget? trailingTopAction;
@@ -331,11 +337,12 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
                         ),
                       ),
                       const SizedBox(height: FiraSpacing.xs),
-                      Text(
-                        item.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style:
+                      HomeHeroClearlogoTitle(
+                        item: item,
+                        wide: wide,
+                        clearlogoPathOverride:
+                            widget.clearlogoPathResolver?.call(item),
+                        titleStyle:
                             (wide
                                     ? Theme.of(context).textTheme.displaySmall
                                     : Theme.of(
@@ -386,6 +393,13 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
                             FiraMetaTag(label: item.hdrBadge!),
                         ],
                       ),
+                      if (isResuming && !shortHeight) ...[
+                        const SizedBox(height: FiraSpacing.sm),
+                        HomeHeroResumeProgressStrip(
+                          item: item,
+                          mutedInk: heroMutedInk,
+                        ),
+                      ],
                       if (!shortHeight &&
                           item.overview != null &&
                           item.overview!.trim().isNotEmpty) ...[
@@ -485,6 +499,50 @@ class _HomeHeroBannerState extends State<HomeHeroBanner> {
                               ),
                             ),
                           ),
+                          if (widget.onToggleFavorite != null)
+                            Tooltip(
+                              message: FiraLocaleText.resolve(
+                                locale,
+                                en: item.isFavorite
+                                    ? 'Remove from Favorites'
+                                    : 'Add to Favorites',
+                                zhHans: item.isFavorite ? '取消收藏' : '加入收藏',
+                                zhHant: item.isFavorite ? '取消收藏' : '加入收藏',
+                                ja: item.isFavorite ? 'お気に入り解除' : 'お気に入りに追加',
+                              ),
+                              child: FiraPressScale(
+                                pressedScale: 0.94,
+                                hoverScale: 1.05,
+                                borderRadius: BorderRadius.circular(
+                                  FiraRadius.control,
+                                ),
+                                child: OutlinedButton(
+                                  key: const Key('hero_favorite_cta'),
+                                  style: OutlinedButton.styleFrom(
+                                    backgroundColor: detailsBg,
+                                    foregroundColor: item.isFavorite
+                                        ? colors.danger
+                                        : heroInk,
+                                    side: BorderSide(
+                                      color: colors.hairlineBorder,
+                                    ),
+                                    minimumSize: const Size(42, 42),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 10,
+                                    ),
+                                  ),
+                                  onPressed: () =>
+                                      widget.onToggleFavorite!(item),
+                                  child: Icon(
+                                    item.isFavorite
+                                        ? Icons.favorite_rounded
+                                        : Icons.favorite_border_rounded,
+                                    size: 19,
+                                  ),
+                                ),
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -672,8 +730,6 @@ class _HeroIndicatorBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dur = FiraMotion.resolveDuration(context, FiraDurations.normal);
-    final colors = context.firaColors;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -695,19 +751,9 @@ class _HeroIndicatorBar extends StatelessWidget {
               onTap: () => onSelect(i),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 8),
-                child: AnimatedContainer(
-                  duration: dur,
-                  curve: FiraSprings.fastEffectsCurve,
-                  width: i == currentIndex ? 28 : 8,
-                  height: 4.5,
-                  decoration: BoxDecoration(
-                    color: i == currentIndex
-                        ? colors.onSurface
-                        : colors.onSurface.withValues(
-                            alpha: isDark ? 0.30 : 0.25,
-                          ),
-                    borderRadius: BorderRadius.circular(FiraRadius.pill),
-                  ),
+                child: HomeHeroIndicatorPill(
+                  active: i == currentIndex,
+                  isDark: isDark,
                 ),
               ),
             ),

@@ -18,12 +18,14 @@ import '../library/media_context_menu.dart';
 import '../library/media_detail_page.dart';
 import '../library/poster_card.dart';
 import '../player/video_player_page.dart';
+import '../settings/poster_card_appearance_card.dart';
 import '../sources/bluray_folder_opener.dart';
 import '../sources/local_media_scanner.dart';
 import '../sources/open_url_dialog.dart';
 import 'home_continue_watching_dedup.dart';
 import 'home_custom_libraries_shelf.dart';
 import 'home_hero_banner.dart';
+import 'home_hero_extras.dart';
 import 'home_horizontal_shelf.dart';
 import 'home_quickstart_hero.dart';
 import 'home_shelves_sheet.dart';
@@ -295,6 +297,19 @@ class _HomePageState extends ConsumerState<HomePage> {
     }
   }
 
+  Future<void> _toggleHeroFavorite(
+    BuildContext context,
+    WidgetRef ref,
+    FiraMediaItem item,
+  ) async {
+    if (item.id <= 0) return;
+    try {
+      await ref.read(firaCoreProvider).setFavorite(item.id, !item.isFavorite);
+      if (!mounted) return;
+      ref.read(libraryRefreshTickProvider.notifier).bump();
+    } catch (_) {}
+  }
+
   List<Widget> _buildPosterHorizontalShelf({
     required BuildContext context,
     required WidgetRef ref,
@@ -303,9 +318,10 @@ class _HomePageState extends ConsumerState<HomePage> {
     required String title,
     required String chevronKeyPrefix,
     required List<FiraMediaItem> items,
+    required PosterCardDisplayPrefs cardPrefs,
   }) {
     if (items.isEmpty) return const [];
-    final shelfHeight = cardWidth * 1.5 + 54;
+    final shelfHeight = cardWidth * 1.5 + (cardPrefs.showCardTitles ? 54 : 18);
     return [
       SliverPadding(
         padding: EdgeInsets.fromLTRB(gutter, FiraSpacing.lg, gutter, FiraSpacing.md),
@@ -345,7 +361,9 @@ class _HomePageState extends ConsumerState<HomePage> {
                 onFocused: _setTvFocusedItem,
                 child: PosterCard(
                   item: item,
+                  displayPrefs: cardPrefs,
                   onTap: () => _openDetail(context, ref, item),
+                  onQuickPlay: () => _playItem(context, ref, item),
                   onSecondaryTapUp: (pos) =>
                       _openCardContextMenu(context, ref, item, globalPosition: pos),
                   onLongPress: () => _openCardContextMenu(context, ref, item),
@@ -383,6 +401,7 @@ class _HomePageState extends ConsumerState<HomePage> {
         : AsyncValue.data(widget.initialRecent!);
     final customLibrariesAsync = ref.watch(customLibrariesProvider);
     final shelves = ref.watch(homeShelvesConfigProvider);
+    final cardPrefs = ref.watch(posterCardDisplayPrefsProvider);
 
     final cw = cwAsync.value ?? const <FiraMediaItem>[];
     final dedupedCw = deduplicateContinueWatching(cw);
@@ -489,6 +508,8 @@ class _HomePageState extends ConsumerState<HomePage> {
                   fullBleed: true,
                   onPlay: (item) => _playItem(context, ref, item),
                   onOpenDetail: (item) => _openDetail(context, ref, item),
+                  onToggleFavorite: (item) =>
+                      _toggleHeroFavorite(context, ref, item),
                   leadingTopAction: widget.leadingTopAction,
                   trailingTopAction: _buildTopActions(
                     context,
@@ -557,7 +578,7 @@ class _HomePageState extends ConsumerState<HomePage> {
             ),
             SliverToBoxAdapter(
               child: HomeHorizontalShelf(
-                height: 236,
+                height: 252,
                 horizontalPadding: gutter,
                 chevronKeyPrefix: 'cw',
                 itemCount: dedupedCw.length,
@@ -597,7 +618,12 @@ class _HomePageState extends ConsumerState<HomePage> {
                       entry.hasMultipleCopies ? openCopiesSheet : () => openCwMenu();
                   final card = ContinueWatchingCard(
                     item: item,
+                    subtitleOverride: buildContinueWatchingSubtitle(
+                      item,
+                      locale,
+                    ),
                     onTap: () => _playItem(context, ref, item),
+                    onQuickInfo: () => _openDetail(context, ref, item),
                     onSecondaryTapUp: (pos) => openCwMenu(pos: pos),
                     onLongPress: onCwLongPress,
                   );
@@ -754,7 +780,7 @@ class _HomePageState extends ConsumerState<HomePage> {
               sliver: SliverGrid(
                 gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
                   maxCrossAxisExtent: recentGridExtent,
-                  childAspectRatio: 0.56,
+                  childAspectRatio: cardPrefs.showCardTitles ? 0.56 : 0.667,
                   mainAxisSpacing: FiraSpacing.xl,
                   crossAxisSpacing: FiraSpacing.md + 4,
                 ),
@@ -768,7 +794,9 @@ class _HomePageState extends ConsumerState<HomePage> {
                     onFocused: _setTvFocusedItem,
                     child: PosterCard(
                       item: item,
+                      displayPrefs: cardPrefs,
                       onTap: () => _openDetail(context, ref, item),
+                      onQuickPlay: () => _playItem(context, ref, item),
                       onSecondaryTapUp: (pos) =>
                           _openCardContextMenu(context, ref, item, globalPosition: pos),
                       onLongPress: () => _openCardContextMenu(context, ref, item),
@@ -809,6 +837,7 @@ class _HomePageState extends ConsumerState<HomePage> {
               title: shelf.displayTitle(l10n),
               chevronKeyPrefix: 'home_favorites',
               items: favItems,
+              cardPrefs: cardPrefs,
             ),
           );
         case HomeShelfKind.unwatched:
@@ -846,6 +875,7 @@ class _HomePageState extends ConsumerState<HomePage> {
               title: shelf.displayTitle(l10n),
               chevronKeyPrefix: 'home_unwatched',
               items: unwatchedItems,
+              cardPrefs: cardPrefs,
             ),
           );
         case HomeShelfKind.topRated:
@@ -878,6 +908,7 @@ class _HomePageState extends ConsumerState<HomePage> {
               title: shelf.displayTitle(l10n),
               chevronKeyPrefix: 'home_top_rated',
               items: topAsync.asData?.value ?? const <FiraMediaItem>[],
+              cardPrefs: cardPrefs,
             ),
           );
         case HomeShelfKind.pinnedCollection:
@@ -905,6 +936,7 @@ class _HomePageState extends ConsumerState<HomePage> {
               title: shelf.displayTitle(l10n),
               chevronKeyPrefix: 'home_col_$colId',
               items: colAsync.asData?.value ?? const <FiraMediaItem>[],
+              cardPrefs: cardPrefs,
             ),
           );
       }

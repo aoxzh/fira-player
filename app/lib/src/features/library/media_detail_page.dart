@@ -14,6 +14,7 @@ import '../../platform/reveal_file.dart';
 import '../../shared/widgets/shimmer_skeleton.dart';
 import '../../theme/theme.dart';
 import '../../widgets/fira_adaptive_sheet.dart';
+import '../../widgets/fira_motion.dart';
 import '../cast/cast_device_sheet.dart';
 import '../player/player_features.dart';
 import '../player/video_player_page.dart';
@@ -230,7 +231,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
         return;
       }
       await Navigator.of(context).push(
-        MaterialPageRoute<void>(builder: (_) => playerPage),
+        FiraCinemaPageRoute<void>(builder: (_) => playerPage),
       );
     } catch (e) {
       if (mounted) {
@@ -383,7 +384,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
         );
 
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      FiraCinemaPageRoute<void>(
         builder: (_) => PersonDetailPage(
           person: personData,
           onCreditTap: (credit) {
@@ -392,7 +393,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
                 .firstOrNull;
             if (match != null && match.id != currentSummary.id) {
               Navigator.of(context).push(
-                MaterialPageRoute<void>(
+                FiraCinemaPageRoute<void>(
                   builder: (_) => MediaDetailPage(initialItem: match),
                 ),
               );
@@ -909,7 +910,7 @@ class _MediaDetailPageState extends ConsumerState<MediaDetailPage> {
         ? () => _preloadNextUnwatched(summary, episodes)
         : null;
     void openSimilar(FiraMediaItem sim) => Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      FiraCinemaPageRoute<void>(
         builder: (_) => MediaDetailPage(initialItem: sim),
       ),
     );

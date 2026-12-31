@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../bridge/fira_core_service.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
+import '../home/home_hero_extras.dart';
 import 'media_detail_hero.dart';
 
 /// 16:9 分集剧照卡片（优先显示分集剧照，缺失时降级至剧集横幅或影院渐变占位，含平滑进度条、时长与两行剧情）。
@@ -297,6 +298,7 @@ class _MediaDetailEpisodeCardState extends State<MediaDetailEpisodeCard> {
                           left: FiraSpacing.sm,
                           bottom: FiraSpacing.sm + 2,
                           child: Container(
+                            key: Key('episode_remaining_badge_${episode.id}'),
                             padding: const EdgeInsets.symmetric(
                               horizontal: FiraSpacing.xs + 2,
                               vertical: 2,
@@ -308,17 +310,15 @@ class _MediaDetailEpisodeCardState extends State<MediaDetailEpisodeCard> {
                               borderRadius: BorderRadius.circular(FiraRadius.xs),
                             ),
                             child: Text(
-                              _pickLocale(
+                              formatRemainingDurationMs(
+                                episode.durationMs - episode.positionMs,
                                 locale,
-                                en: '${formatMediaRuntime(episode.durationMs - episode.positionMs, zh: false)} left',
-                                zhHans: '剩余 ${formatMediaRuntime(episode.durationMs - episode.positionMs, zh: true)}',
-                                zhHant: '剩餘 ${formatMediaRuntime(episode.durationMs - episode.positionMs, zh: true)}',
-                                ja: '残り ${formatMediaRuntime(episode.durationMs - episode.positionMs, zh: false)}',
                               ),
                               style: const TextStyle(
                                 color: FiraPalette.cinemaWhiteButton,
                                 fontSize: 10,
                                 fontWeight: FontWeight.w600,
+                                fontFeatures: [FontFeature.tabularFigures()],
                               ),
                             ),
                           ),

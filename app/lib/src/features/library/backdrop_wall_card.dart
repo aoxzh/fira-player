@@ -14,6 +14,7 @@ import '../../bridge/fira_core_service.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../layout/tv_focus.dart';
 import '../../theme/theme.dart';
+import '../settings/poster_card_appearance_card.dart';
 import 'library_state.dart';
 
 /// Strict 16:9 widescreen aspect ratio for the Library Backdrop Wall.
@@ -61,6 +62,7 @@ class LibraryBackdropCard extends StatelessWidget {
     this.onLongPress,
     this.onFocusChange,
     this.autofocus = false,
+    this.displayPrefs = PosterCardDisplayPrefs.defaults,
   });
 
   final FiraMediaItem item;
@@ -69,6 +71,7 @@ class LibraryBackdropCard extends StatelessWidget {
   final VoidCallback? onLongPress;
   final ValueChanged<bool>? onFocusChange;
   final bool autofocus;
+  final PosterCardDisplayPrefs displayPrefs;
 
   @override
   Widget build(BuildContext context) {
@@ -78,15 +81,17 @@ class LibraryBackdropCard extends StatelessWidget {
     final isEpisodic = item.kind == 'series' || item.kind == 'anime';
     final hasProgress = item.progressFraction > 0 && !item.isWatched;
 
-    final formatBadges = <String>[
-      if (item.resolutionBadge != null &&
-          item.resolutionBadge!.trim().isNotEmpty)
-        item.resolutionBadge!.trim(),
-      if (item.hdrBadge != null &&
-          item.hdrBadge!.trim().isNotEmpty &&
-          item.hdrBadge!.trim().toUpperCase() != 'SDR')
-        item.hdrBadge!.trim(),
-    ];
+    final formatBadges = displayPrefs.showFormatBadge
+        ? <String>[
+            if (item.resolutionBadge != null &&
+                item.resolutionBadge!.trim().isNotEmpty)
+              item.resolutionBadge!.trim(),
+            if (item.hdrBadge != null &&
+                item.hdrBadge!.trim().isNotEmpty &&
+                item.hdrBadge!.trim().toUpperCase() != 'SDR')
+              item.hdrBadge!.trim(),
+          ]
+        : const <String>[];
 
     final badgeInset = FiraSpacing.sm;
     final concentricBadgeRadius = FiraRadius.concentricBorderRadius(
@@ -123,7 +128,7 @@ class LibraryBackdropCard extends StatelessWidget {
             ),
           ),
           // Top-left watched checkmark or unwatched episode count pill.
-          if (item.isWatched)
+          if (displayPrefs.showWatchedBadge && item.isWatched)
             Positioned(
               top: badgeInset,
               left: badgeInset,
@@ -136,7 +141,9 @@ class LibraryBackdropCard extends StatelessWidget {
                 padding: const EdgeInsets.all(4),
               ),
             )
-          else if (isEpisodic && item.childCount > 0)
+          else if (displayPrefs.showWatchedBadge &&
+              isEpisodic &&
+              item.childCount > 0)
             Positioned(
               top: badgeInset,
               left: badgeInset,
@@ -149,6 +156,21 @@ class LibraryBackdropCard extends StatelessWidget {
                   horizontal: FiraSpacing.xs + 3,
                   vertical: 2.5,
                 ),
+              ),
+            )
+          else if (displayPrefs.showRatingBadge &&
+              item.rating != null &&
+              item.rating! > 0)
+            Positioned(
+              top: badgeInset,
+              left: badgeInset,
+              child: FiraCinemaOverlayBadge(
+                key: Key('backdrop_rating_badge_${item.id}'),
+                icon: Icons.star_rounded,
+                iconSize: 11,
+                label: item.rating!.toStringAsFixed(1),
+                opacity: 0.84,
+                borderRadius: concentricBadgeRadius,
               ),
             ),
           // Top-right resolution & HDR format badges.
@@ -171,7 +193,8 @@ class LibraryBackdropCard extends StatelessWidget {
               ),
             ),
           // Bottom title, year/rating/codec metadata row.
-          Positioned(
+          if (displayPrefs.showCardTitles)
+            Positioned(
             left: FiraSpacing.md,
             right: FiraSpacing.md,
             bottom: hasProgress ? FiraSpacing.sm + 4 : FiraSpacing.sm + 1,

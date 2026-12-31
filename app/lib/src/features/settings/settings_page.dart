@@ -25,6 +25,7 @@ import 'family_profiles_card.dart';
 import 'lan_sync_card.dart';
 import 'media_integrations_card.dart';
 import 'playback_engine_card.dart';
+import 'poster_card_appearance_card.dart';
 import 'scraper_providers_section.dart';
 import 'scrobbler_settings_card.dart';
 import 'settings_backup_card.dart';
@@ -271,7 +272,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
     final showAppearance = showSection(
       SettingsFilterSection.appearance,
-      '${l10n.settingsAppearance} ${l10n.settingsThemeOled} ${l10n.settingsLanguage}',
+      '${l10n.settingsAppearance} ${l10n.settingsThemeOled} ${l10n.settingsLanguage} Poster Card Wall Badge Rating 海报 卡片 角标 评分 ポスター バッジ',
     );
     final showFamilyProfiles = showSection(
       SettingsFilterSection.familyProfiles,
@@ -593,6 +594,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     ),
                   ),
                 ),
+                const SizedBox(height: FiraSpacing.md),
+                const PosterCardAppearanceCard(),
                 const SizedBox(height: FiraSpacing.md),
               ],
               if (showFamilyProfiles) ...[

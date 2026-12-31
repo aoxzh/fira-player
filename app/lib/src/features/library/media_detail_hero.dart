@@ -11,6 +11,7 @@ import '../../l10n/generated/app_localizations.dart';
 import '../../layout/adaptive_layout.dart';
 import '../../theme/theme.dart';
 import '../../widgets/tech_badge.dart';
+import 'media_detail_rich_meta.dart';
 import 'media_detail_season_header.dart';
 import 'media_detail_split_layout.dart';
 
@@ -52,6 +53,17 @@ class MediaDetailHeroBanner extends StatelessWidget {
       detail: detail,
       versions: config.versions,
     );
+    final hasResumeProgress =
+        config.primaryPlayItem.positionMs > 0 &&
+        !config.primaryPlayItem.isWatched &&
+        config.primaryPlayItem.durationMs > 0;
+    final resumeProgress = hasResumeProgress
+        ? MediaDetailResumeProgressStrip(
+            item: config.primaryPlayItem,
+            isSeries: config.isSeries,
+            summaryId: summary.id,
+          )
+        : null;
     final actionBar = MediaDetailActionBar(config: config);
 
     return Stack(
@@ -149,6 +161,10 @@ class MediaDetailHeroBanner extends StatelessWidget {
                             headerMeta,
                             const SizedBox(height: FiraSpacing.md),
                             techBadges,
+                            if (resumeProgress != null) ...[
+                              const SizedBox(height: FiraSpacing.md),
+                              resumeProgress,
+                            ],
                             const SizedBox(height: FiraSpacing.lg),
                             actionBar,
                           ],
@@ -186,6 +202,10 @@ class MediaDetailHeroBanner extends StatelessWidget {
                 ),
                 const SizedBox(height: FiraSpacing.md),
                 techBadges,
+                if (resumeProgress != null) ...[
+                  const SizedBox(height: FiraSpacing.md),
+                  resumeProgress,
+                ],
                 const SizedBox(height: FiraSpacing.lg),
                 actionBar,
               ],
@@ -369,6 +389,13 @@ class MediaDetailHeaderMeta extends StatelessWidget {
                 ],
               ),
             if (summary.year != null) Text('${summary.year}', style: metaStyle),
+            if ((extraMetadata.contentRating ?? extraMetadata.mpaa)
+                    ?.trim()
+                    .isNotEmpty ??
+                false)
+              MediaDetailContentRatingPill(
+                rating: (extraMetadata.contentRating ?? extraMetadata.mpaa)!,
+              ),
             if (summary.durationMs > 0)
               Text(
                 formatMediaRuntime(summary.durationMs, l10n: l10n),

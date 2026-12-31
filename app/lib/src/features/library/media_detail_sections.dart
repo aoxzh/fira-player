@@ -1,15 +1,17 @@
 // 影视详情页子分区：剧情简介、演职员头像条（LIB-08）、分季单集网格与媒体轨道明细。
 
-import 'dart:io';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../bridge/fira_core_service.dart';
+import '../../bridge/fira_media_extra_metadata.dart';
 import '../../bridge/fira_nsfw_bridge_ext.dart';
 import '../../l10n/generated/app_localizations.dart';
+import '../../shared/locale_text.dart';
 import '../../theme/theme.dart';
+import 'media_detail_cast_shelf.dart';
 import 'media_detail_hero.dart';
+import 'media_detail_rich_meta.dart';
 import 'person_detail_page.dart';
 import 'poster_card.dart';
 
@@ -57,18 +59,20 @@ class MediaCreditPerson {
   );
 }
 
-/// 剧情简介折叠块。
+/// 剧情简介折叠块（含 NFO 电影标语 Tagline、制片方与合集元信息）。
 class MediaDetailOverviewSection extends StatelessWidget {
   const MediaDetailOverviewSection({
     super.key,
     required this.overview,
     required this.expanded,
     required this.onToggle,
+    this.extraMetadata = FiraMediaExtraMetadata.empty,
   });
 
   final String overview;
   final bool expanded;
   final VoidCallback onToggle;
+  final FiraMediaExtraMetadata extraMetadata;
 
   @override
   Widget build(BuildContext context) {
@@ -76,26 +80,34 @@ class MediaDetailOverviewSection extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final colors = context.firaColors;
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
-    final canExpand = overview.length > 120 || overview.contains('\n');
+    final cleanOverview = overview.trim();
+    final hasOverview = cleanOverview.isNotEmpty;
+    final canExpand =
+        hasOverview &&
+        (cleanOverview.length > 120 || cleanOverview.contains('\n'));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         FiraSectionHeader(title: l10n.mediaDetailOverview),
         const SizedBox(height: FiraSpacing.sm),
-        AnimatedSize(
-          duration: disableAnimations ? Duration.zero : FiraDurations.fast,
-          curve: Curves.easeOutCubic,
-          alignment: Alignment.topLeft,
-          child: Text(
-            overview,
-            maxLines: expanded ? null : 3,
-            overflow: expanded ? TextOverflow.visible : TextOverflow.ellipsis,
-            style: textTheme.bodyMedium?.copyWith(
-              color: colors.onSurfaceVariant,
-              height: 1.6,
+        if (extraMetadata.tagline != null &&
+            extraMetadata.tagline!.trim().isNotEmpty)
+          MediaDetailTaglineText(tagline: extraMetadata.tagline!),
+        if (hasOverview)
+          AnimatedSize(
+            duration: disableAnimations ? Duration.zero : FiraDurations.fast,
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topLeft,
+            child: Text(
+              cleanOverview,
+              maxLines: expanded ? null : 3,
+              overflow: expanded ? TextOverflow.visible : TextOverflow.ellipsis,
+              style: textTheme.bodyMedium?.copyWith(
+                color: colors.onSurfaceVariant,
+                height: 1.6,
+              ),
             ),
           ),
-        ),
         if (canExpand)
           Align(
             alignment: Alignment.centerLeft,
@@ -112,12 +124,13 @@ class MediaDetailOverviewSection extends StatelessWidget {
               ),
             ),
           ),
+        MediaDetailStudiosAndSetRow(extraMetadata: extraMetadata),
       ],
     );
   }
 }
 
-/// 演职员横向芯片列表（LIB-08），点击打开 [PersonDetailPage]。
+/// 演职员肖像货架（LIB-08 + Apple Infuse 8 圆形剧照肖像卡），点击打开 [PersonDetailPage]。
 class MediaDetailCastSection extends StatelessWidget {
   const MediaDetailCastSection({
     super.key,
@@ -128,100 +141,11 @@ class MediaDetailCastSection extends StatelessWidget {
   final List<MediaCreditPerson> credits;
   final ValueChanged<MediaCreditPerson> onPersonTap;
 
-  String _initials(String name) {
-    final trimmed = name.trim();
-    if (trimmed.isEmpty) return '?';
-    final parts = trimmed.split(RegExp(r'\s+'));
-    if (parts.length >= 2) {
-      return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
-    }
-    return (trimmed.length >= 2 ? trimmed.substring(0, 2) : trimmed)
-        .toUpperCase();
-  }
-
-  String _roleText(AppLocalizations l10n, PersonRole role) => switch (role) {
-    PersonRole.actor => l10n.personRoleActor,
-    PersonRole.director => l10n.personRoleDirector,
-    PersonRole.writer => l10n.personRoleWriter,
-    PersonRole.producer => l10n.personRoleProducer,
-    PersonRole.crew => l10n.personRoleCrew,
-  };
-
   @override
-  Widget build(BuildContext context) {
-    if (credits.isEmpty) return const SizedBox.shrink();
-    final l10n = AppLocalizations.of(context);
-    final colors = context.firaColors;
-    final textTheme = Theme.of(context).textTheme;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        FiraSectionHeader(title: l10n.personTitle),
-        const SizedBox(height: FiraSpacing.md),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              for (var i = 0; i < credits.length; i++) ...[
-                if (i > 0) const SizedBox(width: FiraSpacing.sm),
-                InkWell(
-                  onTap: () => onPersonTap(credits[i]),
-                  borderRadius: BorderRadius.circular(FiraRadius.pill),
-                  child: Container(
-                    padding: const EdgeInsets.fromLTRB(
-                      FiraSpacing.xs + 2,
-                      FiraSpacing.xs + 2,
-                      FiraSpacing.md,
-                      FiraSpacing.xs + 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: colors.surfaceElevated,
-                      borderRadius: BorderRadius.circular(FiraRadius.pill),
-                      border: Border.all(color: colors.hairlineBorder),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _CreditAvatar(
-                          name: credits[i].name,
-                          avatarPath: credits[i].avatarPath,
-                          initials: _initials(credits[i].name),
-                        ),
-                        const SizedBox(width: FiraSpacing.sm),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              credits[i].name,
-                              style: textTheme.bodySmall?.copyWith(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            Text(
-                              credits[i].character?.trim().isNotEmpty == true
-                                  ? l10n.personAsCharacter(
-                                      credits[i].character!.trim(),
-                                    )
-                                  : _roleText(l10n, credits[i].role),
-                              style: textTheme.labelSmall?.copyWith(
-                                color: colors.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => MediaDetailPortraitCastShelf(
+    credits: credits,
+    onPersonTap: onPersonTap,
+  );
 }
 
 /// 「相似推荐 / More Like This」2:3 电影海报横排（Jellyfin / Infuse 体验对等）。
@@ -267,9 +191,14 @@ class MediaDetailSimilarSection extends StatelessWidget {
 
 /// 媒体视频/音频/字幕轨道明细。
 class MediaDetailStreamsSection extends StatelessWidget {
-  const MediaDetailStreamsSection({super.key, required this.detail});
+  const MediaDetailStreamsSection({
+    super.key,
+    required this.detail,
+    this.onShowMediaInfo,
+  });
 
   final FiraMediaDetail detail;
+  final VoidCallback? onShowMediaInfo;
 
   @override
   Widget build(BuildContext context) {
@@ -318,7 +247,29 @@ class MediaDetailStreamsSection extends StatelessWidget {
             itemId: detail.summary.id,
             bottomSpacing: FiraSpacing.lg,
           ),
-        FiraSectionHeader(title: l10n.mediaDetailStreamsHeading),
+        FiraSectionHeader(
+          title: l10n.mediaDetailStreamsHeading,
+          trailing: onShowMediaInfo == null
+              ? null
+              : TextButton.icon(
+                  key: const Key('detail_streams_full_info_btn'),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: onShowMediaInfo,
+                  icon: const Icon(Icons.info_outline_rounded, size: 16),
+                  label: Text(
+                    FiraLocaleText.of(
+                      context,
+                      en: 'Full Info',
+                      zhHans: '查看完整信息',
+                      zhHant: '檢視完整資訊',
+                      ja: '詳細情報',
+                    ),
+                  ),
+                ),
+        ),
         const SizedBox(height: FiraSpacing.md),
         FiraSurfaceCard(
           child: Column(
@@ -401,61 +352,6 @@ class MediaDetailStreamsSection extends StatelessWidget {
         if (s.isForced) const FiraMetaTag(label: 'FORCED'),
         if (s.isExternal) const FiraMetaTag(label: 'EXT'),
       ],
-    );
-  }
-}
-
-class _CreditAvatar extends StatelessWidget {
-  const _CreditAvatar({
-    required this.name,
-    required this.avatarPath,
-    required this.initials,
-  });
-
-  final String name;
-  final String? avatarPath;
-  final String initials;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.firaColors;
-    final textTheme = Theme.of(context).textTheme;
-    final trimmed = avatarPath?.trim() ?? '';
-
-    Widget fallback() => CircleAvatar(
-      radius: 17,
-      backgroundColor: colors.surfaceVariant,
-      child: Text(
-        initials,
-        style: textTheme.labelSmall?.copyWith(
-          color: colors.onSurfaceVariant,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    );
-
-    if (trimmed.isEmpty) return fallback();
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-      return ClipOval(
-        child: Image.network(
-          trimmed,
-          width: 34,
-          height: 34,
-          fit: BoxFit.cover,
-          cacheWidth: 96,
-          errorBuilder: (_, _, _) => fallback(),
-        ),
-      );
-    }
-    return ClipOval(
-      child: Image.file(
-        File(trimmed),
-        width: 34,
-        height: 34,
-        fit: BoxFit.cover,
-        cacheWidth: 96,
-        errorBuilder: (_, _, _) => fallback(),
-      ),
     );
   }
 }

@@ -748,6 +748,21 @@ class VideoPlayerBottomBar extends StatelessWidget {
       ),
     );
 
+    Widget buildBottomMetaRow() => OsdBottomMetaRow(
+      seekAnimation: seekAnimation,
+      positionVN: positionVN,
+      sliderDragMsListenable: sliderDragMsListenable,
+      scrubPreviewPosListenable: scrubPreviewPosListenable,
+      sliderDragMs: sliderDragMs,
+      scrubPreviewPos: scrubPreviewPos,
+      chapters: chapters,
+      liveSpecStrip: liveSpecStrip,
+      onOpenChapters: onOpenChapters,
+      onSeekToChapter: (start) => onSliderEnd(start.inMilliseconds.toDouble()),
+    );
+
+    final speedModified = (speed - 1.0).abs() > 0.01;
+
     return Container(
       padding: EdgeInsets.fromLTRB(
         compact ? FiraSpacing.sm : FiraSpacing.lg,
@@ -794,17 +809,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (liveSpecStrip != null || chapters.isNotEmpty)
-                      OsdBottomMetaRow(
-                        seekAnimation: seekAnimation,
-                        positionVN: positionVN,
-                        sliderDragMsListenable: sliderDragMsListenable,
-                        scrubPreviewPosListenable: scrubPreviewPosListenable,
-                        sliderDragMs: sliderDragMs,
-                        scrubPreviewPos: scrubPreviewPos,
-                        chapters: chapters,
-                        liveSpecStrip: liveSpecStrip,
-                        onOpenChapters: onOpenChapters,
-                      ),
+                      buildBottomMetaRow(),
                     buildSeekRow(),
                   ],
                 );
@@ -812,17 +817,7 @@ class VideoPlayerBottomBar extends StatelessWidget {
             )
           else ...[
             if (liveSpecStrip != null || chapters.isNotEmpty)
-              OsdBottomMetaRow(
-                seekAnimation: seekAnimation,
-                positionVN: positionVN,
-                sliderDragMsListenable: sliderDragMsListenable,
-                scrubPreviewPosListenable: scrubPreviewPosListenable,
-                sliderDragMs: sliderDragMs,
-                scrubPreviewPos: scrubPreviewPos,
-                chapters: chapters,
-                liveSpecStrip: liveSpecStrip,
-                onOpenChapters: onOpenChapters,
-              ),
+              buildBottomMetaRow(),
             buildSeekRow(),
           ],
           IconButtonTheme(
@@ -928,7 +923,11 @@ class VideoPlayerBottomBar extends StatelessWidget {
                                 ),
                                 child: Text(
                                   '${speed}x',
-                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+                                  key: const Key('osd_speed_label'),
+                                  style: TextStyle(
+                                    color: speedModified ? colors.accent : Colors.white,
+                                    fontWeight: speedModified ? FontWeight.w800 : FontWeight.w600,
+                                  ),
                                 ),
                               ),
                             ),
